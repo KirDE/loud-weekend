@@ -48,6 +48,20 @@ test.describe("page metadata", { tag: "@smoke" }, () => {
     });
   }
 
+  for (const [path, title] of [
+    ["/festivals/synthetic-fest/2027/", "Synthetic Fest 2027"],
+    ["/ru/festivals/synthetic-fest/2027/", "Synthetic Fest 2027"],
+    ["/de/artists/sample-artist/", "Sample Artist"],
+  ]) {
+    test(`a preview with its own image repeats the page title (${path})`, async ({ request }) => {
+      const { meta } = await readHead(request, path);
+      for (const card of ["og", "twitter"]) {
+        expect(meta(`${card}:title`)).toEqual([`${title} · Loud Weekend`]);
+        expect(meta(`${card}:description`)).toEqual(meta("description"));
+      }
+    });
+  }
+
   for (const page of ["planner", "notifications", "submit"]) {
     test(`${page} names itself as canonical and links its translations`, async ({ request }) => {
       for (const prefix of ["", "/de"]) {

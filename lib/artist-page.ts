@@ -4,6 +4,7 @@ import { localizedAlternates } from "./seo";
 import { socialPreviewMetadata } from "./social-preview";
 import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
+import { leadingNames } from "./festival-count";
 import type { Festival } from "./domain/festival";
 import type { Language } from "./language-preference";
 
@@ -47,13 +48,16 @@ export function artistMetadata(
   const path = `/artists/${artist.slug}/`;
   const names = [
     ...new Set(
-      appearances.map(({ name, editionYear }) => (editionYear ? `${name} ${editionYear}` : name)),
+      appearances
+        .filter(
+          ({ lineupDays }) =>
+            !lineupDays?.some((day) => day.cancelled && day.artistSlug === artist.slug),
+        )
+        .map(({ name, editionYear }) => (editionYear ? `${name} ${editionYear}` : name)),
     ),
-  ]
-    .sort((a, b) => a.localeCompare(b, locale))
-    .slice(0, 3);
+  ].sort((a, b) => a.localeCompare(b, locale));
   const description = names.length
-    ? `${artist.name} · ${t.appearances}: ${new Intl.ListFormat(locale).format(names)}.`
+    ? `${artist.name} · ${t.appearances}: ${leadingNames(locale, names)}.`
     : `${artist.name} · ${t.fallback}`;
   const canonical = language ? `/${language}${path}` : path;
   return {

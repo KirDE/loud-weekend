@@ -5,6 +5,7 @@ import type { Festival } from "@/lib/domain/festival";
 import type { FestivalEdition } from "./domain/edition";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
+import { leadingNames } from "./festival-count.ts";
 import { supportedLanguages } from "./catalog/public.ts";
 import type { Language } from "./language-preference.ts";
 import { absolutePublicUrl, canonicalPath } from "./public-url.ts";
@@ -22,13 +23,21 @@ export function localizedAlternates(path: string): Record<string, string> {
   ]);
 }
 
+/** Announced acts, except those that the reviewed day list reports as cancelled. The roster can still contain them. */
+function confirmedActs(item: SeoFestival) {
+  const days = item.lineupDays ?? [];
+  // Different acts can share a name.
+  const playing = new Set(days.filter((day) => !day.cancelled).map((day) => day.artist));
+  const cancelled = new Set(days.map((day) => day.artist).filter((name) => !playing.has(name)));
+  const names = announcedArtists(item).filter((name) => !cancelled.has(name));
+  return [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+}
+
 export function festivalMusicEvent(item: SeoFestival, language?: Language, path?: string) {
   if (editionOnHiatus(item)) return null;
   const { startDate, venue } = item;
   if (!startDate || !festivalDateInterval(item)) return null;
-  const performers = [...new Set(announcedArtists(item))]
-    .filter((name) => name.trim())
-    .map((name) => ({ "@type": "MusicGroup", name }));
+  const performers = confirmedActs(item).map((name) => ({ "@type": "MusicGroup", name }));
   const image =
     item.editionYear && (!("recordState" in item) || item.recordState !== "tracking")
       ? socialPreviewImageUrl(
@@ -102,18 +111,12 @@ export function festivalDescription(item: SeoFestival, language: "en" | "de" | "
   }
   const title = item.editionYear ? `${item.name} ${item.editionYear}` : item.name;
   const dates = formatFestivalDateRange(item, language, "");
-  const artists = [
-    ...new Set(
-      announcedArtists(item)
-        .map((name) => name.trim())
-        .filter(Boolean),
-    ),
-  ].slice(0, 3);
+  const artists = confirmedActs(item);
   const copy = festivalDescriptionCopy[language];
   const facts = [
     festivalPlace(item, language),
     dates,
-    artists.length ? `${copy.announced}: ${new Intl.ListFormat(language).format(artists)}` : "",
+    artists.length ? `${copy.announced}: ${leadingNames(language, artists)}` : "",
   ].filter(Boolean);
 
   return facts.length ? `${title} · ${facts.join(" · ")}.` : `${title} · ${copy.fallback}`;

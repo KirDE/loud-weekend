@@ -52,6 +52,12 @@ const announcedActsForms: Record<Language, PluralForms> = {
   },
 };
 
+const moreForms: Record<Language, PluralForms> = {
+  en: { other: "{count} more" },
+  de: { one: "{count} weiterer", other: "{count} weitere" },
+  ru: { other: "ещё {count}" },
+};
+
 /** The form that a count needs. Phrases that do not inflect in every language pass their own forms. */
 export function pluralForm(language: Language, count: number, forms: PluralForms) {
   return forms[new Intl.PluralRules(language).select(count)] ?? forms.other;
@@ -71,4 +77,11 @@ export function announcedActs(language: Language, count: number) {
     "{count}",
     String(count),
   );
+}
+
+/** The first three acts or festivals. A longer list ends with the number of the others. */
+export function leadingNames(language: Language, names: readonly string[]) {
+  const rest = names.length - 3;
+  const more = pluralForm(language, rest, moreForms[language]).replace("{count}", String(rest));
+  return new Intl.ListFormat(language).format([...names.slice(0, 3), ...(rest > 0 ? [more] : [])]);
 }

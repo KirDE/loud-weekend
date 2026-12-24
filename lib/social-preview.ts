@@ -52,8 +52,9 @@ export function socialPreviewMetadata(
     ...previewSize,
   };
   return {
-    openGraph: { type: "website", title: name, url: absolutePublicUrl(canonical), images: [image] },
-    twitter: { card: "summary_large_image", title: name, images: [image] },
+    // Next.js adds the title and description of the page.
+    openGraph: { type: "website", url: absolutePublicUrl(canonical), images: [image] },
+    twitter: { card: "summary_large_image", images: [image] },
   };
 }
 
