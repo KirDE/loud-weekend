@@ -12,7 +12,7 @@ cleanup() {
 }
 trap cleanup EXIT
 container=$(docker run --rm -d --network none --security-opt no-new-privileges \
-  --pids-limit 128 --memory 512m -e POSTGRES_PASSWORD=disposable-only postgres:16-alpine)
+  --pids-limit 128 --memory 512m -e POSTGRES_PASSWORD=disposable-only postgres:17-alpine)
 # The initialization server is socket-only. Wait for the final server on container loopback.
 for ((i=0; i<30; i++)); do
   if docker exec -u postgres "$container" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; then break; fi
@@ -290,3 +290,46 @@ for invalid in missing-scope unsupported-version; do
   fi
 done
 echo 'recipe recovery fingerprints matched; drift and invalid versions rejected'
+
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
+CREATE TABLE "SyncDocument" (id int PRIMARY KEY);
+CREATE TABLE "LineupEntry" (id int PRIMARY KEY);
+INSERT INTO "SyncDocument" VALUES (1), (2);
+INSERT INTO "LineupEntry" VALUES (1);
+SQL
+docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -f - \
+  < "$root/scripts/backup/table-counts.sql" > "$tmp/table-counts.json"
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/all-tables.dump"
+docker exec -u postgres "$container" pg_dump -Fc -U postgres \
+  --exclude-table-data='public."SyncDocument"' postgres > "$tmp/missing-rows.dump"
+docker exec -u postgres "$container" pg_dump -Fc -U postgres \
+  --exclude-table='public."LineupEntry"' postgres > "$tmp/missing-table.dump"
+chmod 0600 "$tmp/"*.dump
+python3 - "$tmp" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+counts = json.loads((root / 'table-counts.json').read_text())
+assert len(counts) == 23 and counts['SyncDocument'] == 2 and counts['LineupEntry'] == 1 and counts['Artist'] == 0
+def write(label, dump, counts):
+    sha = hashlib.sha256((root / f'{dump}.dump').read_bytes()).hexdigest()
+    (root / f'{label}.json').write_text(json.dumps({'sha256': sha, 'counts': counts}))
+for label in ['all-tables', 'missing-rows', 'missing-table']:
+    write(label, label, counts)
+write('unlisted-table', 'all-tables', {name: rows for name, rows in counts.items() if name != 'SyncDocument'})
+basic = json.loads((root / 'expected.json').read_text())['counts']
+write('basic', 'missing-rows', {name: counts[name] for name in basic})
+write('incomplete', 'all-tables', {name: rows for name, rows in counts.items() if name != 'Festival'})
+PY
+"$script" "$tmp/all-tables.dump" "$tmp/all-tables.json"
+reject() {
+  if "$script" "$tmp/$1.dump" "$tmp/$2.json" > "$tmp/count-error" 2>&1 || ! grep -Fq "$3" "$tmp/count-error"; then
+    echo "table count difference was not detected: $2" >&2; exit 1
+  fi
+}
+reject missing-rows missing-rows 'restore count parity failed (SyncDocument: expected 2, restored 0)'
+reject missing-table missing-table 'restore count parity failed (LineupEntry: expected 1, restored no table)'
+reject all-tables unlisted-table 'restore count parity failed (SyncDocument: expected no table, restored 2)'
+reject all-tables incomplete 'invalid manifest or checksum mismatch; no restore attempted'
+"$script" "$tmp/missing-rows.dump" "$tmp/basic.json" 2>&1 |
+  grep -F 'older seven-table manifest; 16 other tables were not compared'
+echo 'all-table counts matched; missing rows, missing tables and unlisted tables rejected'

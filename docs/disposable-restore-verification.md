@@ -4,13 +4,23 @@ This is a **non-production rehearsal**, not proof that a production backup was r
 
 Run: bash scripts/backup/verify-disposable-restore.sh /absolute/trusted.dump /absolute/expected-counts.json
 
-The trusted PostgreSQL **custom-format** archive is restored in a newly created PostgreSQL 16 Docker container with no network, published ports, host mounts, supplied database target or production credential path. The script never reads DATABASE_URL; its private database is destroyed at exit. Do not pass an untrusted archive: a dump contains executable SQL. Run only on a trusted isolated host with free disk for a second archive copy and the restored database; do not run on a space-constrained production host.
+The trusted PostgreSQL **custom-format** archive is restored in a newly created PostgreSQL 17 Docker container with no network, published ports, host mounts, supplied database target or production credential path. The script never reads DATABASE_URL; its private database is destroyed at exit. It reads archive format 1.16 and older. Do not pass an untrusted archive: a dump contains executable SQL. Run only on a trusted isolated host with free disk for a second archive copy and the restored database; do not run on a space-constrained production host.
 
-Capture the manifest **independently at backup time** with read-only source queries: SELECT count(*) FROM "Festival"; and likewise FestivalEdition, Artist, FestivalSource, FestivalPlaylist, AssetBlob, FestivalLogo. Save these seven integer values under counts and the SHA-256 digest of the trusted archive after decryption under sha256. Example shape (replace zeros and hash with independently measured values):
+Capture the manifest **independently at backup time**. Run
+[`table-counts.sql`](../scripts/backup/table-counts.sql) with a read-only session on the source, in the same snapshot
+as the dump (see the snapshot steps below). It returns the row count of every table in the public schema, including
+user documents and line-ups, and fails when the role may not read one of them. Save that object unchanged under
+counts and the SHA-256 digest of the trusted archive after decryption under sha256. Shortened example (the real
+object lists every table):
 
-    {"sha256":"<64 lowercase hex digits>","counts":{"Festival":0,"FestivalEdition":0,"Artist":0,"FestivalSource":0,"FestivalPlaylist":0,"AssetBlob":0,"FestivalLogo":0}}
+    {"sha256":"<64 lowercase hex digits>","counts":{"Artist":0,"Festival":0,"LineupEntry":0,"SyncDocument":0}}
 
-Handle decrypted archives/manifest under existing backup access controls; do not commit either. The verifier rejects a mismatched checksum before starting a container. A matching digest, transactional restore and seven row-count comparisons prove only this archive's basic structural/count parity, not full content, point-in-time consistency, external services, asset bytes, encryption, nightly Plesk backup quality, production permissions or recovery time. Archive provenance and full restore/rollout acceptance still need operator review and a separately authorized production-backup rehearsal before #210's fallback-removal gate is considered passed.
+The restored database must have exactly the listed tables with exactly these counts. The verifier names every table
+that differs. Older manifests list only Festival, FestivalEdition, Artist, FestivalSource, FestivalPlaylist, AssetBlob
+and FestivalLogo. They still work, but the verifier compares only these seven tables and warns about the others.
+Do not accept a new backup with such a manifest.
+
+Handle decrypted archives/manifest under existing backup access controls; do not commit either. The verifier rejects a mismatched checksum before starting a container. A matching digest, transactional restore and row-count comparisons prove only this archive's basic structural/count parity, not full content, point-in-time consistency, external services, asset bytes, encryption, nightly Plesk backup quality, production permissions or recovery time. Archive provenance and full restore/rollout acceptance still need operator review and a separately authorized production-backup rehearsal before #210's fallback-removal gate is considered passed.
 
 ## Recipe recovery coverage (#882)
 
@@ -56,15 +66,16 @@ profile classifier, so the shared key space is compared as a whole.
 The query hashes canonical row representations under explicit PostgreSQL
 settings, hashes capture payloads directly as bytes and aggregates fixed-width
 digests in prefix buckets before producing one digest per scope. The verifier
-prints match status and the original catalogue counts. Keep fingerprints under
+prints match status and the compared table counts. Keep fingerprints under
 the backup manifest's access controls.
 
 An expired capture stays expired after restoration. Fingerprint parity
 preserves the recorded expiry and distinguishes a retained body from one
 already purged at backup time. It does not extend retention, execute replay,
 prove delivery to providers or replace authorization to use an actual backup.
-The count-only manifest remains supported for the basic rehearsal. Run
+A manifest without `recipeRecovery` remains supported for the basic rehearsal. Run
 `bash tests/disposable-restore.sh` on an isolated Linux Docker host for the
-synthetic custom-archive rehearsal. It detects a changed capture payload, origin
+synthetic custom-archive rehearsal. It detects a missing table, missing rows in
+any table, and a changed capture payload, origin
 pause, linked provider checkpoint, automatic publication, diagnostic hold,
 admission-warning hold, roster review or camping review record with unchanged counts.

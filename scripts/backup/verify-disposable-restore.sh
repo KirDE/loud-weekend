@@ -34,7 +34,7 @@ try:
     required = {'sha256', 'counts'}
     require(type(manifest) is dict and set(manifest) in (required, required | {'recipeRecovery'}))
     counts = manifest['counts']
-    require(type(counts) is dict and set(counts) == count_keys and all(map(count, counts.values())))
+    require(type(counts) is dict and count_keys <= set(counts) and all(map(count, counts.values())))
     require(checksum(manifest['sha256']))
     if 'recipeRecovery' in manifest:
         recipe = manifest['recipeRecovery']
@@ -48,6 +48,8 @@ try:
     with open(sys.argv[2], 'rb') as archive:
         digest = hashlib.file_digest(archive, 'sha256').hexdigest()
     require(digest == manifest['sha256'])
+    # Manifests from before table-counts.sql list only these seven tables.
+    manifest['basic'] = set(counts) == count_keys
 except (OSError, ValueError, TypeError, KeyError, RecursionError):
     sys.exit('invalid manifest or checksum mismatch; no restore attempted')
 print(json.dumps(manifest, separators=(',', ':')))
@@ -62,8 +64,9 @@ container=''
 cleanup() { if [[ -n $container ]]; then docker rm -f "$container" >/dev/null 2>&1 || :; fi; }
 trap cleanup EXIT
 # New private database, no host mount, network, exposed port or supplied target.
+# PostgreSQL 16 refuses archive format 1.16, which newer clients write. PostgreSQL 17 reads it and older formats.
 container=$(docker run --rm -d --network none --security-opt no-new-privileges \
-  --pids-limit 128 --memory 512m -e POSTGRES_PASSWORD=disposable-only postgres:16-alpine)
+  --pids-limit 128 --memory 512m -e POSTGRES_PASSWORD=disposable-only postgres:17-alpine)
 # The initialization server is socket-only. Wait for the final server on container loopback.
 for ((i=0; i<30; i++)); do
   if docker exec -u postgres "$container" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; then break; fi
@@ -77,19 +80,8 @@ docker exec -u root "$container" chmod 0400 /tmp/restore.dump
 docker exec -u postgres "$container" pg_restore --list /tmp/restore.dump >/dev/null
 docker exec -u postgres "$container" pg_restore --exit-on-error --single-transaction \
   --no-owner --no-acl -U postgres -d festival_restore /tmp/restore.dump >/dev/null
-query=$(cat <<'SQL'
-SELECT json_build_object(
-  'Festival', (SELECT count(*) FROM "Festival"),
-  'FestivalEdition', (SELECT count(*) FROM "FestivalEdition"),
-  'Artist', (SELECT count(*) FROM "Artist"),
-  'FestivalSource', (SELECT count(*) FROM "FestivalSource"),
-  'FestivalPlaylist', (SELECT count(*) FROM "FestivalPlaylist"),
-  'AssetBlob', (SELECT count(*) FROM "AssetBlob"),
-  'FestivalLogo', (SELECT count(*) FROM "FestivalLogo"));
-SQL
-)
-counts=$(docker exec -u postgres "$container" psql -X -At -v ON_ERROR_STOP=1 \
-  -U postgres -d festival_restore -c "$query")
+counts=$(docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 \
+  -U postgres -d festival_restore -f - < "$(dirname -- "${BASH_SOURCE[0]}")/table-counts.sql")
 fingerprints='null'
 if [[ $recipe_version != 0 ]]; then
   query_file=$(dirname -- "${BASH_SOURCE[0]}")/recipe-recovery-fingerprints.sql
@@ -101,11 +93,19 @@ import json, sys
 expected = json.loads(sys.stdin.readline())
 counts = json.loads(sys.stdin.readline())
 fingerprints = json.loads(sys.stdin.readline())
+unlisted = counts.keys() - expected["counts"].keys() if expected["basic"] else set()
+counts = {name: rows for name, rows in counts.items() if name not in unlisted}
 if counts != expected["counts"]:
-    sys.exit("restore count parity failed; disposable database will be removed")
+    difference = "; ".join(
+        "%s: expected %s, restored %s" % (name, expected["counts"].get(name, "no table"), counts.get(name, "no table"))
+        for name in sorted(counts.keys() | expected["counts"].keys())
+        if counts.get(name) != expected["counts"].get(name))
+    sys.exit(f"restore count parity failed ({difference}); disposable database will be removed")
 if "recipeRecovery" in expected and fingerprints != expected["recipeRecovery"]:
     sys.exit("restore recipe recovery fingerprint parity failed; disposable database will be removed")
 print("disposable restore succeeded; independent manifest count parity:", json.dumps(counts, sort_keys=True))
+if unlisted:
+    print(f"WARNING: older seven-table manifest; {len(unlisted)} other tables were not compared", file=sys.stderr)
 if "recipeRecovery" in expected:
     print("independent recipe recovery fingerprints matched, version", fingerprints["version"])
 '
