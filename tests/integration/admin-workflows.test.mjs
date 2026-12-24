@@ -2124,6 +2124,18 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.deepEqual(await (await post(admin, pendingRequest)).json(), { candidates: [] });
   assert.equal((await (await post(admin, readStale)).json()).auditId, supersessionReceipt.auditId);
   assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
+  const retire = {
+    operation: "retireSource",
+    ...scope,
+    expectedUrl: source.url,
+    reason: "The organizer uses the second page",
+  };
+  assert.deepEqual(await refusal(retire), [409, "No source has this ID, edition and address"]);
+  const retired = await post(admin, { ...retire, expectedUrl: move.url });
+  assert.equal(retired.status, 200);
+  assert.equal((await db.festivalSource.findUniqueOrThrow({ where })).enabled, false);
+  assert.equal((await (await post(admin, readCandidate)).json()).status, "approved");
+  assert.equal((await (await post(admin, readStale)).json()).status, "superseded");
   assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
 });
 

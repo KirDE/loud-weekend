@@ -42,5 +42,6 @@ by the first row.
 `due-health` returns counts only. `unknownParserKeys` counts enabled sources without a selected recipe or
 with an incomplete configuration. The importer never claims these sources and reports no failure for them,
 so the count must be zero. The [review queue](ingestion-agent-review.md) lists each of them as an
-`unverified_source`. [Select a recipe](ingestion-persistence.md#administrator-recipe-api) or disable the source.
+`unverified_source`. Select a recipe or retire the source with `retireSource`, both in the
+[recipe API](ingestion-persistence.md#administrator-recipe-api).
 The other due and lease counts cover claimable sources only.
