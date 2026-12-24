@@ -98,7 +98,8 @@ unique exact canonical and cross-season planner persistence checks in the browse
 Browser planner writes to the shared local snapshot take a same-origin Web Lock and re-read the latest
 state before applying an edit. A clear/delete is an edit, not a missing field to restore from another tab.
 For the same entry, the last successful explicit edit wins. Storage notifications refresh other tabs
-without writing the snapshot again. Without a secure context and Web Locks, edits remain in the tab
+without writing the snapshot again. An open trip budget keeps typed values unless its own saved estimate changed.
+Without a secure context and Web Locks, edits remain in the tab
 with the existing unsaved warning and backup option; there is no unlocked write fallback. Tabs open on
 older releases must reload before they can participate in this protocol. Account synchronization retains
 its separate server document revision and explicit user actions.

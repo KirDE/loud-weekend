@@ -14,6 +14,7 @@ import {
   tripBudgetSchema,
   type TripBudget as Estimate,
 } from "@/lib/trip-budget";
+import { sameValue } from "@/lib/planner-storage";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner } from "./LocalPlanner";
 
@@ -170,7 +171,12 @@ function BudgetForm({
   const form = useRef<HTMLFormElement>(null);
   const ticketInput = useRef<HTMLInputElement>(null);
   const [ticketBlank, setTicketBlank] = useState(stored?.ticket === undefined);
+  const applied = useRef(stored);
   useEffect(() => {
+    // A reset drops typed values and selects the first currency, so it needs a changed estimate,
+    // not only the new object that a budget saved in another tab creates.
+    if (sameValue(applied.current, stored)) return;
+    applied.current = stored;
     form.current?.reset();
     setPreview(stored);
     setTicketBlank(stored?.ticket === undefined);
