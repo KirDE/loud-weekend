@@ -856,7 +856,7 @@ model AdminAuditEntry {
 }
 
 model NotificationPreference {
-  activatedAt DateTime @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
+  activatedAt DateTime @default(dbgenerated("timezone('UTC'::text, clock_timestamp())")) @db.Timestamp(6)
   id         String                @id @default(cuid())
   userId     String
   festivalId String?
@@ -873,7 +873,7 @@ model NotificationPreference {
 }
 
 model ArtistWatch {
-  activatedAt DateTime @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
+  activatedAt DateTime @default(dbgenerated("timezone('UTC'::text, clock_timestamp())")) @db.Timestamp(6)
   id        String @id @default(cuid())
   userId    String
   artistId  String
@@ -915,7 +915,7 @@ model NotificationEvent {
   url        String?
   occurredAt DateTime
   payload    Json?
-  createdAt  DateTime               @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
+  createdAt  DateTime               @default(dbgenerated("timezone('UTC'::text, clock_timestamp())")) @db.Timestamp(6)
   deliveries NotificationDelivery[]
 
   @@index([festivalId, type, occurredAt])
@@ -951,7 +951,7 @@ model Session {
   userId    String
   expiresAt DateTime
   createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   googleAttempts GoogleOAuthAttempt[]
 
   @@index([userId])
@@ -966,7 +966,7 @@ model SyncDocument {
   revision  Int        @default(1)
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   shareLink ShareLink?
 
   @@unique([userId, kind])
@@ -991,8 +991,8 @@ model ShareLink {
   documentId String       @unique
   expiresAt  DateTime?
   createdAt  DateTime     @default(now())
-  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  document   SyncDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  document   SyncDocument @relation(fields: [documentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([userId])
 }
@@ -1005,7 +1005,7 @@ model SpotifyConnection {
   lastSyncedAt          DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
-  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
 
 model IngestionRun {
@@ -1051,9 +1051,9 @@ model IngestionAttempt {
   startedAt      DateTime
   endedAt        DateTime
   priorAttemptId String?
-priorAttempt IngestionAttempt? @relation("AttemptRetry", fields: [priorAttemptId], references: [id], onDelete: SetNull)
+priorAttempt IngestionAttempt? @relation("AttemptRetry", fields: [priorAttemptId], references: [id], onUpdate: NoAction)
   retries        IngestionAttempt[]     @relation("AttemptRetry")
-  run            IngestionRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
+  run IngestionRun @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   candidate      IngestionCandidate?
   recipeCaptureId String? @unique
   recipeCapture ImporterRecipeCaptureRun? @relation(fields: [recipeCaptureId], references: [id], onDelete: Restrict)
@@ -1078,12 +1078,12 @@ model IngestionCandidate {
   reviewedAt       DateTime?
   publishedAt      DateTime?
   supersedesId     String?
-supersedes IngestionCandidate? @relation("CandidateVersion",fields: [supersedesId],references: [id],onDelete: SetNull)
+supersedes IngestionCandidate? @relation("CandidateVersion",fields: [supersedesId],references: [id], onUpdate: NoAction)
   supersededBy     IngestionCandidate[] @relation("CandidateVersion")
   catalogueVersion String?
   createdAt        DateTime             @default(now())
-  run              IngestionRun         @relation(fields: [runId], references: [id], onDelete: Restrict)
-  attempt          IngestionAttempt     @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  run IngestionRun @relation(fields: [runId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  attempt IngestionAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   evidence         IngestionEvidence[]
   diffs            IngestionDiff[]
 
@@ -1100,7 +1100,7 @@ model IngestionEvidence {
   contentHash   String
   observedAt    DateTime
   adapter       String
-  candidate     IngestionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  candidate IngestionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([candidateId, field])
 }
@@ -1114,7 +1114,7 @@ model IngestionDiff {
   reviewRequired Boolean
   policyVersion  String
   createdAt      DateTime           @default(now())
-  candidate      IngestionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  candidate IngestionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([candidateId, createdAt])
 }
@@ -1124,7 +1124,7 @@ model IngestionNotificationOutbox {
   publicationId String
   dedupeKey     String
   event         Json
-  createdAt     DateTime           @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
+  createdAt     DateTime           @default(dbgenerated("timezone('UTC'::text, clock_timestamp())")) @db.Timestamp(6)
   deliveredAt   DateTime?
   publication   CatalogPublication @relation(fields: [publicationId], references: [id], onDelete: Restrict)
 
@@ -1216,10 +1216,10 @@ model ProductEventDaily {
 // Durable provider progress; catalogue identities require reviewed publication.
 model OperationalState {
   key            String @id
-  payload        Json
+  payload        Json      @default("{}")
   leaseOwner     String?
   leaseExpiresAt DateTime?
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime  @default(now()) @updatedAt
 }
 
 // Pending edition-lifecycle observations. No canonical lifecycle/approval implied.
@@ -1409,7 +1409,8 @@ model GeographicOrigin {
   latitude    Float
   longitude   Float
 
-  @@index([searchName(ops: raw("text_pattern_ops"))], map: "GeographicOrigin_searchName_prefix_idx")
+  // The database index uses text_pattern_ops. Prisma cannot read that back and would recreate the index each time.
+  @@index([searchName], map: "GeographicOrigin_searchName_prefix_idx")
   @@index([postalKey])
   @@index([countryCode])
 }

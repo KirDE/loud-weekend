@@ -54,6 +54,16 @@ Immutable applied SQL migration history is not rewritten: doing so would invalid
 Lockfiles, external/vendor payloads and isolated source-data formats are not maintained application source.
 Executable fixtures (including Python provider mocks) are maintained source and are checked.
 New schema migrations must remain structural and new source must satisfy the same quality rules.
+`prisma/schema.prisma` must describe the migrated database, otherwise the next generated migration also contains
+unrelated statements. `integration-tests` compares the two; run the same check on a migrated disposable database:
+
+```bash
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+```
+
+Exit code 2 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
+Prisma does not compare check constraints, triggers, deferrable keys and index operator classes. Only the
+migrations define them.
 
 `tests/domain-boundary.test.ts` type-checks the modules the importer can load and rejects a decision that
 compares a festival, edition or source with a literal name, identifier or address. Put such a rule into the
