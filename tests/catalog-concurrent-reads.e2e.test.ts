@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import sitemap from "../app/sitemap.ts";
+import { readOfflineCatalog } from "../lib/catalog/offline.ts";
+import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
 import { getCatalog } from "../lib/catalog/repository.ts";
+import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
+import { readSocialPreview } from "../lib/catalog/social-preview.ts";
 import { db } from "../lib/db.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { catalogSeed, festival } from "./support/catalog.ts";
@@ -20,13 +25,19 @@ test.after(() => Promise.all([db.$disconnect(), operator.$disconnect()]));
 const read = async (options?: Parameters<typeof getCatalog>[0]) =>
   (await getCatalog(options)).festivals.find(({ slug }) => slug === festival.slug);
 
+const isSeeded = (found?: { name: string } | null) => found?.name === festival.name;
+const readSitemap = async () =>
+  (await sitemap()).some(({ url }) => url.endsWith(`/festivals/${festival.slug}/`));
+const readOffline = async () => (await readOfflineCatalog()).festivals.some(isSeeded);
+const seededResults = (count: number) => Array(count).fill({ status: "fulfilled", value: true });
+
 /** Holds up catalogue reads that already have their snapshot, like a slow cold start does. */
 async function blockReads() {
   const locked = Promise.withResolvers<void>();
   const released = Promise.withResolvers<void>();
   const transaction = operator.$transaction(
     async (tx) => {
-      await tx.$executeRaw`LOCK TABLE "Artist" IN ACCESS EXCLUSIVE MODE`;
+      await tx.$executeRaw`LOCK TABLE "Artist", "EditionLifecycleProposalSnapshot" IN ACCESS EXCLUSIVE MODE`;
       locked.resolve();
       await released.promise;
     },
@@ -45,8 +56,8 @@ async function blockedReads() {
   return count;
 }
 
-async function waitForBlockedRead() {
-  while (!(await blockedReads())) await delay(20);
+async function waitForBlockedRead(count = 1) {
+  while ((await blockedReads()) < count) await delay(20);
 }
 
 test("a burst of page requests outlasts a slow read on one connection", async () => {
@@ -72,10 +83,27 @@ test("a read waits while other work holds every connection", async () => {
   const released = Promise.withResolvers<void>();
   const holders = Array.from({ length: 10 }, () => db.$transaction(() => released.promise));
   const request = read();
+  const otherRequests = Promise.allSettled([
+    readSitemap(),
+    readOffline(),
+    readPublishedOfflineTrip(festival.slug, 2027).then(isSeeded),
+    readSocialPreview("festivals", festival.slug, "en", 2027).then(isSeeded),
+    readSharedPlanFestivals(db, [festival.slug]).then((shared) => shared.some(isSeeded)),
+  ]);
   await delay(pastDefaultStartLimit);
   released.resolve();
   await Promise.all(holders);
   assert.deepEqual((await request)?.headliners, festival.headliners);
+  assert.deepEqual(await otherRequests, seededResults(5));
+});
+
+test("the sitemap and the offline catalogue outlast a slow read", async () => {
+  const release = await blockReads();
+  const requests = Promise.allSettled([readSitemap(), readOffline()]);
+  await waitForBlockedRead(2);
+  await delay(pastDefaultRunLimit);
+  await release();
+  assert.deepEqual(await requests, seededResults(2));
 });
 
 test("a request never receives a snapshot that is older than the request", async () => {

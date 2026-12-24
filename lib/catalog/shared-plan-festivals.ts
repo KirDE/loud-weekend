@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { Festival } from "../domain/festival";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import { legacyPlannerYear } from "../planner-storage";
+import { catalogReadLimits } from "./read-limits";
 import { publicEditionWhere } from "./season-attendance";
 
 export type SharedPlanFestival = Pick<Festival, "slug" | "name"> &
@@ -51,6 +52,6 @@ export async function readSharedPlanFestivals(
         }),
       }));
     },
-    { isolationLevel: "RepeatableRead" },
+    { isolationLevel: "RepeatableRead", maxWait: catalogReadLimits.maxWait },
   );
 }

@@ -92,5 +92,7 @@ Two runs each on a busy machine, so compare only the columns:
 | Transactions that ran         |            10 and 5 |         4 and 4 |
 | Longest wait for a connection | 10,289 and 6,945 ms |    80 and 35 ms |
 
-The transaction limits in `DatabaseCatalogRepository.read()` are longer than Prisma's defaults because they
-also count the time in which the process renders other pages.
+The transaction limits in [read-limits.ts](../../lib/catalog/read-limits.ts) are longer than Prisma's defaults
+because they also count the time in which the process renders other pages. The sitemap and the offline catalogue
+do not use the queue, but have the same limits. Offline trips, link previews and shared plans have only the
+longer start limit, because their own queries are small.

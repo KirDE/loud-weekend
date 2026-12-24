@@ -9,6 +9,7 @@ import {
   type PreviewCard,
   type PreviewKind,
 } from "../social-preview.ts";
+import { catalogReadLimits } from "./read-limits.ts";
 
 type EditionScope = { id: string; year: number };
 
@@ -344,6 +345,6 @@ export async function readSocialPreview(
         headliners: headliners.length ? headliners : undefined,
       };
     },
-    { isolationLevel: "RepeatableRead" },
+    { isolationLevel: "RepeatableRead", maxWait: catalogReadLimits.maxWait },
   );
 }
