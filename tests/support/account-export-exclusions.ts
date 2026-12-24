@@ -18,6 +18,8 @@ export const accountExportExclusions = {
   submissionAuditEntries: editorial,
   emailVerificationTokens:
     "Sign-in secret: digests of short-lived tokens. The file has the verification date instead.",
+  telegramConnectCode:
+    "Connection secret: the digest of a code that is valid for ten minutes. The connected chat is exported.",
   lifecycleDecisions: editorial,
   ticketOfferDecisions: editorial,
 };

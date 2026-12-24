@@ -9,10 +9,20 @@ export function webhookUrl(value: string | undefined) {
   return usable ? value : undefined;
 }
 
+/** The bot works only when all three values are set. The name is the username without "@". */
+export function telegramBot() {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const name = process.env.TELEGRAM_BOT_NAME;
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  return token && name && /^\w+$/.test(name) && webhookSecret
+    ? { token, name, webhookSecret }
+    : undefined;
+}
+
 export function notificationProviderState(): NotificationProviderState {
   return {
     EMAIL: Boolean(webhookUrl(process.env.EMAIL_WEBHOOK_URL)),
-    TELEGRAM: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+    TELEGRAM: Boolean(telegramBot()),
     WEB_PUSH: Boolean(
       webhookUrl(process.env.WEB_PUSH_WEBHOOK_URL) && process.env.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY,
     ),

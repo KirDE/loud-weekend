@@ -104,6 +104,8 @@ jobs:
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
           EMAIL_WEBHOOK_URL: ${{ secrets.EMAIL_WEBHOOK_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_NAME: ${{ secrets.TELEGRAM_BOT_NAME }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           WEB_PUSH_WEBHOOK_URL: ${{ secrets.WEB_PUSH_WEBHOOK_URL }}
           NEXT_PUBLIC_WEB_PUSH_VAPID_KEY: ${{ secrets.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY }}
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
@@ -146,6 +148,8 @@ jobs:
             printf 'SPOTIFY_CLIENT_SECRET=%q\n' "$SPOTIFY_CLIENT_SECRET"
             test -z "$EMAIL_WEBHOOK_URL" || printf 'EMAIL_WEBHOOK_URL=%q\n' "$EMAIL_WEBHOOK_URL"
             test -z "$TELEGRAM_BOT_TOKEN" || printf 'TELEGRAM_BOT_TOKEN=%q\n' "$TELEGRAM_BOT_TOKEN"
+            test -z "$TELEGRAM_BOT_NAME" || printf 'TELEGRAM_BOT_NAME=%q\n' "$TELEGRAM_BOT_NAME"
+            test -z "$TELEGRAM_WEBHOOK_SECRET" || printf 'TELEGRAM_WEBHOOK_SECRET=%q\n' "$TELEGRAM_WEBHOOK_SECRET"
             test -z "$WEB_PUSH_WEBHOOK_URL" || printf 'WEB_PUSH_WEBHOOK_URL=%q\n' "$WEB_PUSH_WEBHOOK_URL"
             test -z "$NEXT_PUBLIC_WEB_PUSH_VAPID_KEY" || printf \
             'NEXT_PUBLIC_WEB_PUSH_VAPID_KEY=%q\n' "$NEXT_PUBLIC_WEB_PUSH_VAPID_KEY"

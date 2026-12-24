@@ -34,6 +34,8 @@ test("deployment installs only configured protected notification providers", asy
   for (const name of [
     "EMAIL_WEBHOOK_URL",
     "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_BOT_NAME",
+    "TELEGRAM_WEBHOOK_SECRET",
     "WEB_PUSH_WEBHOOK_URL",
     "NEXT_PUBLIC_WEB_PUSH_VAPID_KEY",
   ]) {
@@ -45,7 +47,7 @@ test("deployment installs only configured protected notification providers", asy
   }
   assert.doesNotMatch(
     workflow,
-    /echo.*(?:EMAIL_WEBHOOK_URL|TELEGRAM_BOT_TOKEN|WEB_PUSH_WEBHOOK_URL|NEXT_PUBLIC_WEB_PUSH_VAPID_KEY)/,
+    /echo.*(?:EMAIL_WEBHOOK_URL|TELEGRAM_\w+|WEB_PUSH_WEBHOOK_URL|NEXT_PUBLIC_WEB_PUSH_VAPID_KEY)/,
   );
 });
 

@@ -4,7 +4,7 @@ import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { notificationProviderState } from "@/lib/notification-providers";
-import { channelTestKey } from "@/lib/notifications";
+import { channelTestKey, subscriptionActive } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({ channel: z.nativeEnum(NotificationChannel) });
@@ -13,10 +13,17 @@ const testIntervalMs = 60_000;
 export async function GET() {
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
-  const [subscriptions, recent] = await Promise.all([
+  const [subscriptions, recent, unusedTelegramCodes] = await Promise.all([
     db.notificationSubscription.findMany({
       where: { userId: user.id },
-      select: { id: true, channel: true, endpoint: true, enabled: true, updatedAt: true },
+      select: {
+        id: true,
+        channel: true,
+        endpoint: true,
+        enabled: true,
+        confirmedAt: true,
+        updatedAt: true,
+      },
     }),
     db.notificationDelivery.findMany({
       where: { userId: user.id },
@@ -31,10 +38,12 @@ export async function GET() {
         lastError: true,
       },
     }),
+    db.telegramConnectCode.count({ where: { userId: user.id } }),
   ]);
   return Response.json({
     subscriptions: subscriptions.map((item) => ({
       ...item,
+      enabled: subscriptionActive(item),
       endpoint:
         item.channel === NotificationChannel.EMAIL
           ? "account email"
@@ -43,6 +52,8 @@ export async function GET() {
             : "browser subscription",
     })),
     recent,
+    // A chat that connects itself deletes the code of its link.
+    telegramLinkUnused: unusedTelegramCodes > 0,
     emailVerified: user.emailVerified,
     providers: notificationProviderState(),
     webPushPublicKey: process.env.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY || null,
@@ -61,10 +72,11 @@ export async function POST(request: Request) {
   if (parsed.data.channel === NotificationChannel.EMAIL && !user.emailVerified)
     return error("Verify your account email before sending an email test.", 409);
   if (parsed.data.channel !== NotificationChannel.EMAIL) {
-    const enrolled = await db.notificationSubscription.findFirst({
-      where: { userId: user.id, channel: parsed.data.channel, enabled: true },
+    const enrolled = await db.notificationSubscription.findMany({
+      where: { userId: user.id, channel: parsed.data.channel },
     });
-    if (!enrolled) return error("Enroll and enable this channel before sending a test.", 409);
+    if (!enrolled.some(subscriptionActive))
+      return error("Enroll and enable this channel before sending a test.", 409);
   }
   const testKey = `${channelTestKey(user.id)}${parsed.data.channel}:`;
   const delivery = await db.$transaction(async (tx) => {
