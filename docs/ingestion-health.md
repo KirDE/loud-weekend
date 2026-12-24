@@ -44,3 +44,15 @@ with an incomplete configuration. The importer never claims these sources and re
 so the count must be zero. The [review queue](ingestion-agent-review.md) lists each of them as an
 `unverified_source`. [Select a recipe](ingestion-persistence.md#administrator-recipe-api) or disable the source.
 The other due and lease counts cover claimable sources only.
+
+## Sources per recipe engine
+
+`due-health` also shows how far the [move to stored programs](ingestion-persistence.md#one-recipe-engine) is:
+
+- `programSelections` and `declarativeSelections` count the selected recipes by engine. They include disabled
+  sources, because their selection needs the engine as well.
+- `programRollbackTargets` and `declarativeRollbackTargets` count the recipes that the selected ones replaced
+  directly. A first selection, or one made after a deselection, has no such target. Compare the sum with the
+  number of selections to find how many are without one.
+
+The counts do not prove that a rollback target still matches its page.

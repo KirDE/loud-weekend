@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import {
   claimNextDueSource,
@@ -362,6 +363,38 @@ test("the verified direct program selects and claims V3 without mutating schedul
     }),
     null,
   );
+});
+
+test("health counts the engine of the selected recipe and of the recipe it replaced", async (t) => {
+  const f = await fixture(t);
+  const counts = async () => {
+    const health = await dueWorkerHealth(db);
+    return [
+      health.programSelections,
+      health.declarativeSelections,
+      health.programRollbackTargets,
+      health.declarativeRollbackTargets,
+    ];
+  };
+  const before = await counts();
+  const added = async () => (await counts()).map((count, index) => count - before[index]);
+  const select = (
+    expectedGeneration: number,
+    target: Parameters<typeof changeRecipeActivation>[1]["target"],
+  ) =>
+    changeRecipeActivation(db, { ...f.scope, expectedGeneration, target, reason: "Count engines" });
+
+  await f.selectPredecessor();
+  assert.deepEqual(await added(), [0, 1, 0, 0]);
+  const program = await f.target();
+  await select(1, program);
+  assert.deepEqual(await added(), [1, 0, 0, 1]);
+  await select(2, { revision: 1, captures: program.captures });
+  assert.deepEqual(await added(), [0, 1, 1, 0]);
+  await select(3, null);
+  assert.deepEqual(await added(), [0, 0, 0, 0]);
+  await select(4, { revision: 1, captures: program.captures });
+  assert.deepEqual(await added(), [0, 1, 0, 0]);
 });
 
 test("admin refresh checks the selected program and queues a fenced review without publishing", async (t) => {
