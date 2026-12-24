@@ -34,3 +34,11 @@ export function festivalMatchesDiscoveryFilters(festival: Festival, filters: Fes
 export function festivalGenres(items: readonly Pick<Festival, "genres">[]) {
   return [...new Set(items.flatMap((item) => item.genres.map(normalizeGenre)))].sort();
 }
+
+/** `genres` are normalized, as festivalGenres() returns them. */
+export function sharedGenres(
+  festival: Pick<Festival, "genres">,
+  genres: ReadonlySet<string>,
+): string[] {
+  return festivalGenres([festival]).filter((genre) => genres.has(genre));
+}
