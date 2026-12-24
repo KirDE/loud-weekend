@@ -17,8 +17,10 @@ To send a change, start with [CONTRIBUTING.md](CONTRIBUTING.md). It links to the
 
 ## Automation boundary
 
-GitHub Actions is restricted to **Quality** (offline tests, type checks and build)
-and **Deploy production**. There are no scheduled or manually dispatched runtime
+GitHub Actions is restricted to **Quality** (offline tests, type checks and build),
+**Deploy production** and **Public pages**, the
+[read-only page check](docs/production-deployment.md#page-check-after-a-release) of a
+release. There are no scheduled or manually dispatched runtime
 workflows. Import, source monitoring, artist enrichment, playlist queues,
 notification dispatch and analytics retention run on the application server.
 Historical runbooks describing GitHub operational dispatch are superseded by

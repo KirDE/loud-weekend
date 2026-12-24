@@ -210,3 +210,29 @@ HTTP health. For rollout, check the exact main-push run and public
 `/api/health/deployment/`; on the host inspect `loudweekend-web` and compare
 its image revision to the deployed commit. Do not use manual workflow dispatch
 to compensate for a queued automatic run.
+
+## Page check after a release
+
+After each deployment, the job `public-pages` requests a few pages of each type in every language and all links of
+the navigation and footer. Start the workflow **Public pages** by hand for the complete check. It requests every
+sitemap address in English and up to ten pages of each type in the other languages. With 1,400 English addresses it
+takes about ten minutes. `node scripts/check-public-pages.mjs` does the same from a checkout and only prints the
+result; `--short` selects the short check.
+
+The check is read-only and sends at most two requests at a time. It reports a page that twice in a row answers with a
+status other than 200, in the wrong language, without a title or canonical link, or in more than five seconds. It
+stops after 100 failures, or when five answers in a row are missing or refused. Each entry names the cause:
+
+- `application fault`: the application answered, but the page is wrong or slow. Look at the release and the web
+  service log.
+- `unavailable server`: no connection, no complete answer within 20 seconds, or HTTP 502, 503 or 504. Check the
+  host, the web server and the certificate. A firewall that drops the packets of this client looks the same, so also
+  open the site from another network.
+- `blocked client`: HTTP 401, 403 or 429. The site refuses this client, so the entry says nothing about the page.
+
+A failure makes the job fail, but it does not roll back the release. The workflow keeps one GitHub issue, "Public
+pages fail the page check". Its body lists the failing pages; a comment names new and repaired pages. Later checks
+request the listed pages again, also the short one. When no page is left, the workflow closes the issue, and it opens
+the same issue again for the next failure. A page that a run did not request stays listed.
+
+There is no scheduled run. The [indexing check](indexing.md) covers robots rules, redirects and language links.
