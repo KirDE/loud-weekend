@@ -2,6 +2,7 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { hasStoredVerificationChild } from "./stored-verification.ts";
 import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
@@ -102,8 +103,7 @@ export async function repairTransaction<T>(
   try {
     return await db.$transaction(read, options);
   } catch (error) {
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2034")
-      throw error;
+    if (!isPrismaSerializationConflict(error)) throw error;
     return db.$transaction(read, options);
   }
 }
