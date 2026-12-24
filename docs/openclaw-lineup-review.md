@@ -283,6 +283,9 @@ publication and review rules, with these limits:
   refused.
 - With a new verifier, a ticket status is accepted only if the observation or the
   catalogue already has it.
+- With a new verifier, a changed date or ticket link must be visible to the service on
+  one of the sealed pages. Otherwise the reason is `factsNotOnPage`, and `detail` names
+  the fields. The reviewed binding may also name the ticket link.
 - A complete roster with both dates gets `reviewLineupChanges`. Added artists then
   need a separate signed decision.
 - One source accepts four revisions in 24 hours.
@@ -501,7 +504,9 @@ If a stale check is responsible, write a separate, independent verifier to
 and proof on the healthy capture. Verify the edition and dates on the failed
 page, keep supported links and omit unsupported optional fields. A link,
 image name or day ticket does not prove ordinary admission. Joint repair
-cannot introduce or change a ticket status on the failed page.
+cannot introduce or change a ticket status on the failed page. It ends with
+`factsNotOnPage` if a changed date or ticket link is not on that page. An administrator
+has to decide such a case.
 
 Run `repair-apply` with the same four IDs followed by the returned case ID.
 Append `--pair` only for a joint repair; a file alone never opts in. If the

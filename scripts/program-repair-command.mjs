@@ -478,6 +478,7 @@ const replacementStops = {
   editionIntervalChanged:
     "Результат замены не соответствует выбранному году фестиваля или его датам",
   selectionRefused: "Правила выбора версии не допускают эту замену",
+  factsNotOnPage: "На сохранённой странице нет этих данных, решение за администратором",
 };
 
 function blockedRepair(request, { reason, noReply, replay, failure, detail }) {
