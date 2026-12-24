@@ -31,7 +31,11 @@ import { FestivalComparison } from "./FestivalComparison";
 import { useLocalPlanner } from "./LocalPlanner";
 import { hasAvailableTickets } from "@/lib/tickets";
 import { festivalNoun } from "@/lib/festival-count";
-import { festivalGenres, festivalMatchesDiscoveryFilters } from "@/lib/festival-discovery";
+import {
+  distanceKm,
+  festivalGenres,
+  festivalMatchesDiscoveryFilters,
+} from "@/lib/festival-discovery";
 import {
   availableFestivalMonths,
   festivalOverlapsMonth,
@@ -178,6 +182,7 @@ export function FestivalExplorer({
   const originLabel = customOrigin
     ? `${customOrigin.name}, ${displayNames.of(customOrigin.countryCode)}`
     : t(`origin_${origin}`);
+  const distanceActive = maxDistance !== "all" || sort === "distance";
   const searchIndex = useMemo(
     () => discoveryFestivalSearchIndex(festivals, suggestionArtists ?? [], discoveryLineups),
     [festivals, suggestionArtists, discoveryLineups],
@@ -616,6 +621,19 @@ export function FestivalExplorer({
                 <div className="location">
                   {item.countryCode} ·{" "}
                   {item.city || displayNames.of(item.countryCode) || item.country}
+                  {distanceActive && (
+                    <div>
+                      {item.coordinates
+                        ? t("straightLineDistance", {
+                            distance: distanceKm(
+                              originCoordinates,
+                              item.coordinates,
+                            ).toLocaleString(locale),
+                            origin: originLabel,
+                          })
+                        : t("distanceUnavailable")}
+                    </div>
+                  )}
                 </div>
                 <div className="artists">
                   {previewArtists.length
