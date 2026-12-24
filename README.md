@@ -13,6 +13,8 @@ The static MVP for [loudweekend.eu](https://loudweekend.eu) includes 50 European
 filterable cards, festival details, artist pages and links to official ticket,
 Spotify and setlist.fm resources.
 
+To send a change, start with [CONTRIBUTING.md](CONTRIBUTING.md). It links to the binding rules and the required checks.
+
 ## Automation boundary
 
 GitHub Actions is restricted to **Quality** (offline tests, type checks and build)
