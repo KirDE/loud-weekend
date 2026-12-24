@@ -28,7 +28,8 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 ## Published facts without a collector
 
 The site still shows published arrival, overview and venue facts of an edition, reviewed ticket categories
-and hiatus notices. No collector writes new ones. See [ticket categories](ticket-states.md) and
+and hiatus notices. No collector writes new ones. Without a stored venue of the edition, the map labels
+the city coordinates as approximate. See [ticket categories](ticket-states.md) and
 [editions on hiatus](design/festival-hiatus-display.md). Organizer terms and
 [camping guidance](verified-camping-facts.md) come from recipes.
 

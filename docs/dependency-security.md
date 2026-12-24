@@ -1,11 +1,10 @@
 # Dependency security maintenance
 
-Keep the runtime on Prisma 6 while resolving its CLI-only transitive advisories.
-`@prisma/config` is scoped to patched `deepmerge-ts` 8.0.2 via an npm override;
-Prisma 6.19.3 otherwise still pins the vulnerable 7.x line. The public `deepmerge`
-API used by config remains available. Remove the override after upstream supports
-a patched version directly; do not migrate the database runtime to Prisma 7 only
-to repair this CLI dependency.
+The Prisma CLI, client and PostgreSQL adapter share one pinned version; see the
+[Prisma 7 release contract](../README.md#prisma-7-release-contract). npm overrides in
+`package.json` keep patched `effect` and `mysql2` versions under the Prisma CLI. The
+`deepmerge-ts` override only repeats the version that Prisma 7 already requests.
+Remove an override after upstream requests a patched version directly.
 
 Cheerio 1.2.0 and `cheerio-select` 2.1.0 still request the vulnerable `css-what` 6.x line,
 and no 6.x fix exists. The `cheerio` npm override pins the patched `css-what` 8.1.0, which keeps
