@@ -47,6 +47,7 @@ import {
 import { festivalArtistMatch, matchesArtistMode } from "@/lib/discovery-artists";
 import { DiscoveryArtistPicker } from "./DiscoveryArtistPicker";
 import { DiscoverySearch } from "./DiscoverySearch";
+import { useOversizedBar } from "./useOversizedBar";
 import {
   discoveryFestivalSearchIndex,
   matchingDiscoveryFestivalSlugs,
@@ -132,6 +133,7 @@ export function FestivalExplorer({
     }));
   };
   const searchRef = useRef<HTMLInputElement>(null);
+  const filterBarRef = useOversizedBar();
   const gridRef = useRef<HTMLDivElement>(null);
   const nextFocusIndex = useRef<number | null>(null);
   const resultMetaRef = useRef<HTMLDivElement>(null);
@@ -321,7 +323,7 @@ export function FestivalExplorer({
 
   return (
     <section className="explorer">
-      <div className="filterBar">
+      <div className="filterBar" ref={filterBarRef}>
         <DiscoverySearch
           query={query}
           ready={filtersReady}
