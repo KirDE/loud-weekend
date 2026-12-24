@@ -758,10 +758,12 @@ export function AccountSyncPanel({
                     <a href={playlist.url} target="_blank" rel="noopener noreferrer">
                       {playlist.name}
                     </a>
-                    <span>
-                      {" "}
-                      · {playlist.trackCount} {t.tracks}
-                    </span>
+                    {playlist.trackCount !== null && (
+                      <span>
+                        {" "}
+                        · {playlist.trackCount} {t.tracks}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

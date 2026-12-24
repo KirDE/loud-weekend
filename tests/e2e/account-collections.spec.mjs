@@ -60,6 +60,14 @@ for (const [locale, t] of Object.entries(copy))
             owner: "Synthetic provider",
             trackCount: 3,
           },
+          {
+            id: "followed",
+            name: "Synthetic uncounted playlist",
+            url: "https://open.spotify.com/playlist/followed",
+            image: null,
+            owner: "Synthetic provider",
+            trackCount: null,
+          },
         ],
       };
       const docs = {
@@ -188,6 +196,9 @@ for (const [locale, t] of Object.entries(copy))
       await panel.getByRole("button", { name: t.import, exact: true }).click();
       await expect(link).toBeVisible();
       await expect(panel.getByRole("heading", { name: t.saved })).toBeVisible();
+      await expect(panel.locator(".importedCollections li").nth(1)).toHaveText(
+        "Synthetic uncounted playlist",
+      );
       await expect(panel.locator("time")).toHaveAttribute("datetime", imported.syncedAt);
       expect(docs.collections.payload.playlistFestivals).toEqual(["graspop", "wacken-open-air"]);
       expect(docs.collections.payload.playlistExcludedArtists).toEqual(["sample-artist"]);

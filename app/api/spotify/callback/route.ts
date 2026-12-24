@@ -1,11 +1,18 @@
 import { cookies } from "next/headers";
+import { z } from "zod";
 import { db } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
 import { encrypt } from "@/lib/secrets";
-import { spotifyConfig, spotifyEndpoints } from "@/lib/spotify";
+import { spotifyConfig, spotifyDeadline, spotifyEndpoints } from "@/lib/spotify";
 import { error } from "@/lib/api";
 
 import { spotifyPlannerLanguage, spotifyPlannerReturn } from "@/lib/spotify-planner-return";
+
+const tokenReply = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1),
+});
+const profileReply = z.object({ id: z.string().min(1) });
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -28,44 +35,51 @@ export async function GET(request: Request) {
     if (language) return spotifyPlannerReturn(language, "failed", base);
     return error("Invalid Spotify OAuth response.", 400);
   }
-  const config = spotifyConfig();
-  const endpoints = spotifyEndpoints();
-  const tokenResponse = await fetch(`${endpoints.accounts}/api/token`, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code: url.searchParams.get("code")!,
-      redirect_uri: config.redirectUri,
-    }),
-    cache: "no-store",
-  });
-  if (!tokenResponse.ok) {
-    if (language) return spotifyPlannerReturn(language, "failed", base);
-    return error("Spotify authorization failed.", 502);
-  }
-  const tokens = (await tokenResponse.json()) as { access_token: string; refresh_token: string };
-  const profileResponse = await fetch(`${endpoints.api}/v1/me`, {
-    headers: { Authorization: `Bearer ${tokens.access_token}` },
-    cache: "no-store",
-  });
-  if (!profileResponse.ok) {
-    if (language) return spotifyPlannerReturn(language, "failed", base);
-    return error("Spotify profile lookup failed.", 502);
-  }
-  const profile = (await profileResponse.json()) as { id: string };
-  await db.spotifyConnection.upsert({
-    where: { userId: user.id },
-    create: {
+  const failed = (message: string) =>
+    language ? spotifyPlannerReturn(language, "failed", base) : error(message, 502);
+  try {
+    const config = spotifyConfig();
+    const endpoints = spotifyEndpoints();
+    const tokenResponse = await fetch(`${endpoints.accounts}/api/token`, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: url.searchParams.get("code")!,
+        redirect_uri: config.redirectUri,
+      }),
+      cache: "no-store",
+      signal: spotifyDeadline(),
+    });
+    if (!tokenResponse.ok) return failed("Spotify authorization failed.");
+    const tokens = tokenReply.parse(await tokenResponse.json());
+    const profileResponse = await fetch(`${endpoints.api}/v1/me`, {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+      cache: "no-store",
+      signal: spotifyDeadline(),
+    });
+    if (!profileResponse.ok) return failed("Spotify profile lookup failed.");
+    const profile = profileReply.parse(await profileResponse.json());
+    await db.spotifyConnection.upsert({
+      where: { userId: user.id },
+      create: {
+        userId: user.id,
+        spotifyUserId: profile.id,
+        encryptedRefreshToken: encrypt(tokens.refresh_token),
+      },
+      update: { spotifyUserId: profile.id, encryptedRefreshToken: encrypt(tokens.refresh_token) },
+    });
+  } catch (cause) {
+    // Only the error type: a parser message can quote a part of the token reply.
+    console.error("spotify_callback_failed", {
       userId: user.id,
-      spotifyUserId: profile.id,
-      encryptedRefreshToken: encrypt(tokens.refresh_token),
-    },
-    update: { spotifyUserId: profile.id, encryptedRefreshToken: encrypt(tokens.refresh_token) },
-  });
+      reason: cause instanceof Error ? cause.name : "unknown",
+    });
+    return failed("Spotify authorization failed.");
+  }
   if (language) return spotifyPlannerReturn(language, "connected", base);
   return Response.redirect(new URL("/?spotify=connected", base));
 }
