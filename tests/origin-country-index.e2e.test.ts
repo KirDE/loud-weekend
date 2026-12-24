@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { randomUUID } from "node:crypto";
 import { db } from "../lib/db.ts";
-import { searchOrigins } from "../lib/origin-gazetteer.ts";
+import { normalizePostalCode, searchOrigins } from "../lib/origin-gazetteer.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
+after(() => db.$disconnect());
 type Plan = {
   "Node Type": string;
   "Index Name"?: string;
@@ -61,6 +62,49 @@ test("late-imported country availability uses an indexed predicate instead of a 
     assert.deepEqual(resultSet, { available: true, places: [] });
   } finally {
     await db.geographicOrigin.deleteMany({ where: { id: { startsWith: prefix } } });
-    await db.$disconnect();
+  }
+});
+
+test("a chosen country finds its postal codes with and without the country prefix", async () => {
+  const prefix = `postal-prefix-${randomUUID()}-`;
+  const stored = ["LV LV-2103", "LT 62001", "EE 10111", "LU L-1009", "IE D02", "GB L1", "GB GL1"];
+  const search = async (countryCode: string | null, query: string) =>
+    (await searchOrigins(db, { countryCode, query })).places.map(({ id }) =>
+      id.slice(prefix.length),
+    );
+  try {
+    await db.geographicOrigin.createMany({
+      data: stored.map((row) => {
+        const [countryCode, postalCode] = row.split(" ");
+        const postalKey = normalizePostalCode(postalCode);
+        const place = { name: "Fixture", searchName: "fixture", latitude: 50, longitude: 10 };
+        return { ...place, id: prefix + row, countryCode, postalCode, postalKey };
+      }),
+    });
+    const found = [
+      ["LV", "LV-2103", "LV LV-2103"],
+      ["LV", "2103", "LV LV-2103"],
+      ["LT", "62001", "LT 62001"],
+      ["LT", "LT-62001", "LT 62001"],
+      ["EE", "10111", "EE 10111"],
+      ["EE", "ee 10111", "EE 10111"],
+      ["LU", "L-1009", "LU L-1009"],
+      ["LU", "1009", "LU L-1009"],
+      ["LU", "LU-1009", "LU L-1009"],
+      ["IE", "D02", "IE D02"],
+      ["IE", "IE-D02", "IE D02"],
+      ["GB", "L1", "GB L1"],
+      ["GB", "GB-L1", "GB L1"],
+      ["GB", "GL1", "GB GL1"],
+    ];
+    const actual = [];
+    for (const [country, query] of found)
+      actual.push([country, query, ...(await search(country, query))]);
+    assert.deepEqual(actual, found);
+    assert.deepEqual(await search("LT", "LV-62001"), [], "a foreign prefix is no match");
+    assert.deepEqual(await search(null, "LV-2103"), ["LV LV-2103"]);
+    assert.deepEqual(await search(null, "2103"), [], "all countries: only as stored");
+  } finally {
+    await db.geographicOrigin.deleteMany({ where: { id: { startsWith: prefix } } });
   }
 });
