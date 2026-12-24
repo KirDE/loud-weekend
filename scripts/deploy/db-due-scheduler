@@ -64,6 +64,10 @@ lock="$root/shared/ingestion/source-fetch.lock"
 exec 8<"$lock"
 flock -n 8 || exit 5
 if [[ "$action" == tick ]]; then
+  # A running timer no longer waits for the next deployment to rearm it. Any
+  # later pause is the operator's and must survive that deployment.
+  unit_status "$due_timer" timer
+  if [[ "$unit_active" == active ]]; then rm -f -- "$state/rearm-pending"; fi
   audit_dir=/run/festival-radar-db-due
   if [[ ! -e "$audit_dir" && ! -L "$audit_dir" ]]; then install -d -o root -g root -m 0700 "$audit_dir"; fi
   [[ ! -L "$audit_dir" && "$(stat -c %u:%a "$audit_dir")" == 0:700 ]] || exit 6

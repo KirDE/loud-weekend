@@ -180,37 +180,40 @@ esac
     dir + "/installer",
     mapped(await readFile("scripts/deploy/install-release.sh", "utf8")),
   );
-  const archive = dir + "/release.tar.gz";
-  const packed = spawnSync("tar", ["-czf", archive, "-C", dir + "/stage", "app"], {
-    encoding: "utf8",
-  });
-  assert.equal(packed.status, 0, packed.stderr);
-  await writeFile(dir + "/env", "NEW_ENV=true\n");
-  const result = spawnSync("bash", [dir + "/installer", archive, sha, dir + "/env"], {
-    encoding: "utf8",
-    timeout: 15000,
-    env: {
-      ...process.env,
-      PATH: dir + "/bin:" + process.env.PATH,
-      FIXTURE: dir,
-      NODE_BIN: process.execPath,
-      NEW_RELEASE: release,
-      OLD_RELEASE: oldRelease,
-      NEW_SHA: sha,
-      HEALTH_SHA: options.unhealthy ? oldSha : sha,
-      FAIL_CHOWN: String(!!options.failChown),
-      ACTIVATION: options.activation || "",
-      ROLLBACK_FAIL: String(!!options.rollbackFail),
-      RESTORE_FAIL: String(!!options.restoreFail),
-      PARTIAL_ENABLE: String(!!options.partialEnable),
-      NEW_FAILED_UNIT: options.newFailedUnit || "",
-    },
-  });
-  const log = await readFile(dir + "/log", "utf8").catch(() => {
-    if (options.badChecksum) return "";
-    throw new Error("installer exited early: " + result.status + " " + result.stderr);
-  });
-  return { dir, root, release, oldRelease, prior, result, log };
+  const deploy = async (options = {}) => {
+    const archive = dir + "/release.tar.gz";
+    const packed = spawnSync("tar", ["-czf", archive, "-C", dir + "/stage", "app"], {
+      encoding: "utf8",
+    });
+    assert.equal(packed.status, 0, packed.stderr);
+    await writeFile(dir + "/env", "NEW_ENV=true\n");
+    const result = spawnSync("bash", [dir + "/installer", archive, sha, dir + "/env"], {
+      encoding: "utf8",
+      timeout: 15000,
+      env: {
+        ...process.env,
+        PATH: dir + "/bin:" + process.env.PATH,
+        FIXTURE: dir,
+        NODE_BIN: process.execPath,
+        NEW_RELEASE: release,
+        OLD_RELEASE: oldRelease,
+        NEW_SHA: sha,
+        HEALTH_SHA: options.unhealthy ? oldSha : sha,
+        FAIL_CHOWN: String(!!options.failChown),
+        ACTIVATION: options.activation || "",
+        ROLLBACK_FAIL: String(!!options.rollbackFail),
+        RESTORE_FAIL: String(!!options.restoreFail),
+        PARTIAL_ENABLE: String(!!options.partialEnable),
+        NEW_FAILED_UNIT: options.newFailedUnit || "",
+      },
+    });
+    const log = await readFile(dir + "/log", "utf8").catch(() => {
+      if (options.badChecksum) return "";
+      throw new Error("installer exited early: " + result.status + " " + result.stderr);
+    });
+    return { dir, root, release, oldRelease, prior, result, log };
+  };
+  return { ...(await deploy(options)), deploy };
 }
 
 async function assertNew(h) {
@@ -277,6 +280,52 @@ test("real failed-health rollback selects prior stamped release, environment and
   assert.equal(await readFile(h.root + "/shared/production.env", "utf8"), "PRIOR_ENV=true\n");
   await assertOff(h);
   assert.doesNotMatch(h.log, /enable --now festival-radar-db-due.timer/);
+});
+
+test("a failed deployment only postpones ingestion until the next healthy one", async (t) => {
+  for (const [failure, status] of [
+    [{ activation: "before" }, 9],
+    [{ unhealthy: true }, 1],
+    [{ newFailedUnit: tick }, 6],
+  ]) {
+    const failed = await fixture(t, failure);
+    assert.equal(failed.result.status, status, failed.result.stderr);
+    await assertOff(failed);
+
+    const next = await failed.deploy();
+    assert.equal(next.result.status, 0, next.result.stderr);
+    assert.equal(await readFile(next.dir + "/state-" + timer, "utf8"), "enabled active\n");
+    assert.match(failed.result.stderr, /ingestion timer stays off until the next successful/);
+    assert.doesNotMatch(next.result.stderr, /ingestion timer/);
+  }
+});
+
+test("an operator pause survives after a rearm and after a failed deployment", async (t) => {
+  const rearmed = await fixture(t);
+  assert.equal(rearmed.result.status, 0, rearmed.result.stderr);
+  await writeFile(rearmed.dir + "/state-" + timer, "disabled inactive\n");
+  const failed = await fixture(t, { activation: "before" });
+  assert.equal(failed.result.status, 9, failed.result.stderr);
+  await rm(failed.dir + "/scheduler/rearm-pending");
+  const pausedBefore = await fixture(t, { paused: true, activation: "before" });
+  assert.equal(pausedBefore.result.status, 9, pausedBefore.result.stderr);
+  assert.doesNotMatch(pausedBefore.result.stderr, /ingestion timer/);
+  for (const paused of [rearmed, failed, pausedBefore]) {
+    const next = await paused.deploy();
+    assert.equal(next.result.status, 0, next.result.stderr);
+    await assertOff(next);
+    assert.match(next.result.stderr, /ingestion timer was already off and stays off/);
+  }
+});
+
+test("an ambiguous timer state never promises a rearm by the next deployment", async (t) => {
+  const failed = await fixture(t, { activation: "before" });
+  assert.equal(failed.result.status, 9, failed.result.stderr);
+  await writeFile(failed.dir + "/state-" + timer, "enabled inactive\n");
+  const refused = await failed.deploy();
+  assert.equal(refused.result.status, 6, refused.result.stderr);
+  assert.match(refused.result.stderr, /DB-due timer state ambiguous/);
+  assert.doesNotMatch(refused.result.stderr, /ingestion timer/);
 });
 
 test("activation and rollback transition failures decide restoration from actual stamped current", async (t) => {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm, chmod } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 const code = await readFile("scripts/deploy/db-due-scheduler", "utf8"),
@@ -12,6 +13,7 @@ async function fixture(
     stamp = sha,
     audit = "DB_DUE_TICK fetch_ok=0 idle=1 fetch_error=0 drain_ok=1 drain_error=0 delivered=0",
     duplicate = false,
+    timer = "active",
   } = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "due-scheduler-")),
@@ -26,6 +28,7 @@ async function fixture(
   await writeFile(path.join(state, "last-tick"), Math.floor(Date.now() / 1000) + " 0 0\n", {
     mode: 0o644,
   });
+  await writeFile(path.join(state, "rearm-pending"), "");
   await mkdir(path.join(app, "shared/ingestion"), { recursive: true });
   await writeFile(path.join(app, "shared/ingestion/source-fetch.lock"), "", { mode: 0o640 });
   await chmod(path.join(app, "shared/ingestion/source-fetch.lock"), 0o640);
@@ -51,19 +54,26 @@ systemctl(){ printf '%s\n' "$*" >>` +
     String.raw` 'LoadState=loaded\n';if [[ "$DUPLICATE" == true ]];then` +
     String.raw` printf 'LoadState=loaded\n';fi;if [[ "$*" == *.timer` +
     String.raw` ]];then printf` +
-    String.raw` 'ActiveState=active\nUnitFileState=enabled\n';else printf` +
+    String.raw` 'ActiveState=%s\nUnitFileState=enabled\n' "$TIMER";else printf` +
     String.raw` 'ActiveState=inactive\nUnitFileState=\n';fi;fi; }`;
   const file = path.join(root, "scheduler");
   await writeFile(file, stub + "\n" + mapped);
   const result = spawnSync("bash", [file, sha, action], {
     encoding: "utf8",
-    env: { ...process.env, CHECK_DIR: root, TICK_AUDIT: audit, DUPLICATE: String(duplicate) },
+    env: {
+      ...process.env,
+      CHECK_DIR: root,
+      TICK_AUDIT: audit,
+      DUPLICATE: String(duplicate),
+      TIMER: timer,
+    },
   });
   return {
     root,
     result,
     heartbeat: await readFile(path.join(state, "last-tick"), "utf8"),
     calls: await readFile(path.join(root, "calls"), "utf8").catch(() => ""),
+    rearmPending: existsSync(path.join(state, "rearm-pending")),
   };
 }
 test("scheduler health is bounded, current and exact-release gated", async () => {
@@ -94,6 +104,22 @@ test("scheduled tick validates its complete audit before persisting heartbeat", 
     try {
       assert.equal(h.result.status, audit.includes("fetch_ok=0 idle=1") ? 0 : 6, h.result.stderr);
       if (h.result.status === 0) assert.match(h.result.stdout, /^DB_DUE_TICK /);
+    } finally {
+      await rm(h.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("only a tick of the running timer ends the rearm promise of a failed deployment", async () => {
+  for (const [action, timer, rearmPending] of [
+    ["tick", "active", false],
+    ["tick", "inactive", true],
+    ["health", "active", true],
+  ]) {
+    const h = await fixture(action, { timer });
+    try {
+      assert.equal(h.result.status, 0, h.result.stderr);
+      assert.equal(h.rearmPending, rearmPending, action + " " + timer);
     } finally {
       await rm(h.root, { recursive: true, force: true });
     }
