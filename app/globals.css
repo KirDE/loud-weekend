@@ -1645,6 +1645,22 @@ main {
   gap: 10px;
 }
 
+.collapsibleSection {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.collapsibleSection > summary {
+  padding-block: 0.75rem;
+  font-size: 1.5em;
+  font-weight: 700;
+}
+
+.collapsibleSection > summary > h2 {
+  display: inline;
+  font: inherit;
+}
+
 .sourceNote {
   margin-top: 60px;
   padding: 24px;

@@ -642,6 +642,11 @@ test("edition history links each reviewed lineup change to its localized officia
         }),
       ),
     );
+    assert.match(
+      html,
+      /><details class="collapsibleSection"><summary><h2 id="edition-history">/,
+      "the section starts collapsed and its heading is the control",
+    );
     const rows = [...html.matchAll(/<li>(.*?)<\/li>/g)].map((row) => row[1]);
     assert.equal(rows.length, 2);
     assert.ok(rows[0].includes(`href="${sourceUrl}"`));

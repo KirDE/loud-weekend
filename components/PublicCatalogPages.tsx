@@ -17,6 +17,7 @@ import type { FestivalEdition } from "@/lib/domain/edition";
 import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
 import { FestivalDirectionLink, useSavedDirectionsOrigin } from "./PlanningTools";
 import { FestivalArrival } from "./FestivalArrival";
+import { CollapsibleSection } from "./CollapsibleSection";
 import { FestivalOverview } from "./FestivalOverview";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import { FestivalCamping } from "./FestivalCamping";
@@ -527,8 +528,7 @@ export function FestivalEditionContent({
       )}
       <FestivalArrival facts={arrivalFacts} />
       <FestivalCamping facts={campingFacts} />
-      <section className="sourceNote">
-        <strong>{t.provenance}</strong>
+      <CollapsibleSection id="edition-provenance" title={t.provenance} className="sourceNote">
         {item.snapshotAt && (
           <p>
             {t.snapshot} {dateTime(item.snapshotAt)} UTC.
@@ -549,7 +549,7 @@ export function FestivalEditionContent({
             </small>
           </p>
         ))}
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }

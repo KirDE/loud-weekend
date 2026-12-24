@@ -223,6 +223,7 @@ test("follow-on onboarding stages private proof then publishes exactly one track
     );
     await page.goto(landing);
     await expect(page.getByRole("heading", { name: `Synthetic South ${year}` })).toBeVisible();
+    await page.getByRole("region", { name: "Provenance" }).locator("summary").click();
     await expect(page.getByRole("link", { name: "Official source ↗" })).toHaveAttribute(
       "href",
       announcement,
