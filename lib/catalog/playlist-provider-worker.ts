@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import {
   assertPlaylistRefreshLease,
+  isSpotifyPlanSuperseded,
   renewPlaylistRefreshLease,
   type PlaylistLease,
 } from "./playlist-queue.ts";
@@ -172,6 +173,15 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
         state.status === "BLOCKED" ||
         state.status === "SUCCEEDED" ||
         (state.retryAt && new Date(state.retryAt) > now)
+      )
+        return null;
+      // Waiting for the Spotify song report is not an attempt. Once a newer Spotify plan exists,
+      // this report can no longer arrive: claim the job so that its failure stays visible.
+      if (
+        provider === "youtube_music" &&
+        job.desiredPlan === null &&
+        requestedProviders(job.publication.evidence).includes("spotify") &&
+        !(await isSpotifyPlanSuperseded(tx, job))
       )
         return null;
       const owner = randomUUID(),

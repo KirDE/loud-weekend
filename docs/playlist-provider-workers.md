@@ -15,8 +15,12 @@ other provider succeeded. The parent completes only when every explicitly
 requested provider has completed. Explicit provider-only publications are honored.
 existing failed rows without a retry time remain held; cancellation is never inferred
 from status text. Initial YouTube retries retain their existing native schedule.
-Spotify does not inherit a YouTube delay. Newest edition publications are selected
-before eligibility, so older generations cannot win by being older in the queue.
+Spotify does not inherit a YouTube delay. When a publication requests both providers,
+YouTube leaves the job unclaimed until Spotify has staged its song report: the wait
+counts no attempt, sets no delay and is not a failed refresh. If a newer Spotify plan
+exists, the missing report can no longer arrive and YouTube records a failure.
+Newest edition publications are selected before eligibility, so older generations
+cannot win by being older in the queue.
 
 Only an exact structured `403 quotaExceeded` response establishes an account-wide
 YouTube block. Its reset uses America/Los_Angeles midnight including DST. Read
