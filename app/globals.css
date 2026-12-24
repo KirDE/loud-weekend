@@ -2789,6 +2789,11 @@ main {
   line-height: 1.5;
 }
 
+.adminPanel p.risk {
+  color: #8b3700;
+  text-transform: none;
+}
+
 .artistAdminList {
   list-style: none;
   margin: 12px 0 0;

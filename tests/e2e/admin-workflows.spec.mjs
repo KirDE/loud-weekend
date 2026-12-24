@@ -93,7 +93,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({
       .locator(".reviewMeta .safe"),
   ).toHaveText("approved");
   await page.getByRole("button", { name: "Festivals & artists" }).click();
-  await page.getByLabel("City").fill("Sample E2E City");
+  await page.getByLabel("City", { exact: true }).fill("Sample E2E City");
   await page.getByRole("button", { name: "Save festival draft" }).click();
   await expect(page.getByRole("status")).toContainText("persisted and queued");
 

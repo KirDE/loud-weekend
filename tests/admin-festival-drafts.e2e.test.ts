@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Prisma } from "@prisma/client";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
+import { readCatalog } from "../lib/catalog/repository.ts";
 import { db } from "../lib/db.ts";
+import { festivalMusicEvent } from "../lib/seo.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -51,9 +53,11 @@ async function createFestival(name: string) {
     data: {
       slug,
       name: "Harbour Fest",
-      country: "Testland",
+      country: "Germany",
       countryCode: "DE",
       city: "Harbour City",
+      latitude: 53.5,
+      longitude: 10,
       officialUrl: "https://harbour.example.test/",
       editions: {
         create: {
@@ -109,7 +113,7 @@ test("a festival draft stores the catalogue values and the edition that it repla
   const { slug, opener, editionId } = await createFestival("baseline");
   const catalogue = {
     city: "Harbour City",
-    country: "Testland",
+    country: "Germany",
     endDate: "2027-06-12",
     headliners: [opener],
     lineup: [],
@@ -120,7 +124,7 @@ test("a festival draft stores the catalogue values and the edition that it repla
     ticketStatus: "unknown",
     ticketsUrl: "https://harbour.example.test/tickets",
   };
-  const changes = await queue(slug, catalogue);
+  const changes = await queue(slug, { ...catalogue, country: "DE" });
   assert.deepEqual(
     Object.fromEntries(changes.map(({ field, beforeValue }) => [field, beforeValue])),
     catalogue,
@@ -138,7 +142,7 @@ const newerLink = "https://newer.example.test/";
 const cases: [field: string, draft: string, newer: Newer, resourceKind?: string][] = [
   ["name", "Draft Fest", { festival: { name: "Newer Fest" } }],
   ["city", "Draft City", { festival: { city: "Newer City" } }],
-  ["country", "Draftland", { festival: { country: "Newerland" } }],
+  ["country", "AT", { festival: { country: "France", countryCode: "FR" } }],
   ["officialUrl", link, { festival: { officialUrl: newerLink } }, "link"],
   ["ticketsUrl", link, { edition: { ticketsUrl: newerLink } }, "link"],
   ["startDate", "2027-06-11", { edition: { startDate: new Date("2027-06-09") } }],
@@ -206,4 +210,117 @@ test("a draft of a value that is already published is not a conflict", async () 
   assert.ok("decided" in outcome);
   assert.equal(outcome.decided.status, "APPROVED");
   assert.equal(outcome.decided.catalogPublicationId, null);
+});
+
+const invalidLinks = [
+  "www.harbour.example.test",
+  "//harbour.example.test/",
+  "https:harbour.example.test",
+  "ftp://harbour.example.test/",
+  "https://editor@harbour.example.test/",
+  `https://harbour.example.test/${"a".repeat(2048)}`,
+];
+for (const field of ["officialUrl", "ticketsUrl"] as const)
+  test(`${field} accepts only a complete web address, also from an older draft`, async () => {
+    const { slug } = await createFestival(`${field}-rule`);
+    const before = await readFestival(slug);
+    for (const value of invalidLinks)
+      await assert.rejects(queue(slug, { [field]: value }, "link"), { code: "invalid_values" });
+
+    const [change] = await queue(slug, { [field]: link }, "link");
+    const { id } = change;
+    await db.adminChange.update({ where: { id }, data: { afterValue: invalidLinks[0] } });
+    await assert.rejects(decideChange(id, "approve", actor), { code: "invalid_values" });
+    assert.deepEqual(await readFestival(slug), before);
+    assert.deepEqual(await db.adminChange.findUnique({ where: { id }, select: { status: true } }), {
+      status: "PENDING",
+    });
+  });
+
+const approve = async ({ id }: { id: string }) =>
+  assert.ok("decided" in (await decideChange(id, "approve", actor)));
+
+test("an empty ticket link removes the link, but the official link is required", async () => {
+  const { slug } = await createFestival("emptied");
+  await assert.rejects(queue(slug, { officialUrl: "" }, "link"), { code: "invalid_values" });
+  const [change] = await queue(slug, { ticketsUrl: "" }, "link");
+  await approve(change);
+  assert.equal((await readFestival(slug)).editions[0].ticketsUrl, null);
+});
+
+async function readPlace(slug: string) {
+  const { city, country, countryCode, latitude, longitude } = await readFestival(slug);
+  return [city, country, countryCode, latitude, longitude];
+}
+
+test("the country name and code change together and clear the old coordinates", async () => {
+  const { slug } = await createFestival("relocated");
+  await assert.rejects(queue(slug, { country: "Austria" }), { code: "invalid_values" });
+  const [city, country] = await queue(slug, { country: "AT", city: "Vienna" });
+  assert.deepEqual([country.beforeValue, country.afterValue], ["Germany", "Austria"]);
+  await approve(country);
+  assert.deepEqual(await readPlace(slug), ["Harbour City", "Austria", "AT", null, null]);
+  await approve(city);
+  assert.deepEqual(await readPlace(slug), ["Vienna", "Austria", "AT", null, null]);
+
+  const { festivals } = await readCatalog({ database: db });
+  const item = festivals.find((festival) => festival.slug === slug)!;
+  assert.deepEqual(
+    [item.country, item.countryCode, item.coordinates],
+    ["Austria", "AT", undefined],
+  );
+  assert.deepEqual(festivalMusicEvent(item)?.location.address, {
+    "@type": "PostalAddress",
+    addressCountry: "AT",
+    addressLocality: "Vienna",
+  });
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { sourceId: `admin:${country.id}` },
+  });
+  assert.deepEqual(publication.fields, ["countryCode", "country"]);
+  assert.deepEqual((publication.evidence as { changes: unknown }).changes, [
+    {
+      field: "country",
+      before: "Germany",
+      after: "Austria",
+      clearedCoordinates: { latitude: 53.5, longitude: 10 },
+    },
+  ]);
+});
+
+test("choosing the country again corrects a code that does not match the name", async () => {
+  const { slug, id } = await createFestival("mismatch");
+  await db.festival.update({ where: { id }, data: { country: "Austria" } });
+  const [change] = await queue(slug, { country: "AT" });
+  await approve(change);
+  assert.deepEqual(await readPlace(slug), ["Harbour City", "Austria", "AT", null, null]);
+});
+
+test("new coordinates are published only for the city and country of their draft", async () => {
+  const { slug } = await createFestival("moved");
+  for (const coordinates of ["Vienna", "48.2", "91, 16", "48, 181", 48])
+    await assert.rejects(queue(slug, { coordinates }), { code: "invalid_values" });
+  const values = { coordinates: " 48.2082, 16.3738 ", city: "Vienna", country: "AT" };
+  const [city, coordinates, country] = await queue(slug, values);
+  assert.deepEqual(coordinates.beforeValue, { latitude: 53.5, longitude: 10 });
+  const refused = () =>
+    assert.rejects(decideChange(coordinates.id, "approve", actor), { code: "catalogue_conflict" });
+  await refused();
+  assert.deepEqual(await readPlace(slug), ["Harbour City", "Germany", "DE", 53.5, 10]);
+  await approve(city);
+  await refused();
+  assert.deepEqual(await readPlace(slug), ["Vienna", "Germany", "DE", null, null]);
+  await approve(country);
+  await approve(coordinates);
+  assert.deepEqual(await readPlace(slug), ["Vienna", "Austria", "AT", 48.2082, 16.3738]);
+});
+
+test("a coordinates draft does not overwrite newer coordinates of the same place", async () => {
+  const { slug, id } = await createFestival("located");
+  const [change] = await queue(slug, { coordinates: "53.6, 10.1" });
+  await db.festival.update({ where: { id }, data: { latitude: 53.7 } });
+  await assertConflict(slug, change);
+  const [emptied] = await queue(slug, { coordinates: "" });
+  await approve(emptied);
+  assert.deepEqual(await readPlace(slug), ["Harbour City", "Germany", "DE", null, null]);
 });

@@ -1707,6 +1707,7 @@ test("publishing a changed festival city advances the current edition's source f
         include: { festival: true },
       });
       assert.equal(current.festival.city, change.afterValue);
+      assert.deepEqual([current.festival.latitude, current.festival.longitude], [null, null]);
       assert.deepEqual(current.sourceUpdatedAt, finishedAt);
       const noOp = await publishAdminFestivalChange(tx, {
         actorLabel: "synthetic-review",

@@ -19,6 +19,7 @@ import {
 } from "@/lib/admin-queue";
 import { holdDecisionFocus } from "@/lib/decision-focus";
 import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
+import { AdminFestivalLink, AdminFestivalPlace } from "./AdminFestivalFields";
 import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
@@ -418,6 +419,9 @@ export function AdminConsole({
                     <p>{change.detected}</p>
                   </div>
                 </div>
+                {change.field === "coordinates" &&
+                  change.detected !== "null" &&
+                  change.status === "pending" && <p>{ta("coordinatesReview")}</p>}
                 {change.status === "pending" ? (
                   <div className="reviewActions">
                     <button className="secondary" onClick={() => decide(change.id, "rejected")}>
@@ -553,22 +557,11 @@ export function AdminConsole({
                   </select>
                 </label>
               </div>
-              <div className="fieldPair">
-                <label>
-                  {ta("city")}
-                  <input
-                    value={festivalDraft.city ?? selected.city ?? ""}
-                    onChange={(e) => setFestivalDraft((v) => ({ ...v, city: e.target.value }))}
-                  />
-                </label>
-                <label>
-                  {ta("country")}
-                  <input
-                    value={festivalDraft.country ?? selected.country}
-                    onChange={(e) => setFestivalDraft((v) => ({ ...v, country: e.target.value }))}
-                  />
-                </label>
-              </div>
+              <AdminFestivalPlace
+                festival={selected}
+                draft={festivalDraft}
+                onEdit={(values) => setFestivalDraft((v) => ({ ...v, ...values }))}
+              />
               <div className="fieldPair">
                 <label>
                   {ta("startDate")}
@@ -723,15 +716,12 @@ export function AdminConsole({
                   ["ticketsUrl", selected.ticketsUrl],
                 ] as const
               ).map(([field, value]) => (
-                <label key={field}>
-                  {ta(field)}
-                  <input
-                    type="url"
-                    value={assetDraft[field] ?? value ?? ""}
-                    placeholder="https://…"
-                    onChange={(e) => setAssetDraft((v) => ({ ...v, [field]: e.target.value }))}
-                  />
-                </label>
+                <AdminFestivalLink
+                  key={field}
+                  field={field}
+                  value={assetDraft[field] ?? value ?? ""}
+                  onChange={(link) => setAssetDraft((v) => ({ ...v, [field]: link }))}
+                />
               ))}
               <button
                 disabled={!Object.keys(assetDraft).some((field) => field !== "logoAssetHash")}

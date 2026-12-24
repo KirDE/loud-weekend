@@ -6,7 +6,10 @@ import {
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { isDeepStrictEqual } from "node:util";
+import { countryList } from "../country-names.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
+import type { Coordinates } from "../festival-discovery.ts";
+import { isFestivalLink } from "../festival-input.ts";
 import type { OrganizerObservation } from "./edition-organizer.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { artistOrthographyKey } from "./artist-orthography.ts";
@@ -19,6 +22,7 @@ import {
   LineupBilling,
   Prisma,
   TicketStatus,
+  type Festival,
   type PrismaClient,
 } from "@prisma/client";
 import {
@@ -88,6 +92,31 @@ const same = (left: unknown, right: unknown) =>
 const trimFact = (value: unknown) => (typeof value === "string" ? value.trim() : value);
 const normalizeTicketLink = (value: unknown) =>
   typeof value === "string" ? value.trim() || null : value;
+
+export const storedCoordinates = ({ latitude, longitude }: Festival) =>
+  latitude === null || longitude === null ? null : { latitude, longitude };
+
+/**
+ * The name and the code always describe the same country. The stored coordinates belong to the old
+ * city or country, and an unknown place is better than a wrong one.
+ */
+function movedPlace(festival: Festival, field: string, next: string) {
+  const cleared = { latitude: null, longitude: null };
+  if (field === "city") return next === trimFact(festival.city) ? null : cleared;
+  if (field !== "country") return null;
+  const countryCode = countryList("en").find(({ name }) => name === next)?.code;
+  if (!countryCode) throw invalidValues("Invalid country");
+  return countryCode === festival.countryCode ? null : { countryCode, ...cleared };
+}
+
+/** A draft can also change the city and the country, and each change has its own approval. */
+function coordinatesForPlace(value: unknown, { city, country }: Festival) {
+  const place = value as (Pick<Festival, "city" | "country"> & Coordinates) | null;
+  if (!place) return null;
+  if (trimFact(place.city) !== trimFact(city) || place.country !== trimFact(country))
+    throw catalogueConflict("Approve the city and country of these coordinates first");
+  return { latitude: place.latitude, longitude: place.longitude };
+}
 
 function dateOnly(value: unknown) {
   if (value == null || value === "") return null;
@@ -442,6 +471,7 @@ async function applyFestivalChanges(
   const changedFields: string[] = [];
   const replacedValues = new Map<string, unknown>();
   const affectedArtistIds: string[] = [];
+  let clearedCoordinates: Coordinates | null = null;
   for (const change of input.changes) {
     let current: unknown;
     let changed = false;
@@ -454,12 +484,39 @@ async function applyFestivalChanges(
         const before = trimFact(change.before);
         const next = trimFact(change.after);
         if (typeof next !== "string" || !next) throw invalidValues(`Invalid ${change.field}`);
+        if (change.field === "officialUrl" && !isFestivalLink("officialUrl", next))
+          throw invalidValues("Invalid officialUrl");
+        const moved = movedPlace(festival, change.field, next);
         if (input.strictBefore && !same(current, before) && !same(current, next))
           throw new CanonicalReviewConflict(
             `Stale ${change.field} value for ${input.festivalSlug}`,
           );
-        if (!same(current, next)) {
-          await db.festival.update({ where: { id: festival.id }, data: { [change.field]: next } });
+        if (!same(current, next) || moved) {
+          if (moved) clearedCoordinates = storedCoordinates(festival);
+          if (moved && "countryCode" in moved) changedFields.push("countryCode");
+          await db.festival.update({
+            where: { id: festival.id },
+            data: { [change.field]: next, ...moved },
+          });
+          changed = true;
+        }
+        break;
+      }
+      case "coordinates": {
+        current = storedCoordinates(festival);
+        const next = coordinatesForPlace(change.after, festival);
+        // Unknown coordinates are not a newer value: approving the city or the country cleared them.
+        if (
+          current &&
+          !isDeepStrictEqual(current, change.before) &&
+          !isDeepStrictEqual(current, next)
+        )
+          throw new CanonicalReviewConflict(`Stale coordinates for ${input.festivalSlug}`);
+        if (!isDeepStrictEqual(current, next)) {
+          await db.festival.update({
+            where: { id: festival.id },
+            data: next ?? { latitude: null, longitude: null },
+          });
           changed = true;
         }
         break;
@@ -479,7 +536,8 @@ async function applyFestivalChanges(
       case "ticketsUrl": {
         current = normalizeTicketLink(edition.ticketsUrl);
         const next = normalizeTicketLink(change.after);
-        if (next !== null && typeof next !== "string") throw invalidValues("Invalid ticketsUrl");
+        if ((next !== null && typeof next !== "string") || !isFestivalLink("ticketsUrl", next))
+          throw invalidValues("Invalid ticketsUrl");
         if (
           input.strictBefore &&
           !same(current, normalizeTicketLink(change.before)) &&
@@ -586,6 +644,7 @@ async function applyFestivalChanges(
     },
     changedFields: [...new Set(changedFields)],
     replacedValues,
+    clearedCoordinates,
     affectedArtistIds,
     previousArtistIds,
   };
@@ -1218,8 +1277,14 @@ async function appliedAdminChange(
   field: string,
   after: unknown,
 ) {
+  const { clearedCoordinates } = applied;
   if (field !== "lineup" && field !== "headliners")
-    return { field, before: applied.replacedValues.get(field), after: after === "" ? null : after };
+    return {
+      field,
+      before: applied.replacedValues.get(field),
+      after: after === "" ? null : after,
+      ...(clearedCoordinates && { clearedCoordinates }),
+    };
   const artists = await db.artist.findMany({
     where: { id: { in: applied.affectedArtistIds } },
     select: { id: true, name: true },

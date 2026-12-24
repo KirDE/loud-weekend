@@ -576,7 +576,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.equal(
     (
       await admin.json(`/api/admin/drafts/${draft.id}`, "PATCH", {
-        values: { city: "Wacken Preview", status: "confirmed", country: "Germany" },
+        values: { city: "Wacken Preview", status: "confirmed", country: "DE" },
       })
     ).status,
     200,
