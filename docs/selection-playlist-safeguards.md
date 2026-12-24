@@ -53,14 +53,32 @@ is replaced, not run twice. The canonical DB suite is explicitly included in the
 existing test:catalog-db command. No new workflow/runtime service is introduced.
 
 
+## Which recent songs count
+
+Festival playlists and the recent-setlist mode rank the songs of an act by its recent shows:
+
+- The latest eight shows count. Their date must be valid, at most 365 days ago and not after today (UTC).
+  Future shows and shows without a date are skipped.
+- A song counts at most once per show. Spellings with the same canonical title, such as "Song" and
+  "Song (Reprise)", are one song.
+- Taped music does not count.
+- Covers count only in festival playlists. A cover gets a place there only if the band recorded it itself:
+  like every other song, it needs a Spotify track that passes the safeguards for this act.
+
+`extract_recent_songs` in `festival_playlists.py` applies the rule to festival playlists and
+`lib/catalog/recent-setlists.ts` with `selection_tracks.py` to the recent-setlist mode.
+`tests/fixtures/recent-songs.json` checks both sides.
+A changed rule applies to new discovery only. Frozen plans stay as they are, and an existing playlist changes
+with its next normal refresh.
+
 ## Verified recent-setlist mode (#455)
 
-The fourth mode selects up to eight eligible tracks per artist, ranked first by
-recent-show frequency. It intersects the existing bounded Spotify candidate pool
+The fourth mode selects up to eight eligible tracks per artist, ranked by the
+[rule above](#which-recent-songs-count). It intersects the existing bounded Spotify candidate pool
 with verified recent song names; it does not search for identities or promise a
 complete Spotify catalogue search. All existing primary-ID, reviewed repertoire,
 version/tribute/karaoke, duration and global URI/canonical-song filters still run.
-A song counts at most once per show. Missing matches stay unresolved; popular
+Missing matches stay unresolved; popular
 tracks never stand in for missing setlist evidence. Zero matches creates no
 playlist, with a localized message and the existing export fallback intact.
 
@@ -68,9 +86,8 @@ Only a LINKED canonical artist with one reviewed MusicBrainz MBID can identify
 the provider endpoint (which uses MusicBrainz IDs). An optional setlistFm identity
 must agree; conflicting or duplicate provider identities stay unresolved. The authenticated request can collect its
 first setlist.fm page using the existing protected SETLIST_API_KEY. It verifies
-all returned artist IDs, bounds the response to 1MB, retains at most eight dated
-shows/100 songs each, and excludes future, invalid, over-one-year-old shows,
-taped music and covers. Public Artist.recentSetlists descriptors are not song
+all returned artist IDs, bounds the response to 1MB and retains only songs that
+count, at most 100 per show. Public Artist.recentSetlists descriptors are not song
 proof and are not modified. No unreviewed identity or catalogue facts are published.
 
 Validated evidence is cached for 24 hours in OperationalState under

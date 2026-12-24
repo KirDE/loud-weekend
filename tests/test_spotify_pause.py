@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,7 +61,8 @@ class SpotifyPauseTests(unittest.TestCase):
         if "/search/artists" in url:
             return reply({"artist": [{"name": params["artistName"], "mbid": params["artistName"]}]})
         songs = [{"name": "Opener"}] if "/Bravo/" in url else []
-        return reply({"setlist": [{"sets": {"set": [{"song": songs}]}}]})
+        today = datetime.now(timezone.utc).strftime("%d-%m-%Y")
+        return reply({"setlist": [{"eventDate": today, "sets": {"set": [{"song": songs}]}}]})
 
     def run_job(self, operation, value, *extra):
         """One worker run is a new process, so every in-memory cache starts empty."""
