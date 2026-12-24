@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { POST as sendForm } from "../app/api/submissions/route.ts";
+import { decideSubmission } from "../lib/admin-store.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { publicEditionWhere } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
@@ -26,6 +28,7 @@ import { reviewNewFestival } from "../lib/submission-new-festival.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
+process.env.SUBMISSION_HASH_SALT = "synthetic-submission-salt";
 
 const run = randomUUID().slice(0, 8);
 const year = new Date().getUTCFullYear() + 1;
@@ -473,7 +476,7 @@ test("missing rights, a wrong edition and weak evidence leave nothing behind", a
   assert.deepEqual(await submissions(f), []);
   assert.equal(await db.festival.count({ where: { slug: f.slug } }), 0);
 
-  // A visitor may have sent the festival before. Only an editor decides on that submission.
+  // Without a sign that it came from the form, a rejected submission stays a refusal.
   const submission = await db.festivalSubmission.create({
     data: {
       publicReference: randomUUID(),
@@ -566,4 +569,51 @@ test("the submission review adds the first festival of a country once", async ()
   assert.equal(await db.festivalSubmissionAudit.count({ where: { submissionId: id } }), 2);
   const { country } = await db.festival.findUniqueOrThrow({ where: { slug } });
   assert.equal(country, "Nauru");
+});
+
+test("a rejected form entry does not stop the operation, but a rejected request does", async () => {
+  const f = festival("form-entry");
+  const send = async () => {
+    const body = JSON.stringify({ name: f.name, year, officialUrl: f.url });
+    const headers = { "x-real-ip": `2001:db8::${run.slice(0, 4)}` };
+    const form = new Request("https://app.example.test/", { method: "POST", headers, body });
+    return (await sendForm(form)).json();
+  };
+  const { reference } = await send();
+  assert.deepEqual(await refusal(f.onboard()), { reason: "submissionPending", detail: reference });
+  await decideSubmission(reference, "reject", "The address is incomplete", admin);
+
+  const first = await f.onboard();
+  assert(first.status === "completed", JSON.stringify(first));
+  assert.deepEqual(await f.onboard(), { ...first, status: "unchanged" });
+  const own = await db.festivalSubmission.findFirstOrThrow({
+    where: { name: f.name, status: "APPROVED" },
+    include: { audit: { orderBy: { createdAt: "asc" } } },
+  });
+  assert.deepEqual(own.audit[0].detail, {
+    source: "festival-onboarding",
+    rejectedSubmission: reference,
+  });
+  assert.equal(own.audit.at(-1)?.action, "EDITION_LINKED");
+
+  // The entry stays as the editor left it, and the form still finds it.
+  assert.deepEqual(await send(), { accepted: true, reference, duplicate: true });
+  const [entry] = await submissions(f);
+  assert.equal(entry.publicReference, reference);
+  assert.equal(entry.status, "REJECTED");
+
+  // A rejection of the operation itself is final, with and without an earlier form entry.
+  const other = festival("rejected-request");
+  assert.equal((await other.onboard()).status, "completed");
+  const [request] = await submissions(other);
+  for (const [{ onboard }, { id, publicReference }] of [
+    [f, own],
+    [other, request],
+  ] as const) {
+    await db.festivalSubmission.update({ where: { id }, data: { status: "REJECTED" } });
+    assert.deepEqual(await refusal(onboard()), {
+      reason: "submissionRejected",
+      detail: publicReference,
+    });
+  }
 });
