@@ -13,6 +13,7 @@ import * as lifecycle from "../lib/edition-lifecycle.ts";
 import * as language from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { FestivalViews } from "../components/FestivalViews.tsx";
+import { PlaylistRosterNotice } from "../components/PlaylistRosterNotice.tsx";
 import { PlanningTools } from "../components/PlanningTools.tsx";
 import { festival } from "./support/catalog.ts";
 
@@ -137,6 +138,7 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "./AccountSyncPanel": { AccountSyncPanel: () => null },
     "./SeasonNavigation": { SeasonNavigation: () => null },
     "./FestivalViews": { FestivalViews: () => null },
+    "./PlaylistRosterNotice": { PlaylistRosterNotice },
   };
   const module = { exports: {} };
   new Function("require", "module", "exports", code)(
@@ -298,6 +300,28 @@ for (const locale of ["en", "de", "ru"])
         .length,
       1,
     );
+  });
+
+for (const [locale, noEdition, noArtists] of [
+  ["en", "No current edition", "No artists listed"],
+  ["de", "Keine aktuelle Ausgabe", "Keine Künstler gelistet"],
+  ["ru", "Нет текущего выпуска", "Артисты не указаны"],
+])
+  test(`planner tells an empty roster from a hiatus and a missing edition in ${locale}`, () => {
+    const missing = { ...active, slug: "missing", name: "Missing Edition", editionYear: undefined };
+    const empty = { ...active, slug: "empty", name: "Empty Roster" };
+    const html = readyPlanner([empty, missing, paused], locale);
+    const notes = [...html.matchAll(/<span>([^<]+ — [^<]+)<\/span>/g)].map(([, note]) => note);
+    assert.equal(notes.length, 3);
+    assert.deepEqual(notes.slice(0, 2), [
+      `Empty Roster — ${noArtists}`,
+      `Missing Edition — ${noEdition}`,
+    ]);
+    assert.match(notes[2], /^Rock en Seine — /);
+    assert.doesNotMatch(notes[2], new RegExp(noArtists));
+    const [, notice] = html.match(/<div role="status">(.*?)<\/div>/);
+    assert.match(notice, /Empty Roster/);
+    assert.doesNotMatch(notice, /Rock en Seine|Missing Edition/);
   });
 
 for (const locale of ["en", "de", "ru"]) {

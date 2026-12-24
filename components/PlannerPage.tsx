@@ -14,6 +14,7 @@ import { AccountSyncPanel } from "./AccountSyncPanel";
 import { TripBudget } from "./TripBudget";
 import { PersonalCalendar } from "./PersonalCalendar";
 import { FestivalViews } from "./FestivalViews";
+import { PlaylistRosterNotice } from "./PlaylistRosterNotice";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { calendarEligible, calendarFile, isCalendarAttendance } from "@/lib/planning";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
@@ -176,6 +177,7 @@ const playlistCopy = {
   en: {
     choose: "Choose artists",
     noEdition: "No current edition",
+    noArtists: "No artists listed",
     all: "Include all artists",
     favorites: "Include only favorites",
     limit:
@@ -184,6 +186,7 @@ const playlistCopy = {
   de: {
     choose: "Künstler auswählen",
     noEdition: "Keine aktuelle Ausgabe",
+    noArtists: "Keine Künstler gelistet",
     all: "Alle Künstler auswählen",
     favorites: "Nur Lieblingskünstler auswählen",
     limit:
@@ -192,6 +195,7 @@ const playlistCopy = {
   ru: {
     choose: "Выбрать артистов",
     noEdition: "Нет текущего выпуска",
+    noArtists: "Артисты не указаны",
     all: "Включить всех артистов",
     favorites: "Оставить только любимых",
     limit: "Лимит Spotify: 250 артистов и 50 фестивалей. Сократите выбор или экспортируйте список.",
@@ -417,6 +421,10 @@ export function PlannerPage({
     selected.map((festival) => festival.festivalSlug),
     lineups,
     catalogueArtists,
+  );
+  const hasRoster = (slug: string) => !!lineups.artistSlugsByFestival[slug]?.length;
+  const emptyFestivals = selected.flatMap(({ festivalSlug }) =>
+    hasRoster(festivalSlug) ? [] : [currentBySlug.get(festivalSlug)!.name],
   );
   const excluded = new Set(p.playlistExcludedArtists ?? []);
   const favorites = new Set(
@@ -672,6 +680,7 @@ export function PlannerPage({
                   : f.editionYear === undefined
                     ? copy.noEdition
                     : null;
+                const note = unavailable ?? (hasRoster(f.slug) ? null : copy.noArtists);
                 return (
                   <label key={f.slug}>
                     <input
@@ -682,12 +691,18 @@ export function PlannerPage({
                     />
                     <span>
                       {f.name}
-                      {unavailable && ` — ${unavailable}`}
+                      {note && ` — ${note}`}
                     </span>
                   </label>
                 );
               })}
             </div>
+            <PlaylistRosterNotice
+              language={language}
+              emptyFestivals={emptyFestivals}
+              candidateCount={candidates.length}
+              artistCount={artists.length}
+            />
             {!!candidates.length && (
               <details className="playlistArtistPicker">
                 <summary>{copy.choose}</summary>

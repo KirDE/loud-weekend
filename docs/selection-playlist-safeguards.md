@@ -10,6 +10,13 @@ verifiedSpotifyArtistId requires a unique provider identity and agreeing verifie
 Spotify link. Explicit reviewed repertoire bindings are loaded through the same
 database validator used by the festival engine; invalid bindings fail closed.
 
+An edition without listed artists stays selectable, so its artists join the
+selection once they are published. The planner marks it in the festival list and
+names it below the list while it is selected. Hiatus and missing editions keep
+their own labels and stay disabled; an edition whose acts are all shared with
+another selected festival is not marked. When every artist is deselected, the
+planner says so instead of leaving a bare zero.
+
 There is no Spotify search-by-display-name fallback. Ordinary candidates come
 from the pinned artist's top tracks and must credit that exact ID as primary.
 Composite live acts additionally use their reviewed participant top tracks and
