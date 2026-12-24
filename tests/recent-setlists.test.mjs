@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   verifiedSetlistMbid,
@@ -159,6 +160,25 @@ test("live canonical read persists bounded evidence, omits covers/tapes, warm ca
     options(request, { now: () => new Date(initial + 86400000), apiKey: "" }),
   );
   assert.equal(stale[0].recentEvidence, undefined);
+});
+test("personal playlists count recent songs by the rule shared with festival playlists", async () => {
+  // tests/test_recent_songs.py checks the festival playlists with the same file.
+  const rule = JSON.parse(readFileSync(new URL("fixtures/recent-songs.json", import.meta.url)));
+  const setlist = rule.setlist.map((show, index) => ({
+    ...show,
+    id: "1234abc" + index,
+    url: url.replace("1234abcd", "1234abc" + index),
+    artist: { mbid },
+  }));
+  const now = new Date(rule.today + "T12:00:00Z");
+  const [artist] = await withRecentSetlists(
+    store(),
+    [pin],
+    options(async () => Response.json({ setlist }), { now: () => now }),
+  );
+  const counts = {};
+  for (const song of recentSongShows(artist, now).flat()) counts[song] = (counts[song] ?? 0) + 1;
+  assert.deepEqual(counts, rule.personal);
 });
 test("missing key/identity and excluded acts do not call a provider or relabel stored descriptors", async () => {
   const request = () => {

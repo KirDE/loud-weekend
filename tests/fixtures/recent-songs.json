@@ -1,0 +1,30 @@
+{
+  "today": "2026-12-10",
+  "setlist": [
+    { "eventDate": "11-12-2026", "sets": { "set": [{ "song": [{ "name": "Future Song" }] }] } },
+    { "sets": { "set": [{ "song": [{ "name": "Undated Song" }] }] } },
+    {
+      "eventDate": "10-12-2026",
+      "sets": {
+        "set": [
+          { "song": [{ "name": "Walk-On Music", "tape": true }, { "name": "Jam" }, { "name": "Hit" }, { "name": "Jam" }] },
+          { "encore": 1, "song": [{ "name": "Jam" }, { "name": "Old Anthem", "cover": { "name": "Other Band" } }] }
+        ]
+      }
+    },
+    {
+      "eventDate": "01-12-2026",
+      "sets": {
+        "set": [
+          { "song": [{ "name": "Walk-On Music", "tape": true }, { "name": "Jam" }, { "name": "Jam" }, { "name": "Jam" }] },
+          { "encore": 1, "song": [{ "name": "Rare Anthem", "cover": { "name": "Other Band" } }] }
+        ]
+      }
+    },
+    { "eventDate": "20-11-2026", "sets": { "set": [{ "song": [{ "name": "Hit" }] }] } },
+    { "eventDate": "10-12-2025", "sets": { "set": [{ "song": [{ "name": "Hit" }] }] } },
+    { "eventDate": "09-12-2025", "sets": { "set": [{ "song": [{ "name": "Expired Song" }] }] } }
+  ],
+  "personal": { "Hit": 3, "Jam": 2 },
+  "festival": { "Hit": 3, "Jam": 2, "Old Anthem": 1, "Rare Anthem": 1 }
+}

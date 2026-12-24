@@ -5,7 +5,7 @@ import os
 import time
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -68,6 +68,7 @@ PERSISTENT_SETLIST_CACHE = (
 )
 PERSISTENT_MBID_CACHE = {}
 RECENT_SETLIST_DAYS = 365
+RECENT_SETLIST_SHOWS = 8
 # Worker runs that may search one artist before a failed lookup is recorded as incomplete.
 LOOKUP_ATTEMPTS = 3
 
@@ -267,10 +268,9 @@ def recent_setlists(mbid):
     setlists = data.get("setlist") or []
     if isinstance(setlists, dict):
         setlists = [setlists]
-    result = setlists[:8]
-    SETLIST_CACHE[mbid] = result
-    PERSISTENT_SETLIST_CACHE[mbid] = result
-    return result
+    SETLIST_CACHE[mbid] = setlists
+    PERSISTENT_SETLIST_CACHE[mbid] = setlists
+    return setlists
 
 
 def parse_setlist_date(raw: str) -> datetime | None:
@@ -283,12 +283,18 @@ def parse_setlist_date(raw: str) -> datetime | None:
 
 
 def extract_recent_songs(setlists):
-    cutoff = datetime.utcnow() - timedelta(days=RECENT_SETLIST_DAYS)
-    counts = {}
+    """Recent shows per song. docs/selection-playlist-safeguards.md has the rule."""
+    today = datetime.now(timezone.utc).date()
+    oldest = today - timedelta(days=RECENT_SETLIST_DAYS)
+    counts, titles, shows = {}, {}, 0
     for setlist in setlists:
         when = parse_setlist_date(setlist.get("eventDate", ""))
-        if when and when < cutoff:
+        if not when or not oldest <= when.date() <= today:
             continue
+        shows += 1
+        if shows > RECENT_SETLIST_SHOWS:
+            break
+        played = set()
         sets = setlist.get("sets", {}).get("set") or []
         if isinstance(sets, dict):
             sets = [sets]
@@ -298,9 +304,14 @@ def extract_recent_songs(setlists):
                 songs = [songs]
             for song in songs:
                 name = (song.get("name") or "").strip()
-                if name:
-                    counts[name] = counts.get(name, 0) + 1
-    return counts
+                key = canonical_track_key(name)
+                if key and not song.get("tape"):
+                    played.add(key)
+                    # The shortest spelling is the title without additions such as "(Reprise)".
+                    titles[key] = min(titles.get(key, name), name, key=len)
+        for key in played:
+            counts[key] = counts.get(key, 0) + 1
+    return {titles[key]: count for key, count in counts.items()}
 
 
 def spotify_search_track(artist, track, lineup_artist: str | None = None, *,

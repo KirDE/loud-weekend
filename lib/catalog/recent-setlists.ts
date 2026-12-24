@@ -140,7 +140,7 @@ function providerEvidence(raw: unknown, artist: SelectionArtist, now: Date): Rec
           z.object({
             id: z.string(),
             url: z.string(),
-            eventDate: z.string(),
+            eventDate: z.string().default(""),
             artist: z.object({ mbid: uuid }),
             sets: z.object({ set: z.array(subset).max(20).optional() }).optional(),
           }),
