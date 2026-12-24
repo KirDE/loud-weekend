@@ -137,14 +137,19 @@ The repository sets up no alert for these services. The festival page shows `Lat
 `Not available yet: too few verified songs` if the search found no song for a first playlist. Look at the
 administration page, the two services and the query above regularly and after every rotation.
 
-- Timers are off: a deployment stops both and the artist enrichment timer, and starts them again after its health
-  check. If it fails and the previous release stays active, it
+- Pause the timers: run
+  `systemctl disable --now festival-radar-collection-{playlists-db,playlists-youtube,artist-enrichment}.timer`. A run
+  in progress continues. A deployment keeps a paused timer off and prints the command that starts it. If a failed
+  deployment has left the timers off, this command is not enough: also delete the marker named in the next point.
+- Timers are off after a failed deployment: a deployment stops the running timers and starts them again after its
+  health check. If it fails and the previous release stays active, it
   [switches back on](production-deployment.md#failed-and-repeated-deployments) the timers that it had stopped. They
-  can stay off if the active release is uncertain, if the deployment log lists `playlist and enrichment timers` after
-  `NOT restored`, or if the new release is healthy but the log says `provider timer installation failed`. When the
-  active release is healthy, run
-  `systemctl enable --now festival-radar-collection-{playlists-db,playlists-youtube,artist-enrichment}.timer`. The next
-  successful deployment also starts them, even if somebody had paused them on purpose.
+  can stay off until the next successful deployment if the active release is uncertain, if the deployment log lists
+  `playlist and enrichment timers` after `NOT restored`, or if the new release is healthy but the log says
+  `provider timer installation failed`. When the active release is healthy, `systemctl enable --now` with the same
+  names starts them earlier. To keep a timer off instead, delete its marker
+  `/var/lib/festival-radar-scheduler/rearm-pending-<job>`; the jobs are `playlists-db`, `playlists-youtube` and
+  `artist-enrichment`.
 - Failed jobs: correct the cause and wait for the next run after `retryAt`. The delay starts at one minute and doubles
   up to 24 hours. `systemctl start --no-block festival-radar-collection@playlists-db.service` starts one run now, but
   it does not shorten a delay. Do not change states, retry times or leases in the database.
