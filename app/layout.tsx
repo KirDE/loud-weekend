@@ -36,7 +36,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const language: Language = requested === "de" || requested === "ru" ? requested : "en";
 
   return (
-    <html lang={language} data-theme={theme} className={fontVariables}>
+    <html
+      lang={language}
+      data-theme={theme}
+      data-scroll-behavior="smooth"
+      className={fontVariables}
+    >
       <body>
         <ThemeProvider initialTheme={theme}>
           <LanguageProvider initialLanguage={language}>

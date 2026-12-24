@@ -104,6 +104,39 @@ test("the comparison and the expanded list are kept for a returning visitor", as
   await expect(compared).toHaveCount(2);
 });
 
+test("a festival opens at its top at once and Back returns to the same card", async ({ page }) => {
+  test.slow();
+  await page.goto("/en/");
+  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+  // Smooth scrolling is on: with reduced motion this test would prove nothing.
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "smooth");
+  const cards = page.locator(".festivalCard");
+  await page.getByRole("button", { name: /^Show more festivals/ }).click();
+  await expect(cards.nth(50)).toBeVisible();
+  const late = await cards.nth(50).getByRole("heading").textContent();
+  const lateCard = cards.filter({ has: page.getByRole("heading", { name: late, exact: true }) });
+  // The page still glides to the new cards here, so the position is read at the click.
+  await page.evaluate(() => {
+    const read = () => (window.leftAt = window.scrollY);
+    addEventListener("click", read, { capture: true, once: true });
+  });
+
+  await lateCard.getByRole("link").click();
+  // Read in the first frame that shows the new page, before a scroll animation could finish.
+  const opened = await page.waitForFunction(
+    (name) => document.querySelector("h1")?.textContent === name && { top: window.scrollY },
+    late,
+  );
+  expect((await opened.jsonValue()).top).toBeLessThan(5);
+  const left = await page.evaluate(() => window.leftAt);
+  expect(left).toBeGreaterThan(1000);
+  await page.goBack();
+  await expect(lateCard).toBeInViewport();
+  await expect
+    .poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - left))
+    .toBeLessThan(5);
+});
+
 test("clearing local data in the planner also removes the kept results", async ({ page }) => {
   test.slow();
   await page.goto("/en/");
