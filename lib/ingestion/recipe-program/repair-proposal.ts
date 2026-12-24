@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { editionFactsIn } from "../edition-facts.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
@@ -25,6 +26,7 @@ import {
   matchesSourceAuthorityReview,
   readRecipeSourceAuthority,
 } from "../recipes/source-authority.ts";
+import type { FestivalCandidate } from "../types.ts";
 import { boundCapturedProgramResult, type RecipeProgramResult } from "./protocol.ts";
 import {
   pageRepairVerification,
@@ -257,13 +259,14 @@ function repairMatchesEdition(
         candidate.endDate === undefined
       );
     }
-    if ("camping" in candidate && candidate.camping)
+    const facts = editionFactsIn<FestivalCandidate>(candidate)?.value;
+    if (facts)
       return (
         baseline.version === 5 &&
-        candidate.camping.editionId === baseline.editionId &&
-        candidate.camping.editionYear === baseline.year &&
-        candidate.camping.city === baseline.city &&
-        candidate.camping.sourceUrl === entryUrl
+        facts.editionId === baseline.editionId &&
+        facts.editionYear === baseline.year &&
+        facts.city === baseline.city &&
+        facts.sourceUrl === entryUrl
       );
     const { startDate, endDate } =
       editionInterval ?? announcementInterval ?? catalogueTitleInterval ?? candidate;

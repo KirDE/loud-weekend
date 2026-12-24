@@ -443,6 +443,76 @@ test("the camping decision requires its exact event and cannot submit replacemen
   );
 });
 
+test("the edition facts decision covers its own event and returns only a consistent proof", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "editionFacts" };
+  const request = { operation: "approveProgramFactsEvent", event, decisionSha256: proofSha256 };
+  assert(validDispatchEvent(event));
+  assert(validDateRequest(request));
+  assert(!validDateRequest({ ...request, observation: {} }));
+  assert(!validDateRequest({ ...request, operation: "approveProgramCampingEvent" }));
+  assert(!validDateRequest({ ...request, event: { ...event, decision: "camping" } }));
+  const prompt = eventPrompt(event, "/fixture/runbook.md");
+  assert.match(prompt, /candidate-facts-inspect/);
+  assert.match(prompt, /candidate-facts-approve/);
+  assert.doesNotMatch(prompt, /candidate-camping/);
+
+  const sourceUrl = "https://www.organizer.example/arrival";
+  const description = { en: "Paid shuttle", de: "Kostenpflichtiger Shuttle", ru: "Платный шаттл" };
+  const observation = {
+    editionId: event.editionId,
+    festivalSlug: "fixture",
+    editionYear: 2027,
+    city: "Town",
+    countryCode: "DE",
+    organizerHost: "organizer.example",
+    sourceUrl,
+    checkedOn: "2026-12-20",
+    facts: [{ kind: "shuttle", description }],
+  };
+  const { captureId, manifestSha256, generation, editionId } = event;
+  const ready = {
+    status: "ready",
+    intent: { captureId, manifestSha256, decisionSha256: proofSha256 },
+    binding: { editionId, generation, editionYear: 2027, festivalSlug: "fixture", revision: 1 },
+    factKind: "arrival",
+    observation,
+    factsFingerprint: proofSha256,
+    requiresFactsApproval: true,
+    evidence: {
+      field: "arrival",
+      sourceUrl,
+      observedAt: "2026-12-20T10:00:00.000Z",
+      contentHash: proofSha256,
+      excerpt: "Organizer arrival guidance",
+      adapter: "arrival-guidance-v1",
+    },
+  };
+  const inspect = (proof) =>
+    runDateReviewClient(["candidate-facts-inspect", ...dateArgs], config, () => reply(proof));
+  assert.deepEqual(inspect(ready), ready);
+  const [shuttle] = observation.facts;
+  for (const change of [
+    { factKind: "overview" },
+    {
+      factKind: "camping",
+      evidence: { ...ready.evidence, field: "camping", adapter: "camping-guidance-v1" },
+      observation: { ...observation, facts: [{ field: "camping", description }] },
+    },
+    { requiresFactsApproval: undefined },
+    { evidence: { ...ready.evidence, field: "camping" } },
+    { evidence: { ...ready.evidence, observedAt: "2026-12-21T10:00:00.000Z" } },
+    ...[
+      { editionYear: 2026 },
+      { organizerHost: "foreign.example" },
+      { sourceUrl: "https://foreign.example/arrival" },
+      { facts: [] },
+      { facts: [shuttle, shuttle] },
+      { facts: [{ ...shuttle, description: { ...description, ru: undefined } }] },
+    ].map((fields) => ({ observation: { ...observation, ...fields } })),
+  ])
+    assert.throws(() => inspect({ ...ready, ...change }), JSON.stringify(change));
+});
+
 test("the roster decision crosses only the existing exact candidate capability", () => {
   const rosterEvent = { ...dateEvent, profile: "candidate", decision: "rosterAdditions" };
   const ready = {

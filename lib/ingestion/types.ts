@@ -1,4 +1,5 @@
 import type { OrganizerObservation } from "../catalog/edition-organizer.ts";
+import type { ArrivalObservation } from "../catalog/arrival-import.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
 import type { LifecycleProposal } from "../domain/edition-lifecycle-review.ts";
 import type { Festival } from "../domain/festival.ts";
@@ -25,6 +26,7 @@ export type FestivalSource = {
 export type FieldEvidence = {
   field:
     | "camping"
+    | "arrival"
     | "organizer"
     | keyof Pick<
         Festival,
@@ -61,6 +63,7 @@ export type FestivalCandidate = Partial<
   // An unranked news announcement adds members; absence is not a cancellation.
   lineupScope?: "announcement";
   camping?: CampingObservation;
+  arrival?: ArrivalObservation;
   organizer?: OrganizerObservation;
   /** A pause announced for the edition. Only the lifecycle review can publish it. */
   lifecycle?: LifecycleProposal;

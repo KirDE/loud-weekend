@@ -1,22 +1,24 @@
-# Organizer camping guidance
+# Organizer camping and arrival guidance
 
-The site reads reviewed camping guidance from the matching festival edition in PostgreSQL. It does not
-ship guidance with the application or reuse it across years.
+The site reads reviewed camping and arrival guidance from the matching festival edition in PostgreSQL. It
+does not ship guidance with the application or reuse it across years.
 
-A selected camping recipe stages a review-only observation. Publication needs the signed decision described
-in [Camping guidance](openclaw-lineup-review.md#camping-guidance). It checks the current edition, location,
-source and observation age again. The transaction updates only the evidenced camping fields and records the
-provenance and approval. Replaying the same approval does not create another publication.
+A selected recipe stages a review-only observation. Publication needs the signed decision described in
+[Camping and arrival guidance](openclaw-lineup-review.md#camping-guidance). It checks the current edition,
+location, source and observation age again. The transaction updates only the evidenced facts and records the
+provenance and approval. Replaying the same approval does not create another publication. A later check of
+unchanged facts moves their check date only, and an older check cannot replace a newer one.
 
 ## Executable recipes
 
 For an existing direct manual source, approve the exact parser and a separate
-verifier with the stored source authority. Use `directEntry`, the sole field
-`camping` and exactly `manualReview` and `publication` as effects. Select
-`profile: "candidate"`, `allowedFields: ["camping"]` and
-`evidenceAuthority.camping` containing the verifier `sha256`, `editionId`,
-`city`, `countryCode` and `organizerHost`. Use the version 5 catalogue baseline.
-The source must match the current edition and the approved place and organizer.
+verifier with the stored source authority. Use `directEntry`, one field and
+exactly `manualReview` and `publication` as effects. The field is `camping` or
+`arrival`. Select `profile: "candidate"`, the same field as the only entry of
+`allowedFields` and `evidenceAuthority.<field>` containing the verifier `sha256`,
+`editionId`, `city`, `countryCode` and `organizerHost`. Use the version 5
+catalogue baseline. The source must match the current edition and the approved
+place and organizer. A recipe that is approved for one field cannot supply the other.
 
 Both programs receive the same single direct HTML capture. The parser returns
 `{candidate: {status: "parsed", facts}}`. The independent verifier checks the
@@ -27,6 +29,17 @@ A protected parser repair retains the verifier and the approved scope.
 
 The worker supplies the source URL, digest, observed time and identity from the
 sealed capture and selection.
+
+An arrival fact has a `kind` (`venue`, `station`, `shuttle`, `railShuttle`, `parking` or
+`camper`) and a `description` in all three locales. Every fact comes from the one organizer page of
+the source. A kind without evidence has no row, and the page leaves it out.
+
+- `venue`: only the place or address that the organizer names, without dates,
+  directions or other text. Do not derive it from the festival city. The English
+  description is the public map search and the destination of the directions link
+  while the edition has no reviewed venue point. No recipe supplies that point yet.
+- `shuttle`, `railShuttle` and `parking`: the heading on the page only names the kind. The
+  description states the price or condition, or that the organizer names no price.
 
 ## Directions from the saved discovery origin
 

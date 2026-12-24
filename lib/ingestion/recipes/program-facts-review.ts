@@ -1,10 +1,16 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { publishAgentCampingResolution } from "../../catalog/publication.ts";
+import { publishAgentEditionFacts } from "../../catalog/publication.ts";
 import { jsonDigest } from "./json-digest.ts";
 import { fingerprint } from "../agent-contract.ts";
-import { currentCampingEvidence } from "../camping-candidate.ts";
+import {
+  currentEditionFactEvidence,
+  editionFactsIn,
+  isEditionFactDecision,
+  matchesEditionFactDecision,
+  storedEditionFacts,
+} from "../edition-facts.ts";
 import type { FestivalCandidate } from "../types.ts";
 import type { ProgramCandidateReviewEvent } from "./import-event.ts";
 import { approvalSource, lockProgramReviewEvent } from "./program-candidate-event.ts";
@@ -17,7 +23,7 @@ import {
 const unproven = { status: "blocked", reason: "candidateDecisionUnproven" } as const;
 
 /** Recheck the sealed observation, staged projection and current guidance together before approval. */
-export async function reviewProgramCampingEvent(
+export async function reviewProgramFactsEvent(
   db: PrismaClient,
   {
     actorId,
@@ -25,7 +31,8 @@ export async function reviewProgramCampingEvent(
     decisionSha256,
   }: { actorId: string; event: ProgramCandidateReviewEvent; decisionSha256?: string },
 ) {
-  if (event.decision !== "camping") return { status: "blocked", reason: "eventMismatch" } as const;
+  if (!isEditionFactDecision(event.decision))
+    return { status: "blocked", reason: "eventMismatch" } as const;
   const { candidateId, captureId, manifestSha256 } = event;
   return db.$transaction(
     async (tx) => {
@@ -34,17 +41,19 @@ export async function reviewProgramCampingEvent(
       const { completedAt, match } = locked;
       const { attempt, baseline, checkedAt } = match;
       const candidate: FestivalCandidate | undefined = match.programCandidate;
+      const facts = candidate && editionFactsIn(candidate);
       if (
-        !candidate?.camping ||
+        !facts ||
+        !matchesEditionFactDecision(candidate, event.decision) ||
         !match.programReviewOnly ||
         match.programDiagnostic ||
         baseline.version !== 5 ||
         candidate.fetchedAt > completedAt ||
         completedAt > checkedAt ||
-        !currentCampingEvidence(candidate.fetchedAt, new Date(checkedAt))
+        !currentEditionFactEvidence(candidate.fetchedAt, new Date(checkedAt))
       )
         return unproven;
-      const { camping } = candidate;
+      const { kind, value: observation } = facts;
       const pending = await tx.ingestionCandidate.findUniqueOrThrow({
         where: { id: candidateId },
         select: {
@@ -70,18 +79,12 @@ export async function reviewProgramCampingEvent(
         pending._count.diffs ||
         !isDeepStrictEqual(pending.warnings, []) ||
         !isDeepStrictEqual(pending.evidence, [
-          { ...evidence, observedAt: new Date(candidate.fetchedAt), observedValue: camping },
+          { ...evidence, observedAt: new Date(candidate.fetchedAt), observedValue: observation },
         ])
       )
         return unproven;
-      const rows = await tx.editionCampingFact.findMany({
-        where: {
-          editionId: attempt.editionId,
-          field: { in: camping.facts.map((fact) => fact.field) },
-        },
-        orderBy: { field: "asc" },
-      });
-      if (rows.some((row) => row.checkedOn.toISOString().slice(0, 10) > camping.checkedOn))
+      const rows = await storedEditionFacts(tx, candidate);
+      if (rows.some((row) => row.checkedOn.toISOString().slice(0, 10) > observation.checkedOn))
         return unproven;
       const documents = [
         {
@@ -90,7 +93,7 @@ export async function reviewProgramCampingEvent(
           contentHash: evidence.contentHash,
         },
       ];
-      const campingFingerprint = fingerprint({ camping, evidence: documents });
+      const factsFingerprint = fingerprint({ [kind]: observation, evidence: documents });
       const intent = {
         captureId,
         manifestSha256,
@@ -98,7 +101,7 @@ export async function reviewProgramCampingEvent(
           event,
           completedAt,
           baseline,
-          campingFingerprint,
+          [`${kind}Fingerprint`]: factsFingerprint,
           prior: JSON.parse(JSON.stringify(rows)),
         }),
       };
@@ -106,10 +109,15 @@ export async function reviewProgramCampingEvent(
         return {
           status: "ready" as const,
           intent,
-          camping,
-          campingFingerprint,
           evidence,
-          requiresCampingApproval: true,
+          // The released review client expects these names for camping.
+          ...(kind === "camping"
+            ? {
+                camping: observation,
+                campingFingerprint: factsFingerprint,
+                requiresCampingApproval: true,
+              }
+            : { factKind: kind, observation, factsFingerprint, requiresFactsApproval: true }),
           binding: {
             editionId: attempt.editionId,
             editionYear: baseline.year,
@@ -120,10 +128,10 @@ export async function reviewProgramCampingEvent(
         };
       if (intent.decisionSha256 !== decisionSha256)
         return { status: "blocked", reason: "intentMismatch" } as const;
-      const publication = await publishAgentCampingResolution(tx, {
+      const publication = await publishAgentEditionFacts(tx, {
         sourceId: recipeReviewPublicationKey(candidateId),
-        camping,
-        evidence: { intent, event, fingerprint: campingFingerprint, documents },
+        ...facts,
+        evidence: { intent, event, fingerprint: factsFingerprint, documents },
       });
       const approval = await recordRecipeApproval(tx, {
         actorId,
@@ -136,7 +144,7 @@ export async function reviewProgramCampingEvent(
           attemptPinId: attempt.id,
           completedAt,
           eventId: event.eventId,
-          camping: true,
+          ...(kind === "camping" ? { camping: true } : { editionFacts: kind }),
         },
       });
       return { ...approval, ...approvalSource };

@@ -4,6 +4,7 @@ import {
   invalidValues,
 } from "../admin-request-error.ts";
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
+import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
@@ -1767,18 +1768,26 @@ export async function publishReviewedEditionOrganizer(
   return publication;
 }
 
-export async function publishAgentCampingResolution(
+/** Store the reviewed facts of one kind. Unchanged facts create no publication. */
+export async function publishAgentEditionFacts(
   db: Prisma.TransactionClient,
-  input: { sourceId: string; camping: CampingObservation; evidence: unknown },
+  input: { sourceId: string; evidence: unknown } & (
+    { kind: "camping"; value: CampingObservation } | { kind: "arrival"; value: ArrivalObservation }
+  ),
 ) {
-  if (!(await publishCampingObservation(db, input.camping))) return null;
+  const { kind, value } = input;
+  const changed =
+    kind === "camping"
+      ? await publishCampingObservation(db, value)
+      : await publishArrivalObservation(db, value);
+  if (!changed) return null;
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
-    festivalSlug: input.camping.festivalSlug,
-    editionYear: input.camping.editionYear,
+    festivalSlug: value.festivalSlug,
+    editionYear: value.editionYear,
     actorLabel: "OpenClaw import-conflict agent",
-    fields: ["camping"],
+    fields: [kind],
     evidence: input.evidence,
   });
 }

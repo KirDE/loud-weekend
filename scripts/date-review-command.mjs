@@ -17,8 +17,17 @@ export const inspectCandidateOperation = "inspectProgramCandidateEvent";
 export const approveCandidateOperation = "approveProgramCandidateEvent";
 export const approveRosterOperation = "approveProgramRosterEvent";
 export const approveCampingOperation = "approveProgramCampingEvent";
+export const approveFactsOperation = "approveProgramFactsEvent";
 export const holdCandidateOperation = "holdProgramCandidateEvent";
 
+/** Reviewed edition facts. An unchanged observation is approved without a publication. */
+const factDecisions = ["camping", "editionFacts"];
+const scopedApprovals = {
+  rosterAdditions: approveRosterOperation,
+  pageRosterAdditions: approveRosterOperation,
+  camping: approveCampingOperation,
+  editionFacts: approveFactsOperation,
+};
 const id = /^[a-zA-Z0-9_-]{1,160}$/;
 const digest = /^[a-f0-9]{64}$/;
 const date = /^\d{4}-\d{2}-\d{2}$/;
@@ -36,11 +45,11 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
-  if (["rosterAdditions", "pageRosterAdditions", "camping"].includes(event.decision))
+  const scopedApproval = scopedApprovals[event.decision];
+  if (scopedApproval)
     return operation === inspectCandidateOperation
       ? keys(request) === "event,operation"
-      : operation ===
-          (event.decision === "camping" ? approveCampingOperation : approveRosterOperation) &&
+      : operation === scopedApproval &&
           keys(request) === "decisionSha256,event,operation" &&
           matches(decisionSha256, digest);
   if (event.decision) {
@@ -319,49 +328,60 @@ function validateReviewBinding({ binding, intent }, event) {
   return editionYear;
 }
 
-function campingInspection(body, event) {
-  const { binding, intent, camping, campingFingerprint, evidence, requiresCampingApproval } = body;
+const localized = (description) =>
+  ["en", "de", "ru"].every((locale) => matches(description?.[locale], /^[^\p{Cc}]{1,2000}$/u));
+const validFact = {
+  camping: ({ field, description, earliestDate }, editionYear) =>
+    field === "arrival"
+      ? matches(earliestDate, date) && earliestDate.startsWith(editionYear + "-")
+      : matches(field, id) && localized(description),
+  arrival: ({ kind, description }) => matches(kind, id) && localized(description),
+};
+
+function editionFactsInspection(body, event) {
+  const camping = event.decision === "camping";
+  const { binding, intent, evidence } = body;
+  const names = camping
+    ? ["camping", "campingFingerprint", "requiresCampingApproval"]
+    : ["observation", "factsFingerprint", "requiresFactsApproval"];
+  const [observation, factsFingerprint, requiresApproval] = names.map((name) => body[name]);
+  const factKind = camping ? "camping" : body.factKind;
   const editionYear = validateReviewBinding(body, event);
-  const url = typeof camping?.sourceUrl === "string" ? URL.parse(camping.sourceUrl) : null;
+  const url = typeof observation?.sourceUrl === "string" ? URL.parse(observation.sourceUrl) : null;
   if (
-    requiresCampingApproval !== true ||
-    !matches(campingFingerprint, digest) ||
-    camping?.editionId !== event.editionId ||
-    camping.editionYear !== editionYear ||
-    camping.festivalSlug !== binding.festivalSlug ||
-    !matches(camping.city, locator) ||
-    !matches(camping.countryCode, /^[A-Z]{2}$/) ||
+    requiresApproval !== true ||
+    !matches(factsFingerprint, digest) ||
+    !Object.hasOwn(validFact, factKind) ||
+    camping !== (factKind === "camping") ||
+    observation?.editionId !== event.editionId ||
+    observation.editionYear !== editionYear ||
+    observation.festivalSlug !== binding.festivalSlug ||
+    !matches(observation.city, locator) ||
+    !matches(observation.countryCode, /^[A-Z]{2}$/) ||
     url?.protocol !== "https:" ||
-    url.origin + url.pathname !== camping.sourceUrl ||
-    url.hostname.replace(/^www\./, "") !== camping.organizerHost ||
-    evidence?.field !== "camping" ||
-    evidence.sourceUrl !== camping.sourceUrl ||
+    url.origin + url.pathname !== observation.sourceUrl ||
+    url.hostname.replace(/^www\./, "") !== observation.organizerHost ||
+    evidence?.field !== factKind ||
+    evidence.sourceUrl !== observation.sourceUrl ||
     !matches(evidence.contentHash, digest) ||
     !matches(evidence.observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
-    evidence.observedAt.slice(0, 10) !== camping.checkedOn ||
-    evidence.adapter !== "camping-guidance-v1" ||
-    !Array.isArray(camping.facts) ||
-    !camping.facts.length ||
-    camping.facts.length > 16 ||
-    new Set(camping.facts.map((fact) => fact.field)).size !== camping.facts.length ||
-    camping.facts.some(({ field, description, earliestDate }) =>
-      field === "arrival"
-        ? !matches(earliestDate, date) || !earliestDate.startsWith(editionYear + "-")
-        : !matches(field, id) ||
-          !["en", "de", "ru"].every((locale) =>
-            matches(description?.[locale], /^[^\p{Cc}]{1,2000}$/u),
-          ),
-    )
+    evidence.observedAt.slice(0, 10) !== observation.checkedOn ||
+    evidence.adapter !== factKind + "-guidance-v1" ||
+    !Array.isArray(observation.facts) ||
+    !observation.facts.length ||
+    observation.facts.length > 16 ||
+    new Set(observation.facts.map(({ field, kind }) => field ?? kind)).size !==
+      observation.facts.length ||
+    !observation.facts.every((fact) => validFact[factKind](fact, editionYear))
   )
-    throw new Error("Invalid camping review proof");
+    throw new Error("Invalid edition facts review proof");
   return {
     status: "ready",
     binding,
     intent,
-    camping,
-    campingFingerprint,
     evidence,
-    requiresCampingApproval,
+    ...(!camping && { factKind }),
+    ...Object.fromEntries(names.map((name) => [name, body[name]])),
   };
 }
 
@@ -629,8 +649,11 @@ export function executeDateRequest(
   }
   if (status === 0 && body?.status === "ready") {
     if (request.operation === inspectDateOperation) return inspection(body, request.event);
-    if (request.operation === inspectCandidateOperation && request.event.decision === "camping")
-      return campingInspection(body, request.event);
+    if (
+      request.operation === inspectCandidateOperation &&
+      factDecisions.includes(request.event.decision)
+    )
+      return editionFactsInspection(body, request.event);
     if (request.operation === inspectCandidateOperation)
       return ["rosterAdditions", "pageRosterAdditions"].includes(request.event.decision)
         ? rosterInspection(body, request.event)
@@ -645,7 +668,7 @@ export function executeDateRequest(
     ].includes(body.decisionSource) &&
     matches(body.auditId, id) &&
     (matches(body.publicationId, id) ||
-      (request.event.decision === "camping" && body.publicationId === null))
+      (factDecisions.includes(request.event.decision) && body.publicationId === null))
   )
     return {
       status: "approved",

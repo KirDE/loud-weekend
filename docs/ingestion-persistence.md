@@ -27,11 +27,11 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Published facts without a collector
 
-The site still shows published arrival, overview and venue facts of an edition and reviewed ticket categories.
+The site still shows published overview and venue facts of an edition and reviewed ticket categories.
 No collector writes new ones. Without a stored venue of the edition, the map labels
 the city coordinates as approximate. See [ticket categories](ticket-states.md). Organizer terms,
 [pauses of an edition](design/festival-hiatus-display.md) and
-[camping guidance](verified-camping-facts.md) come from recipes.
+[camping and arrival guidance](verified-camping-facts.md) come from recipes.
 
 An arrival fact covers one kind: the venue, the nearest station, shuttles, shuttles from railway stations,
 parking or arrival by camper. Its heading only names the kind. A price or condition belongs in the description.

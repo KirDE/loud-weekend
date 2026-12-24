@@ -350,7 +350,7 @@ async function readHealthyCapture(
               captureId,
               dateApproval: null,
               approvedCandidateDateAuditId:
-                approval.roster || approval.camping ? undefined : approval.auditId,
+                approval.roster || approval.editionFacts ? undefined : approval.auditId,
               completedAt: approval.completedAt,
             }
           : null;
