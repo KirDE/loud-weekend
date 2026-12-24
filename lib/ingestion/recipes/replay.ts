@@ -1353,6 +1353,7 @@ function executeReplay(
       recipeId: recipe.recipeId,
       recipeRevision: recipe.revision,
       editionYear: binding.editionYear,
+      ...(binding.lineupPage && { lineupPage: binding.lineupPage }),
       documents,
       observations,
       ...(archiveWatch && { archiveWatch }),

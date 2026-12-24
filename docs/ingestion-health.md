@@ -38,6 +38,28 @@ source counts as overdue at once.
 A source whose runs all wait for a review therefore becomes overdue. Attempts of the retired importer count only
 by the first row.
 
+## Lineup pages
+
+A check can succeed on a page that shows only part of the bill. The optional `lineupPage` of a recipe binding
+states what the recipe reads:
+
+| `lineupPage` | Meaning |
+| --- | --- |
+| `full` | The page on which the organizer lists every announced act |
+| `excerpt` | A teaser, a home page or a news item with fewer acts than the official bill |
+| absent | Unknown: nobody has compared the page with the official bill |
+
+Compare the page with the official site before you state a value, and leave it out for a recipe that reads no
+lineup. To change it, [register and select](ingestion-persistence.md#administrator-recipe-api) a revision with a
+new binding revision. The review evidence of a pending candidate repeats the value.
+
+- An `excerpt` may only add acts, because an act that it leaves out is not a withdrawn act. An executable recipe
+  has to return `artistListMode: "additive"`. Otherwise its result is refused with
+  `programCandidateEvidenceUnproven`, also when you select the revision.
+- `full` describes the page. It does not mark the lineup of an edition as final.
+- **Parser diagnostics** in the admin console lists each enabled source whose selected recipe reads an excerpt,
+  and counts the full and unknown pages.
+
 ## Sources the importer cannot claim
 
 `due-health` returns counts only. `unknownParserKeys` counts enabled sources without a selected recipe or

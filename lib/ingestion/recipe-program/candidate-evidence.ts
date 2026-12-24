@@ -571,6 +571,22 @@ function readVerifiedExcerpts(
   return excerpts;
 }
 
+const billing = z.object({
+  candidate: z.object({
+    headliners: z.unknown().optional(),
+    lineup: z.unknown().optional(),
+    artistListMode: z.unknown().optional(),
+  }),
+});
+
+/** A list without the additive mode replaces the whole bill. */
+function replacesBill(value: unknown) {
+  const { data } = billing.safeParse(value);
+  if (!data) return false;
+  const { headliners, lineup, artistListMode } = data.candidate;
+  return (headliners !== undefined || lineup !== undefined) && artistListMode !== "additive";
+}
+
 /** Check candidate witnesses against the approved captures without authorizing any new field. */
 export function verifyProgramCandidateEvidence(
   value: unknown,
@@ -582,6 +598,7 @@ export function verifyProgramCandidateEvidence(
 ) {
   const [document, child, terminal] = documents;
   if (!document || (documents.length > 3 && !binding?.pageSequence)) return blocked;
+  if (binding?.lineupPage === "excerpt" && replacesBill(value)) return blocked;
   const entryMaxBytes = binding?.entryMaxBytes;
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;

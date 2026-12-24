@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
+import { lineupPageDiagnostics } from "../lib/ingestion/lineup-pages.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -17,6 +18,7 @@ test("health counts due, active, expired and failing sources and those no recipe
   const now = new Date();
   const later = (ms) => new Date(now.getTime() + ms);
   const before = await dueWorkerHealth(db, now);
+  const pagesBefore = await lineupPageDiagnostics(db);
   const { id: festivalId, editions } = await db.festival.create({
     data: {
       slug,
@@ -39,7 +41,7 @@ test("health counts due, active, expired and failing sources and those no recipe
     include: { editions: true },
   });
   const editionId = editions[0].id;
-  const add = async (name, recipe, overrides) => {
+  const add = async (name, recipe, overrides, binding = {}) => {
     const { id: sourceId } = await db.festivalSource.create({
       data: {
         festivalSlug: slug,
@@ -59,18 +61,18 @@ test("health counts due, active, expired and failing sources and those no recipe
     });
     if (!recipe) return;
     await db.importerRecipeDraft.create({
-      data: { sourceId, revision: 1, editionId, binding: {}, recipe: {} },
+      data: { sourceId, revision: 1, editionId, binding, recipe: {} },
     });
     const revision = recipe === "selected" ? 1 : null;
     await db.importerRecipeActivation.create({ data: { sourceId, revision, generation: 1 } });
   };
   const leased = (ms) => ({ leaseOwner: randomUUID(), leaseExpiresAt: later(ms) });
-  await add("due", "selected", { consecutiveFailures: 1 });
-  await add("active", "selected", leased(60_000));
+  await add("due", "selected", { consecutiveFailures: 1 }, { lineupPage: "excerpt" });
+  await add("active", "selected", leased(60_000), { lineupPage: "full" });
   await add("expired", "selected", leased(-60_000));
   await add("scheduled", "selected", { nextRunAt: later(7_200_000) });
   await add("without-recipe", undefined, { parserKey: "private-unexpected-key" });
-  await add("deselected", "deselected");
+  await add("deselected", "deselected", {}, { lineupPage: "excerpt" });
   await add("incomplete", "selected", { configurationBackfilledAt: null });
   const after = await dueWorkerHealth(db, now);
   assert.deepEqual(
@@ -87,4 +89,13 @@ test("health counts due, active, expired and failing sources and those no recipe
     },
   );
   assert.doesNotMatch(JSON.stringify(after), /private-unexpected-key/);
+
+  const pages = await lineupPageDiagnostics(db);
+  assert.equal(pages.full - pagesBefore.full, 1);
+  // A recipe that is not selected states nothing.
+  assert.equal(pages.unknown - pagesBefore.unknown, 5);
+  assert.deepEqual(
+    pages.excerpts.filter(({ festivalSlug }) => festivalSlug === slug).map(({ url }) => url),
+    ["https://example.test/due"],
+  );
 });

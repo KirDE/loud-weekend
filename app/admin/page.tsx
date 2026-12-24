@@ -8,6 +8,7 @@ import { parseAdminQueue } from "@/lib/admin-queue";
 import { adminSnapshot } from "@/lib/admin-store";
 import { getCatalog } from "@/lib/catalog/repository";
 import { db } from "@/lib/db";
+import { lineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
 import { listTicketOfferReviewEditions } from "@/lib/ingestion/ticket-offer-proposal-store";
 import { redirect } from "next/navigation";
 
@@ -21,11 +22,13 @@ export default async function AdminPage({
 }) {
   if (!(await currentAdmin())) redirect("/?admin=forbidden");
   const queueQuery = parseAdminQueue(await searchParams);
-  const [snapshot, { festivals, editions, artists }, ticketOfferEditions] = await Promise.all([
-    adminSnapshot(queueQuery),
-    getCatalog(),
-    listTicketOfferReviewEditions(db),
-  ]);
+  const [snapshot, { festivals, editions, artists }, ticketOfferEditions, lineupPages] =
+    await Promise.all([
+      adminSnapshot(queueQuery),
+      getCatalog(),
+      listTicketOfferReviewEditions(db),
+      lineupPageDiagnostics(db),
+    ]);
   const lifecycleTargets = await db.festivalEdition.findMany({
     where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
@@ -48,6 +51,7 @@ export default async function AdminPage({
         deprecatedAt: s.deprecatedAt?.toISOString() ?? null,
         nextRunAt: s.nextRunAt?.toISOString() ?? null,
       }))}
+      lineupPages={lineupPages}
       submissions={snapshot.submissions.map((item) => ({
         reference: item.publicReference,
         name: item.name,

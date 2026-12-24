@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
+import { AdminLineupPages } from "./AdminLineupPages";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
 import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
@@ -17,6 +18,7 @@ import {
   type AdminQueueQuery,
 } from "@/lib/admin-queue";
 import { holdDecisionFocus } from "@/lib/decision-focus";
+import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
 import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
@@ -69,6 +71,7 @@ export function AdminConsole({
   queues,
   editionOptions = [],
   sourceHealth = [],
+  lineupPages,
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
@@ -95,6 +98,7 @@ export function AdminConsole({
     deprecatedAt: string | null;
     nextRunAt: string | null;
   }[];
+  lineupPages?: LineupPageDiagnostics;
 }) {
   const [section, setSection] = useState<Section>("review");
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
@@ -826,6 +830,7 @@ export function AdminConsole({
         {section === "diagnostics" && (
           <div className="diagnosticGrid">
             {!unhealthySources.length && !parserRuns.length && <p>{ta("noDiagnostics")}</p>}
+            {lineupPages && <AdminLineupPages {...lineupPages} />}
             {unhealthySources.map((source) => (
               <article className="adminPanel" key={source.id}>
                 <span className="risk">{ta(source.deprecatedAt ? "deprecated" : "retry")}</span>

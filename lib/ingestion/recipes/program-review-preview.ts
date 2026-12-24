@@ -126,6 +126,7 @@ export function programReviewPreview(
     recipeId: recipe.recipeId,
     recipeRevision: recipe.revision,
     editionYear: binding.editionYear,
+    ...(binding.lineupPage && { lineupPage: binding.lineupPage }),
     documents: retainedEvidence,
     observations: lineup ? { lineup } : {},
     steps: retainedEvidence.map((item) => ({
