@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FestivalArrival } from "../components/FestivalArrival.tsx";
+import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 
 test("public arrival guidance skips paused editions without removing historical or active facts", async () => {
@@ -63,4 +67,24 @@ test("public arrival guidance skips paused editions without removing historical 
     expected,
   );
   assert.equal(reads, 2);
+});
+
+test("arrival headings name stations, shuttles and parking without claiming a price", () => {
+  const facts = ["station", "shuttle", "parking"].map((kind) => ({
+    kind,
+    description: { en: "Free of charge", de: "Kostenlos", ru: "Бесплатно" },
+    sourceUrl: "https://organizer.example/arrival",
+    checkedOn: "2029-09-01",
+  }));
+  for (const [initialLanguage, headings] of [
+    ["en", ["Nearest station", "Shuttles", "Parking"]],
+    ["de", ["Nächster Bahnhof", "Shuttles", "Parkplätze"]],
+    ["ru", ["Ближайшая станция", "Шаттлы", "Парковка"]],
+  ]) {
+    const html = renderToStaticMarkup(
+      h(LanguageProvider, { initialLanguage }, h(FestivalArrival, { facts })),
+    );
+    const shown = [...html.matchAll(/<strong>([^<]*)<\/strong>/g)].map(([, heading]) => heading);
+    assert.deepEqual(shown, headings);
+  }
 });

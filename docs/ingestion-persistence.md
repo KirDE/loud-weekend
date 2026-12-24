@@ -33,6 +33,11 @@ the city coordinates as approximate. See [ticket categories](ticket-states.md) a
 [editions on hiatus](design/festival-hiatus-display.md). Organizer terms and
 [camping guidance](verified-camping-facts.md) come from recipes.
 
+An arrival fact covers one kind: the venue, the nearest station, shuttles, shuttles from railway stations,
+parking or arrival by camper. Its heading only names the kind. A price or condition belongs in the description.
+Do not restore a release that does not know the kind of an approved fact: it can show neither the page of
+that festival nor any page with the festival comparison.
+
 ## Source notes on edition pages
 
 An edition page lists its stored `EditionProvenance` notes together with the newest published change of each

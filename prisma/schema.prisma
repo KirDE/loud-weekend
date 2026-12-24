@@ -441,8 +441,10 @@ model EditionOverview {
 
 enum EditionArrivalKind {
   venue
+  station
   shuttle
   railShuttle
+  parking
   camper
 }
 

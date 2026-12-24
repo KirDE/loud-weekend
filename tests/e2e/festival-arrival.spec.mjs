@@ -121,25 +121,30 @@ test("arrival details come from reviewed rows for the exact edition and organize
     }
 
     const address = "Fixture Grounds, Gate 2 & 3, Fixture City, Germany";
-    await db.editionArrivalFact.create({
-      data: {
+    await db.editionArrivalFact.createMany({
+      data: ["parking", "station", "venue"].map((kind) => ({
         editionId: editionRow.id,
         editionYear: review.editionYear,
         countryCode: review.countryCode,
         organizerHost: review.organizerHost,
-        kind: "venue",
-        descriptionEn: address,
+        kind,
+        descriptionEn: kind === "venue" ? address : `Fixture ${kind}`,
         descriptionDe: "Testgelände, Tor 2 und 3",
         descriptionRu: "Тестовая площадка, вход 2 и 3",
         sourceUrl: fact.sourceUrl,
         checkedOn: new Date(fact.checkedOn),
-      },
+      })),
     });
 
     const page = await browser.newPage();
     try {
       await page.goto(`/festivals/${slug}/`);
-      await expect(page.getByRole("region", { name: headings.en })).toBeVisible();
+      await expect(page.getByRole("region", { name: headings.en }).locator("dt")).toHaveText([
+        "Festival venue",
+        "Nearest station",
+        "Shuttles from railway stations",
+        "Parking",
+      ]);
       const venueMap = page.getByRole("link", { name: mapLabels.en.venue });
       await expect(venueMap).toHaveAttribute(
         "href",
