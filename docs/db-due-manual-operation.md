@@ -12,6 +12,7 @@ credentials, raw systemd output or arbitrary shell arguments.
 The scheduled tick runs one bounded database-due fetch and drains notifications
 on idle and failed fetches. Its audited heartbeat distinguishes fetch and drain
 errors. The tick audit may include a fixed `stage` on fetch-side failure:
+`claim` (claiming a due source failed), `source_setup` (its stored recipe is not usable),
 `capture_cleanup`, `fetch` or `extraction`; raw child diagnostics are not forwarded.
 Missing or stale heartbeat evidence is not healthy. Paused timers remain
 paused across deployment; exact release and database health are required to rearm
