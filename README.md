@@ -79,7 +79,8 @@ passkey; passkey ceremonies require user verification, bind challenges to the
 configured `APP_URL` relying party, and expire after five minutes.
 `PUT /api/sync/{favorites|collections|saved-filters|plans}` provides
 optimistic concurrency through a required revision number; stale writes return
-409. Plans can be shared using expiring, unguessable links via `/api/share`.
+409 and bodies above 512 KB return 413.
+Plans can be shared using expiring, unguessable links via `/api/share`.
 Authenticated users can connect Spotify at `/api/spotify/connect`; refresh
 tokens are encrypted at rest using `AUTH_SECRET`, and `/api/spotify/sync`
 imports their owned/followed playlists into the collections sync document.
@@ -99,11 +100,12 @@ root-owned mode-0600 environment file on the server and are never committed or
 printed. The configured SSH principal is root because the installer manages
 systemd and the Plesk Apache vhost include.
 Provision the initial least-privilege PostgreSQL database and role once on the
-server (the password is read only from the environment):
+server. The script asks for the generated password, or reads one line from
+standard input. Never put the password on the command line: other local accounts,
+the shell history and the sudo log would see it.
 
 ```bash
-sudo FESTIVAL_DB_PASSWORD='<generated secret>' \
-  bash scripts/deploy/bootstrap-postgres.sh
+sudo bash scripts/deploy/bootstrap-postgres.sh
 ```
 
 Store the resulting connection string as the protected `DATABASE_URL` secret.
@@ -146,7 +148,8 @@ The page-view payload contains only the pathname and locale, with no cookies,
 identifier, referrer, query string or URL fragment. See the
 [privacy data inventory](docs/privacy-data-inventory.md) for rollout conditions.
 
-The receiver stores only daily `path`/`locale` counters in PostgreSQL. Set
+The receiver stores only daily `path`/`locale` counters in PostgreSQL. Each page of
+the site has its own counters; all other reported paths are counted as `/other/`. Set
 `ANALYTICS_RETENTION_DAYS` (90 by default) and configure the dedicated
 `ANALYTICS_RETENTION_TOKEN` used by the daily production retention systemd timer.
 The server-local runner invokes `/api/analytics/prune/`; database credentials remain
@@ -157,7 +160,7 @@ so IP addresses are not retained outside this schema. Operators can
 verify accepted counts without visitor data:
 
 ```bash
-curl -fsS -H "Authorization: Bearer $ANALYTICS_OPERATOR_TOKEN" \
+curl -fsS -H @- <<<"Authorization: Bearer $ANALYTICS_OPERATOR_TOKEN" \
   "https://loudweekend.eu/api/analytics/page-view/?days=7"
 ```
 

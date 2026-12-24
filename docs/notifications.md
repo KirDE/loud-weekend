@@ -6,7 +6,7 @@ Keys contain the festival slug, edition year, event type and normalized changed 
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
-Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email, Telegram, or web-push endpoints at `/api/notifications/subscriptions`. Preferences support immediate, daily, and weekly delivery.
+Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email, Telegram, or web-push endpoints at `/api/notifications/subscriptions`. Preferences support immediate, daily, and weekly delivery. An account keeps at most ten subscriptions per channel, disabled ones included; a further enrollment removes the one that was updated longest ago. Subscription metadata is limited to 4096 characters. Each message goes to the most recently updated enabled subscription of its channel, read right before sending. The channel test (`POST /api/notifications/status`) requires a configured provider and is accepted once a minute per account and channel.
 
 A festival preference stores the festival slug and covers every edition; published events carry `slug:year`.
 A preference stored with an exact `slug:year` applies to that edition only. When several enabled preferences

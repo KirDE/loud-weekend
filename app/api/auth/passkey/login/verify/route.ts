@@ -3,6 +3,7 @@ import {
   type AuthenticationResponseJSON,
 } from "@simplewebauthn/server";
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { createSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { error } from "@/lib/api";
@@ -14,7 +15,7 @@ const responseSchema = z.object({ id: z.string().min(1).max(2048) }).passthrough
 export async function POST(request: Request) {
   const originError = rejectUntrustedOrigin(request);
   if (originError) return originError;
-  const parsed = responseSchema.safeParse(await request.json().catch(() => null));
+  const parsed = responseSchema.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid passkey response.", 401);
   const ceremony = await consumePasskeyCeremony("authentication");
   if (!ceremony) return error("Passkey sign-in expired. Please try again.", 401);

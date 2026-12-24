@@ -1,3 +1,4 @@
+import { readBoundedJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { correctionReportInput } from "@/lib/correction-report-input";
 import { correctionReporterHash, submitCorrection } from "@/lib/correction-reports";
@@ -14,31 +15,11 @@ export async function POST(request: Request) {
   const secret = process.env.SUBMISSION_HASH_SALT || process.env.AUTH_SECRET;
   if (!secret) return reply(503);
 
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  let text = "";
-  let data: unknown;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > 4096) {
-        void reader.cancel().catch(() => {});
-        return reply(413);
-      }
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-    data = JSON.parse(text + decoder.decode());
-  } catch {
-    void reader.cancel().catch(() => {});
-    return reply(400);
-  } finally {
-    reader.releaseLock();
-  }
+  const body = await readBoundedJson(request, 4096);
+  if (body.tooLarge) return reply(413);
+  if (body.value === undefined) return reply(400);
 
-  const input = correctionReportInput.safeParse(data);
+  const input = correctionReportInput.safeParse(body.value);
   if (!input.success) return reply(422);
   try {
     const result = await submitCorrection(

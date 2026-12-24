@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { channels, eventTypes, frequencies } from "@/lib/notifications";
@@ -42,7 +43,7 @@ export async function PUT(request: Request) {
   if (originError) return originError;
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
-  const parsed = preference.safeParse(await request.json().catch(() => null));
+  const parsed = preference.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid notification preference.");
   if (parsed.data.channel === "EMAIL" && parsed.data.enabled && !user.emailVerified)
     return error("Verify your account email before enabling email notifications.", 409);
@@ -112,7 +113,7 @@ export async function DELETE(request: Request) {
   if (originError) return originError;
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
-  const parsed = removal.safeParse(await request.json().catch(() => null));
+  const parsed = removal.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid preference id.");
   const removed = await db.notificationPreference.deleteMany({
     where: { id: parsed.data.id, userId: user.id },

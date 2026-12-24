@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { readBoundedJson } from "@/lib/bounded-json";
 import { requireUser } from "@/lib/api";
 import { db } from "@/lib/db";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -7,6 +8,8 @@ import { maxPerformanceSelections, performanceSelectionId } from "@/lib/timetabl
 
 type Context = { params: Promise<{ slug: string; year: string }> };
 const selectedFields = { performanceIds: true, revision: true } as const;
+// The longest valid selection stays below this size.
+const maxBodyBytes = 256 * 1024;
 const input = z
   .object({
     accountId: z.string().min(1).max(100),
@@ -51,7 +54,7 @@ export async function PUT(request: Request, context: Context) {
   if (originError) return json({ error: "Untrusted request origin." }, 403);
   const user = await requireUser();
   if (!user) return json({ error: "Authentication required." }, 401);
-  const parsed = input.safeParse(await request.json().catch(() => null));
+  const parsed = input.safeParse((await readBoundedJson(request, maxBodyBytes)).value);
   if (!parsed.success) return json({ error: "Invalid running order." }, 400);
   const { accountId, revision, performanceIds } = parsed.data;
   const conflict = () =>

@@ -1,3 +1,4 @@
+import * as boundedJson from "../lib/bounded-json.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -157,6 +158,7 @@ async function importPlaylists(t, replies) {
         $transaction: (work) => work(tx),
       },
     },
+    "@/lib/bounded-json": boundedJson,
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
   });
   const response = await POST(

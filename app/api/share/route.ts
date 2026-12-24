@@ -1,6 +1,7 @@
 import { SyncKind } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
   if (originError) return originError;
   const user = await requester(request);
   if (user instanceof Response) return user;
-  const parsed = input.safeParse(await request.json().catch(() => null));
+  const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success)
     return respond({ error: "Plan document and attendance sharing consent required." }, 400);
   const document = await db.syncDocument.findFirst({

@@ -24,11 +24,21 @@ against the newer value. A field that already has the drafted value is not a con
 
 Drafts that were saved without this record also end as `CONFLICT` on approval and must be queued again.
 
+## Password sign-in limits
+
+Password sign-in allows 10 failed attempts in 15 minutes for one account from one network, 50 for one network across all accounts and 100 for one account across all networks. Registration with a password allows 20 requests in 15 minutes from one network. A network is an IPv4 address or an IPv6 /64. Further requests get `429` with `Retry-After` before any password work, and these limits answer the same for unknown accounts. A successful sign-in does not count as a failed attempt, but one network may send at most 200 password sign-ins in 15 minutes, whatever their result. Passkey and Google sign-in are not affected.
+
+Attempts from about ten networks can still block the password sign-in of one account for 15 minutes at a time, and they can repeat it. An administrator session that is already open keeps working, and a restart of the web service clears the counters. A second sign-in method helps only if it was set up before: an existing password account cannot add a passkey, and it can link Google only while Google sign-in is enabled in the deployment.
+
+Password hashes are computed one at a time, because hashing blocks the web process. At most 20 may be pending, and at most 3 of them from one network. Beyond that, sign-in and registration also answer `429`.
+
+The counters live in the memory of the single web process and are lost on restart. They hold digests, not addresses or emails. The network limits need `X-Real-IP` from the trusted reverse proxy, under the same rule as [correction reports](#correction-reports). Without a valid header only the limit of 100 per account and the 20 pending hashes apply, so one client can then block an account or fill the queue. If the site ever runs several web processes, move the counters to shared storage first.
+
 ## Correction reports
 
 The separate correction queue uses the same allowlist and role checks. Its reports record the authenticated reviewer ID and decision timestamp in a single conditional update. Neither decision publishes catalogue data. Submitted evidence URLs are checked against existing official hosts and are never fetched by the application.
 
-The correction endpoint uses the existing submission salt (or authentication secret) to derive a rate-limit bucket; it does not retain a raw address. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. If the header is missing or invalid, reports share a fallback bucket. The global limit applies regardless of proxy configuration.
+The festival submission and correction endpoints use the submission salt (or authentication secret) to derive a rate-limit bucket; they do not retain a raw address. Each endpoint accepts 5 entries per bucket and 100 in total per hour. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. `X-Forwarded-For` is not used, because the client can choose its first value. If `X-Real-IP` is missing or invalid, all visitors share a fallback bucket. The total limit applies regardless of proxy configuration.
 
 ## Review queue
 

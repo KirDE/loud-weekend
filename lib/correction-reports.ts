@@ -1,12 +1,12 @@
 import { createHash, createHmac } from "node:crypto";
-import { isIP } from "node:net";
 import type { PrismaClient } from "@prisma/client";
+import { clientAddress } from "./client-address";
 import { officialCorrectionUrl, type CorrectionReportInput } from "./correction-report-input";
 
 export function correctionReporterHash(headers: Headers, secret: string) {
-  const candidate = headers.get("x-real-ip")?.trim() ?? "";
-  const address = isIP(candidate) ? candidate.toLowerCase() : "unknown";
-  return createHmac("sha256", secret).update(`corrections:${address}`).digest("hex");
+  return createHmac("sha256", secret)
+    .update(`corrections:${clientAddress(headers)}`)
+    .digest("hex");
 }
 
 async function resolveTarget(database: PrismaClient, input: CorrectionReportInput) {

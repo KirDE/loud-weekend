@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { transform } from "esbuild";
 import { Prisma } from "@prisma/client";
+import * as boundedJson from "../lib/bounded-json.ts";
+import * as passwordAttempts from "../lib/password-attempts.ts";
 import { rejectUntrustedOrigin } from "../lib/request-origin.ts";
 
 const require = createRequire(import.meta.url);
@@ -29,11 +31,13 @@ async function account(path, createUser = async ({ data }) => ({ id: "synthetic"
       requireUser: record("requireUser", () => ({ id: "synthetic", emailVerified: true })),
     },
     "@/lib/auth": { createSession: record("createSession") },
+    "@/lib/bounded-json": boundedJson,
     "@/lib/db": {
       db: { user: { findUnique: record("findUser"), create: record("createUser", createUser) } },
     },
     "@/lib/email-verification": {},
     "@/lib/notification-providers": {},
+    "@/lib/password-attempts": passwordAttempts,
     "@/lib/request-origin": { rejectUntrustedOrigin },
     bcryptjs: { hash: async () => "synthetic hash", compare: async () => false },
     zod: require("zod"),

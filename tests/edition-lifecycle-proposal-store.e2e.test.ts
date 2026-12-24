@@ -425,6 +425,11 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
     assert.match(feed, /SUMMARY:Calendar Control/);
     assert.doesNotMatch(feed, /Synthetic Pause Festival|DTSTART;VALUE=DATE:20270825/);
     assert.deepEqual(await db.syncDocument.findUniqueOrThrow({ where: { id: plans.id } }), plans);
+    // The database refuses a lookup of this many choices. The feed must still answer.
+    const extra = Array.from({ length: 70_000 }, (_, i) => [`${other.slug}-${i}`, "maybe"]);
+    const attendance = Object.fromEntries([[other.slug, "maybe"], ...extra]);
+    await db.syncDocument.update({ where: { id: plans.id }, data: { payload: { attendance } } });
+    assert.match((await readCalendarFeed(db, key)) ?? "", /SUMMARY:Calendar Control/);
   } finally {
     await db.user.delete({ where: { id: user.id } });
     await db.festival.delete({ where: { id: other.id } });

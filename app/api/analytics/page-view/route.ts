@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { ANALYTICS_CONSENT_HEADER } from "@/lib/privacy-analytics.mjs";
 import { db } from "@/lib/db";
+import { countedPath } from "@/lib/page-view-path";
 import { PRODUCT_EVENT_TYPE } from "@/lib/product-events";
 import { createProductEventLimiter, parseProductEvent } from "@/lib/product-event-ingestion";
 
@@ -68,16 +70,18 @@ export async function POST(request: Request) {
       { error: "Content-Type must be application/json." },
       { status: 415, headers: responseHeaders },
     );
-  const parsed = pageView.safeParse(await request.json().catch(() => null));
+  const parsed = pageView.safeParse(await readSmallJson(request));
   if (!parsed.success)
     return Response.json(
       { error: "Invalid page view." },
       { status: 400, headers: responseHeaders },
     );
   const day = utcDay();
+  const { locale } = parsed.data;
+  const path = await countedPath(db, parsed.data.path, locale);
   await db.analyticsDaily.upsert({
-    where: { day_path_locale: { day, path: parsed.data.path, locale: parsed.data.locale } },
-    create: { day, ...parsed.data, views: 1 },
+    where: { day_path_locale: { day, path, locale } },
+    create: { day, path, locale, views: 1 },
     update: { views: { increment: 1 } },
   });
   return new Response(null, { status: 204, headers: responseHeaders });

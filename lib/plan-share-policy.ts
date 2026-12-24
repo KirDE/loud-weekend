@@ -10,16 +10,29 @@ export const planShareHeaders = {
 const attendance = z.enum(["going", "maybe", "not-going"]);
 const festivalKey = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/** Links and calendar feeds are read without sign-in, so each read uses only this many choices. */
+export const maximumPlanChoices = 1000;
+
+// z.record() would check every entry of a large document before it can be cut.
+const plan = z.object({
+  attendance: z.custom<Record<string, unknown>>(
+    (entries) => Boolean(entries) && typeof entries === "object" && !Array.isArray(entries),
+  ),
+});
+
 export function shareableAttendance(value: unknown) {
-  const document = z.object({ attendance: z.record(z.string(), z.unknown()) }).safeParse(value);
+  const document = plan.safeParse(value);
   if (!document.success) return {};
+  const stored = document.data.attendance;
   return Object.fromEntries(
-    Object.entries(document.data.attendance).flatMap(([slug, state]) => {
-      const parsed = attendance.safeParse(state);
-      return slug.length <= 120 && festivalKey.test(slug) && parsed.success
-        ? [[slug, parsed.data] as const]
-        : [];
-    }),
+    Object.keys(stored)
+      .slice(0, maximumPlanChoices)
+      .flatMap((slug) => {
+        const parsed = attendance.safeParse(stored[slug]);
+        return slug.length <= 120 && festivalKey.test(slug) && parsed.success
+          ? [[slug, parsed.data] as const]
+          : [];
+      }),
   );
 }
 

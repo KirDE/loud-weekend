@@ -2,6 +2,7 @@ import type { Language } from "./language-preference";
 
 type ErrorKey =
   | "credentials"
+  | "tooManyAttempts"
   | "registrationInput"
   | "duplicateEmail"
   | "emailRequired"
@@ -15,6 +16,7 @@ type ErrorKey =
 // appear verbatim in a translated interface; they fall back to generic copy.
 const apiErrors: Record<string, ErrorKey> = {
   "Invalid credentials.": "credentials",
+  "Too many attempts. Please try again later.": "tooManyAttempts",
   "A valid email and a password of at least 12 characters are required.": "registrationInput",
   "This email is already registered.": "duplicateEmail",
   "A valid email is required.": "emailRequired",
@@ -31,6 +33,7 @@ const apiErrors: Record<string, ErrorKey> = {
 const messages: Record<Language, Record<ErrorKey, string>> = {
   en: {
     credentials: "Invalid email or password.",
+    tooManyAttempts: "Too many attempts. Try again in a few minutes.",
     registrationInput: "Enter a valid email and a password of at least 12 characters.",
     duplicateEmail: "This email is already registered.",
     emailRequired: "Enter a valid email.",
@@ -42,6 +45,7 @@ const messages: Record<Language, Record<ErrorKey, string>> = {
   },
   de: {
     credentials: "E-Mail oder Passwort ungültig.",
+    tooManyAttempts: "Zu viele Versuche. Bitte warte ein paar Minuten.",
     registrationInput: "Gib eine gültige E-Mail und ein Passwort mit mindestens 12 Zeichen ein.",
     duplicateEmail: "Diese E-Mail ist bereits registriert.",
     emailRequired: "Gib eine gültige E-Mail ein.",
@@ -53,6 +57,7 @@ const messages: Record<Language, Record<ErrorKey, string>> = {
   },
   ru: {
     credentials: "Неверный адрес почты или пароль.",
+    tooManyAttempts: "Слишком много попыток. Повторите попытку через несколько минут.",
     registrationInput: "Введите корректный адрес почты и пароль не короче 12 символов.",
     duplicateEmail: "Этот адрес почты уже зарегистрирован.",
     emailRequired: "Введите корректный адрес почты.",

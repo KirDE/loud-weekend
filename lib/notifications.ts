@@ -175,13 +175,7 @@ async function dispatchChannel(
     where: { claimToken, status: NotificationStatus.CLAIMED },
     include: {
       event: true,
-      user: {
-        select: {
-          email: true,
-          emailVerifiedAt: true,
-          notificationSubscriptions: { where: { enabled: true } },
-        },
-      },
+      user: { select: { email: true, emailVerifiedAt: true } },
     },
     orderBy: { createdAt: "asc" },
   });
@@ -235,11 +229,16 @@ async function dispatchChannel(
         continue;
       }
     }
-    const subscription = delivery.user.notificationSubscriptions.find(
-      (item) => item.channel === delivery.channel,
-    );
-    const endpoint =
-      delivery.channel === NotificationChannel.EMAIL ? delivery.user.email : subscription?.endpoint;
+    // Loaded with the batch, every message would carry its own copy of all rows of its user.
+    const subscription =
+      delivery.channel === NotificationChannel.EMAIL
+        ? { endpoint: delivery.user.email }
+        : await db.notificationSubscription.findFirst({
+            where: { userId: delivery.userId, channel: delivery.channel, enabled: true },
+            orderBy: { updatedAt: "desc" },
+            select: { endpoint: true },
+          });
+    const endpoint = subscription?.endpoint;
     if (!endpoint) {
       await db.notificationDelivery.updateMany({
         where: { id: delivery.id, claimToken },

@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { readBoundedJson } from "@/lib/bounded-json";
+import { clientAddress } from "@/lib/client-address";
 import { db } from "@/lib/db";
 
 const reply = (body: object, status: number) =>
@@ -8,12 +10,10 @@ const reply = (body: object, status: number) =>
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export async function POST(request: Request) {
-  let data: Record<string, unknown>;
-  try {
-    data = await request.json();
-  } catch {
-    return reply({ error: "Invalid JSON request." }, 400);
-  }
+  const body = await readBoundedJson(request, 8192);
+  if (body.tooLarge) return reply({ error: "The submission is too large." }, 413);
+  if (!body.value) return reply({ error: "Invalid JSON request." }, 400);
+  const data = body.value as Record<string, unknown>;
   if (data.website) return reply({ error: "Invalid submission." }, 400);
   const name = typeof data.name === "string" ? data.name.trim().replace(/\s+/g, " ") : "";
   const notes = typeof data.notes === "string" ? data.notes.trim() : "";
@@ -30,30 +30,28 @@ export async function POST(request: Request) {
     name.length < 2 ||
     name.length > 100 ||
     notes.length > 1000 ||
+    url.href.length > 2048 ||
     !Number.isInteger(editionYear) ||
     editionYear < 2027 ||
     editionYear > 2100 ||
     !["http:", "https:"].includes(url.protocol)
   )
     return reply({ error: "Check the festival name, year, official URL, and notes." }, 422);
-  const source =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
   const salt = process.env.SUBMISSION_HASH_SALT || process.env.AUTH_SECRET;
   if (!salt) return reply({ error: "Submission service is not configured." }, 503);
-  const submitterHash = digest(`${salt}:${source}`);
+  const submitterHash = digest(`${salt}:${clientAddress(request.headers)}`);
   const fingerprint = digest(
     `${name.toLocaleLowerCase("en")}|${editionYear}|${url.hostname.replace(/^www\./, "")}`,
   );
   try {
     const result = await db.$transaction(
       async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${submitterHash}))`;
+        // One lock for all visitors: the counts below include every submission accepted before.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('loud-weekend-submission-intake'))`;
+        const recent = { submittedAt: { gte: new Date(Date.now() - 3_600_000) } };
         if (
-          (await tx.festivalSubmission.count({
-            where: { submitterHash, submittedAt: { gte: new Date(Date.now() - 3_600_000) } },
-          })) >= 5
+          (await tx.festivalSubmission.count({ where: recent })) >= 100 ||
+          (await tx.festivalSubmission.count({ where: { ...recent, submitterHash } })) >= 5
         )
           return { limited: true } as const;
         const existing = await tx.festivalSubmission.findUnique({ where: { fingerprint } });
@@ -72,7 +70,7 @@ export async function POST(request: Request) {
         });
         return { submission, duplicate: false } as const;
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
     if ("limited" in result) return reply({ error: "Too many submissions. Try again later." }, 429);
     return reply(
