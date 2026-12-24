@@ -1,3 +1,4 @@
+// test-suite: admin-auth
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requestHasTrustedOrigin, roleAllowed } from "../lib/admin-auth.ts";

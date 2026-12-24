@@ -1,3 +1,4 @@
+// test-suite: admin:integration, integration
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../../lib/ingestion/recipes/activation.ts";
 import { registerRecipeDraft } from "../../lib/ingestion/recipes/drafts.ts";

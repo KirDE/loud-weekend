@@ -1,3 +1,4 @@
+// test-suite: persistence-db
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";

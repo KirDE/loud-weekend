@@ -1,3 +1,4 @@
+// test-suite: logo-assets
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import type { Prisma, PrismaClient } from "@prisma/client";

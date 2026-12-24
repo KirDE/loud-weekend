@@ -1,3 +1,4 @@
+// test-suite: artist-enrichment
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";

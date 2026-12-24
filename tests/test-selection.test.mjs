@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { suiteFiles } from "../scripts/run-test-suite.mjs";
 
 test("the Quality workflow runs every Node test file", () => {
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
@@ -10,7 +11,10 @@ test("the Quality workflow runs every Node test file", () => {
   for (const command of commands)
     for (const [, name] of command.matchAll(/npm run ([\w:-]+)/g)) commands.push(scripts[name]);
 
-  const selected = new Set(globSync(commands.join("\n").match(/tests\/[^\s"']+\.test\.[^\s"']+/g)));
+  const text = commands.join("\n");
+  const selected = new Set(globSync(text.match(/tests\/[^\s"']+\.test\.[^\s"']+/g)));
+  for (const [, suite] of text.matchAll(/run-test-suite\.mjs ([\w:-]+)/g))
+    for (const file of suiteFiles(suite)) selected.add(file);
   const skipped = globSync("tests/**/*.test.*").filter((file) => !selected.has(file));
-  assert.deepEqual(skipped, [], "add these files to a command in .github/workflows/quality.yml");
+  assert.deepEqual(skipped, [], "name their suite in the first line, see docs/code-quality.md");
 });

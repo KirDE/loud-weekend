@@ -1,3 +1,4 @@
+// test-suite: integration
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

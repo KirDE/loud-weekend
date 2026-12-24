@@ -1,3 +1,4 @@
+// test-suite: playlist-queue
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";

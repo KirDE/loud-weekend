@@ -1,3 +1,4 @@
+// test-suite: logo-serving, runtime
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";

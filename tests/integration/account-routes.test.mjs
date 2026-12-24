@@ -1,3 +1,4 @@
+// test-suite: integration
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../../lib/admin-operator-identity.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { TRACK_POLICY_MIGRATION_KEY } from "../../lib/catalog/spotify-repertoire.ts";

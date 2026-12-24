@@ -1,3 +1,4 @@
+// test-suite: persistence-db
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
