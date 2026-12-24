@@ -5,6 +5,11 @@ import { authErrorMessage } from "../lib/auth-error-copy";
 const examples = [
   ["Invalid credentials.", "E-Mail oder Passwort ungültig.", "Неверный адрес почты или пароль."],
   [
+    "Too many attempts. Please try again later.",
+    "Zu viele Versuche. Bitte warte ein paar Minuten.",
+    "Слишком много попыток. Повторите попытку через несколько минут.",
+  ],
+  [
     "This email is already registered.",
     "Diese E-Mail ist bereits registriert.",
     "Этот адрес почты уже зарегистрирован.",

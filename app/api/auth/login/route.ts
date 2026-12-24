@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { error } from "@/lib/api";
+import { hashInTurn, reserveLogin, tooManyAttempts } from "@/lib/password-attempts";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const input = z.object({ email: z.email(), password: z.string().min(1).max(128) });
@@ -12,11 +13,25 @@ export async function POST(request: Request) {
   if (originError) return originError;
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return error("Invalid credentials.", 401);
-  const user = await db.user.findUnique({
-    where: { email: parsed.data.email.trim().toLowerCase() },
-  });
-  if (!user?.passwordHash || !(await bcrypt.compare(parsed.data.password, user.passwordHash)))
-    return error("Invalid credentials.", 401);
-  await createSession(user.id);
-  return Response.json({ user: { id: user.id, email: user.email } });
+  const { email: address, password } = parsed.data;
+  const email = address.trim().toLowerCase();
+  const attempt = reserveLogin(request.headers, email);
+  if (attempt.retryAfter) return tooManyAttempts(attempt.retryAfter);
+  let failed = false;
+  try {
+    const user = await db.user.findUnique({ where: { email } });
+    const passwordHash = user?.passwordHash;
+    const matches = passwordHash
+      ? await hashInTurn(request.headers, () => bcrypt.compare(password, passwordHash))
+      : false;
+    if (!user || matches === false) {
+      failed = true;
+      return error("Invalid credentials.", 401);
+    }
+    if (matches === null) return tooManyAttempts();
+    await createSession(user.id);
+    return Response.json({ user: { id: user.id, email: user.email } });
+  } finally {
+    if (!failed) attempt.refund();
+  }
 }

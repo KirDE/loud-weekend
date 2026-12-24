@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { error } from "@/lib/api";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
+import { hashInTurn, reserveRegistration, tooManyAttempts } from "@/lib/password-attempts";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const input = z.object({ email: z.email(), password: z.string().min(12).max(128) });
@@ -15,11 +16,16 @@ export async function POST(request: Request) {
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success)
     return error("A valid email and a password of at least 12 characters are required.");
+  const { retryAfter } = reserveRegistration(request.headers);
+  if (retryAfter) return tooManyAttempts(retryAfter);
   const email = parsed.data.email.trim().toLowerCase();
   const alreadyRegistered = () => error("This email is already registered.", 409);
   if (isOperatorEmail(email) || (await db.user.findUnique({ where: { email } })))
     return alreadyRegistered();
-  const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+  const passwordHash = await hashInTurn(request.headers, () =>
+    bcrypt.hash(parsed.data.password, 12),
+  );
+  if (!passwordHash) return tooManyAttempts();
   let user;
   try {
     user = await db.user.create({ data: { email, passwordHash } });
