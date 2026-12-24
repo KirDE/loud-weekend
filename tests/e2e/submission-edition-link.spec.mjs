@@ -34,7 +34,7 @@ test("approved requests link exact known editions with a single actor audit and 
     update: { passwordHash, role: "EDITOR" },
   });
   expect(
-    (await page.request.post("/api/auth/login/", { data: { email, password } })).status(),
+    (await page.request.post("/api/auth/login/", { headers, data: { email, password } })).status(),
   ).toBe(200);
   const stored = await db.festivalSubmission.findUniqueOrThrow({
     where: { publicReference: reference },
@@ -131,7 +131,7 @@ test("follow-on onboarding stages private proof then publishes exactly one track
     update: { passwordHash, role: "EDITOR" },
   });
   expect(
-    (await page.request.post("/api/auth/login/", { data: { email, password } })).status(),
+    (await page.request.post("/api/auth/login/", { headers, data: { email, password } })).status(),
   ).toBe(200);
   expect((await request(first, reviewed)).status()).toBe(409);
   for (const reference of [first, duplicate]) {
@@ -286,7 +286,9 @@ test("a new festival requires private reviewed identity and is published once wi
       update: { passwordHash, role: "EDITOR" },
     });
     expect(
-      (await page.request.post("/api/auth/login/", { data: { email, password } })).status(),
+      (
+        await page.request.post("/api/auth/login/", { headers, data: { email, password } })
+      ).status(),
     ).toBe(200);
 
     expect((await post(first, evidence)).status()).toBe(409);

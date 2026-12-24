@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 test("signing out emits one account invalidation event", { tag: "@smoke" }, async ({ page }) => {
   const email = `sign-out-${randomUUID()}@example.test`;
   const registration = await page.request.post("/api/auth/register/", {
+    headers: { origin: "http://localhost:3245" },
     data: { email, password: "synthetic sign-out test password" },
   });
   expect(registration.status()).toBe(201);

@@ -294,10 +294,20 @@ test("account sync restores only verified season attendance and never shares it 
     });
     editionId = edition.id;
     expect(
-      (await first.request.post("/api/auth/register/", { data: { email, password } })).status(),
+      (
+        await first.request.post("/api/auth/register/", {
+          headers: { origin: baseURL },
+          data: { email, password },
+        })
+      ).status(),
     ).toBe(201);
     expect(
-      (await second.request.post("/api/auth/login/", { data: { email, password } })).ok(),
+      (
+        await second.request.post("/api/auth/login/", {
+          headers: { origin: baseURL },
+          data: { email, password },
+        })
+      ).ok(),
     ).toBe(true);
 
     const key = "2028:synthetic-fest";

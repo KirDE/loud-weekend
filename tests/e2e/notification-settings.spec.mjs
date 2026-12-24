@@ -33,8 +33,12 @@ test.afterAll(async () => db.$disconnect());
 
 test("canonical event values persist and authenticated mobile layout does not overflow", async ({
   page,
+  baseURL,
 }) => {
-  const registration = await page.request.post("/api/auth/register", { data: { email, password } });
+  const registration = await page.request.post("/api/auth/register", {
+    headers: { origin: baseURL },
+    data: { email, password },
+  });
   expect(registration.status()).toBe(201);
   await db.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
 
@@ -105,8 +109,12 @@ test("canonical event values persist and authenticated mobile layout does not ov
   }
 });
 
-test("operation feedback follows the selected German and Russian language", async ({ page }) => {
+test("operation feedback follows the selected German and Russian language", async ({
+  page,
+  baseURL,
+}) => {
   const registration = await page.request.post("/api/auth/register", {
+    headers: { origin: baseURL },
     data: { email: localeEmail, password },
   });
   expect(registration.status()).toBe(201);
@@ -136,6 +144,7 @@ test("operation feedback follows the selected German and Russian language", asyn
 
 test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow and wide screens", async ({
   page,
+  baseURL,
 }) => {
   const email = "artist-watch453-browser@example.test";
   await db.user.deleteMany({ where: { email } });
@@ -170,7 +179,12 @@ test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow
     },
   });
   expect(
-    (await page.request.post("/api/auth/register", { data: { email, password } })).status(),
+    (
+      await page.request.post("/api/auth/register", {
+        headers: { origin: baseURL },
+        data: { email, password },
+      })
+    ).status(),
   ).toBe(201);
   await db.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
   const locales = [

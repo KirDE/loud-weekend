@@ -20,7 +20,10 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => db.$disconnect());
 
-test("admin edits, reviews, diagnostics and audit survive reload", async ({ page }, testInfo) => {
+test("admin edits, reviews, diagnostics and audit survive reload", async ({
+  page,
+  baseURL,
+}, testInfo) => {
   await expect((await page.request.get("/api/admin")).status()).toBe(403);
   await page.goto("/submit");
   await page.getByLabel("Festival name").fill("Browser Metal Festival");
@@ -34,6 +37,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
   expect(
     (
       await page.request.post("/api/auth/register", {
+        headers: { origin: baseURL },
         data: { email: "browser-admin@example.test", password: "correct horse battery staple" },
       })
     ).status(),
@@ -464,10 +468,11 @@ test("artist favorites survive canonical renames and legacy names can be removed
   }
 });
 
-test("editor identity is rendered truthfully", async ({ page }) => {
+test("editor identity is rendered truthfully", async ({ page, baseURL }) => {
   expect(
     (
       await page.request.post("/api/auth/register", {
+        headers: { origin: baseURL },
         data: { email: "browser-editor@example.test", password: "correct horse battery staple" },
       })
     ).status(),
@@ -486,10 +491,11 @@ test("editor identity is rendered truthfully", async ({ page }) => {
 test(
   "allowlisted USER cannot enter or mutate the admin console",
   { tag: "@smoke" },
-  async ({ page }) => {
+  async ({ page, baseURL }) => {
     expect(
       (
         await page.request.post("/api/auth/register", {
+          headers: { origin: baseURL },
           data: { email: "browser-viewer@example.test", password: "correct horse battery staple" },
         })
       ).status(),

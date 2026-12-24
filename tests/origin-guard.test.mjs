@@ -3,11 +3,14 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const cookieAuthenticatedMutations = [
+  "app/api/auth/email-verification/request/route.ts",
+  "app/api/auth/login/route.ts",
   "app/api/auth/logout/route.ts",
   "app/api/auth/passkey/register/options/route.ts",
   "app/api/auth/passkey/register/verify/route.ts",
   "app/api/auth/passkey/login/options/route.ts",
   "app/api/auth/passkey/login/verify/route.ts",
+  "app/api/auth/register/route.ts",
   "app/api/admin/route.ts",
   "app/api/admin/importer-recipes/route.ts",
   "app/api/admin/changes/[id]/route.ts",

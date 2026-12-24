@@ -49,14 +49,21 @@ test("running order account copies are explicit, revisioned and isolated by acco
     const password = "synthetic-test-password";
     expect((await device.request.get(url)).status()).toBe(401);
     expect(
-      (await device.request.post("/api/auth/register/", { data: { email, password } })).status(),
+      (
+        await device.request.post("/api/auth/register/", { ...options, data: { email, password } })
+      ).status(),
     ).toBe(201);
     expect(
-      (await second.request.post("/api/auth/login/", { data: { email, password } })).ok(),
+      (
+        await second.request.post("/api/auth/login/", { ...options, data: { email, password } })
+      ).ok(),
     ).toBe(true);
     expect(
       (
-        await other.request.post("/api/auth/register/", { data: { email: otherEmail, password } })
+        await other.request.post("/api/auth/register/", {
+          ...options,
+          data: { email: otherEmail, password },
+        })
       ).status(),
     ).toBe(201);
 

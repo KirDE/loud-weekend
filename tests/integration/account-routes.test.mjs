@@ -172,7 +172,7 @@ test.before(async () => {
   // This suite owns only these registration identities; preserve shared audit actors.
   await db.user.deleteMany({
     where: {
-      email: { in: ["first@example.com", "second@example.com"] },
+      email: { in: ["first@example.com", "second@example.com", "parallel@example.com"] },
       adminAuditEntries: { none: {} },
     },
   });
@@ -318,10 +318,14 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   assert.match(ceremonyCookie, /HttpOnly/i);
   assert.match(ceremonyCookie, /SameSite=Strict/i);
   assert.match(ceremonyCookie, /Path=\/api\/auth\/passkey/i);
-  assert.equal(
-    (await passkeyClient.json("/api/auth/passkey/login/verify", "POST", { id: "unknown" })).status,
-    401,
-  );
+  const passkeyAnswer = await passkeyClient.json("/api/auth/passkey/login/verify", "POST", {
+    id: "unknown",
+  });
+  assert.equal(passkeyAnswer.status, 401);
+  const removedCeremony = passkeyAnswer.headers
+    .getSetCookie()
+    .find((value) => value.startsWith("festival_radar_passkey_ceremony=;"));
+  assert.match(removedCeremony, /Path=\/api\/auth\/passkey/i);
 
   assert.equal(
     (await anonymous.json("/api/auth/register", "POST", { email: "bad", password: "short" }))
@@ -350,6 +354,16 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     ).status,
     409,
   );
+  const parallelCredentials = {
+    email: "parallel@example.com",
+    password: "correct horse battery staple",
+  };
+  const parallelRegistrations = await Promise.all(
+    [new Client(), new Client()].map((client) =>
+      client.json("/api/auth/register", "POST", parallelCredentials),
+    ),
+  );
+  assert.deepEqual(parallelRegistrations.map((response) => response.status).sort(), [201, 409]);
   assert.equal(
     (
       await new Client().json("/api/auth/passkey/register/options", "POST", {

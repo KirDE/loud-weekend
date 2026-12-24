@@ -4,6 +4,7 @@ import { COSEALG } from "@simplewebauthn/server/helpers";
 import { decrypt, encrypt } from "@/lib/secrets";
 
 const CEREMONY_COOKIE = "festival_radar_passkey_ceremony";
+const CEREMONY_PATH = "/api/auth/passkey";
 const CEREMONY_SECONDS = 5 * 60;
 export const PASSKEY_ALGORITHMS: number[] = [COSEALG.ES256, COSEALG.EdDSA, COSEALG.RS256];
 
@@ -48,7 +49,7 @@ export async function setPasskeyCeremony(ceremony: PendingPasskeyCeremony) {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "strict",
-    path: "/api/auth/passkey",
+    path: CEREMONY_PATH,
     maxAge: CEREMONY_SECONDS,
     priority: "high",
   });
@@ -57,7 +58,7 @@ export async function setPasskeyCeremony(ceremony: PendingPasskeyCeremony) {
 export async function consumePasskeyCeremony<T extends PasskeyCeremony["kind"]>(kind: T) {
   const jar = await cookies();
   const value = jar.get(CEREMONY_COOKIE)?.value;
-  jar.delete(CEREMONY_COOKIE);
+  jar.delete({ name: CEREMONY_COOKIE, path: CEREMONY_PATH });
   if (!value) return null;
   try {
     const parsed = ceremonySchema.safeParse(JSON.parse(decrypt(value)));

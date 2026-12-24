@@ -34,12 +34,16 @@ for (const [language, labels] of Object.entries({
     page,
     context,
     request,
+    baseURL,
   }) => {
     requireLocalDisposableDatabase(process.env.DATABASE_URL);
     const auth = credentials();
     const db = createPrismaClient();
     try {
-      const registered = await context.request.post("/api/auth/register/", { data: auth });
+      const registered = await context.request.post("/api/auth/register/", {
+        headers: { origin: baseURL },
+        data: auth,
+      });
       expect(registered.status()).toBe(201);
       await page.setViewportSize({ width: 320, height: 760 });
       const url = page.getByRole("textbox", { name: labels[3] });
@@ -101,7 +105,7 @@ test("feed follows synced plans and published dates but never another account", 
   try {
     expect((await request.get(subscription)).status()).toBe(401);
     expect((await request.post(subscription, { headers })).status()).toBe(401);
-    const registered = await context.request.post("/api/auth/register/", { data: auth });
+    const registered = await context.request.post("/api/auth/register/", { headers, data: auth });
     expect(registered.status()).toBe(201);
     const { user } = await registered.json();
     expect(

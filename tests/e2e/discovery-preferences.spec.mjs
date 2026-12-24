@@ -22,6 +22,9 @@ const activeFilters = {
   maxDistance: "500",
 };
 
+const register = (page, origin, data) =>
+  page.request.post("/api/auth/register", { headers: { origin }, data });
+
 async function expectFilters(page, filters) {
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   await expect(
@@ -87,7 +90,7 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
   await expectFilters(page, activeFilters);
   await expect(page.locator(".festivalCard")).toHaveCount(0);
 
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   await page.goto("/en/planner/");
   await page.getByRole("button", { name: "Sync now", exact: true }).click();
   await expect(page.getByText("Everything is synchronized.")).toBeVisible();
@@ -97,9 +100,14 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
   const secondDevice = await browser.newContext({ baseURL });
   try {
     const secondPage = await secondDevice.newPage();
-    expect((await secondPage.request.post("/api/auth/login", { data: credentials })).ok()).toBe(
-      true,
-    );
+    expect(
+      (
+        await secondPage.request.post("/api/auth/login", {
+          headers: { origin: baseURL },
+          data: credentials,
+        })
+      ).ok(),
+    ).toBe(true);
     await secondPage.goto("/en/planner/");
     await secondPage
       .getByRole("button", { name: "Use account data on this device", exact: true })
@@ -262,7 +270,7 @@ test("taking remote favorites leaves unrelated unsynced planner data on this dev
     email: `discovery-conflict-${randomUUID()}@example.test`,
     password: "synthetic conflict test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   const headers = { origin: new URL(baseURL).origin };
   const favoritesPath = "/api/sync/favorites/";
   const initial = await page.request.put(favoritesPath, {
@@ -343,6 +351,7 @@ test("taking remote favorites leaves unrelated unsynced planner data on this dev
 
 test("keeping this device during a sync conflict sends the newest local attendance", async ({
   page,
+  baseURL,
 }) => {
   const local = { attendance: { "synthetic-fest": "going" } };
   await page.addInitScript(
@@ -356,7 +365,7 @@ test("keeping this device during a sync conflict sends the newest local attendan
     email: `discovery-keep-device-${randomUUID()}@example.test`,
     password: "synthetic conflict test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   await page.goto("/en/planner/");
   const attendance = page.locator(".planList select");
   await expect(attendance).toHaveValue("going");
@@ -393,6 +402,7 @@ test("keeping this device during a sync conflict sends the newest local attendan
 
 test("taking a remote plan preserves attendance changed while the account read is pending", async ({
   page,
+  baseURL,
 }) => {
   await page.addInitScript((key) => {
     if (!localStorage.getItem(key)) {
@@ -403,7 +413,7 @@ test("taking a remote plan preserves attendance changed while the account read i
     email: `discovery-pending-remote-${randomUUID()}@example.test`,
     password: "synthetic conflict test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   await page.goto("/en/planner/");
   const sync = page.getByRole("button", { name: "Sync now", exact: true });
   await sync.click();
@@ -454,7 +464,10 @@ test("taking a remote plan preserves attendance changed while the account read i
   expect(saved.document.payload.attendance).toEqual({ "synthetic-fest": "maybe" });
 });
 
-test("pull finds the first account document created after the planner opened", async ({ page }) => {
+test("pull finds the first account document created after the planner opened", async ({
+  page,
+  baseURL,
+}) => {
   await page.addInitScript(
     ({ key, filters }) => {
       if (!localStorage.getItem(key)) {
@@ -470,7 +483,7 @@ test("pull finds the first account document created after the planner opened", a
     email: `discovery-first-pull-${randomUUID()}@example.test`,
     password: "synthetic filter test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   await page.goto("/en/planner/");
   const pull = page.getByRole("button", { name: "Use account data on this device", exact: true });
 
@@ -502,7 +515,7 @@ test("pull finds the first account document created after the planner opened", a
   await expect(page.locator(".planList select")).toHaveValue("going", { timeout: 4000 });
 });
 
-test("merging into the account leaves a newer device edit intact", async ({ page }) => {
+test("merging into the account leaves a newer device edit intact", async ({ page, baseURL }) => {
   await page.addInitScript((key) => {
     if (!localStorage.getItem(key)) {
       localStorage.setItem(key, JSON.stringify({ attendance: { "synthetic-fest": "going" } }));
@@ -512,7 +525,7 @@ test("merging into the account leaves a newer device edit intact", async ({ page
     email: `discovery-pending-merge-${randomUUID()}@example.test`,
     password: "synthetic merge test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   await page.goto("/en/planner/");
 
   const writeStarted = Promise.withResolvers();
@@ -558,7 +571,7 @@ test("retrying a partial account merge keeps remote values already merged", asyn
     email: `discovery-partial-merge-${randomUUID()}@example.test`,
     password: "synthetic merge test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   const favoritesUrl = "/api/sync/favorites/";
   const headers = { origin: new URL(baseURL).origin };
   expect(
@@ -603,6 +616,7 @@ test("retrying a partial account merge keeps remote values already merged", asyn
 
 test("keeping this device in a merge conflict also preserves the merged account favorites", async ({
   page,
+  baseURL,
 }) => {
   await page.addInitScript((key) => {
     if (!localStorage.getItem(key)) {
@@ -613,7 +627,7 @@ test("keeping this device in a merge conflict also preserves the merged account 
     email: `discovery-merge-conflict-${randomUUID()}@example.test`,
     password: "synthetic merge test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   await page.goto("/en/planner/");
   const sync = page.getByRole("button", { name: "Sync now", exact: true });
   await sync.click();
@@ -663,7 +677,7 @@ test("an invalid account write acknowledgement cannot replace device choices", a
     email: `discovery-write-ack-${randomUUID()}@example.test`,
     password: "synthetic merge test password",
   };
-  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await register(page, baseURL, credentials)).status()).toBe(201);
   const favoritesUrl = "/api/sync/favorites/";
   expect(
     (
