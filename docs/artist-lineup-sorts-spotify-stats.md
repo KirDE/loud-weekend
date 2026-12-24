@@ -15,6 +15,8 @@ applied to any database by this task.
 `Artist.freshness` and `Artist.recentSetlists` are JSON columns, so the catalogue
 repository checks their shape on read. The artist page leaves out the refresh
 intervals unless all three are stored, and any setlist without date, venue and URL.
+It leaves out the sources section when no identity, Spotify statistics, provenance or
+refresh intervals are stored.
 
 Stats refresh runs hourly through the `spotify-stats` collection timer, with a
 24-hour gate on each verified artist observation and the shared artist-enrichment

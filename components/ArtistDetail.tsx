@@ -30,6 +30,11 @@ export function ArtistDetail({
   const countLabel = `${appearances.length} ${festivalWord}`;
   const sentence =
     language === "ru" ? `${announcement}: ${countLabel}` : `${countLabel} ${announcement}`;
+  const hasSources =
+    Object.values(artist.identities).some(Boolean) ||
+    artist.spotifyStats ||
+    artist.provenance.length > 0 ||
+    artist.freshness;
   return (
     <div className="artistPage">
       <div className="artistToolbar">
@@ -181,35 +186,37 @@ export function ArtistDetail({
             </Link>
           ))}
       </section>
-      <details className="artistSources">
-        <summary>{t("sourcesAndIdentities")}</summary>
-        {Object.entries(artist.identities).map(
-          ([source, id]) =>
-            id && (
-              <code key={source}>
-                {source}: {id}
-              </code>
-            ),
-        )}
-        {artist.spotifyStats && (
-          <a href={artist.spotifyStats.sourceUrl} target="_blank" rel="noreferrer">
-            {t("spotifyFollowers")}: Spotify Web API · {t("checked")}{" "}
-            {artist.spotifyStats.checkedAt}
-          </a>
-        )}
-        {artist.provenance.map((item, index) => (
-          <a href={item.url} key={`${item.source}-${index}`} target="_blank" rel="noreferrer">
-            {item.field}: {item.source} · {t("checked")} {item.checkedAt}
-          </a>
-        ))}
-        {artist.freshness && (
-          <p className="freshnessNote">
-            {t("freshnessProfile")} {artist.freshness.profile.cadenceDays} {t("freshnessDays")};{" "}
-            {t("freshnessMusic")} {artist.freshness.music.cadenceDays} {t("freshnessDays")};{" "}
-            {t("freshnessSetlists")} {artist.freshness.setlists.cadenceDays} {t("freshnessDays")}.
-          </p>
-        )}
-      </details>
+      {hasSources && (
+        <details className="artistSources">
+          <summary>{t("sourcesAndIdentities")}</summary>
+          {Object.entries(artist.identities).map(
+            ([source, id]) =>
+              id && (
+                <code key={source}>
+                  {source}: {id}
+                </code>
+              ),
+          )}
+          {artist.spotifyStats && (
+            <a href={artist.spotifyStats.sourceUrl} target="_blank" rel="noreferrer">
+              {t("spotifyFollowers")}: Spotify Web API · {t("checked")}{" "}
+              {artist.spotifyStats.checkedAt}
+            </a>
+          )}
+          {artist.provenance.map((item, index) => (
+            <a href={item.url} key={`${item.source}-${index}`} target="_blank" rel="noreferrer">
+              {item.field}: {item.source} · {t("checked")} {item.checkedAt}
+            </a>
+          ))}
+          {artist.freshness && (
+            <p className="freshnessNote">
+              {t("freshnessProfile")} {artist.freshness.profile.cadenceDays} {t("freshnessDays")};{" "}
+              {t("freshnessMusic")} {artist.freshness.music.cadenceDays} {t("freshnessDays")};{" "}
+              {t("freshnessSetlists")} {artist.freshness.setlists.cadenceDays} {t("freshnessDays")}.
+            </p>
+          )}
+        </details>
+      )}
       <CorrectionReportForm identity={{ target: "artist", slug: artist.slug }} />
     </div>
   );
