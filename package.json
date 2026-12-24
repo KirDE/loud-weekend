@@ -18,7 +18,7 @@
     "timetables:import": "node scripts/import-timetable.mjs",
     "enrich:artists": "node scripts/enrich-artists.mjs",
     "test:artist-enrichment": "node scripts/run-test-suite.mjs artist-enrichment",
-    "test:artist-enrichment-db": "node scripts/run-test-suite.mjs artist-enrichment-db",
+    "test:artist-enrichment-db": "node scripts/run-test-suite.mjs artist-enrichment-db && node scripts/run-test-suite.mjs artist-links-db",
     "resolve:artists": "node scripts/resolve-artist-identities.mjs",
     "test:data": "node --import tsx --test \"tests/!(*.e2e).test.{mjs,ts,tsx}\"",
     "test:routes": "node scripts/test-locale-routes.mjs",

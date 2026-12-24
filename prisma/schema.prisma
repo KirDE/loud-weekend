@@ -500,6 +500,8 @@ model Artist {
   /// Last completed MusicBrainz check, and why it established no identity.
   enrichmentCheckedAt DateTime?
   enrichmentReason String?
+  /// Last completed check of the official links.
+  linksCheckedAt DateTime?
   identityState  ArtistIdentityState
   topTracks      String[]
   recentSetlists Json
@@ -534,6 +536,10 @@ model ArtistLink {
   url      String
   source   String
   verified Boolean @default(false)
+  /// The link rule, not an editor, verified the address.
+  automatic Boolean @default(false)
+  /// Why the public page leaves out a verified address: gone, foreign or unknown.
+  withdrawnReason String?
   position Int     @default(0)
   artist   Artist  @relation(fields: [artistId], references: [id], onDelete: Cascade)
 

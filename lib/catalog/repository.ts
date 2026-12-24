@@ -386,12 +386,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           row.identities.map(({ provider, externalId }) => [provider, externalId]),
         ) as ArtistProfile["identities"],
         identityState: lower(row.identityState),
-        links: row.links.map(({ label, url, source, verified }) => ({
-          label,
-          url,
-          source: source as ArtistProfile["links"][number]["source"],
-          verified,
-        })),
+        links: row.links
+          .filter(({ withdrawnReason }) => !withdrawnReason)
+          .map(({ label, url, source, verified }) => ({
+            label,
+            url,
+            source: source as ArtistProfile["links"][number]["source"],
+            verified,
+          })),
         spotifyStats:
           row.spotifyStatsCheckedAt &&
           row.spotifyStatsArtistId &&

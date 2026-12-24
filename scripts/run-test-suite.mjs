@@ -16,6 +16,7 @@ export const suites = {
   "admin:integration": [oneByOne],
   "artist-enrichment": ["--experimental-strip-types"],
   "artist-enrichment-db": ["--experimental-strip-types"],
+  "artist-links-db": tsx,
   "catalog-db": [...tsx, oneByOne],
   "catalog-repository": tsx,
   "due-worker": [...tsx, oneByOne],

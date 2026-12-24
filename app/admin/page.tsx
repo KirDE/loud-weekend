@@ -86,6 +86,12 @@ export default async function AdminPage({
         officialUrl: links.find(
           ({ label, source }) => label === "Official site" && source === "official",
         )?.url,
+        siteCandidates: links
+          .filter(
+            ({ label, source, verified }) =>
+              label === "Official site" && source === "musicbrainz" && !verified,
+          )
+          .map(({ url }) => url),
         socialCandidates: links
           .filter(
             ({ label, source, verified }) =>

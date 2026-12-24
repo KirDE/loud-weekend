@@ -61,6 +61,7 @@ type EditableArtist = {
   officialUrl?: string;
   biography?: string;
   verifiedOfficialSite: boolean;
+  siteCandidates: string[];
   socialCandidates: string[];
 };
 type Operator = { email: string; role: "USER" | "EDITOR" | "ADMIN" };
@@ -695,10 +696,16 @@ export function AdminConsole({
                         type="url"
                         value={artistDraft.officialUrl ?? selectedArtist.officialUrl ?? ""}
                         placeholder="https://…"
+                        list="artist-site-candidates"
                         onChange={(event) =>
                           setArtistDraft((value) => ({ ...value, officialUrl: event.target.value }))
                         }
                       />
+                      <datalist id="artist-site-candidates">
+                        {selectedArtist.siteCandidates.map((url) => (
+                          <option value={url} key={url} />
+                        ))}
+                      </datalist>
                     </label>
                     <button
                       disabled={!Object.keys(artistDraft).length}
