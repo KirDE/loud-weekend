@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { sharedSeasonYear } from "@/lib/catalog/seasons";
 import type { SuggestionArtist } from "@/lib/discovery-suggestions";
-import type { DiscoveryArtist } from "@/lib/discovery-artists";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { CatalogFreshness } from "@/lib/domain/freshness";
 import type { Festival } from "@/lib/domain/festival";
@@ -30,7 +29,7 @@ export function HomeContent({
   years: readonly number[];
   freshness: CatalogFreshness;
   discoveryLineups?: DiscoveryLineups;
-  matchingArtists?: readonly DiscoveryArtist[];
+  matchingArtists?: readonly SuggestionArtist[];
   suggestionArtists?: readonly SuggestionArtist[];
 }) {
   const { t, language } = useLanguage();

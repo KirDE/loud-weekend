@@ -47,11 +47,7 @@ import {
   lineupPreviewArtists,
 } from "@/lib/festival-lineup";
 
-import {
-  festivalArtistMatch,
-  matchesArtistMode,
-  type DiscoveryArtist,
-} from "@/lib/discovery-artists";
+import { festivalArtistMatch, matchesArtistMode } from "@/lib/discovery-artists";
 import { DiscoveryArtistPicker } from "./DiscoveryArtistPicker";
 import { DiscoverySearch } from "./DiscoverySearch";
 import {
@@ -80,7 +76,7 @@ export function FestivalExplorer({
   festivals: Festival[];
   freshness?: CatalogFreshness;
   discoveryLineups?: DiscoveryLineups;
-  matchingArtists?: readonly DiscoveryArtist[];
+  matchingArtists?: readonly SuggestionArtist[];
   suggestionArtists?: readonly SuggestionArtist[];
 }) {
   const { language, locale, t } = useLanguage();
