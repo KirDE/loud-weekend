@@ -73,7 +73,7 @@ function cleanHttps(value: string) {
 }
 
 const exactUrl = z.string().max(2048).refine(cleanHttps);
-export const ticketLinkAuthority = z.strictObject({
+const ticketLinkAuthority = z.strictObject({
   url: exactUrl,
   text: label,
   scopeMarker: marker.optional(),
@@ -275,7 +275,7 @@ function anchorDestination(selected: Selection, entryUrl: string) {
     : undefined;
 }
 
-export function readVerifiedTicketLink(
+function readVerifiedTicketLink(
   html: CheerioAPI,
   dateScope: Selection,
   path: string,
