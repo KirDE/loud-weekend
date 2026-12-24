@@ -12,10 +12,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const admin = await currentAdmin();
   if (!admin) return error("Forbidden", 403);
   try {
-    const decision = (await readAdminBody(request))?.decision;
-    if (decision !== "approve" && decision !== "reject")
+    const { decision, correction = false } = (await readAdminBody(request)) ?? {};
+    if ((decision !== "approve" && decision !== "reject") || typeof correction !== "boolean")
       throw new AdminRequestError("invalid_values", "Invalid decision");
-    const outcome = await decideChange((await params).id, decision, admin);
+    const outcome = await decideChange((await params).id, decision, admin, correction);
     if ("conflict" in outcome) return NextResponse.json(outcome.conflict, { status: 409 });
     return NextResponse.json(outcome.decided);
   } catch (cause) {

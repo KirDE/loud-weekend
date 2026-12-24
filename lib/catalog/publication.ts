@@ -3,6 +3,7 @@ import {
   catalogueConflict,
   invalidValues,
 } from "../admin-request-error.ts";
+import { adminFestivalAlert, readOtherHalf } from "./admin-change-alerts.ts";
 import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
 import { openHiddenEdition } from "./new-edition.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
@@ -1216,6 +1217,8 @@ export async function publishAdminFestivalChange(
       draftId?: string | null;
     };
     actorLabel: string;
+    /** The editor's mark that this change repairs the catalogue and is no news. */
+    correction?: boolean;
   },
 ) {
   const sourceId = `admin:${input.change.id}`;
@@ -1274,6 +1277,17 @@ export async function publishAdminFestivalChange(
     },
     artistResolver(db, observedAt),
   );
+  const other = await readOtherHalf(db, input.change);
+  const receipt = {
+    festivalSlug: input.change.resourceKey,
+    editionYear: applied.edition.year,
+    evidence: {
+      adminChangeId: input.change.id,
+      sourceEvidence: input.change.sourceEvidence,
+      ...(input.correction && { correction: true }),
+      changes: [await appliedAdminChange(db, applied, input.change.field, afterValue)],
+    },
+  };
   return createPublication(db, {
     source: CatalogPublicationSource.ADMIN,
     sourceId,
@@ -1283,16 +1297,15 @@ export async function publishAdminFestivalChange(
     actorLabel: input.actorLabel,
     fields: applied.changedFields,
     affectedArtistIds: applied.affectedArtistIds,
-    previousArtistIds: applied.previousArtistIds,
-    evidence: {
-      adminChangeId: input.change.id,
-      sourceEvidence: input.change.sourceEvidence,
-      changes: [await appliedAdminChange(db, applied, input.change.field, afterValue)],
-    },
+    // A correction is no news, and an artist from the other list of the draft is not new.
+    previousArtistIds: input.correction
+      ? undefined
+      : applied.previousArtistIds?.concat(other?.publication?.affectedArtistIds ?? []),
+    evidence: receipt.evidence,
     effects: {
       sourceNote: { none: "The edition page reads the source from this receipt" },
       sourceClock: observedAt,
-      festivalAlert: { none: "An administrator change does not alert festival followers" },
+      festivalAlert: await adminFestivalAlert(db, receipt, other),
       playlist: "refresh",
     },
   });

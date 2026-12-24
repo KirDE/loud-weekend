@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
 import { SavedAlerts } from "./SavedAlerts";
 
+/** Only the types that a catalogue publication can create today; see docs/notifications.md. */
 const events = [
   "ARTIST_ADDED",
   "ARTIST_CANCELLED",
@@ -13,7 +14,6 @@ const events = [
   "TICKETS_ON_SALE",
   "TICKETS_LOW",
   "TICKETS_SOLD_OUT",
-  "TIMETABLE_PUBLISHED",
 ] as const;
 const channels = ["EMAIL", "TELEGRAM", "WEB_PUSH"] as const;
 const frequencies = ["IMMEDIATE", "DAILY", "WEEKLY"] as const;
@@ -89,7 +89,8 @@ type Copy = {
   providerReady: string;
   providerUnavailable: string;
   attempts: string;
-  eventNames: Record<(typeof events)[number], string>;
+  /** A saved alert keeps its name while its type is not offered. */
+  eventNames: Record<(typeof events)[number] | "TIMETABLE_PUBLISHED", string>;
   channelNames: Record<Channel, string>;
   frequencyNames: Record<(typeof frequencies)[number], string>;
 };
@@ -488,6 +489,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         emailVerified={emailVerified}
         busy={busy}
         labels={t}
+        kinds={events}
         send={(method, body) => {
           focusResult.current = true;
           void call(
@@ -752,7 +754,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             <div className="preferenceRow" key={p.id}>
               <span>
                 <strong>
-                  {t.eventNames[p.eventType as (typeof events)[number]] || p.eventType}
+                  {t.eventNames[p.eventType as keyof Copy["eventNames"]] || p.eventType}
                 </strong>
                 <small>
                   {p.artistId

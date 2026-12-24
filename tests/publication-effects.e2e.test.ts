@@ -219,7 +219,7 @@ test("each writer keeps its own effects of a catalogue change", () => {
       "automatic import": effects(false, true, true, true),
       "signed roster decision": effects(true, true, false, false),
       "line-up day import": effects(false, false, false, false),
-      "administrator change": effects(false, true, false, true),
+      "administrator change": effects(false, true, true, true),
     },
   );
   assert.deepEqual(

@@ -35,6 +35,9 @@ import { useLanguage, type Language, type AdminTranslationKey } from "./Language
 
 import { LifecycleReviewQueue } from "./LifecycleReviewQueue";
 
+/** Approving one of these fields alerts festival followers; see lib/catalog/admin-change-alerts.ts. */
+const alertFields = ["startDate", "endDate", "ticketStatus", "headliners", "lineup"];
+
 type Section = "content" | "review" | "submissions" | "assets" | "diagnostics" | "audit";
 type Submission = {
   reference: string;
@@ -112,6 +115,7 @@ export function AdminConsole({
   const selected = festivals.find((item) => item.slug === selectedSlug) ?? festivals[0];
   const router = useRouter();
   const [decisions, setDecisions] = useState<Record<string, ReviewChange["status"]>>({});
+  const [corrections, setCorrections] = useState<Record<string, boolean>>({});
   const changes = initialChanges.map((change) => {
     const status = decisions[change.id];
     return change.status === "pending" && status
@@ -182,7 +186,10 @@ export function AdminConsole({
       const response = await fetch(`/api/admin/changes/${id}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision: status === "approved" ? "approve" : "reject" }),
+        body: JSON.stringify({
+          decision: status === "approved" ? "approve" : "reject",
+          correction: corrections[id],
+        }),
       });
       if (response.status === 409) {
         const body = await response.json();
@@ -448,6 +455,18 @@ export function AdminConsole({
                   change.status === "pending" && <p>{ta("coordinatesReview")}</p>}
                 {change.status === "pending" ? (
                   <div className="reviewActions">
+                    {alertFields.includes(change.field) && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={corrections[change.id] ?? false}
+                          onChange={(event) =>
+                            setCorrections((v) => ({ ...v, [change.id]: event.target.checked }))
+                          }
+                        />{" "}
+                        {ta("correctionMark")}
+                      </label>
+                    )}
                     <button
                       className="secondary"
                       aria-disabled={deciding[change.id]}

@@ -11,7 +11,6 @@ const events = [
   "TICKETS_ON_SALE",
   "TICKETS_LOW",
   "TICKETS_SOLD_OUT",
-  "TIMETABLE_PUBLISHED",
 ];
 
 test.beforeAll(async () => {
@@ -57,6 +56,10 @@ test("canonical event values persist and authenticated mobile layout does not ov
     .locator("option")
     .evaluateAll((options) => options.map((option) => option.value).filter(Boolean));
   expect(scopeOptions.length).toBeGreaterThan(0);
+  const eventOptions = await eventSelect
+    .locator("option")
+    .evaluateAll((options) => options.map((option) => option.value));
+  expect(eventOptions).toEqual(["ARTIST_ADDED", ...events]);
   // Alert matching relies on the page saving festival slugs.
   expect(await db.festival.count({ where: { slug: { in: scopeOptions } } })).toBe(
     scopeOptions.length,

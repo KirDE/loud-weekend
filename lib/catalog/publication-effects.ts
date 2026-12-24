@@ -1,4 +1,4 @@
-import type { CatalogPublicationSource, Prisma } from "@prisma/client";
+import type { CatalogPublication, CatalogPublicationSource, Prisma } from "@prisma/client";
 import {
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
@@ -20,7 +20,8 @@ export type PublicationEffects = {
 
 /**
  * Record one catalogue change and its effects in the caller's transaction.
- * No other code creates a publication. A changed roster always serves the followers of its new artists.
+ * No other code creates a publication. A changed roster serves the followers of its new artists
+ * unless the writer leaves out the previous artists.
  */
 export async function createPublication(
   db: Prisma.TransactionClient,
@@ -83,16 +84,23 @@ export async function createPublication(
     await db.catalogPlaylistRefresh.create({
       data: { publicationId: publication.id, festivalSlug },
     });
-  if (Array.isArray(festivalAlert)) {
-    if (festivalAlert.some(({ festivalId }) => festivalId !== `${festivalSlug}:${editionYear}`))
-      throw new Error("Notification edition mismatch");
-    await db.ingestionNotificationOutbox.createMany({
-      data: uniqueNotificationEvents(festivalAlert).map((event) => ({
-        publicationId: publication.id,
-        dedupeKey: event.dedupeKey,
-        event: event as Prisma.InputJsonValue,
-      })),
-    });
-  }
+  if (Array.isArray(festivalAlert)) await stageFestivalAlert(db, publication, festivalAlert);
   return { ...publication, playlistRefreshRequested: playlist === "refresh" };
+}
+
+export async function stageFestivalAlert(
+  db: Prisma.TransactionClient,
+  publication: Pick<CatalogPublication, "id" | "festivalSlug" | "editionYear">,
+  events: PublishedNotificationEvent[],
+) {
+  const edition = `${publication.festivalSlug}:${publication.editionYear}`;
+  if (events.some(({ festivalId }) => festivalId !== edition))
+    throw new Error("Notification edition mismatch");
+  await db.ingestionNotificationOutbox.createMany({
+    data: uniqueNotificationEvents(events).map((event) => ({
+      publicationId: publication.id,
+      dedupeKey: event.dedupeKey,
+      event: event as Prisma.InputJsonValue,
+    })),
+  });
 }

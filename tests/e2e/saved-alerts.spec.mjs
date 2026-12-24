@@ -69,12 +69,12 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
 
   await section.getByRole("checkbox", { name: "Synthetic South" }).press("Space");
   const kinds = section.getByRole("group", { name: "Kinds of alerts" });
-  await kinds.getByRole("checkbox", { name: "All (7)" }).press("Space");
+  await kinds.getByRole("checkbox", { name: "All (6)" }).press("Space");
   await kinds.getByRole("checkbox", { name: "Tickets low" }).press("Space");
   await section.getByRole("checkbox", { name: "Sample Artist" }).press("Space");
   await section.getByLabel("Frequency").selectOption("DAILY");
   await expect(section).toContainText(
-    "Festivals: 2 · Kinds: 6 · Artists: 1 · Alerts in total: 13.",
+    "Festivals: 2 · Kinds: 5 · Artists: 1 · Alerts in total: 11.",
   );
   await expect(section).not.toContainText("Already saved");
   await expect(save).toBeEnabled();
@@ -96,11 +96,11 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
   await save.press("Enter");
   await expect(result).toHaveText("Saved.");
   await expect(section).toContainText(
-    "Already saved: 13. Existing alerts are turned on again and change to “Daily”.",
+    "Already saved: 11. Existing alerts are turned on again and change to “Daily”.",
   );
   await expect(result).toBeInViewport({ ratio: 1 });
   await expect(result).toBeFocused();
-  await expect(page.locator(".preferenceRow")).toHaveCount(13);
+  await expect(page.locator(".preferenceRow")).toHaveCount(11);
   expect(
     await db.notificationPreference.groupBy({
       by: ["festivalId", "frequency"],
@@ -109,8 +109,8 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
       orderBy: { festivalId: "asc" },
     }),
   ).toEqual([
-    { festivalId: "synthetic-alpine", frequency: "DAILY", _count: 6 },
-    { festivalId: "synthetic-west", frequency: "DAILY", _count: 6 },
+    { festivalId: "synthetic-alpine", frequency: "DAILY", _count: 5 },
+    { festivalId: "synthetic-west", frequency: "DAILY", _count: 5 },
   ]);
   expect(await db.artistWatch.count({ where: { userId, enabled: true } })).toBe(1);
 
@@ -122,15 +122,15 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
     await page.goto(`/${language}/notifications/`);
     await page.locator(".languagePicker select").selectOption(language);
     const form = page.getByRole("region", { name: title });
-    await expect(form.getByRole("checkbox")).toHaveCount(14);
-    await expect(form.getByRole("button", { name: /\(13\)$/ })).toBeVisible();
+    await expect(form.getByRole("checkbox")).toHaveCount(13);
+    await expect(form.getByRole("button", { name: /\(11\)$/ })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       360,
     );
   }
 
-  await section.getByRole("button", { name: /^Turn off alerts .* \(13\)$/ }).press("Enter");
+  await section.getByRole("button", { name: /^Turn off alerts .* \(11\)$/ }).press("Enter");
   await expect(section.getByRole("button", { name: /^Turn off alerts/ })).toHaveCount(0);
   await expect(result).toBeInViewport({ ratio: 1 });
   await expect(result).toBeFocused();
