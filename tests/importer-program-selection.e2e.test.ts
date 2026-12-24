@@ -479,8 +479,10 @@ test("admin refresh checks the selected program and queues a fenced review witho
 test("the ordinary program attempt can publish and replay its exact lineup event", async (t) => {
   const f = await fixture(t);
   await f.selectPredecessor();
-  await db.user.create({
-    data: { id: OPERATOR_ID, email: "program-operator@example.test", role: "ADMIN" },
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
   const target = await f.target();
   await changeRecipeActivation(db, {
@@ -626,9 +628,14 @@ test("only a current sealed native parser failure emits its exact repair event",
 
   const oldSource = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.equal(oldSource.nextRunAt!.getTime() - oldSource.lastAttemptAt!.getTime(), 6 * 3600_000);
+  // Other suites leave due events in this database. Requeue only this fixture's row, ahead of them.
+  const drain = async (send: Parameters<typeof drainImportEvents>[1]) => {
+    await db.operationalState.update({ where: { key }, data: { payload, updatedAt: new Date(0) } });
+    return drainImportEvents(db, send, 1);
+  };
   const sent: unknown[] = [];
   assert.deepEqual(
-    await drainImportEvents(db, async (notice) => {
+    await drain(async (notice) => {
       assert.deepEqual(notice, event);
       throw new Error("Synthetic receiver outage");
     }),
@@ -638,14 +645,14 @@ test("only a current sealed native parser failure emits its exact repair event",
   const retryPayload = retry.payload as Prisma.JsonObject;
   assert.equal(retryPayload.status, "pending");
   assert(new Date(String(retryPayload.notBefore)) > new Date());
-  await db.operationalState.update({ where: { key }, data: { payload } });
-  await drainImportEvents(db, async (notice) => {
+  const deliver = async (notice: unknown) => {
     sent.push(notice);
-  });
-  await drainImportEvents(db, async (notice) => {
-    sent.push(notice);
-  });
+  };
+  assert.deepEqual(await drain(deliver), { delivered: 1, failed: 0 });
+  assert.deepEqual(await drain(deliver), { delivered: 0, failed: 0 });
   assert.deepEqual(sent, [event]);
+  const settled = await db.operationalState.findUniqueOrThrow({ where: { key } });
+  assert.deepEqual(settled.payload, { ...payload, status: "done" });
   assert.equal(await readProgramRepairEvent(db, event), outbox.completedAt);
   assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), oldSource);
 
