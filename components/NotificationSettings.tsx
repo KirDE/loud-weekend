@@ -14,6 +14,7 @@ const events = [
   "TICKETS_ON_SALE",
   "TICKETS_LOW",
   "TICKETS_SOLD_OUT",
+  "TIMETABLE_PUBLISHED",
 ] as const;
 const channels = ["EMAIL", "TELEGRAM", "WEB_PUSH"] as const;
 const frequencies = ["IMMEDIATE", "DAILY", "WEEKLY"] as const;
@@ -89,8 +90,7 @@ type Copy = {
   providerReady: string;
   providerUnavailable: string;
   attempts: string;
-  /** A saved alert keeps its name while its type is not offered. */
-  eventNames: Record<(typeof events)[number] | "TIMETABLE_PUBLISHED", string>;
+  eventNames: Record<(typeof events)[number], string>;
   channelNames: Record<Channel, string>;
   frequencyNames: Record<(typeof frequencies)[number], string>;
 };

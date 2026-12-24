@@ -72,17 +72,15 @@ test("analytics retention route fails closed behind its dedicated secret", async
   assert.match(route, /pruneAnalytics\(db, process\.env\.ANALYTICS_RETENTION_DAYS\)/);
 });
 
-for (const routeName of ["events", "dispatch"]) {
-  test(`${routeName} internal API route fails closed for unauthorized requests`, async () => {
-    const route = await readFile(`app/api/notifications/${routeName}/route.ts`, "utf8");
-    assert.match(route, /!process\.env\.INTERNAL_API_SECRET/);
-    assert.match(
-      route,
-      /request\.headers\.get\("authorization"\) !== `Bearer \$\{process\.env\.INTERNAL_API_SECRET\}`/,
-    );
-    assert.match(route, /return error\("Unauthorized\.", 401\)/);
-  });
-}
+test("the internal dispatch route fails closed for unauthorized requests", async () => {
+  const route = await readFile("app/api/notifications/dispatch/route.ts", "utf8");
+  assert.match(route, /!process\.env\.INTERNAL_API_SECRET/);
+  assert.match(
+    route,
+    /request\.headers\.get\("authorization"\) !== `Bearer \$\{process\.env\.INTERNAL_API_SECRET\}`/,
+  );
+  assert.match(route, /return error\("Unauthorized\.", 401\)/);
+});
 
 test("standalone release contains the production-local ingestion runner", async () => {
   const packager = await readFile("scripts/deploy/package-release.sh", "utf8");

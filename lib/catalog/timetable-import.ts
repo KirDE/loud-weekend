@@ -1,7 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { notificationEventsForChanges } from "../ingestion/notification-events.ts";
 import { isOfficialTimetableSource, validateFestivalTimetable } from "../timetables.ts";
 import type { Festival, TimetableEntry } from "../domain/festival.ts";
+import { createPublication } from "./publication-effects.ts";
 
 export async function importTimetable(
   db: PrismaClient,
@@ -60,19 +62,19 @@ export async function importTimetable(
       }
       const normalize = (items: TimetableEntry[]) =>
         items
-          .map((item) => [
-            item.date,
-            item.stage,
-            item.start,
-            item.artist,
-            item.timeZone,
-            item.status,
-            item.sourceUrl,
-            new Date(item.observedAt).toISOString(),
-            item.sourcePerformanceId ?? null,
-            item.window ? new Date(item.window.startsAt).toISOString() : null,
-            item.window ? new Date(item.window.endsAt).toISOString() : null,
-          ])
+          .map((item) => ({
+            date: item.date,
+            stage: item.stage,
+            start: item.start,
+            artist: item.artist,
+            timeZone: item.timeZone,
+            status: item.status,
+            sourceUrl: item.sourceUrl,
+            observedAt: new Date(item.observedAt).toISOString(),
+            sourcePerformanceId: item.sourcePerformanceId ?? null,
+            startsAt: item.window ? new Date(item.window.startsAt).toISOString() : null,
+            endsAt: item.window ? new Date(item.window.endsAt).toISOString() : null,
+          }))
           .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const before = normalize(
         current.timetable.map((row) => ({
@@ -94,7 +96,13 @@ export async function importTimetable(
       const after = normalize(entries);
       const hash = (value: unknown) =>
         createHash("sha256").update(JSON.stringify(value)).digest("hex");
-      const changed = hash(before) !== hash(after);
+      const summary = {
+        beforeCount: before.length,
+        afterCount: after.length,
+        beforeHash: hash(before),
+        afterHash: hash(after),
+      };
+      const changed = summary.beforeHash !== summary.afterHash;
       if (!checkOnly && changed) {
         await tx.timetablePerformance.deleteMany({ where: { editionId: current.id } });
         await tx.timetablePerformance.createMany({
@@ -113,15 +121,58 @@ export async function importTimetable(
             endsAt: entry.window ? new Date(entry.window.endsAt) : null,
           })),
         });
+        // A newer observation of the same performances is stored, but it is not a published change.
+        const performances = (items: typeof after) =>
+          items.map(({ observedAt: _observedAt, ...performance }) => performance);
+        if (hash(performances(before)) !== hash(performances(after))) {
+          const { slug, name } = current.festival;
+          const actorLabel = "reviewed-timetable-import";
+          await tx.adminAuditEntry.create({
+            data: {
+              action: "timetable.publish",
+              actorLabel,
+              target: current.id,
+              resourceKind: "FESTIVAL",
+              resourceKey: slug,
+              beforeValue: before,
+              afterValue: after,
+            },
+          });
+          const days = [...new Set([after[0].date, after[after.length - 1].date])].join(" to ");
+          const firstTimetable = notificationEventsForChanges(
+            { slug, name, editionYear: current.year },
+            [
+              {
+                kind: "timetable_published",
+                field: "timetable",
+                after: days,
+                reviewRequired: false,
+              },
+            ],
+            new Date().toISOString(),
+          );
+          await createPublication(tx, {
+            source: "ADMIN",
+            sourceId: `timetable:${randomUUID()}`,
+            festivalSlug: slug,
+            editionId: current.id,
+            editionYear: current.year,
+            actorLabel,
+            fields: ["timetable"],
+            evidence: { sourceUrls: [...new Set(after.map((item) => item.sourceUrl))], ...summary },
+            effects: {
+              sourceNote: { none: "Each performance names its source" },
+              sourceClock: { none: "Each performance has its own observation time" },
+              festivalAlert:
+                current.recordState === "CURRENT" && !before.length
+                  ? firstTimetable
+                  : { none: "Only the first timetable of a current edition has an alert" },
+              playlist: { none: "The roster does not change" },
+            },
+          });
+        }
       }
-      return {
-        checkOnly,
-        changed: changed ? 1 : 0,
-        beforeCount: before.length,
-        afterCount: after.length,
-        beforeHash: hash(before),
-        afterHash: hash(after),
-      };
+      return { checkOnly, changed: changed ? 1 : 0, ...summary };
     },
     { isolationLevel: "Serializable" },
   );

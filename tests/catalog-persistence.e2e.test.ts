@@ -29,6 +29,9 @@ test.before(async () => {
 });
 
 test.after(async () => {
+  await db.ingestionNotificationOutbox.deleteMany({
+    where: { publication: { festivalSlug: slug } },
+  });
   await db.festival.deleteMany({ where: { slug } });
   await db.$executeRaw`DELETE FROM "OperationalState" WHERE key = 'synthetic-persistence-test'`;
   await db.$disconnect();

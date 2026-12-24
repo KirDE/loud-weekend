@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
+import { importTimetable } from "../lib/catalog/timetable-import.ts";
 import {
   publishAdminFestivalChange,
   publishReviewedRosterAdditions,
@@ -97,6 +98,19 @@ const writers = {
       entries: [{ artistSlug: imported.slug, dates: [startDate], status: "announced" }],
     };
     await importLineupDays(db, document, false);
+  },
+  async "timetable import"() {
+    const performance = {
+      date: startDate,
+      stage: "Main stage",
+      start: "18:00",
+      artist: imported.name,
+      timeZone: "Europe/Berlin",
+      status: "scheduled" as const,
+      sourceUrl,
+      observedAt: hoursAgo(1),
+    };
+    await importTimetable(db, { festivalSlug: slug, editionYear, entries: [performance] }, false);
   },
   async "administrator change"() {
     const beforeValue = [imported.name, reviewed.name];
@@ -219,6 +233,7 @@ test("each writer keeps its own effects of a catalogue change", () => {
       "automatic import": effects(false, true, true, true),
       "signed roster decision": effects(true, true, false, false),
       "line-up day import": effects(false, false, false, false),
+      "timetable import": effects(false, false, true, false),
       "administrator change": effects(false, true, true, true),
     },
   );

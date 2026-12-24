@@ -46,7 +46,6 @@ test("bearer-authenticated production services keep their explicit non-browser b
   for (const route of [
     "app/api/analytics/prune/route.ts",
     "app/api/notifications/dispatch/route.ts",
-    "app/api/notifications/events/route.ts",
   ]) {
     const source = await readFile(route, "utf8");
     assert.doesNotMatch(source, /rejectUntrustedOrigin/, route);

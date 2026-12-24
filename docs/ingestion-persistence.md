@@ -176,6 +176,7 @@ table.
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
 | Organizer, camping or arrival decision | no | no | no | no |
 | Import of line-up days | no | no | no | no |
+| Import of a stage timetable | no | no | first timetable of a current edition | no |
 
 The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
 with a supported event type, and a playlist refresh needs a changed roster. Every writer that adds an artist also

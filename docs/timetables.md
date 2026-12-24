@@ -42,6 +42,13 @@ two scheduled artists assigned to the same stage slot. A cancellation is kept
 as an explicit row so the public timetable does not silently erase a change.
 All entries for one festival must use the same timezone.
 
+An applied change also writes a publication and an audit entry with all rows before
+and after it, in the same transaction. The edition history then shows "Timetable
+updated". The first timetable of a current edition creates one "Timetable published"
+[alert](notifications.md). Later versions and archived editions create none. A
+preview or a repeated import records nothing. If only the observation times are newer,
+the import stores them without a publication.
+
 A source is official when it is an HTTPS page on the host of the festival's
 stored official address, without a user name, password or port. The host with
 and without `www.` is the same site; every other host or subdomain is refused.
