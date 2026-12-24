@@ -92,6 +92,9 @@ export const offlinePageCopy = {
     available: "Saved public festival and timetable data. Reconnect to check for updates.",
     unavailable:
       "No saved festival data is available. Open Loud Weekend online to save it for your next visit.",
+    failed: "No saved festival data: the download failed. Try again before you go offline.",
+    stale: "Could not check for updates. This saved copy may be outdated. Last checked:",
+    retry: "Load festival data again",
   },
   de: {
     title: "Offline-Reisen",
@@ -106,6 +109,11 @@ export const offlinePageCopy = {
       "Gespeicherte öffentliche Festivaldaten und Spielpläne. Gehe online, um nach Updates zu suchen.",
     unavailable:
       "Keine gespeicherten Festivaldaten. Öffne Loud Weekend online, um sie für später zu speichern.",
+    failed:
+      "Keine gespeicherten Festivaldaten: Der Download ist fehlgeschlagen. Versuche es erneut, bevor du offline gehst.",
+    stale:
+      "Die Suche nach Updates ist fehlgeschlagen. Diese gespeicherte Kopie kann veraltet sein. Zuletzt geprüft:",
+    retry: "Festivaldaten erneut laden",
   },
   ru: {
     title: "Поездки офлайн",
@@ -120,10 +128,44 @@ export const offlinePageCopy = {
       "Сохранённые общедоступные данные фестивалей и расписания. Подключитесь к интернету, чтобы проверить обновления.",
     unavailable:
       "Нет сохранённых данных фестивалей. Откройте Loud Weekend онлайн, чтобы сохранить данные на будущее.",
+    failed:
+      "Нет сохранённых данных фестивалей: загрузка не удалась. Повторите попытку, пока есть интернет.",
+    stale:
+      "Не удалось проверить обновления. Эта сохранённая копия могла устареть. Последняя проверка:",
+    retry: "Загрузить данные фестивалей ещё раз",
   },
 };
 
 export async function showOfflineCatalog(document, fetchCatalog, base, language) {
+  const copy = offlinePageCopy[language];
+  const status = document.getElementById("catalog-status");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.hidden = true;
+  retry.textContent = copy.retry;
+  status.after(retry);
+  const load = async () => {
+    const refreshed = await renderOfflineCatalog(document, fetchCatalog, base, language);
+    if (refreshed && document.activeElement === retry) {
+      // The button is about to disappear: keep the keyboard position at the loaded festivals.
+      const catalog = document.getElementById("catalog");
+      catalog.tabIndex = -1;
+      catalog.focus();
+    }
+    retry.hidden = refreshed;
+  };
+  retry.addEventListener("click", async () => {
+    if (retry.getAttribute("aria-disabled") === "true") return;
+    retry.setAttribute("aria-disabled", "true");
+    status.textContent = copy.loading;
+    await load();
+    retry.removeAttribute("aria-disabled");
+  });
+  await load();
+}
+
+// Resolves to true only for a current catalogue, not for a saved copy after a failed refresh.
+async function renderOfflineCatalog(document, fetchCatalog, base, language) {
   const copy = offlinePageCopy[language];
   const status = document.getElementById("catalog-status");
   const catalog = document.getElementById("catalog");
@@ -132,7 +174,9 @@ export async function showOfflineCatalog(document, fetchCatalog, base, language)
       credentials: "omit",
       cache: "no-cache",
     });
-    if (!response.ok) throw new Error("Catalogue unavailable");
+    // The worker sends the saved copy with this header when a refresh fails, also with an error status.
+    const stale = response.headers.has("x-catalog-stale");
+    if (!response.ok && !stale) throw new Error("Catalogue unavailable");
     const data = await response.json();
     if (
       data.schemaVersion !== 1 ||
@@ -177,9 +221,18 @@ export async function showOfflineCatalog(document, fetchCatalog, base, language)
       }
     }
     catalog.replaceChildren(fragment);
-    status.textContent = data.festivals.length ? copy.available : copy.empty;
+    const messages = data.festivals.length ? [] : [copy.empty];
+    if (stale) {
+      const format = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+      const checkedAt = Number(response.headers.get("x-festival-radar-cached-at"));
+      messages.push(`${copy.stale} ${format.format(checkedAt)}`);
+    }
+    status.textContent = messages.join(" ") || copy.available;
+    return !stale;
   } catch {
-    status.textContent = copy.unavailable;
+    catalog.replaceChildren();
+    status.textContent = navigator.onLine === false ? copy.unavailable : copy.failed;
+    return false;
   }
 }
 

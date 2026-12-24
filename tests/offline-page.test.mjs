@@ -13,6 +13,8 @@ async function render(fetchImpl, base = "/", language = "en") {
     replaceChildren(...children) {
       this.children = children;
     },
+    after() {},
+    addEventListener() {},
     set innerHTML(_) {
       throw new Error("Public names must be rendered as text");
     },
