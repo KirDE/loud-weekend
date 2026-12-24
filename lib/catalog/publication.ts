@@ -119,13 +119,14 @@ export function canCreateReviewedLineupNames(
 
 function stringList(value: unknown, field: string) {
   // A structured roster is a full replacement, so dropping an invalid slot
-  // could silently remove existing artists. Only text accepts blank separators.
+  // could silently remove existing artists. Only text accepts blank lines, and it
+  // has one artist per line because an official name can contain a comma.
   if (Array.isArray(value) && value.some((item) => typeof item !== "string" || !item.trim()))
     throw new Error(`Invalid ${field} list`);
   const values: string[] = Array.isArray(value)
     ? value
     : typeof value === "string"
-      ? value.split(/\r?\n|,/)
+      ? value.split(/\r?\n/)
       : [];
   const cleaned = values.map((item) => item.trim()).filter(Boolean);
   if (!cleaned.length && value !== "" && (!Array.isArray(value) || value.length))

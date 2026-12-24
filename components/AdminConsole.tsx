@@ -128,6 +128,14 @@ export function AdminConsole({
       .catch(() => undefined);
   }, []);
 
+  // Both editor sections share the selection, and an unsaved edit belongs to one festival.
+  const selectFestival = (slug: string) => {
+    setSelectedSlug(slug);
+    setFestivalDraft({});
+    setAssetDraft({});
+    setPlaylistDraft(undefined);
+  };
+
   const decide = async (id: string, status: "approved" | "rejected") => {
     try {
       const response = await fetch(`/api/admin/changes/${id}`, {
@@ -468,10 +476,7 @@ export function AdminConsole({
                 {ta("festival")}
                 <select
                   value={selectedSlug}
-                  onChange={(event) => {
-                    setSelectedSlug(event.target.value);
-                    setFestivalDraft({});
-                  }}
+                  onChange={(event) => selectFestival(event.target.value)}
                 >
                   {festivals.map((item) => (
                     <option value={item.slug} key={item.slug}>
@@ -485,14 +490,14 @@ export function AdminConsole({
                 <label>
                   {ta("name")}
                   <input
-                    defaultValue={selected.name}
+                    value={festivalDraft.name ?? selected.name}
                     onChange={(e) => setFestivalDraft((v) => ({ ...v, name: e.target.value }))}
                   />
                 </label>
                 <label>
                   {ta("status")}
                   <select
-                    defaultValue={selected.status}
+                    value={festivalDraft.status ?? selected.status}
                     onChange={(e) => setFestivalDraft((v) => ({ ...v, status: e.target.value }))}
                   >
                     {(["confirmed", "partial", "tba"] as const).map((status) => (
@@ -507,14 +512,14 @@ export function AdminConsole({
                 <label>
                   {ta("city")}
                   <input
-                    defaultValue={selected.city}
+                    value={festivalDraft.city ?? selected.city ?? ""}
                     onChange={(e) => setFestivalDraft((v) => ({ ...v, city: e.target.value }))}
                   />
                 </label>
                 <label>
                   {ta("country")}
                   <input
-                    defaultValue={selected.country}
+                    value={festivalDraft.country ?? selected.country}
                     onChange={(e) => setFestivalDraft((v) => ({ ...v, country: e.target.value }))}
                   />
                 </label>
@@ -524,7 +529,7 @@ export function AdminConsole({
                   {ta("startDate")}
                   <input
                     type="date"
-                    defaultValue={selected.startDate}
+                    value={festivalDraft.startDate ?? selected.startDate ?? ""}
                     onChange={(e) => setFestivalDraft((v) => ({ ...v, startDate: e.target.value }))}
                   />
                 </label>
@@ -532,7 +537,7 @@ export function AdminConsole({
                   {ta("endDate")}
                   <input
                     type="date"
-                    defaultValue={selected.endDate}
+                    value={festivalDraft.endDate ?? selected.endDate ?? ""}
                     onChange={(e) => setFestivalDraft((v) => ({ ...v, endDate: e.target.value }))}
                   />
                 </label>
@@ -540,7 +545,7 @@ export function AdminConsole({
               <label>
                 {ta("headliners")}
                 <textarea
-                  defaultValue={selected.headliners.join("\n")}
+                  value={festivalDraft.headliners ?? selected.headliners.join("\n")}
                   rows={5}
                   onChange={(e) => setFestivalDraft((v) => ({ ...v, headliners: e.target.value }))}
                 />
@@ -657,11 +662,7 @@ export function AdminConsole({
                 {ta("festival")}
                 <select
                   value={selectedSlug}
-                  onChange={(event) => {
-                    setSelectedSlug(event.target.value);
-                    setAssetDraft({});
-                    setPlaylistDraft(undefined);
-                  }}
+                  onChange={(event) => selectFestival(event.target.value)}
                 >
                   {festivals.map((item) => (
                     <option value={item.slug} key={item.slug}>
@@ -681,7 +682,7 @@ export function AdminConsole({
                   {ta(field)}
                   <input
                     type="url"
-                    defaultValue={value}
+                    value={assetDraft[field] ?? value ?? ""}
                     placeholder="https://…"
                     onChange={(e) => setAssetDraft((v) => ({ ...v, [field]: e.target.value }))}
                   />

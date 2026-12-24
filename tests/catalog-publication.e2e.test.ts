@@ -501,6 +501,39 @@ test("malformed reviewed roster arrays cannot remove published artists", async (
   }
 });
 
+test("a reviewed headliner text keeps a comma inside one artist name", async () => {
+  const roster = async () =>
+    (
+      await db.lineupEntry.findMany({
+        where: {
+          edition: { festival: { slug: "synthetic-fest" }, recordState: "CURRENT" },
+          billing: "HEADLINER",
+        },
+        orderBy: { position: "asc" },
+        include: { artist: true },
+      })
+    ).map(({ artist }) => artist.name);
+  const compound = `Comma Act, Reviewed Billing ${suffix}`;
+  for (const name of [compound, ...compound.split(",").map((part) => part.trim())])
+    createdArtists.push(name.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+  const names = [...(await roster()), compound];
+  await db.$transaction((tx) =>
+    publishAdminFestivalChange(tx, {
+      change: {
+        id: randomUUID(),
+        resourceKey: "synthetic-fest",
+        field: "headliners",
+        beforeValue: null,
+        afterValue: `${names.join("\r\n")}\n\n`,
+        sourceEvidence: null,
+        parserRunId: null,
+      },
+      actorLabel: "test reviewer",
+    }),
+  );
+  assert.deepEqual(await roster(), names);
+});
+
 test("fails closed and rolls back every catalog row when artist identity is ambiguous", async () => {
   const requestedName = `Ambiguous Artist ${suffix}`;
   const slug = encodeURIComponent(
