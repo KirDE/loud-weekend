@@ -80,14 +80,17 @@ export function discoveryFromQuery(
         ).map((slug) => `artist:${slug}`)
       : [];
   const selection = readArtistSelection(query.getAll("matchArtist"));
+  const announced = shareableFavoriteSlugs(
+    selection.map((slug) => `artist:${slug}`),
+    lineups,
+  );
   if (selection.length) {
-    filters.artistSelection = shareableFavoriteSlugs(
-      selection.map((slug) => `artist:${slug}`),
-      lineups,
-    );
+    filters.artistSelection = announced;
     if (query.get("artistMatch") === "any") filters.artistMatch = "any";
   }
-  return { filters, favorites };
+  // The filter cannot apply these artists, so the page must say that it left them out.
+  const missingArtists = selection.filter((slug) => !announced.includes(slug));
+  return { filters, favorites, missingArtists };
 }
 
 export function removeDiscoveryQuery(url: URL) {
