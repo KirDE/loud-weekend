@@ -277,6 +277,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       {
         publishedAt: receipt.createdAt.toISOString(),
         categories: ["lineup"],
+        changes: { lineup: [{ field: "lineupDays", acts: [artist.name] }] },
         sourceUrl: input.sourceUrl,
       },
     ];

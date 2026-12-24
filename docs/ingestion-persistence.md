@@ -12,6 +12,12 @@ cleanup may remove evidence excerpts older than 24 months only after preserving 
 decisions, candidate lineage, and run counters. Review/publication rows must never be rewritten;
 new decisions supersede prior candidate versions.
 
+The **Published changes** section of a festival page reads its details from these rows: the changes recorded in
+the publication, its affected artists, or the diffs of the candidate it published. An administrator publication
+records the values and acts it actually replaced.
+A publication without complete, valid details shows only the changed category. Never derive a missing earlier
+value from the current catalogue.
+
 Operational queries are exported by `lib/ingestion/repository.ts`: latest result, run history,
 candidate history and diff history per festival. `IngestionSourceState.lastSuccessfulCheck` is
 updated in the same transaction as every successful attempt, so scheduling survives deployments.

@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { publishedChangeReader, type PublishedChange } from "./public-history-changes.ts";
 
 const categories = {
   dates: ["startDate", "endDate", "dateLabel"],
@@ -19,6 +20,8 @@ function publicCategories(fields: string[]) {
 export type EditionHistoryEntry = {
   publishedAt: string;
   categories: (keyof typeof categories)[];
+  /** Recorded details; a category without them keeps its general description. */
+  changes?: Partial<Record<keyof typeof categories, PublishedChange[]>>;
   sourceUrl?: string;
 };
 
@@ -61,15 +64,30 @@ export async function readEditionHistory(
 ): Promise<EditionHistoryEntry[]> {
   const publications = await database.catalogPublication.findMany({
     where: { festivalSlug, editionYear, fields: { hasSome: publicationFields } },
-    select: { createdAt: true, fields: true, source: true, sourceId: true, evidence: true },
+    select: {
+      createdAt: true,
+      fields: true,
+      source: true,
+      sourceId: true,
+      affectedArtistIds: true,
+      evidence: true,
+    },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 20,
   });
+  const readChanges = await publishedChangeReader(database, festivalSlug, publications);
   return publications.map((publication) => {
     const sourceUrl = lineupHistorySource(publication, officialUrl);
+    const changed = publicCategories(publication.fields);
+    const details = changed.flatMap((category) => {
+      const fields = categories[category].filter((field) => publication.fields.includes(field));
+      const changes = readChanges(publication, fields);
+      return changes ? [[category, changes]] : [];
+    });
     return {
       publishedAt: publication.createdAt.toISOString(),
-      categories: publicCategories(publication.fields),
+      categories: changed,
+      ...(details.length ? { changes: Object.fromEntries(details) } : {}),
       ...(sourceUrl ? { sourceUrl } : {}),
     };
   });
