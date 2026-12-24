@@ -78,6 +78,37 @@ function restore(before: ParentSchedule) {
     leaseExpiresAt: null,
   };
 }
+/** A dead worker leaves its job RUNNING. Restore every job of the festival whose lease has expired
+ * from the before-image of the provider that held it: an older job is never a candidate again,
+ * but would hold back all newer ones. The caller owns the festival lock.
+ */
+async function recoverExpiredLeases(tx: Prisma.TransactionClient, festivalSlug: string, now: Date) {
+  const expired = await tx.catalogPlaylistRefresh.findMany({
+    where: { festivalSlug, status: "RUNNING", leaseExpiresAt: { lte: now } },
+  });
+  for (const job of expired)
+    for (const provider of ["spotify", "youtube_music"] as const) {
+      const key = stateKey(provider, job.id);
+      const record = await tx.operationalState.findUnique({ where: { key } });
+      const state = record?.payload as unknown as ProviderState | undefined;
+      if (state?.status !== "RUNNING" || !state.parent || state.leaseOwner !== job.leaseOwner)
+        continue;
+      const failed: ProviderState = {
+        ...state,
+        status: "FAILED",
+        retryAt: now.toISOString(),
+        diagnostic: "provider_lease_expired",
+      };
+      await tx.operationalState.update({
+        where: { key },
+        data: { payload: failed as unknown as Prisma.InputJsonValue },
+      });
+      await tx.catalogPlaylistRefresh.update({
+        where: { id: job.id },
+        data: restore(state.parent),
+      });
+    }
+}
 async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
   // Select newest requested-provider publication BEFORE checking eligibility. Old generations must
   // never overwrite a newer one just because its other provider is blocked.
@@ -106,6 +137,10 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
     const result = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(210,hashtext(${candidate.festivalSlug}))`;
       await tx.$queryRaw`SELECT id FROM "CatalogPlaylistRefresh" WHERE id=${candidate.id} FOR UPDATE`;
+      const [{ now }] = await tx.$queryRaw<
+        { now: Date }[]
+      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+      await recoverExpiredLeases(tx, candidate.festivalSlug, now);
       const job = await tx.catalogPlaylistRefresh.findUniqueOrThrow({
         where: { id: candidate.id },
         include: { publication: true },
@@ -123,33 +158,7 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
           state.attempts < 0)
       )
         throw Error("Invalid provider state");
-      const [{ now }] = await tx.$queryRaw<
-        { now: Date }[]
-      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-      // Recover only our OWN expired bridge lease, using its durable before-image.
-      if (job.status === "RUNNING") {
-        if (
-          !state ||
-          state.status !== "RUNNING" ||
-          !state.parent ||
-          state.leaseOwner !== job.leaseOwner ||
-          !job.leaseExpiresAt ||
-          job.leaseExpiresAt > now
-        )
-          return null;
-        await tx.catalogPlaylistRefresh.update({
-          where: { id: job.id },
-          data: restore(state.parent),
-        });
-        state = {
-          ...state,
-          status: "FAILED",
-          retryAt: now.toISOString(),
-          diagnostic: "provider_lease_expired",
-        };
-        Object.assign(job, restore(state.parent!));
-      }
-      if (job.status === "SUCCEEDED" || job.leaseOwner) return null;
+      if (job.status === "SUCCEEDED" || job.status === "RUNNING" || job.leaseOwner) return null;
       // A existing FAILED/null retry is a hold, NOT permission to resume a cancelled
       // or ambiguous task. Never infer cancellation from text or clear that hold.
       if (job.status === "FAILED" && !job.retryAt) return null;
