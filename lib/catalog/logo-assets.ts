@@ -81,6 +81,15 @@ export async function saveFestivalLogo(
   });
 }
 
+/** The hash of the current logo, without its image bytes. */
+export async function readFestivalLogoHash(db: PrismaClient, slug: string) {
+  const logo = await db.festivalLogo.findFirst({
+    where: { festival: { slug } },
+    select: { assetHash: true },
+  });
+  return logo?.assetHash ?? null;
+}
+
 export async function readFestivalLogo(db: PrismaClient, slug: string) {
   const logo = await db.festivalLogo.findFirst({
     where: { festival: { slug } },

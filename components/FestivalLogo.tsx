@@ -34,6 +34,7 @@ function FestivalLogoImage({ slug, name, large = false, language = "en" }: Festi
       ) : (
         <img
           key={src}
+          loading={large ? undefined : "lazy"}
           src={src}
           alt={logoLabel[language](name)}
           width={large ? 114 : 50}

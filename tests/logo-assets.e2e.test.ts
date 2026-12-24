@@ -1,5 +1,6 @@
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { logoFixture } from "./support/logo-fixtures.ts";
 import test from "node:test";
@@ -11,6 +12,7 @@ import {
   saveFestivalLogo,
   validateLogo,
 } from "../lib/catalog/logo-assets.ts";
+import { databaseLogoReader, serveFestivalLogo } from "../lib/catalog/logo-serving.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url || !/(?:test|integration)/i.test(new URL(url).pathname)) {
@@ -181,4 +183,37 @@ test("an existing blob cannot be mutated after a festival binds to it", async ()
     Buffer.from((await readFestivalLogo(db, slugs[0]))!.bytes),
     Buffer.from(original!.bytes),
   );
+});
+
+test("a current browser copy is confirmed from the stored hash without reading the image", async () => {
+  const queries: string[] = [];
+  const logged = createPrismaClient({
+    log: [{ emit: "event", level: "query" }],
+  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
+  logged.$on("query", (event) => queries.push(event.query));
+  const file = `${slugs[0]}.png`;
+  const serve = (tag?: string) => {
+    queries.length = 0;
+    const headers = tag ? { "If-None-Match": tag } : undefined;
+    const request = new Request(`http://localhost/api/logos/${file}`, { headers });
+    return serveFestivalLogo(request, file, databaseLogoReader(logged));
+  };
+  const imageReads = () => queries.filter((query) => query.includes('"AssetBlob"')).length;
+  try {
+    const old = await saveFestivalLogo(db, slugs[0], images[0], "image/png");
+    assert.equal((await serve()).status, 200);
+    assert.equal(imageReads(), 1);
+    const current = await serve(old.etag);
+    assert.equal(current.status, 304);
+    assert.equal(current.headers.get("etag"), old.etag);
+    assert.ok(queries.length > 0);
+    assert.equal(imageReads(), 0);
+    const replacement = await saveFestivalLogo(db, slugs[0], images[1], "image/png");
+    const replaced = await serve(old.etag);
+    assert.equal(replaced.status, 200);
+    assert.equal(replaced.headers.get("etag"), replacement.etag);
+    assert.deepEqual(Buffer.from(await replaced.arrayBuffer()), images[1]);
+  } finally {
+    await logged.$disconnect();
+  }
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { FestivalLogo } from "../components/FestivalLogo";
 import {
   createFestivalLogoState,
@@ -19,6 +19,15 @@ test("valid slugs render the DB logo route", () => {
   assert.match(html, /src="\/api\/logos\/synthetic-logo.png"/);
   assert.match(html, /alt="Test Festival logo"/);
   assert.match(html, /width="114" height="84"/);
+});
+
+test("only the large logo loads with the page; card logos wait until they come near the view", () => {
+  const props = { slug, name: "Test Festival" };
+  const card = renderToString(createElement(FestivalLogo, props));
+  assert.match(card, /<img[^>]* loading="lazy"/);
+  assert.doesNotMatch(card, /rel="preload"/);
+  const large = renderToString(createElement(FestivalLogo, { ...props, large: true }));
+  assert.doesNotMatch(large, /loading=/);
 });
 
 for (const failure of ["DB 503", "missing binding 404", "browser image error"]) {
