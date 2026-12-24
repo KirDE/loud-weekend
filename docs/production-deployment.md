@@ -2,10 +2,11 @@
 
 Production uses the unprivileged `festival-radar-deploy` account. Its SSH key may
 write only to `/var/lib/festival-radar-deploy/incoming`; it has no interactive
-root access. The only permitted sudo command is the root-owned
-`/usr/local/libexec/festival-radar/activate-release` wrapper with a commit SHA.
-The wrapper rejects unexpected callers, paths, symlinks, owners, and commit
-formats before invoking the reviewed installer.
+root access. Sudo permits only two root-owned wrappers in
+`/usr/local/libexec/festival-radar/`, each with a commit SHA.
+`upgrade-deployment-assets` installs both wrappers and the installer from the
+current `main` commit. `activate-release` rejects unexpected callers, paths,
+symlinks, owners, and commit formats before invoking the reviewed installer.
 
 Provision or rotate the key from a trusted root checkout:
 

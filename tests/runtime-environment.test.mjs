@@ -111,3 +111,15 @@ test("every variable the application reads reaches the container or is exempt", 
     [],
   );
 });
+
+test("the README names every secret that a deployment requires", async () => {
+  const [, loop] = workflow.match(/for name in ([^;]+); do/);
+  const connection = [...workflow.matchAll(/secrets\.(DEPLOY_\w+)/g)].map(([, name]) => name);
+  const [sentence] = (await readFile("README.md", "utf8")).match(
+    /The GitHub `production` environment must define[^.]+\./,
+  );
+  assert.deepEqual(
+    [...sentence.matchAll(/`([A-Z_]+)`/g)].map(([, name]) => name).sort(),
+    [...connection, ...loop.match(/\w+/g)].sort(),
+  );
+});

@@ -5,12 +5,11 @@ Cancelled performances and missing/invalid dates or start times do not establish
 chronological order. Unknown popularity sorts last; a returned zero is real data.
 All ties preserve the official lineup position. Headliners keep their own section.
 
-The artist page labels the Spotify popularity index (0–100) and followers in
-English, German and Russian. Neither statistic is monthly listeners. A successful
+The artist page labels the Spotify followers in English, German and Russian. The
+popularity index (0–100) serves only as a sort order of the festival page.
+Neither statistic is monthly listeners. A successful
 observation carries the Spotify artist ID, Web API source URL and UTC checked time;
 followers are stored as nullable BIGINT and projected as a JSON-safe number.
-The single nullable migration adds no default values or backfill. It has not been
-applied to any database by this task.
 
 `Artist.freshness` and `Artist.recentSetlists` are JSON columns, so the catalogue
 repository checks their shape on read. The artist page leaves out the refresh
@@ -66,28 +65,4 @@ missing configuration and temporary API failures retain older metrics and their
 original timestamp. An artist-specific 404 does not stop other artists. For authentication, rate-limit
 or transport failures the fetcher stops requests for the rest of that invocation, then retries on the next due artist-enrichment run.
 An observation older than the stored snapshot cannot overwrite it. No name-based
-homonym or inferred zero is accepted. No live provider request was made for tests.
-
-Verification: npm run typecheck; node --experimental-strip-types --test
---test-isolation=none --test-skip-pattern=symlinked with artist-lineup-sorts.test.ts,
-artist-spotify-stats.test.mjs, artist-enrichment-publication.test.mjs,
-artist-enrichment.test.mjs, artist-identities.test.mjs, artist-localization.test.mjs,
-lineup-announced-ui.test.mjs and timetables.test.mjs. The existing symlinked
-entrypoint test uses spawnSync, which this sandbox rejects with EPERM; its
-entrypoint/exit/error behavior was separately verified through a shell symlink
-invocation with DATABASE_URL empty. No DB integration or migration execution was
-performed.
-
-Changed files:
-- UI: components/FestivalDetail.tsx, components/ArtistDetail.tsx,
-  components/LanguageProvider.tsx, app/globals.css.
-- Page wiring: app/festivals/[slug]/page.tsx,
-  app/[lang]/festivals/[slug]/page.tsx.
-- Domain and sorting: lib/domain/artist.ts, lib/festival-lineup.ts.
-- Identity, refresh and repository: lib/artist-spotify-identity.ts,
-  lib/catalog/artist-spotify-stats.ts, lib/catalog/repository.ts,
-  scripts/enrich-artists.mjs.
-- Schema: prisma/schema.prisma,
-  prisma/migrations/20261008120000_artist_spotify_stats/migration.sql.
-- Tests: tests/artist-lineup-sorts.test.ts, tests/artist-spotify-stats.test.mjs.
-- Documentation: docs/artist-lineup-sorts-spotify-stats.md.
+homonym or inferred zero is accepted.
