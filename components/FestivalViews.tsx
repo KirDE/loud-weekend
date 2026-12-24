@@ -3,14 +3,16 @@ import Link from "./CatalogLink";
 import { useMemo, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
 import {
-  festivalDateInterval,
+  festivalEnded,
   festivalOverlapsMonth,
   formatFestivalDateRange,
   monthIndex,
+  parseFestivalDate,
 } from "@/lib/festival-dates";
 import { calendarEligible, calendarFile } from "@/lib/planning";
 import { FestivalLocationMap } from "./FestivalLocationMap";
 import { useLanguage, type Language } from "./LanguageProvider";
+import { useToday } from "./Today";
 
 const labels: Record<
   Language,
@@ -113,6 +115,7 @@ const labels: Record<
 };
 export function FestivalViews({ festivals }: { festivals: Festival[] }) {
   const { language, locale } = useLanguage();
+  const today = useToday();
   const t = labels[language];
   const dated = useMemo(
     () =>
@@ -120,7 +123,11 @@ export function FestivalViews({ festivals }: { festivals: Festival[] }) {
     [festivals],
   );
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
-  const firstDate = dated[0] ? festivalDateInterval(dated[0])?.start : undefined;
+  // An ongoing festival opens the current month, not the past month in which it began.
+  const next = dated.find((item) => !festivalEnded(item, today));
+  const firstDate = parseFestivalDate(
+    next && next.startDate! < today ? today : (next ?? dated.at(-1))?.startDate,
+  );
   const heading = (
     <div>
       <div className="eyebrow">{t.dates}</div>

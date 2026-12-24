@@ -5,7 +5,7 @@ import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const city = "Fixture City";
-// Earlier than every seeded edition, so the calendar opens on this fixture's first month.
+// Earlier than every seeded edition, so no other festival is in these months.
 const january = {
   slug: "calendar-links-january",
   name: "Calendar Fixture With A Deliberately Long Festival Name",
@@ -89,6 +89,7 @@ for (const [language, t] of Object.entries(copy)) {
     const links = calendar.getByRole("link");
     const download = calendar.getByRole("link", { name: t.download, exact: true });
     const next = calendar.getByRole("button", { name: t.next });
+    const previous = calendar.getByRole("button", { name: t.previous });
     const expectEntries = async (entries) => {
       await expect(items).toHaveCount(entries.length);
       await expect(links).toHaveCount(entries.length + 1);
@@ -117,6 +118,8 @@ for (const [language, t] of Object.entries(copy)) {
       ]);
     };
 
+    // The calendar opens with the next festival, which depends on the day of the run.
+    while (!(await items.filter({ hasText: january.name }).count())) await previous.click();
     await expectEntries([
       [8, january],
       [30, overlap],
@@ -137,7 +140,6 @@ for (const [language, t] of Object.entries(copy)) {
     await next.press("Tab");
     await expect(download).toBeFocused();
 
-    const previous = calendar.getByRole("button", { name: t.previous });
     await previous.press("Enter");
     await expectEntries([[1, overlap]]);
     await previous.press("Enter");

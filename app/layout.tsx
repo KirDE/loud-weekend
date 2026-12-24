@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import type { Language } from "@/components/LanguageProvider";
 import { LanguageProvider } from "@/components/LanguageProvider";
 import { LocalPlannerProvider } from "@/components/LocalPlanner";
+import { TodayProvider } from "@/components/Today";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { PrivacyAnalytics } from "@/components/PrivacyAnalytics";
 import { AppShell } from "@/components/AppShell";
@@ -40,7 +41,11 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <ThemeProvider initialTheme={theme}>
           <LanguageProvider initialLanguage={language}>
             <LocalPlannerProvider>
-              <AppShell showLegalLinks={Boolean(legalNotices())}>{children}</AppShell>
+              <AppShell showLegalLinks={Boolean(legalNotices())}>
+                <TodayProvider today={new Date().toISOString().slice(0, 10)}>
+                  {children}
+                </TodayProvider>
+              </AppShell>
               <ServiceWorkerRegistration />
               <PrivacyAnalytics />
             </LocalPlannerProvider>
