@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
-import { canCreateReviewedLineupNames } from "../../catalog/publication.ts";
 import {
   candidateResponseLimit,
   validRosterCreditText,
@@ -12,6 +11,7 @@ import { editionDateProblem } from "../../domain/edition-dates.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { planProgramCandidate } from "./program-candidate-plan.ts";
 import { finalLineupBlocksAdditions, MAX_ROSTER_PROOF_ARTISTS } from "./review-lineup-plan.ts";
+import { rosterNameConflicts } from "./roster-name-conflicts.ts";
 import { MAX_FIELD_VALUES } from "./schema.ts";
 
 type Plan = Extract<Awaited<ReturnType<typeof planProgramCandidate>>, { status: "planned" }>;
@@ -32,6 +32,11 @@ function creditIdentity(credit: RosterCredit | null) {
 // The decision appends artists only. The next ordinary run handles these other verified facts.
 const nextRunFields = ["status", "city", "ticketsUrl", "ticketStatus"];
 
+const refused = <Cause extends string>(reason: Cause) => ({ status: "blocked" as const, reason });
+const unproven = refused("candidateDecisionUnproven");
+const unsupported = refused("unsupportedRosterChange");
+const changed = refused("catalogueChanged");
+
 /** Derive ordered append-only groups from the entire approved roster and current canonical owners. */
 export async function planProgramRosterAdditions(
   tx: Prisma.TransactionClient,
@@ -43,7 +48,9 @@ export async function planProgramRosterAdditions(
   const { headliners, lineup } = candidate;
   const partial = announcementDecision === "rosterAdditions";
   const firstLineup = pageSequence && baseline.status === "TBA" && candidate.status === "partial";
-  if (announcementDecision && !partial) return null;
+  const conflicts = rosterNameConflicts([...(headliners ?? []), ...(lineup ?? [])], artists);
+  if (conflicts.nameConflictCount) return { ...refused("artistNameConflict"), ...conflicts };
+  if (announcementDecision && !partial) return unproven;
   const reviewedGroups = partial
     ? groups.slice(1)
     : groups.filter(({ field }) => !pageSequence || candidate[field]);
@@ -60,8 +67,7 @@ export async function planProgramRosterAdditions(
         editionDateProblem(baseline.year, candidate.startDate, candidate.endDate) ||
         result.reviewReasons.some(
           (reason) => reason !== PROVIDER_REVIEW_WARNING && reason !== APPROVED_SCOPE_REVIEW,
-        ) ||
-        !pageEvidence.every(validRosterEvidence))) ||
+        ))) ||
     (!lineup && !(pageSequence && headliners)) ||
     // A complete page roster shows removals as changes, and only additions pass below.
     (!pageSequence &&
@@ -89,7 +95,8 @@ export async function planProgramRosterAdditions(
         ),
     )
   )
-    return null;
+    return unsupported;
+  if (pageEvidence && !pageEvidence.every(validRosterEvidence)) return unproven;
 
   const owners = artistAliasIndex(artists, { orthography: true });
   const identity = new Map(artists.map((artist) => [artist.id, artist]));
@@ -101,7 +108,6 @@ export async function planProgramRosterAdditions(
     pending.length &&
     (artists.length + pending.length > MAX_ROSTER_PROOF_ARTISTS ||
       pending.length > MAX_FIELD_VALUES ||
-      !canCreateReviewedLineupNames(pending, artists) ||
       (!pageSequence &&
         (!partial ||
           !creationEvidence ||
@@ -112,7 +118,7 @@ export async function planProgramRosterAdditions(
             pending,
           ))))
   )
-    return null;
+    return unsupported;
   const resolve = (label: string): RosterCredit | null => {
     const found = owners(label);
     const credit = pageSequence ? { billingText: label } : {};
@@ -128,7 +134,7 @@ export async function planProgramRosterAdditions(
   const additions = [];
   for (const { field, billing } of reviewedGroups) {
     const observed = labels[field].map(resolve);
-    if (observed.some((artist) => artist === null)) return null;
+    if (observed.some((artist) => artist === null)) return unsupported;
     const roster = observed.filter((artist) => artist !== null);
     for (const { id } of roster) {
       if (id === null) continue;
@@ -139,7 +145,7 @@ export async function planProgramRosterAdditions(
           current &&
           (current.status !== "ANNOUNCED" || (current.billing !== billing && !unranked)))
       )
-        return null;
+        return unsupported;
       seen.add(id);
     }
     const orderedCurrent = baseline.lineup
@@ -153,7 +159,7 @@ export async function planProgramRosterAdditions(
         orderedCurrent,
       )
     )
-      return null;
+      return unsupported;
 
     const added = roster.filter(({ id }) => id === null || !existing.has(id));
     const expected = changes
@@ -164,7 +170,7 @@ export async function planProgramRosterAdditions(
         ? !isDeepStrictEqual(added.map(creditIdentity), expected.map(creditIdentity))
         : !isDeepStrictEqual(added, expected)
     )
-      return null;
+      return unsupported;
     // Every witness is returned for review. Use the oldest one for the freshness fence.
     const evidence = pageEvidence
       ? pageEvidence
@@ -179,7 +185,7 @@ export async function planProgramRosterAdditions(
       !evidence.contentHash ||
       !evidence.excerpt
     )
-      return null;
+      return unproven;
     if (
       pageSequence &&
       added.some(
@@ -187,7 +193,7 @@ export async function planProgramRosterAdditions(
           !validRosterCreditText(name) || !validRosterCreditText(billingText),
       )
     )
-      return null;
+      return unproven;
     if (added.length)
       additions.push({
         field,
@@ -204,18 +210,18 @@ export async function planProgramRosterAdditions(
         },
       });
   }
+  if (!additions.length) return unsupported;
   if (
-    !additions.length ||
-    (pageEvidence &&
-      Buffer.byteLength(JSON.stringify({ additions, pageEvidence })) >
-        candidateResponseLimit - 4096)
+    pageEvidence &&
+    Buffer.byteLength(JSON.stringify({ additions, pageEvidence })) > candidateResponseLimit - 4096
   )
-    return null;
+    return unproven;
   const finality = await tx.festivalEdition.findUnique({
     where: { id: baseline.editionId, recordState: "CURRENT", year: baseline.year },
     select: { completeness: true, finalLineupFingerprint: true },
   });
-  if (!finality || finalLineupBlocksAdditions(finality)) return null;
+  if (!finality) return changed;
+  if (finalLineupBlocksAdditions(finality)) return unsupported;
   const fresher = await tx.editionProvenance.findFirst({
     where: {
       editionId: baseline.editionId,
@@ -235,5 +241,5 @@ export async function planProgramRosterAdditions(
     },
     select: { id: true },
   });
-  return fresher ? null : additions;
+  return fresher ? changed : { status: "planned" as const, additions };
 }

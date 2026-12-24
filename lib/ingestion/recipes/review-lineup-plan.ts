@@ -1,7 +1,7 @@
 import type { ArtistIdentityState } from "@prisma/client";
 import { z } from "zod";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
-import { canCreateReviewedLineupNames } from "../../catalog/publication.ts";
+import { reviewedLineupNameConflicts } from "../../catalog/publication.ts";
 import {
   previewAnnouncementRoster,
   reconcileRecipeObservations,
@@ -46,7 +46,7 @@ export function proposePartialLineupArtists(
   if (
     !observation?.scopedLinks ||
     globalArtists.length > MAX_ROSTER_PROOF_ARTISTS ||
-    !canCreateReviewedLineupNames(names, globalArtists)
+    reviewedLineupNameConflicts(names, globalArtists).length
   )
     return null;
   const origin = new URL(observation.evidence.url).origin;

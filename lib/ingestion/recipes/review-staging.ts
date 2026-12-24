@@ -355,7 +355,8 @@ export function completeStagedRecipeReview(
         (!match.programCandidatePolicy ||
           candidatePlan.announcementDecision === "rosterAdditions") &&
         (match.baseline.version === 4 || match.baseline.version === 5) &&
-        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan, pageRoster));
+        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan, pageRoster)).status ===
+          "planned";
       const completePlanSha256 =
         !rosterAdditions &&
         match.programCompleteCandidate &&

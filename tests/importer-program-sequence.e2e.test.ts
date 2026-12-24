@@ -2257,6 +2257,103 @@ for (const mode of [
   });
 }
 
+test("a refused page roster decision names its cause, and a name conflict shows before it", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { actorId, scope, where, baseline, edition } = fixture;
+  const { binding, recipe, roles, act, link, requestFor } = fullAnnouncementFixture(fixture);
+  recipe.verification = recipe.verification.replace(
+    "Object.keys(roles).slice(0,5)",
+    'Object.keys(roles).filter(field=>field!=="status")',
+  );
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { ticketsUrl: link, ticketStatus: "AVAILABLE" },
+  });
+  const { targetFor } = await reviewCompleteProgram(
+    fixture,
+    { binding, recipe },
+    roles,
+    ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
+    "lineupChanges",
+  );
+  const request = requestFor(endDate);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select a source with reviewed line-up changes",
+    target: await targetFor({ revision: null, generation: 0 }, request),
+  });
+  const before = await baseline();
+  const { reviewProgramRosterEvent } =
+    await import("../lib/ingestion/recipes/program-roster-review.ts");
+  const observe = async (decision: string) => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
+    const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
+    const queued = await readRecipeImportEvent(db, reviewPinId!);
+    assert(queued?.profile === "candidate");
+    assert.equal(queued.decision, decision);
+    return programCandidateReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+  };
+  // The installed client must accept exactly what the protected service returns.
+  const relayed = (event: object, result: { status: string }) => {
+    const reply = { status: result.status === "blocked" ? 3 : 0, stdout: JSON.stringify(result) };
+    return relayLineupRequest({ operation: "inspectProgramCandidateEvent", event }, () => reply);
+  };
+  const addArtist = (name: string, slug: string) =>
+    db.artist.create({ data: { ...emptyArtist, name, slug } });
+  // Different punctuation is another name with the same catalogue address.
+  const rivalName = act.replace(" ", " & ");
+  const address = act.toLowerCase().replace(" ", "-");
+
+  const early = await addArtist(rivalName, address);
+  const held = await observe("completeCandidateHold");
+  const inspection = await reviewProgramCandidateHold(db, {
+    operation: "inspectProgramCandidateEvent",
+    actorId,
+    event: held,
+  });
+  assert.partialDeepStrictEqual(relayed(held, inspection), {
+    status: "ready",
+    reason: "unresolvedCandidate",
+    nameConflictCount: 1,
+    nameConflicts: [{ name: act, artists: [{ id: early.id, name: rivalName }] }],
+  });
+  await db.artist.delete({ where: { id: early.id } });
+
+  const event = await observe("pageRosterAdditions");
+  const ready = await reviewProgramRosterEvent(db, { actorId, event });
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const approval = { actorId, event, decisionSha256: ready.intent.decisionSha256 };
+  const refused = async (cause: object) => {
+    for (const command of [{ actorId, event }, approval])
+      assert.deepEqual(relayed(event, await reviewProgramRosterEvent(db, command)), {
+        status: "blocked",
+        ...cause,
+      });
+    assert.deepEqual(await baseline(), before);
+  };
+  const late = await addArtist(rivalName, address);
+  await refused({
+    reason: "artistNameConflict",
+    nameConflictCount: 1,
+    nameConflicts: [{ name: act, artists: [{ id: late.id, name: rivalName }] }],
+  });
+  await db.artist.delete({ where: { id: late.id } });
+
+  const published = await addArtist(act.toUpperCase(), address);
+  await refused({ reason: "catalogueChanged" });
+  await db.artist.delete({ where: { id: published.id } });
+
+  const finalize = (finalLineupFingerprint: string | null) =>
+    db.festivalEdition.update({ where: { id: edition.id }, data: { finalLineupFingerprint } });
+  await finalize("f".repeat(64));
+  await refused({ reason: "unsupportedRosterChange" });
+  await finalize(null);
+
+  assert.equal((await reviewProgramRosterEvent(db, approval)).status, "approved");
+});
+
 test("the reviewer of a held line-up can correct the stored parser and its verifier", async (t) => {
   const fixture = await sourceFixture(t);
   const { actorId, scope, where, baseline, edition } = fixture;

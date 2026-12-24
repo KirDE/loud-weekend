@@ -517,6 +517,30 @@ function rosterInspection(body, event) {
   };
 }
 
+function artistNameConflicts({ nameConflictCount, nameConflicts }) {
+  if (
+    !Number.isSafeInteger(nameConflictCount) ||
+    !Array.isArray(nameConflicts) ||
+    !nameConflicts.length ||
+    nameConflicts.length > Math.min(8, nameConflictCount)
+  )
+    throw new Error("Invalid artist name conflicts");
+  const checked = nameConflicts.map(({ name, artists }) => {
+    if (
+      !validRosterCreditText(name) ||
+      !Array.isArray(artists) ||
+      artists.length > 8 ||
+      artists.some(
+        (artist) =>
+          (artist?.id !== null && !matches(artist?.id, id)) || !validRosterCreditText(artist.name),
+      )
+    )
+      throw new Error("Invalid artist name conflict");
+    return { name, artists: artists.map(({ id: artistId, name }) => ({ id: artistId, name })) };
+  });
+  return { nameConflictCount, nameConflicts: checked };
+}
+
 export function executeDateRequest(
   command,
   args,
@@ -541,7 +565,11 @@ export function executeDateRequest(
     body?.status === "blocked" &&
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
-    return { status: "blocked", reason: body.reason };
+    return {
+      status: "blocked",
+      reason: body.reason,
+      ...(body.reason === "artistNameConflict" && artistNameConflicts(body)),
+    };
   const complete = request.event.decision === "completeCandidateHold";
   if (
     status === 0 &&
@@ -595,6 +623,7 @@ export function executeDateRequest(
         reasonCount: body.reasonCount,
         reviewReasons: body.reviewReasons,
       }),
+      ...(complete && body.nameConflictCount !== undefined && artistNameConflicts(body)),
     };
   }
   if (status === 0 && body?.status === "ready") {

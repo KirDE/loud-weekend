@@ -40,6 +40,13 @@ const baseline = {
   tickets: { ticketStatus: "AVAILABLE", ticketsUrl: sourceUrl, provenanceSha256: "a".repeat(64) },
 };
 
+const refused = (reason) => ({ status: "blocked", reason });
+const conflict = (name, ...owners) => ({
+  ...refused("artistNameConflict"),
+  nameConflictCount: 1,
+  nameConflicts: [{ name, artists: owners.map(({ id, name }) => ({ id, name })) }],
+});
+
 function fixture({ identities = artists, newer = false, final = false } = {}) {
   const freshness = [];
   const tx = {
@@ -148,24 +155,38 @@ test("an undated announcement can only sign a pure addition to one existing owne
   assert.equal(plan.result.publishable, false);
   const [change] = plan.result.changes;
   change.reviewRequired = true;
-  const [addition] = await planProgramRosterAdditions(tx, baseline, plan);
+  const { additions } = await planProgramRosterAdditions(tx, baseline, plan);
+  const [addition] = additions;
   assert.equal(addition.reviewedCredits[1].raw, sourceCredits[1]);
   assert.equal(addition.artists[0].id, artists[2].id);
   assert.equal(change.reviewRequired, true);
   for (const dates of [{ startDate: null }, { endDate: "2026-03-16" }])
-    assert.equal(await planProgramRosterAdditions(tx, { ...baseline, ...dates }, plan), null);
+    assert.deepEqual(
+      await planProgramRosterAdditions(tx, { ...baseline, ...dates }, plan),
+      refused("unsupportedRosterChange"),
+    );
   const { reviewedCredits: _credits, ...ordinary } = plan;
-  assert.equal(await planProgramRosterAdditions(tx, baseline, ordinary), null);
-  for (const identities of [
-    artists.slice(0, 2),
-    [...artists, { ...artists[2], id: "unrelated" }],
-    [...artists, { ...artists[3], id: "other", aliases: [sourceCredits[1]] }],
-    artists.map((a) => (a.id === artists[2].id ? { ...a, name: "Renamed", aliases: [a.name] } : a)),
+  assert.deepEqual(
+    await planProgramRosterAdditions(tx, baseline, ordinary),
+    refused("unsupportedRosterChange"),
+  );
+  const unrelated = { ...artists[2], id: "unrelated" };
+  const unproven = refused("candidateDecisionUnproven");
+  for (const [identities, cause] of [
+    [artists.slice(0, 2), unproven],
+    [[...artists, unrelated], conflict("New Artist", artists[2], unrelated)],
+    [[...artists, { ...artists[3], id: "other", aliases: [sourceCredits[1]] }], unproven],
+    [
+      artists.map((a) =>
+        a.id === artists[2].id ? { ...a, name: "Renamed", aliases: [a.name] } : a,
+      ),
+      unproven,
+    ],
   ]) {
     const blocked = fixture({ identities }).tx;
     const held = await planProgramCandidate(blocked, baseline, observed, undated);
     assert.equal(held.announcementDecision, "held");
-    assert.equal(await planProgramRosterAdditions(blocked, baseline, held), null);
+    assert.deepEqual(await planProgramRosterAdditions(blocked, baseline, held), cause);
   }
 });
 
@@ -184,7 +205,7 @@ test("approved sparse announcements retain both billing groups and propose order
       ["lineup", "artist_added", "New Artist"],
     ],
   );
-  const added = await planProgramRosterAdditions(tx, baseline, plan);
+  const { additions: added } = await planProgramRosterAdditions(tx, baseline, plan);
   assert.deepEqual(
     added.map(({ field, artists, evidence }) => ({
       field,
@@ -235,7 +256,7 @@ test("only corroborated zero-owner credits can enter a signed creation decision"
       await planProgramCandidate(tx, baseline, data, options),
     );
   const { tx } = fixture();
-  const proposals = await predict(tx);
+  const { additions: proposals } = await predict(tx);
   assert.equal(proposals?.length, 1);
   const [proposal] = proposals;
   assert.deepEqual(proposal.artists, [
@@ -244,28 +265,28 @@ test("only corroborated zero-owner credits can enter a signed creation decision"
     { id: null, name: labels[2], ownerCount: 0 },
   ]);
   assert.deepEqual(proposal.creationEvidence, creationEvidence);
-  assert.equal(await predict(tx, policy), null);
+  assert.deepEqual(await predict(tx, policy), refused("unsupportedRosterChange"));
   for (const credits of [creationEvidence.credits.toReversed(), creationEvidence.credits.slice(1)])
-    assert.equal(
+    assert.deepEqual(
       await predict(tx, { ...policy, creationEvidence: { ...creationEvidence, credits } }),
-      null,
+      refused("unsupportedRosterChange"),
     );
-  assert.equal(await predict(fixture({ final: true }).tx), null);
-  assert.equal(await predict(fixture({ newer: true }).tx), null);
-  for (const extra of [
-    [
-      {
-        ...artists[2],
-        id: "alias-owner",
-        slug: "alias-owner",
-        name: "Other",
-        aliases: ["New Artist"],
-      },
-    ],
-    [{ ...artists[2], id: "collision", slug: "unlisted-act", name: "Other" }],
+  assert.deepEqual(await predict(fixture({ final: true }).tx), refused("unsupportedRosterChange"));
+  assert.deepEqual(await predict(fixture({ newer: true }).tx), refused("catalogueChanged"));
+  const aliasOwner = {
+    ...artists[2],
+    id: "alias-owner",
+    slug: "alias-owner",
+    name: "Other",
+    aliases: ["New Artist"],
+  };
+  const collision = { ...artists[2], id: "collision", slug: "unlisted-act", name: "Other" };
+  for (const [extra, cause] of [
+    [aliasOwner, conflict(labels[1], artists[2], aliasOwner)],
+    [collision, conflict(labels[0], collision)],
   ]) {
-    const conflicting = fixture({ identities: [...artists, ...extra] });
-    assert.equal(await predict(conflicting.tx), null);
+    const conflicting = fixture({ identities: [...artists, extra] });
+    assert.deepEqual(await predict(conflicting.tx), cause);
   }
 });
 
@@ -284,7 +305,8 @@ test("pure ordinary admission uses the existing ticket plan and mixes never publ
     ["TICKETS_SOLD_OUT"],
   );
   assert.equal(freshness[0].checkedAt.gt.toISOString(), entryAt);
-  assert.equal(await planProgramRosterAdditions(tx, baseline, plan), null);
+  const unproven = refused("candidateDecisionUnproven");
+  assert.deepEqual(await planProgramRosterAdditions(tx, baseline, plan), unproven);
   const sold = { ...baseline, tickets: { ...baseline.tickets, ticketStatus: "SOLD_OUT" } };
   const resumed = await planProgramCandidate(tx, sold, candidate(), policy);
   assert.equal(resumed.announcementDecision, "ordinaryAdmission");
@@ -301,7 +323,7 @@ test("pure ordinary admission uses the existing ticket plan and mixes never publ
   assert.equal(mixed.announcementDecision, "held");
   assert.equal(mixed.result.publishable, false);
   assert.deepEqual(mixed.notificationEvents, []);
-  assert.equal(await planProgramRosterAdditions(tx, baseline, mixed), null);
+  assert.deepEqual(await planProgramRosterAdditions(tx, baseline, mixed), unproven);
 });
 
 test("independent article dates, exact roles and unambiguous existing identities fence both decisions", async () => {
@@ -325,15 +347,30 @@ test("independent article dates, exact roles and unambiguous existing identities
     assert.equal(plan.result.publishable, false);
     assert.deepEqual(plan.notificationEvents, []);
   }
-  for (const blocked of [
-    fixture({ identities: artists.slice(0, 2) }),
-    fixture({ identities: [...artists, { ...artists[2], id: "other-owner" }] }),
-    fixture({ newer: true }),
-    fixture({ final: true }),
+  const otherOwner = { ...artists[2], id: "other-owner" };
+  for (const [blocked, cause] of [
+    [fixture({ identities: artists.slice(0, 2) }), refused("unsupportedRosterChange")],
+    [
+      fixture({ identities: [...artists, otherOwner] }),
+      conflict("New Artist", artists[2], otherOwner),
+    ],
+    [fixture({ newer: true }), refused("catalogueChanged")],
+    [fixture({ final: true }), refused("unsupportedRosterChange")],
   ]) {
     const plan = await planProgramCandidate(blocked.tx, baseline, good, policy);
-    assert.equal(await planProgramRosterAdditions(blocked.tx, baseline, plan), null);
+    assert.deepEqual(await planProgramRosterAdditions(blocked.tx, baseline, plan), cause);
   }
+  const otherHeadliner = { ...artists[0], id: "other-headliner" };
+  const shared = fixture({ identities: [...artists, otherHeadliner] }).tx;
+  const ranked = { ...good, headliners: [otherHeadliner.name] };
+  assert.deepEqual(
+    await planProgramRosterAdditions(
+      shared,
+      baseline,
+      await planProgramCandidate(shared, baseline, ranked, true),
+    ),
+    conflict(otherHeadliner.name, artists[0], otherHeadliner),
+  );
   const staleTickets = fixture({ newer: true });
   const stale = await planProgramCandidate(
     staleTickets.tx,

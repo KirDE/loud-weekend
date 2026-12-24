@@ -142,18 +142,21 @@ export async function reviewProgramCandidateHold(
             return blocked("candidateDecisionUnproven");
           const planSha256 =
             diagnostic.kind === "completeCandidate" ? diagnostic.planSha256 : undefined;
+          const roster =
+            complete &&
+            (match.programReviewRosterAdditions || match.programReviewPageSequenceRoster) &&
+            (await planProgramRosterAdditions(
+              tx,
+              baseline,
+              plan,
+              match.programReviewPageSequenceRoster,
+            ));
           if (
             complete &&
             (!planSha256 ||
               planSha256 !==
                 completeCandidateHoldDigest(programCandidate, plan.result, Boolean(policy)) ||
-              ((match.programReviewRosterAdditions || match.programReviewPageSequenceRoster) &&
-                (await planProgramRosterAdditions(
-                  tx,
-                  baseline,
-                  plan,
-                  match.programReviewPageSequenceRoster,
-                ))))
+              (roster && roster.status === "planned"))
           )
             return blocked("candidateDecisionUnproven");
           if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
@@ -181,6 +184,11 @@ export async function reviewProgramCandidateHold(
                 reviewReasons: summary(plan.result.reviewReasons),
                 planSha256,
               }),
+              ...(roster &&
+                "nameConflicts" in roster && {
+                  nameConflictCount: roster.nameConflictCount,
+                  nameConflicts: roster.nameConflicts,
+                }),
             };
           if (command.decisionSha256 !== decisionSha256) return blocked("intentMismatch");
           const evidence = programCandidateHoldReceipt.parse({

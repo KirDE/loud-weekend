@@ -4920,7 +4920,7 @@ test("an undated announcement rechecks corrected credits before signed additions
   const aliases = (aliases: string[]) =>
     db.artist.update({ where: { id: f.secondAddition.id }, data: { aliases } });
   await aliases([raw]);
-  assert.equal(operatorRequest(approval, 3).reason, "candidateDecisionUnproven");
+  assert.equal(operatorRequest(approval, 3).reason, "catalogueChanged");
   assert.deepEqual(await f.lineup(), before);
   assert.deepEqual(await f.publications(), []);
   await aliases(f.secondAddition.aliases);
