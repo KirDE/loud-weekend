@@ -47,8 +47,9 @@ binding and recipe revisions, active and deactivated generations, attempt pins,
 capture manifests with expiry, the exact retained body bytes, linked ingestion
 history, protected recipe audits, recipe catalogue publications, and their
 playlist refresh and notification outbox records. Publication lineage includes
-the standard review, direct ticket-status, and headliner/combined-roster
-approval key formats. Version 2 also follows automatic ingestion publications
+the standard review key, and the keys of the removed direct ticket-status and
+headliner/combined-roster approvals, because older rows may exist.
+Version 2 also follows automatic ingestion publications
 through their candidate to the sealed recipe attempt. This connects their
 playlist, notification and provider checkpoints while version 1 retains its
 original publication scope. Version 3 includes queued native diagnostic holds,

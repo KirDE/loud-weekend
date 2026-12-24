@@ -241,23 +241,18 @@ export const organizerApprovalIntent = z.strictObject({
 });
 
 const artistId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const lineupSelection = z.strictObject({
-  billingText: z.string().min(1).max(500),
-  artistId,
-  identitySha256: approvalEvidence.manifestSha256,
-});
-const boundedSelections = <T extends z.ZodType>(selection: T) =>
-  z.array(selection).min(1).max(MAX_FIELD_VALUES);
-export const lineupApprovalIntent = z.strictObject({
+export const lineupDecisionIntent = z.strictObject({
   ...approvalEvidence,
-  artists: boundedSelections(lineupSelection),
-});
-export const lineupDecisionIntent = lineupApprovalIntent.extend({
-  artists: boundedSelections(
-    lineupSelection.extend({
-      identitySha256: approvalEvidence.manifestSha256.nullable(),
-    }),
-  ),
+  artists: z
+    .array(
+      z.strictObject({
+        billingText: z.string().min(1).max(500),
+        artistId,
+        identitySha256: approvalEvidence.manifestSha256.nullable(),
+      }),
+    )
+    .min(1)
+    .max(MAX_FIELD_VALUES),
 });
 export const lineupIdentitySelection = z.array(artistId).min(1).max(MAX_FIELD_VALUES);
 

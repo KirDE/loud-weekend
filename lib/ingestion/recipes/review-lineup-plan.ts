@@ -14,12 +14,12 @@ import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES } from "./schema.ts";
 type Batch = ReturnType<typeof reconcileSealedRecipeReview>["batch"];
 type Selection = { billingText: string; artistId: string; identitySha256: string | null };
 type LineupObservation = ReturnType<typeof diagnoseRecipeReplay>["observations"]["lineup"];
-export type LineupPlanningBaseline = {
+type LineupPlanningBaseline = {
   lineup: Extract<RecipeCatalogueContext, { version: 3 }>["lineup"];
   completeness: RecipeCatalogueContext["completeness"];
   finalLineupFingerprint: string | null;
 };
-export type LineupPlanningIdentity = AliasArtist & { identitySha256: string };
+type LineupPlanningIdentity = AliasArtist & { identitySha256: string };
 export type RosterProofArtist = AliasArtist & { identityState?: ArtistIdentityState };
 type LineupFinality = Pick<LineupPlanningBaseline, "completeness" | "finalLineupFingerprint">;
 export type ScopedLineupReviewPolicy =
