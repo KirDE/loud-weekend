@@ -170,20 +170,27 @@ A header in `next.config.ts` replaces the same header from a route handler. Do n
 ## Automatic container release and migrations
 
 Every push to `main`, including a merged PR, starts **Deploy production**.
-`workflow_dispatch` is only a recovery entry point. Production deployments remain
-serialized; GitHub can supersede an older *pending* release with a newer push.
+`workflow_dispatch` is only a [recovery entry point](#manual-recovery-deployment). The GitHub
+`production` environment accepts only `main`. Production deployments remain
+serialized; GitHub can supersede an older _pending_ release with a newer push.
 The workflow builds the app, packages the original host worker files and builds
 a commit-labelled runtime image. The existing restricted SSH activation
 checks the image archive checksum before loading it, then verifies its commit
 label and pins the destination Docker daemon’s image ID before changing the schema.
 It does not grant the SSH account direct Docker access or require a registry credential.
 
-After the build, the workflow checks whether `main` has moved past the commit of the
-run, and again if the server refuses the commit because it is not the head of `main`. If
-`main` has moved past it, the run uploads nothing and ends without a failure; its
-**Not deployed** notice names both commits. Any other refusal fails the run. A green run,
-or its entry in the GitHub environment history, therefore does not prove that its commit
-went live.
+After the build, the workflow waits until the complete **Quality** run of the same commit
+on `main` has succeeded. If that run failed, was cancelled or does not exist, the deployment
+fails and uploads nothing. The newest run of the commit decides, also after a repeat of its
+failed jobs. A run that stays queued or cannot be read is awaited until GitHub ends the
+deployment job after six hours.
+
+The wait ends early when `main` has moved past the commit of the run. The workflow checks
+this again if the server refuses the commit because it is not the head of `main`. If `main`
+has moved past it, the run uploads nothing and ends without a failure; its **Not deployed**
+notice names both commits, and the run of the newest commit follows. Any other refusal fails
+the run. A green run, or its entry in the GitHub environment history, therefore does not
+prove that its commit went live.
 
 Use Prisma's existing migration ledger. A short-lived container from the same
 image as the web service runs `prisma migrate deploy` before activation; it
@@ -211,6 +218,19 @@ HTTP health. For rollout, check the exact main-push run and public
 `/api/health/deployment/`; on the host inspect `loudweekend-web` and compare
 its image revision to the deployed commit. Do not use manual workflow dispatch
 to compensate for a queued automatic run.
+
+## Manual recovery deployment
+
+To repeat a failed deployment, or to deploy changed secrets, start **Deploy production** for
+`main`. It waits for Quality like an automatic run. If Quality failed or was cancelled for a
+reason outside the code, re-run its failed jobs first.
+
+Set `skip_quality` only if production is broken and the head of `main` repairs it, or if GitHub
+cannot finish a Quality run. First cancel a deployment that still waits for Quality, because only
+one deployment runs at a time. The option skips nothing but this wait: the audit, type check,
+data tests and build of the deployment, the server's check of `main` and the health checks remain.
+Write the reason into the issue or pull request of the repair. Then complete Quality for the same
+commit, and repair or revert the commit if it fails.
 
 ## Page check after a release
 
