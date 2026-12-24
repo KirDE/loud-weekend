@@ -210,6 +210,26 @@ test("a catalogue read loads full artist rows once, not again for every lineup e
   }
 });
 
+test("a catalogue read does not start queries in parallel in its transaction", async () => {
+  let running = 0;
+  let mostRunning = 0;
+  const database = db.$extends({
+    query: {
+      async $allOperations({ args, query }) {
+        running += 1;
+        mostRunning = Math.max(mostRunning, running);
+        try {
+          return await query(args);
+        } finally {
+          running -= 1;
+        }
+      },
+    },
+  }) as unknown as PrismaClient;
+  await readCatalog({ database, includeFreshness: true });
+  assert.equal(mostRunning, 1);
+});
+
 test("reviewed lineup days are edition-bound, audited, and independent of stage schedules", async () => {
   const slug = `lineup-days-${randomUUID()}`;
   await db.festival.update({ where: { slug: "synthetic-fest" }, data: { slug } });
