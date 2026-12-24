@@ -546,6 +546,8 @@ Unit=$service-analytics-retention.service
 [Install]
 WantedBy=timers.target
 UNIT
+install -o root -g root -m 0644 "$release"/scripts/backup/festival-radar-database-backup.{service,timer} \
+  /etc/systemd/system/
 
 vhost_directory="/var/www/vhosts/system/$domain/conf"
 install -d -m 0755 "$vhost_directory"
@@ -646,6 +648,7 @@ systemctl enable "$service"
 for collection_job in artist-identities source-monitor spotify-stats; do
   systemctl enable --now "$service-collection-$collection_job.timer"
 done
+systemctl enable --now festival-radar-database-backup.timer
 
 healthy=false
 if systemctl restart "$service" &&

@@ -51,6 +51,7 @@ cp scripts/deploy/db-due-scheduler-assets.sh scripts/deploy/db-due-scheduler\
  scripts/deploy/check-db-due-tick-ready scripts/deploy/run-db-due-operation.sh\
  scripts/deploy/start-db-due scripts/deploy/db-due-assets.sh "$stage/app/scripts/deploy/"
 cp scripts/notifications/dispatch-production.sh "$stage/app/scripts/notifications/"
+cp -a scripts/backup "$stage/app/scripts/"
 chmod 0755 "$stage/app/scripts/deploy/reconfigure-webserver.sh"
 chmod 0755 "$stage/app/scripts/analytics/prune-production.sh"
 chmod 0755 "$stage/app/scripts/deploy/run-collection-job.sh"
@@ -95,6 +96,7 @@ grep -Fxq 'app/lib/catalog/artist-track-policy-repository.ts' "$archive_contents
 grep -Fxq 'app/lib/catalog/python-playlist-rpc.ts' "$archive_contents"
 grep -Eq '^app/\.python/(requests|ytmusicapi)/' "$archive_contents"
 grep -Fxq 'app/scripts/notifications/dispatch-production.sh' "$archive_contents"
+grep -Fxq 'app/scripts/backup/store-daily-backup.sh' "$archive_contents"
 
 grep -Fxq 'app/scripts/audit-catalog.ts' "$archive_contents"
 

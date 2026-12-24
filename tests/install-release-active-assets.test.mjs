@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cp,
   mkdtemp,
   mkdir,
   chmod,
-  cp,
   readFile,
   readdir,
   readlink,
@@ -134,6 +134,7 @@ exit 0
       mapped(await readFile("scripts/deploy/" + name, "utf8")),
       { mode: 0o755 },
     );
+  await cp("scripts/backup", stage + "/scripts/backup", { recursive: true });
   await writeFile(stage + "/scripts/deploy/check-python-release.sh", "#!/bin/bash\nexit 0\n");
   await writeFile(
     stage + "/scripts/deploy/reconfigure-webserver.sh",
@@ -324,6 +325,13 @@ async function assertNew(h) {
       );
   }
 }
+async function assertBackupReady(h) {
+  const backup = "festival-radar-database-backup";
+  assert.equal(await readFile(`${h.dir}/state-${backup}.timer`, "utf8"), "enabled active\n");
+  // The timer is always on. Its job stays off until the operator has configured the storage.
+  const job = await readFile(`${h.dir}/system/${backup}.service`, "utf8");
+  assert.match(job, /^ConditionPathExists=\/etc\/festival-radar\/database-backup\/settings\.env$/m);
+}
 async function assertOff(h) {
   assert.equal(await readFile(h.dir + "/state-" + timer, "utf8"), "disabled inactive\n");
   assert.doesNotMatch(h.log, /reset-failed/);
@@ -334,6 +342,7 @@ test("rearm clears old failed units but preserves a paused timer and its diagnos
   assert.equal(armed.result.status, 0, armed.result.stderr);
   assert.equal(await readlink(armed.root + "/current"), armed.release);
   await assertNew(armed);
+  await assertBackupReady(armed);
   const beforeLoad = armed.log.split("daemon-reload")[0];
   for (const unit of [scheduler, tick]) {
     assert.ok(beforeLoad.includes(`reset-failed ${unit}\n`));
@@ -710,6 +719,8 @@ async function assertJobsFollowCurrent(h) {
     assert.ok(unit.includes(`\nExecStart=${h.root}/current/scripts/${script}\n`), job);
     assert.ok(unit.includes(`\nEnvironment=NODE_BINARY=${h.root}/current/.runtime/node\n`), job);
   }
+  const backup = await readFile(h.dir + "/system/festival-radar-database-backup.service", "utf8");
+  assert.match(backup, /^ExecStart=\/opt\/festival-radar\/current\/scripts\/backup\/\S+$/m);
 }
 
 test("a failed deployment leaves no launcher, web server file or job of the failed release", async (t) => {
