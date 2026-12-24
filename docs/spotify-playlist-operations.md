@@ -92,3 +92,22 @@ token predicate, including non-Latin and all-stop-word names; other unpinned
 candidates must pass the primary-name safeguard before top tracks or follower counts.
 This is discovery only, not a canonical identity publication or provider pin;
 verified IDs, accepted aliases and reviewed repertoire retain their existing paths.
+
+## Failed lookups during discovery
+
+A complete plan is frozen, so discovery settles failed lookups before it completes one:
+
+- An act without tracks because of a failed lookup stays open. The checkpoint keeps the acts before it, and the
+  next worker run searches this act again. After three runs the act is recorded without tracks
+  (`Lookup incomplete`) and discovery continues with the next act.
+- HTTP 404 from setlist.fm means no setlist evidence, not a failure. HTTP 404 for a linked Spotify artist profile
+  means a removed or mistyped ID and leaves only that act without tracks (`provider_artist_not_found` in the
+  report). Discovery does not search for it by name; correct the linked identity instead.
+- A result without any track is not frozen. The run fails as `spotify_discovery_empty`, the checkpoint is
+  deleted, and the whole search starts again after the normal growing retry delay.
+
+Any other Spotify error while the follower counts are first read, and every Spotify error in a reviewed repertoire,
+still stops the run without a plan. The worker retries it with that same delay. A resumed run takes the follower
+counts from the checkpoint. There the same error, including 401 or 403 for revoked credentials, is a failed lookup
+of that act, so a plan can still be frozen with acts missing. After an outage or a credential problem, check the
+festival pages for `Lookup incomplete`.

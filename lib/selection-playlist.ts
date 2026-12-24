@@ -41,10 +41,12 @@ export function deduplicateArtists(values: string[]) {
 
 export class SelectionPlaylistRateLimit extends Error {}
 export class SelectionPlaylistWriteUnconfirmed extends Error {}
+class SpotifyNotFound extends Error {}
 
 async function spotifyJson<T>(request: SpotifyRequest, url: string, init?: RequestInit) {
   const response = await request(url, init);
   if (response.status === 429) throw new SelectionPlaylistRateLimit("Spotify rate limit");
+  if (response.status === 404) throw new SpotifyNotFound("Spotify request failed (404)");
   if (!response.ok) throw new Error(`Spotify request failed (${response.status})`);
   return response.json() as Promise<T>;
 }
@@ -70,7 +72,14 @@ async function selectionPool(
   const get = (url: string) =>
     spotifyJson<Record<string, unknown>>(request, url, { headers, cache: "no-store" });
   for (const id of artistIds) {
-    const data = await get("https://api.spotify.com/v1/artists/" + id + "/top-tracks?market=DE");
+    const data = await get(
+      "https://api.spotify.com/v1/artists/" + id + "/top-tracks?market=DE",
+    ).catch((cause) => {
+      if (cause instanceof SpotifyNotFound) return null;
+      throw cause;
+    });
+    // A removed artist ID leaves this artist unresolved and must not fail the whole selection.
+    if (!data) return [];
     if (!Array.isArray(data.tracks) || data.tracks.length > 100)
       throw new Error("Invalid Spotify top tracks");
     pool.push(...data.tracks);

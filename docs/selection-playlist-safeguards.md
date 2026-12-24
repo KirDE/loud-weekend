@@ -30,7 +30,8 @@ identity merge.
 The existing bounded JSON IPC (PLAYLIST_PYTHON, default python3) is reused. No
 tokens are sent to Python; Spotify reads and final playlist writes stay in the
 authenticated request using the user's token. Discovery/validation finishes
-before a playlist is created. Missing/ambiguous identities stay in unresolved;
+before a playlist is created. Missing/ambiguous identities stay in unresolved, and
+so does an artist whose linked Spotify ID was removed (HTTP 404);
 zero eligible tracks, provider/schema or policy failure creates no empty
 playlist. The saved local selection is unchanged. Alongside the plain-text export,
 the versioned JSON export carries public artist slugs, disambiguating labels,

@@ -69,6 +69,8 @@ PERSISTENT_SETLIST_CACHE = (
 )
 PERSISTENT_MBID_CACHE = {}
 RECENT_SETLIST_DAYS = 365
+# Worker runs that may search one artist before a failed lookup is recorded as incomplete.
+LOOKUP_ATTEMPTS = 3
 
 
 @dataclass
@@ -128,6 +130,16 @@ def sl_get(url, params=None, retries=4):
             continue
         response.raise_for_status()
         return response.json()
+
+
+def found_or_none(request, *args, **kwargs):
+    """A 404 is an answer about this one artist; every other failure still raises."""
+    try:
+        return request(*args, **kwargs)
+    except requests.exceptions.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return None
+        raise
 
 
 def require_setlist_api_key():
@@ -212,10 +224,11 @@ def search_artist_mbid(name):
     if CACHE_ONLY_SETLIST:
         MBID_CACHE[name] = None
         return None
-    data = sl_get(
+    data = found_or_none(
+        sl_get,
         "https://api.setlist.fm/rest/1.0/search/artists",
         params={"artistName": name, "p": 1, "sort": "relevance"},
-    )
+    ) or {}
     artists = data.get("artist") or []
     if isinstance(artists, dict):
         artists = [artists]
@@ -249,15 +262,9 @@ def recent_setlists(mbid):
     if CACHE_ONLY_SETLIST:
         SETLIST_CACHE[mbid] = []
         return []
-    try:
-        data = sl_get(f"https://api.setlist.fm/rest/1.0/artist/{mbid}/setlists", params={"p": 1})
-    except requests.exceptions.HTTPError as exc:
-        response = getattr(exc, "response", None)
-        if response is not None and response.status_code == 404:
-            SETLIST_CACHE[mbid] = []
-            PERSISTENT_SETLIST_CACHE[mbid] = []
-            return []
-        raise
+    data = found_or_none(
+        sl_get, f"https://api.setlist.fm/rest/1.0/artist/{mbid}/setlists", params={"p": 1}
+    ) or {}
     setlists = data.get("setlist") or []
     if isinstance(setlists, dict):
         setlists = [setlists]
@@ -359,7 +366,7 @@ def spotify_get_artist_by_id(artist_id: str):
     cache_key = f"id:{artist_id}"
     if cache_key in ARTIST_SEARCH_CACHE:
         return ARTIST_SEARCH_CACHE[cache_key]
-    artist = spotify_get(f"https://api.spotify.com/v1/artists/{artist_id}")
+    artist = found_or_none(spotify_get, f"https://api.spotify.com/v1/artists/{artist_id}")
     ARTIST_SEARCH_CACHE[cache_key] = artist
     return artist
 
@@ -475,6 +482,7 @@ def build_playlist(
                 "report": report,
                 "uris": playlist_uris,
                 "songKeys": sorted(seen_song_keys),
+                "failedLookups": failed_lookups,
             }
         }
 
@@ -497,6 +505,7 @@ def build_playlist(
     report = list(progress.get("report", []))
     playlist_uris = list(progress.get("uris", []))
     seen_song_keys = set(progress.get("songKeys", []))
+    failed_lookups = dict(progress.get("failedLookups", {}))
     if not fast_sort:
         for artist in artists:
             if artist in followers:
@@ -643,9 +652,17 @@ def build_playlist(
                 )
                 for fallback_name in fallback_names:
                     try:
-                        _, tracks = spotify_top_tracks(
+                        found, tracks = spotify_top_tracks(
                             fallback_name, 10, artist_id=spotify_artist_id
                         )
+                        if spotify_artist_id and found is None:
+                            choice_log.append(
+                                {
+                                    "source": "spotify-fallback",
+                                    "trigger": fallback_name,
+                                    "skip": "provider_artist_not_found",
+                                }
+                            )
                         for track in tracks:
                             artist_names = [a["name"] for a in track.get("artists", [])]
                             if not spotify_artist_id and (
@@ -714,6 +731,11 @@ def build_playlist(
                         errors.append(f"spotify fallback failed for {fallback_name}: {exc}")
                     if len(selected) >= 5:
                         break
+        if errors and not selected and discovery_budget is not None:
+            # The plan is frozen once complete, so give this artist another run before it stays empty.
+            failed_lookups[artist] = failed_lookups.get(artist, 0) + 1
+            if failed_lookups[artist] < LOOKUP_ATTEMPTS:
+                return checkpoint()
         final_tracks = selected[:5]
         playlist_uris.extend(track["uri"] for track in final_tracks)
         report.append(

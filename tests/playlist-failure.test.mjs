@@ -34,6 +34,10 @@ test("dispatcher preserves provider stage and exact allowlisted diagnostic, not 
     "playlist_worker_failed stage=spotify_apply reason=spotify_plan_superseded",
   );
   assert.equal(
+    playlistFailure("spotify_discovery", { code: "SPOTIFY_DISCOVERY_EMPTY" }),
+    "playlist_worker_failed stage=spotify_discovery reason=spotify_discovery_empty",
+  );
+  assert.equal(
     playlistFailure("setup", null),
     "playlist_worker_failed stage=setup reason=unclassified",
   );

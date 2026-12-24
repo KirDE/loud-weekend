@@ -217,6 +217,28 @@ test(
   },
 );
 
+test("a removed Spotify artist stays unresolved; any other read failure still creates no playlist", async () => {
+  const artists = [artist("Ghost", "G"), artist("Removed", "X")];
+  const failing = (status) => {
+    const m = mock({ [id("G")]: [track("t", "Studio song", [["G", "Ghost"]])] });
+    const request = (url, init) =>
+      url.includes("/artists/" + id("X"))
+        ? Promise.resolve(new Response("{}", { status }))
+        : m.request(url, init);
+    return { calls: m.calls, request };
+  };
+  const m = failing(404);
+  const result = await run(artists, m);
+  assert.deepEqual(result.unresolved, ["Removed"]);
+  assert.equal(result.trackCount, 1);
+  assert(m.calls.every((c) => !c.url.includes("/search")));
+  for (const status of [401, 403, 429, 503]) {
+    const refused = failing(status);
+    await assert.rejects(run(artists, refused));
+    assert.equal(writes(refused).length, 0);
+  }
+});
+
 test("reviewed primary identity accepts non-Latin and stop-word-only names through the real RPC", async () => {
   for (const name of ["Молчат Дома", "The The"]) {
     const m = mock({
