@@ -4426,6 +4426,7 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
     data: { endDate: new Date(interval.endDate) },
   });
   const stale = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
+  assert(stale.nextRunAt && stale.nextRunAt > staleClaim.lease.updatedAt);
   assert.equal(stale.consecutiveFailures, failed.consecutiveFailures);
   assert.deepEqual(stale.lastAttemptAt, failed.lastAttemptAt);
   assert.equal(stale.lastSuccessAt, null);

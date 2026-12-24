@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
+import { reviewedLineupNameConflicts } from "../../catalog/publication.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { APPROVED_SCOPE_REVIEW, evaluateCandidate, PROVIDER_REVIEW_WARNING } from "../policy.ts";
@@ -147,6 +148,25 @@ type ReplayMatch = Omit<
   "status"
 >;
 
+/** Acts the publisher refuses: names it cannot create and artists cancelled in this edition. */
+function refusedAdditions(result: IngestionResult, baseline: Baseline, artists: AliasArtist[]) {
+  const owners = artistAliasIndex(artists, { orthography: true });
+  const additions = result.changes.filter(
+    ({ kind }) => kind === "artist_added" || kind === "headliner_added",
+  );
+  const names = additions.flatMap(({ after }) => after ?? []);
+  const uncreatable = reviewedLineupNameConflicts(
+    names.filter((name) => !owners(name).length),
+    artists,
+  ).map(({ name }) => name);
+  const cancelled = baseline.lineup.filter(({ status }) => status === "CANCELLED");
+  return additions.filter(
+    ({ after = "" }) =>
+      uncreatable.includes(after) ||
+      owners(after).some(({ id }) => cancelled.some(({ artistId }) => artistId === id)),
+  );
+}
+
 /** Reconcile the original candidate with the edition and identity projection used by ingestion. */
 export async function planProgramCandidate(
   tx: Prisma.TransactionClient,
@@ -266,6 +286,15 @@ export async function planProgramCandidate(
     result.publishable = false;
     result.reviewReasons.push("Administrator refresh requires review of changes");
     for (const change of result.changes) change.reviewRequired = true;
+  }
+  if (result.publishable) {
+    const reason = "An announced act conflicts with the artist catalogue and requires review";
+    for (const change of refusedAdditions(result, baseline, artists)) {
+      change.reviewRequired = true;
+      change.reason = reason;
+      result.publishable = false;
+      result.reviewReasons = [reason];
+    }
   }
   return {
     status: "planned" as const,

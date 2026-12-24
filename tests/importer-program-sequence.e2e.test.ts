@@ -1016,6 +1016,8 @@ test("a sealed announcement publishes the reviewed roster once and retains billi
   );
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+  const failed = await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  assert.equal(failed.lastError, "post_attempt_error");
   const result = await run();
   assert(result.status === "published", JSON.stringify(result));
   const completed = await db.festivalSource.findUniqueOrThrow({ where });
@@ -1782,6 +1784,7 @@ test("a full page recipe replaces only the approved roster and rolls back withou
     /does not match the persisted candidate evidence/,
   );
   assert.deepEqual(await baseline(), before);
+  assert.equal((await due()).lastError, "post_attempt_error");
   const result = await run();
   assert.equal(result.status, "published");
   const after = await baseline();

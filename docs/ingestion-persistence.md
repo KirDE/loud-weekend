@@ -536,6 +536,8 @@ the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
+A new act without a usable slug, with the slug of another artist or with a
+cancelled entry in this edition also holds the candidate for review.
 
 A successful native candidate with a diagnostic warning and no extracted
 facts is staged for a protected hold. Completion records a successful check
