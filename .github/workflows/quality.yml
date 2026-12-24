@@ -90,16 +90,21 @@ jobs:
           printf 'CREATE DATABASE festival_integration_program;' | npx prisma db execute --stdin
           export DATABASE_URL="${DATABASE_URL}_program"
           npx prisma migrate deploy
-          node --import tsx --test tests/importer-program-selection.e2e.test.ts
-          node --import tsx --test tests/importer-program-date-review.e2e.test.ts
-          node --import tsx --test tests/importer-program-candidate.e2e.test.ts
-          node --import tsx --test tests/importer-program-linked-text.e2e.test.ts
-          node --import tsx --test tests/importer-program-required-html.e2e.test.ts
-          node --import tsx --test tests/importer-program-sequence.e2e.test.ts
-          node --import tsx --test tests/importer-catalogue-city-context.e2e.test.ts
-          node --import tsx --test tests/importer-program-retention.e2e.test.ts
-          node --import tsx --test tests/importer-program-archive-only.e2e.test.ts
-          node --import tsx --test tests/importer-source-move.e2e.test.ts
+          # Runs on main start a new sandbox process for every program, as production does.
+          warm='--import ./tests/support/warm-recipe-sandbox.mjs'
+          if [[ $GITHUB_REF == refs/heads/main ]]; then warm=; fi
+          # Each file gets its own copy of the database above.
+          node --import tsx --import ./tests/support/file-database.ts $warm --test --test-concurrency=4 \
+            tests/importer-program-selection.e2e.test.ts \
+            tests/importer-program-date-review.e2e.test.ts \
+            tests/importer-program-candidate.e2e.test.ts \
+            tests/importer-program-linked-text.e2e.test.ts \
+            tests/importer-program-required-html.e2e.test.ts \
+            tests/importer-program-sequence.e2e.test.ts \
+            tests/importer-catalogue-city-context.e2e.test.ts \
+            tests/importer-program-retention.e2e.test.ts \
+            tests/importer-program-archive-only.e2e.test.ts \
+            tests/importer-source-move.e2e.test.ts
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
       - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
       - run: >-
