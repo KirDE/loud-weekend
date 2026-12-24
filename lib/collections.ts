@@ -27,7 +27,7 @@ const playlist = z
       }),
     image: z.string().url().nullable(),
     owner: z.string().max(500),
-    trackCount: z.number().int().nonnegative(),
+    trackCount: z.number().int().nonnegative().nullable(),
   })
   .strict()
   .refine((value) => new URL(value.url).pathname === "/playlist/" + value.id);

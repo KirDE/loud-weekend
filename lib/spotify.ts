@@ -5,6 +5,9 @@ export const spotifyEndpoints = () => ({
   api: (process.env.SPOTIFY_API_URL ?? "https://api.spotify.com").replace(/\/$/, ""),
 });
 
+/** A visitor waits for these requests, so a silent provider must end in the caller's failure path. */
+export const spotifyDeadline = () => AbortSignal.timeout(10_000);
+
 export class SpotifyUnavailable extends Error {}
 export class SpotifyReconnectRequired extends Error {}
 
@@ -34,6 +37,7 @@ export async function spotifyAccessToken(encryptedRefreshToken: string) {
       refresh_token: decrypt(encryptedRefreshToken),
     }),
     cache: "no-store",
+    signal: spotifyDeadline(),
   });
   if (!response.ok) {
     const body = response.status === 400 ? await response.json().catch(() => null) : null;

@@ -2,11 +2,12 @@ import { Prisma, SyncKind } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
-import { spotifyAccessToken, spotifyEndpoints } from "@/lib/spotify";
+import { spotifyAccessToken, spotifyDeadline, spotifyEndpoints } from "@/lib/spotify";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { collectionsForImport, readCollections } from "@/lib/collections";
 
 const input = z.object({ revision: z.number().int().nonnegative() }).strict();
+const count = z.object({ total: z.number().int().nonnegative() }).nullish();
 const pageSchema = z.object({
   items: z
     .array(
@@ -14,9 +15,11 @@ const pageSchema = z.object({
         id: z.string(),
         name: z.string(),
         external_urls: z.object({ spotify: z.string() }),
-        images: z.array(z.object({ url: z.string() })),
+        images: z.array(z.object({ url: z.string() })).nullish(),
         owner: z.object({ id: z.string(), display_name: z.string().nullable() }),
-        tracks: z.object({ total: z.number().int().nonnegative() }),
+        // Spotify renamed tracks to items and can omit both for playlists of other people.
+        items: count,
+        tracks: count,
       }),
     )
     .max(50),
@@ -64,6 +67,7 @@ export async function POST(request: Request) {
       const response = await fetch(url.href, {
         headers: { Authorization: "Bearer " + token },
         cache: "no-store",
+        signal: spotifyDeadline(),
       });
       if (!response.ok) throw new Error("Spotify playlist lookup failed");
       const page = pageSchema.parse(await response.json());
@@ -78,9 +82,9 @@ export async function POST(request: Request) {
         id: item.id,
         name: item.name,
         url: item.external_urls.spotify,
-        image: item.images[0]?.url ?? null,
+        image: item.images?.[0]?.url ?? null,
         owner: item.owner.display_name ?? item.owner.id,
-        trackCount: item.tracks.total,
+        trackCount: (item.items ?? item.tracks)?.total ?? null,
       })),
     }) as Prisma.InputJsonValue;
     const document = await db.$transaction(async (tx) => {
