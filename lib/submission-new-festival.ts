@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { hiddenEditionField } from "./catalog/new-edition";
-import { countryList } from "./country-names";
+import { countryList, ownCountryNames } from "./country-names";
 import { isOnOfficialSite } from "./official-site";
 import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition";
 import {
@@ -127,7 +127,8 @@ export async function checkNewFestival(
     !regionLabels.some((labels) => {
       const label = labels.of(countryCode);
       return label && includesWords(excerpt, label);
-    })
+    }) &&
+    !ownCountryNames(countryCode).some((name) => includesWords(excerpt, name))
   )
     return { refused: "evidenceCountry" as const };
 
