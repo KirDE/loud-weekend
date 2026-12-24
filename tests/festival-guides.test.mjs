@@ -22,7 +22,7 @@ const edition = {
   provenance: [{ field: "dates" }],
 };
 
-test("guide membership uses only current edition facts with complete date evidence", () => {
+test("guide membership uses the published dates of the current edition, with or without evidence", () => {
   const split = {
     ...edition,
     slug: "split",
@@ -33,13 +33,15 @@ test("guide membership uses only current edition facts with complete date eviden
   const missing = [
     { ...edition, slug: "future", recordState: "tracking" },
     { ...edition, slug: "old", recordState: "archived" },
-    { ...edition, slug: "tba", status: "tba" },
-    { ...edition, slug: "unknown", endDate: null },
+    { ...edition, slug: "no-dates", startDate: undefined, endDate: undefined, provenance: [] },
+    { ...edition, slug: "end-only", startDate: undefined },
     { ...edition, slug: "wrong-year", editionYear: 2026 },
     { ...edition, slug: "wrong-date", endDate: "2027-06-31" },
-    { ...edition, slug: "no-proof", provenance: [{ field: "lineup" }] },
-    { ...edition, slug: "partial-proof", provenance: [{ field: "startDate" }] },
+    { ...edition, slug: "backwards", endDate: "2027-07-01" },
   ];
+  const noEvidence = { ...edition, slug: "no-evidence", provenance: [{ field: "lineup" }] };
+  // The status describes the announced line-up, not the dates.
+  const noActs = { ...noEvidence, slug: "no-acts", status: "tba" };
   const foreign = { ...edition, slug: "foreign", countryCode: "AT" };
   const short = { ...edition, slug: "short", endDate: "2027-07-04" };
   const paused = {
@@ -57,14 +59,14 @@ test("guide membership uses only current edition facts with complete date eviden
       approvedAt: "2026-11-22T19:00:00.000Z",
     },
   };
-  const records = [edition, ...missing, split, foreign, short, paused];
+  const records = [edition, ...missing, split, foreign, short, paused, noEvidence, noActs];
   assert.deepEqual(
     selectGuideEditions("germany", records).map(({ slug }) => slug),
-    ["split", "fixture", "short"],
+    ["split", "fixture", "no-acts", "no-evidence", "short"],
   );
   assert.deepEqual(
     selectGuideEditions("multi-day", records).map(({ slug }) => slug),
-    ["split", "fixture", "foreign"],
+    ["split", "fixture", "foreign", "no-acts", "no-evidence"],
   );
 });
 

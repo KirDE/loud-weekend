@@ -1377,7 +1377,7 @@ test("invalid dates cannot publish or replace the last verified edition range", 
   }
 });
 
-test("social previews show parser-backed approved dates but not unsupported edits", async () => {
+test("social previews show every published date and only supported headliners", async () => {
   const slug = `preview-admin-${suffix}`;
   await seedCatalog(db, {
     ...catalogSeed,
@@ -1427,11 +1427,16 @@ test("social previews show parser-backed approved dates but not unsupported edit
   };
 
   try {
-    assert.equal(await preview(), festivalPreviewDate(2027, "en", null));
+    const endDate = "2027-06-13";
     const edition = await db.festivalEdition.findFirstOrThrow({
       where: { festival: { slug }, year: 2027 },
       select: { id: true, festivalId: true },
     });
+    assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
+    assert.equal(
+      await preview(),
+      festivalPreviewDate(2027, "en", { startDate: "2027-06-10", endDate }),
+    );
     const observed = result("Unused");
     const dated: IngestionResult = {
       ...observed,
@@ -1462,7 +1467,10 @@ test("social previews show parser-backed approved dates but not unsupported edit
     };
     const datedAttempt = await persist(dated);
     await publishStaged(db, { attemptId: datedAttempt.id, result: dated, sourceCommit: suffix });
-    assert.equal(await preview(), festivalPreviewDate(2027, "en", { startDate: "2027-06-09" }));
+    assert.equal(
+      await preview(),
+      festivalPreviewDate(2027, "en", { startDate: "2027-06-09", endDate }),
+    );
     // A manual refresh stores an exact edition-scoped proposal with its source evidence.
     const refreshed = await db.adminChange.create({
       data: {
@@ -1483,9 +1491,15 @@ test("social previews show parser-backed approved dates but not unsupported edit
       },
     });
     await decideChange(refreshed.id, "approve", actor);
-    assert.equal(await preview(), festivalPreviewDate(2027, "en", { startDate: "2027-06-11" }));
+    assert.equal(
+      await preview(),
+      festivalPreviewDate(2027, "en", { startDate: "2027-06-11", endDate }),
+    );
     await approve(1, "2027-06-11", "2027-06-12");
-    assert.equal(await preview(), festivalPreviewDate(2027, "en", null));
+    assert.equal(
+      await preview(),
+      festivalPreviewDate(2027, "en", { startDate: "2027-06-12", endDate }),
+    );
     assert.deepEqual(await publishedChanges(slug, 3), [
       { dates: [{ field: "startDate", before: "2027-06-11", after: "2027-06-12" }] },
       { dates: [{ field: "startDate", before: "2027-06-09", after: "2027-06-11" }] },
@@ -1577,6 +1591,12 @@ test("social previews show parser-backed approved dates but not unsupported edit
       }),
     );
     assert.deepEqual(await headliners(), [verified]);
+
+    await db.festivalEdition.update({
+      where: { id: edition.id },
+      data: { startDate: null, endDate: null },
+    });
+    assert.equal(await preview(), festivalPreviewDate(2027, "en", null));
   } finally {
     await applicationDb.$disconnect();
   }

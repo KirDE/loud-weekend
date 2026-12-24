@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "./CatalogLink";
-import { hasSeasonCalendarDates } from "@/lib/catalog/seasons";
 import { calendarEligible, calendarFile } from "@/lib/planning";
 import { editionRecordCompleteness } from "@/lib/edition-status";
 import { editionSourceNotes, type FieldChange } from "@/lib/edition-source-notes";
-import { festivalDateInterval, formatFestivalDateRange } from "@/lib/festival-dates";
+import {
+  editionDateInterval,
+  festivalDateInterval,
+  formatFestivalDateRange,
+} from "@/lib/festival-dates";
 import { lineupPresentation } from "@/lib/festival-lineup";
 import { festivalPlace } from "@/lib/festival-place";
 import { StageTimetable } from "./StageTimetable";
@@ -411,7 +414,9 @@ export function FestivalEditionContent({
   const { language } = useLanguage();
   const directionsOrigin = useSavedDirectionsOrigin();
   const paused = currentEditionOnHiatus(item);
-  const downloadable = !paused && hasSeasonCalendarDates(item) && calendarEligible(item);
+  // A notice belongs to the current edition, so an archived one keeps its calendar entry.
+  const event = item.recordState === "current" ? item : { ...item, editionLifecycle: undefined };
+  const downloadable = !paused && editionDateInterval(item) && calendarEligible(event);
   const tickets =
     item.recordState === "current" && !paused && !item.ticketOffers
       ? ticketPresentation(item)
@@ -449,7 +454,7 @@ export function FestivalEditionContent({
             <p>
               <a
                 className="textLink"
-                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item], language))}`}
+                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([event], language))}`}
                 download={`${item.slug}-${item.editionYear}.ics`}
               >
                 {t.editionCalendar}

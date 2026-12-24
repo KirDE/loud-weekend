@@ -1607,6 +1607,22 @@ test("admin refresh does not consume an already due scheduled recipe slot", asyn
   }
 });
 
+/** Each date has one note without an excerpt, at the time of the latest accepted check. */
+async function assertDatesConfirmedOnce(
+  { edition, url }: { edition: { id: string }; url: string },
+  { manifest }: { manifest: { documents: readonly { observedAt: string }[] } },
+) {
+  const checkedAt = new Date(manifest.documents[0].observedAt);
+  assert.deepEqual(
+    await db.editionProvenance.findMany({
+      where: { editionId: edition.id },
+      orderBy: { field: "asc" },
+      select: { field: true, url: true, note: true, checkedAt: true },
+    }),
+    ["endDate", "startDate"].map((field) => ({ field, url, note: "", checkedAt })),
+  );
+}
+
 test("the stored whole candidate preserves identity and order and leaves unknown stock alone", async (t) => {
   const f = await fixture(t, "/official-entry/");
   const before = await f.lineup();
@@ -1707,6 +1723,8 @@ test("the stored whole candidate preserves identity and order and leaves unknown
   const checked = await f.observe({ lineup: changedBill, stockUnknown: true });
   assert.deepEqual(checked.result, { status: "unchanged" });
   assert.equal((await f.publications()).length, 2);
+  // Four accepted checks confirmed the same dates.
+  await assertDatesConfirmedOnce(f, checked);
 });
 
 test("a native full roster binds its title to the pinned interval without proposing date fields", async (t) => {
@@ -3135,7 +3153,7 @@ test("complete candidate hold binds facts and policy reasons without approving a
   await db.festivalSource.update({ where: { id: f.source.id }, data: { enabled: false } });
   assert.deepEqual(await readiness(returned.event), { ready: false, obsolete: true });
   assert.equal(operatorRequest(returned.hold, 3).status, "blocked");
-  assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 0);
+  await assertDatesConfirmedOnce(f, healthy);
   assert.deepEqual(await f.baseline(), original);
   assert.deepEqual(await f.publications(), []);
 });
@@ -3530,7 +3548,8 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     1,
   );
 
-  assert.deepEqual((await f.observe()).result, { status: "unchanged" });
+  const confirming = await f.observe();
+  assert.deepEqual(confirming.result, { status: "unchanged" });
   const next = await f.observe({ contradictoryEdition: true });
   assert(next.event?.profile === "candidate");
   const nextEvent = programCandidateReviewEvent.parse(
@@ -3560,7 +3579,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     { lineup: await f.lineup(), context: await f.baseline(), publications: await f.publications() },
     original,
   );
-  assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 0);
+  await assertDatesConfirmedOnce(f, confirming);
 });
 
 test("known-date approval binds exact whole-candidate evidence and applies the safe addition once", async (t) => {

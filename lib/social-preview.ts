@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { formatFestivalDateRange } from "./festival-dates.ts";
+import { editionDateInterval, formatFestivalDateRange } from "./festival-dates.ts";
 import type { Language } from "./language-preference.ts";
 import { absolutePublicUrl } from "./public-url.ts";
 
@@ -75,7 +75,8 @@ export function festivalPreviewDate(
   language: Language,
   dates: { startDate?: string; endDate?: string } | null,
 ) {
-  const formatted = dates && formatFestivalDateRange(dates, language, "");
+  const edition = { ...dates, editionYear: year };
+  const formatted = editionDateInterval(edition) && formatFestivalDateRange(edition, language, "");
   return formatted || `${year} · ${copy[language].unknown}`;
 }
 

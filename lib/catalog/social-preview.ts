@@ -48,77 +48,6 @@ function parserEvidenceKind(
   return hasField ? kind : undefined;
 }
 
-async function hasPublishedDate(
-  tx: Prisma.TransactionClient,
-  slug: string,
-  edition: EditionScope,
-  field: "startDate" | "endDate",
-  value: string | undefined,
-  hasProvenance: boolean,
-) {
-  if (!value) return false;
-  const receipt = await tx.catalogPublication.findFirst({
-    where: { festivalSlug: slug, editionYear: edition.year, fields: { has: field } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { source: true, sourceId: true, evidence: true },
-  });
-  if (!receipt) return hasProvenance;
-
-  if (receipt.source === "ADMIN" && receipt.sourceId.startsWith("admin:")) {
-    const id = receipt.sourceId.slice("admin:".length);
-    const evidence = receipt.evidence;
-    if (!parserEvidenceKind(evidence, id, field, edition)) return false;
-
-    const change = await tx.adminChange.findFirst({
-      where: {
-        id,
-        resourceKind: "FESTIVAL",
-        resourceKey: slug,
-        field,
-        status: "APPROVED",
-        afterValue: { equals: value },
-        parserRun: { festivalSlug: slug, status: { in: ["SUCCEEDED", "PARTIAL"] } },
-      },
-      select: { id: true },
-    });
-    return Boolean(change);
-  }
-  if (receipt.source === "ADMIN" && receipt.sourceId.startsWith("openclaw:")) {
-    const evidence = receipt.evidence;
-    return (
-      hasProvenance &&
-      evidence !== null &&
-      typeof evidence === "object" &&
-      !Array.isArray(evidence) &&
-      evidence.reviewPolicy === "openclaw-import-conflicts-v1" &&
-      Array.isArray(evidence.officialEvidence) &&
-      evidence.officialEvidence.some(
-        (item) =>
-          item &&
-          typeof item === "object" &&
-          !Array.isArray(item) &&
-          item.field === field &&
-          typeof item.url === "string" &&
-          /^https?:\/\//i.test(item.url),
-      )
-    );
-  }
-  if (receipt.source !== "INGESTION" || !receipt.sourceId.startsWith("ingestion:")) return false;
-
-  // An observation alone is not proof that this exact value was published.
-  const diff = await tx.ingestionDiff.findFirst({
-    where: {
-      candidateId: receipt.sourceId.slice("ingestion:".length),
-      field,
-      afterValue: { equals: value },
-      reviewRequired: false,
-      candidate: { festivalSlug: slug, reviewState: "PUBLISHED" },
-    },
-    select: { id: true },
-  });
-  return Boolean(diff);
-}
-
 async function publishedHeadliners(
   tx: Prisma.TransactionClient,
   slug: string,
@@ -275,7 +204,7 @@ export async function readSocialPreview(
           endDate: true,
           festival: { select: { name: true } },
           provenance: {
-            where: { field: { in: ["dates", "startDate", "endDate", "lineup", "headliners"] } },
+            where: { field: { in: ["lineup", "headliners"] } },
             distinct: ["field"],
             select: { field: true },
           },
@@ -298,50 +227,22 @@ export async function readSocialPreview(
           };
         }
       }
-      const evidence = new Set(edition.provenance.map(({ field }) => field));
       const date = (value: Date | null) => value?.toISOString().slice(0, 10);
-      const startDate = date(edition.startDate);
-      const endDate = date(edition.endDate);
-      const [hasStart, hasEnd, headliners] = await Promise.all([
-        hasPublishedDate(
-          tx,
-          slug,
-          edition,
-          "startDate",
-          startDate,
-          evidence.has("dates") || evidence.has("startDate"),
-        ),
-        hasPublishedDate(
-          tx,
-          slug,
-          edition,
-          "endDate",
-          endDate,
-          evidence.has("dates") || evidence.has("endDate"),
-        ),
-        publishedHeadliners(
-          tx,
-          slug,
-          edition,
-          edition.lineup.map(({ artist }) => artist),
-          evidence.has("headliners") || evidence.has("lineup"),
-        ),
-      ]);
-      const detail = festivalPreviewDate(
-        edition.year,
-        language,
-        hasStart
-          ? {
-              startDate,
-              endDate: hasEnd ? endDate : undefined,
-            }
-          : null,
+      const headliners = await publishedHeadliners(
+        tx,
+        slug,
+        edition,
+        edition.lineup.map(({ artist }) => artist),
+        edition.provenance.length > 0,
       );
       return {
         kind,
         language,
         name: edition.festival.name,
-        detail,
+        detail: festivalPreviewDate(edition.year, language, {
+          startDate: date(edition.startDate),
+          endDate: date(edition.endDate),
+        }),
         headliners: headliners.length ? headliners : undefined,
       };
     },

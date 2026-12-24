@@ -19,6 +19,7 @@ import {
 } from "./archive-review-episode.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
+import { recordConfirmedDates } from "./confirmed-dates.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import {
@@ -207,6 +208,11 @@ async function stageReview(
         );
         if (!acknowledged) throw new Error("Recipe observation lost its lease");
         if (archive) await closeArchiveReviewEpisode(tx, attempt.sourceId);
+        if (unchangedDates) {
+          const { url, observedAt } = unchangedDates;
+          const evidence = { observedAt, urls: [url] };
+          await recordConfirmedDates(tx, match.baseline, unchangedDates, () => evidence);
+        }
         await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
         await finishIngestionRun(tx, run.id, endedAt);
         await tx.adminAuditEntry.create({

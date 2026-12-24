@@ -439,7 +439,8 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
         event.type === "FESTIVAL_DATE_MOVED",
     ),
   );
-  assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 2);
+  // Two notes from the confirming check and two from the correction.
+  assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 4);
   assert.deepEqual(await f.state(), staged.state);
 
   assert.deepEqual(
@@ -455,6 +456,33 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   assert.equal((await inspectDateIntervalReview(db, staged.key)).status, "approved");
   assert.equal((await inspectStagedRecipeReview(db, staged.key)).status, "approved");
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 1);
+});
+
+test("a check that confirms the published dates stores its evidence once and moves its time", async (t) => {
+  const f = await fixture(t);
+  const notes = () =>
+    db.editionProvenance.findMany({
+      where: { editionId: f.edition.id },
+      orderBy: { field: "asc" },
+      select: { field: true, url: true, note: true, checkedAt: true },
+    });
+  const check = async () => {
+    const { result, run } = await f.observe(f.html(dates));
+    assert.deepEqual(result, { status: "unchanged" });
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    const observation = readSealedProgramDateObservation(manifest);
+    assert(observation);
+    const checkedAt = new Date(observation.observedAt);
+    return ["endDate", "startDate"].map((field) => ({ field, url: f.url, note: "", checkedAt }));
+  };
+  assert.deepEqual(await notes(), []);
+  const first = await check();
+  assert.deepEqual(await notes(), first);
+  const second = await check();
+  assert(second[0].checkedAt > first[0].checkedAt);
+  assert.deepEqual(await notes(), second);
+  await f.stage();
+  assert.deepEqual(await notes(), second, "a pending correction confirms nothing");
 });
 
 test("Clawdbie reviews an exact date event, explicitly confirms the correction and replays its receipt", async (t) => {

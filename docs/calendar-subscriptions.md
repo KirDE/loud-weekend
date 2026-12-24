@@ -3,10 +3,27 @@
 The planner's one-time attendance downloads include only editions marked Going
 or Maybe that have calendar-eligible dates. Favoriting a festival keeps it in
 the saved list but does not schedule it; Not going never adds it to a download.
-Season downloads also require published date evidence.
+The season page names each marked festival that its download leaves out, with the
+reason: no published dates, or an edition on hiatus.
 Downloads and Google Calendar links name the country in the language of the
 page. The subscription feed has no page language and keeps the stored English
 name.
+
+## Published dates
+
+An edition has published dates when its stored start date and, if known, its end
+date are real calendar dates in the right order and belong to the edition year. A
+start date alone counts as one day. Publication refuses other dates, and
+`lib/festival-dates.ts` holds the check for pages. The guides, the season calendar,
+the edition page, the share image, the festival page and the planner all follow this
+rule. An edition on hiatus shows its notice instead of dates.
+
+A page never hides published dates because no `EditionProvenance` row supports them.
+That evidence appears as a [source note](ingestion-persistence.md#source-notes-on-edition-pages).
+The festival status describes the announced line-up, so an edition with the status
+`tba` can have published dates.
+
+## Subscription feed
 
 From the signed-in planner, sync the plan and create a private subscription
 URL. Add the URL as a subscription in a calendar application, rather than

@@ -43,11 +43,17 @@ that festival nor any page with the festival comparison.
 An edition page lists its stored `EditionProvenance` notes together with the newest published change of each
 field. `lib/catalog/field-changes.ts` reads that change from its `CatalogPublication` receipt and shows the
 field, the public source page and the observation time of that field's own evidence. Excerpts, capture
-addresses and administrator drafts stay private. Candidates without a publication are never read, so an
-unchanged run, a pending review or a preview changes nothing here.
+addresses and administrator drafts stay private. Candidates without a publication are never read, so a
+pending review or a preview changes nothing here.
+
+An accepted check that confirms published dates of its exact edition stores one note for each confirmed date,
+with the public source page and the observation time but no excerpt. This covers an acknowledged date or
+program check and an approved linked admission review. A later check of the same page moves the time of that
+note and adds no other. Dates without a note stay published: see
+[published dates](calendar-subscriptions.md#published-dates).
 
 `lib/edition-source-notes.ts` marks a note as earlier once a newer observation covers its field. Notes about
-the whole roster or both dates age with any change to a part of them. The stored note is not rewritten.
+the whole roster or both dates age with any change to a part of them. This does not rewrite the stored note.
 
 ## Universal importer configuration and replay
 
@@ -923,7 +929,7 @@ The exact approved input is kept under the same bound as the initial repair
 control until a successful native observation is available. The existing lineup review and
 publication verify the exact edition, official links and allowed fields.
 A successful unchanged date observation acknowledges the ordinary source
-check. A changed interval opens a protected review. Inspect it with
+check and records its date evidence. A changed interval opens a protected review. Inspect it with
 `inspectDateInterval` and submit the returned decision with
 `approveDateInterval`. Corrections to published dates require explicit
 confirmation and use the existing date publication and notification path.

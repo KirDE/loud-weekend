@@ -504,21 +504,27 @@ const { code: seasonCode } = await transform(
   { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" },
 );
 
-for (const locale of ["en", "de", "ru"]) {
-  test(`season ICS uses the same attendance policy and still requires verified dates (${locale})`, () => {
+for (const [locale, leftOut, unknown, hiatus] of [
+  ["en", "Left out of the season calendar:", "Dates TBA", "Edition on hiatus"],
+  ["de", "Nicht im Saisonkalender enthalten:", "Termine offen", "Festivalausgabe pausiert"],
+  ["ru", "Не вошли в календарь сезона:", "Даты уточняются", "Фестиваль на паузе"],
+]) {
+  test(`season ICS needs published dates only and names each marked festival it leaves out (${locale})`, () => {
     const seasonModule = { exports: {} };
     const statuses = {
       [active.slug]: "going",
       "maybe-event": "maybe",
       "declined-event": "not-going",
-      "unverified-dates": "going",
+      "no-evidence": "going",
+      "no-dates": "maybe",
+      "wrong-year": "going",
       [paused.slug]: "going",
     };
     const deps = {
       "react/jsx-runtime": require("react/jsx-runtime"),
       "@/lib/planning": planning,
       "@/lib/edition-lifecycle": lifecycle,
-      "@/lib/catalog/seasons": require("../lib/catalog/seasons.ts"),
+      "@/lib/festival-dates": require("../lib/festival-dates.ts"),
       "./LanguageProvider": language,
       "./LocalPlanner": {
         useLocalPlanner: () => ({
@@ -541,16 +547,30 @@ for (const locale of ["en", "de", "ru"]) {
       { ...verified, slug: "maybe-event" },
       { ...verified, slug: "declined-event" },
       { ...verified, slug: "favorite-only" },
-      { ...verified, slug: "unverified-dates", provenance: [] },
+      { ...verified, slug: "no-evidence", provenance: [] },
+      { ...verified, slug: "no-dates", name: "Dateless", startDate: undefined, endDate: undefined },
+      { ...verified, slug: "wrong-year", name: "Other Year", editionYear: 2026 },
       { ...paused, provenance: verified.provenance },
     ];
-    const html = render(locale, h(seasonModule.exports.SeasonCalendar, { items, year: 2027 }));
+    const calendar = (rows) =>
+      render(locale, h(seasonModule.exports.SeasonCalendar, { items: rows, year: 2027 }));
+    const html = calendar(items);
     assert.match(html, /download="loud-weekend-2027-plan\.ics"/);
     const ics = payload(html);
-    assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+    assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 3);
     assert.match(ics, /UID:other-event-2027@festival-radar/);
     assert.match(ics, /UID:maybe-event-2027@festival-radar/);
+    assert.match(ics, /UID:no-evidence-2027@festival-radar/);
     assert.match(ics, /DTSTART;VALUE=DATE:20270827\r\nDTEND;VALUE=DATE:20270829/);
-    assert.doesNotMatch(ics, /declined-event|favorite-only|unverified-dates|rock-en-seine/);
+    assert.doesNotMatch(ics, /declined-event|favorite-only|no-dates|wrong-year|rock-en-seine/);
+    assert.ok(html.includes(`<p>${leftOut}</p>`));
+    const named = [...html.matchAll(/<li>(.*?)<\/li>/g)].map(([, row]) => row);
+    assert.deepEqual(named, [
+      `Dateless — ${unknown}`,
+      `Other Year — ${unknown}`,
+      `Rock en Seine — ${hiatus}`,
+    ]);
+    assert.ok(!calendar([verified]).includes(leftOut));
+    assert.ok(calendar([items[5]]).includes(`Dateless — ${unknown}`), "also without a download");
   });
 }

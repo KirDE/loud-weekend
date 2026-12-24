@@ -1,5 +1,5 @@
 import type { Festival } from "./domain/festival";
-import { isCalendarDate } from "./domain/edition-dates.ts";
+import { editionDateProblem, isCalendarDate } from "./domain/edition-dates.ts";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 
@@ -21,6 +21,12 @@ export function festivalDateInterval(item: Dates): { start: Date; end: Date } | 
 export function festivalEnded(item: Dates, today: string): boolean {
   const interval = editionOnHiatus(item) ? null : festivalDateInterval(item);
   return interval !== null && interval.end < new Date(today);
+}
+
+/** The published dates of an edition, with or without evidence: docs/calendar-subscriptions.md#published-dates */
+export function editionDateInterval(item: Dates & { editionYear: number }) {
+  const problem = editionDateProblem(item.editionYear, item.startDate, item.endDate);
+  return problem ? null : festivalDateInterval(item);
 }
 
 export function monthIndex(date: Date): number {

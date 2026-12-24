@@ -4,6 +4,7 @@ import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { publishReviewedLinkedAdmission } from "../../catalog/publication.ts";
 import { readAdmissionEventHold, recordAdmissionEventHold } from "./admission-event-hold.ts";
+import { recordConfirmedDates } from "./confirmed-dates.ts";
 import { RecipeAdministratorRequiredError } from "./drafts.ts";
 import { readAdmissionReviewEvent, type AdmissionReviewEvent } from "./import-event.ts";
 import {
@@ -73,6 +74,12 @@ async function applyLinkedAdmission(
     evidence,
   });
   if (applied.status === "blocked") return applied;
+  const { homepage } = observation;
+  const [entry] = match.preview.steps;
+  if (homepage && entry.outcome === "collected") {
+    const evidence = { observedAt: entry.evidence.observedAt, urls: [entry.evidence.url] };
+    await recordConfirmedDates(tx, match.baseline, homepage, () => evidence);
+  }
   return recordRecipeApproval(tx, {
     actorId,
     candidateId,
