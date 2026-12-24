@@ -171,13 +171,19 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
     if type(year) is not int or year < datetime.now(timezone.utc).year:
         raise ReconciliationRequired("youtube_historical_edition_protected")
 
+    # A festival name may itself contain a year-like number. The plan title is
+    # "<name> <year>: ..."; without that prefix there is no name to ignore.
+    festival_name = re.escape(plan["title"].rpartition(f" {year}:")[0])
+
+    def edition_years(text):
+        text = re.sub(rf"(?<!\w){festival_name}(?!\w)", "", text)
+        return set(re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", text))
+
     def edition_metadata(snippet):
         # Require affirmative edition identity BEFORE metadata PUT or content
         # reconciliation; never relabel a previous year's playlist into scope.
-        title_years = set(re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", snippet.get("title", "")))
-        years = title_years | set(
-            re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", snippet.get("description", ""))
-        )
+        title_years = edition_years(snippet.get("title", ""))
+        years = title_years | edition_years(snippet.get("description", ""))
         if title_years != {str(year)} or years != {str(year)}:
             raise ReconciliationRequired("youtube_playlist_edition_mismatch")
 

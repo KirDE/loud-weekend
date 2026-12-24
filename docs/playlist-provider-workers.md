@@ -34,6 +34,8 @@ YouTube reconciliation retains a longest ordered subsequence of desired videos,
 then removes only incompatible items and inserts only missing items at explicit
 positions. Existing complete lists are no-ops. Full ordered readback, uniqueness,
 owned edition identity and durable per-insert intent confirmation remain required.
+Edition identity means that the edition year is in the title and is the only year in
+the title and description. A year-like number inside the festival's own name is ignored.
 existing prefix-only intents retain their original interpretation. The regression
 scenario adds 50 front-loaded videos to an existing 54-video suffix with exactly
 50 modifications, zero deletions and fewer than 3,000 local units.
