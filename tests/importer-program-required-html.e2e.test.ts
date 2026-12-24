@@ -64,7 +64,13 @@ async function exerciseRequiredHtml(
   const seller = supplement ? "https://checkout.example.test/buy" : origin + "/seller";
   const listUrl = origin + "/performers";
   const purchaseUrl = complete ? seller : ticketsUrl;
-  const completeCandidate = complete ? { requiredFields: ["startDate", "endDate"] } : undefined;
+  const navigation = complete && !supplement;
+  const completeCandidate = complete
+    ? {
+        requiredFields: ["startDate", "endDate"],
+        ...(navigation && { navigationFromEntry: true }),
+      }
+    : undefined;
   const now = new Date();
   const startDate = "2027-06-04";
   const endDate = "2027-06-05";
@@ -175,7 +181,7 @@ async function exerciseRequiredHtml(
         }),
   });
   const entry = `<head><title>Fixture | 4 - 5 Juni 2027 | Venue</title>
-    <link rel="canonical" href="${url}"></head><main>
+    <link rel="canonical" href="${url}"></head><nav><a href="/tickets">Tickets</a></nav><main>
     <article><h3>Friday, 4. Juni</h3><div aria-label="Top">
     <a href="/bands/first"><span>${headliners[0]}</span></a></div></article>
     <article><h3>Saturday, 5. Juni</h3><div aria-label="Support">
@@ -187,7 +193,9 @@ async function exerciseRequiredHtml(
         title: "Ordinary admission June 4–5, 2027",
         [moved ? "action" : "control"]: warning ? "Sold out" : "Buy now",
       });
-    const control = warning ? "<p>Sold out</p>" : `<a href="${seller}">Buy now</a>`;
+    const control = warning
+      ? `<p>${moved ? "Sales open soon" : "Sold out"}</p>`
+      : `<a href="${seller}">Buy now</a>`;
     const body = `<head><title>Fixture | June 4–5, 2027 | Venue</title>
       <link rel="canonical" href="${ticketsUrl}"></head><main><h1>Tickets</h1>
       <section><h2>Ordinary admission</h2><article><h3>Full pass</h3>
@@ -212,6 +220,10 @@ async function exerciseRequiredHtml(
     if (tickets.body.includes("Buy now"))
       Object.assign(facts, {ticketsUrl:${JSON.stringify(purchaseUrl)}, ticketStatus:"available"});
     const roles = ${JSON.stringify(documentRoles)};
+    if (${navigation} && tickets.body.includes("Sales open soon") && entry.body.includes('href="/tickets"')) {
+      facts.ticketsUrl = tickets.url;
+      roles.ticketsUrl = "entry";
+    }
     return {
       status:"confirmed", editionYear:input.editionYear,
       ...(${complete} && {
@@ -510,6 +522,17 @@ async function exerciseRequiredHtml(
       assert.equal(completed.nextRunAt.getTime() - completed.lastSuccessAt.getTime(), 86_400_000);
     return { result, stored, attemptId: claim.pin.attemptId };
   };
+  const inspectRepair = async (attemptId: string) => {
+    const pending = await readRecipeImportEvent(db, attemptId);
+    assert(pending?.profile === "program-repair");
+    const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, pending)).event);
+    const repair = { event, actorId: OPERATOR_ID };
+    const inspection = await reviewProgramRepairEvent(db, {
+      ...repair,
+      operation: "inspectProgramRepairEvent",
+    });
+    return { repair, inspection };
+  };
   const quiet = await run();
   assert.deepEqual(quiet.result, { status: "unchanged" });
   assert.equal(quiet.stored.stagedAttempt?.status, "UNCHANGED");
@@ -616,6 +639,47 @@ async function exerciseRequiredHtml(
     }
     assert.deepEqual((await run()).result, { status: "unchanged" });
     assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
+    if (navigation) {
+      // The parser breaks while the ticket page offers no ordinary admission. The homepage link remains.
+      const failed = await run(true, true);
+      assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+      const { repair, inspection } = await inspectRepair(failed.attemptId);
+      assert(inspection.status === "ready", JSON.stringify(inspection));
+      const state = () =>
+        Promise.all([
+          db.importerRecipeActivation.findUniqueOrThrow({ where: { sourceId: source.id } }),
+          db.festivalSource.findUniqueOrThrow({ where: { id: source.id } }),
+          db.adminAuditEntry.count({
+            where: {
+              action: "ingestion.recipe.program-repair.prepared",
+              resourceKey: source.id,
+            },
+          }),
+        ]);
+      const failedState = await state();
+      assert.equal(failedState[2], 0);
+      const refused = await reviewProgramRepairEvent(db, {
+        ...repair,
+        operation: "applyProgramRepairEvent",
+        caseId: inspection.caseId,
+        source: recipe.source
+          .replace(
+            'const warning = tickets.body.includes("Sold out");',
+            `const soon = tickets.body.includes("Sales open soon");
+             const warning = soon || tickets.body.includes("Sold out");`,
+          )
+          .replace("if (!warning)", "if (soon) facts.ticketsUrl = tickets.url;\n if (!warning)")
+          .replace('field.startsWith("ticket")', 'field.startsWith("ticket") && !soon'),
+      });
+      assert.partialDeepStrictEqual(refused, {
+        status: "blocked",
+        reason: "selectionRefused",
+        detail: "Executable recipe selection requires verified ordinary admission",
+        replay: { caseId: inspection.caseId, originalFailure: inspection.originalFailure },
+      });
+      assert.deepEqual(await state(), failedState);
+      assert.deepEqual((await inspectRepair(failed.attemptId)).inspection, inspection);
+    }
     if (supplement) {
       assert.equal(saved.evidence.find((item) => item.field === "lineup")?.sourceUrl, listUrl);
       const last = await run(true);
@@ -638,27 +702,57 @@ async function exerciseRequiredHtml(
       assert.equal(receipt.reason, "unresolvedCandidate");
       const failed = await run(false, true);
       assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
-      const pending = await readRecipeImportEvent(db, failed.attemptId);
-      assert(pending?.profile === "program-repair");
-      const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, pending)).event);
-      const repair = { event, actorId: OPERATOR_ID };
-      const inspection = await reviewProgramRepairEvent(db, {
-        ...repair,
-        operation: "inspectProgramRepairEvent",
-      });
+      const { repair, inspection } = await inspectRepair(failed.attemptId);
       assert(inspection.status === "readyDocuments", inspection.status);
       const failedTicket = inspection.failed.extraDocuments?.at(-1);
       assert(failedTicket && "url" in failedTicket);
       assert.equal(failedTicket.url, ticketsUrl);
-      const applied = await reviewProgramRepairEvent(db, {
+      const apply = {
         ...repair,
-        operation: "applyProgramRepairEvent",
+        operation: "applyProgramRepairEvent" as const,
         caseId: inspection.caseId,
         source: recipe.source.replace(
           "!JSON.parse(tickets.body).control",
           "!(JSON.parse(tickets.body).control || JSON.parse(tickets.body).action)",
         ),
+      };
+      // The selection opens the first repeatable-read transaction after the repair is prepared.
+      const applyAfter = (change: () => Promise<unknown>) =>
+        reviewProgramRepairEvent(
+          new Proxy(db, {
+            get(target, key) {
+              if (key !== "$transaction") return Reflect.get(target, key);
+              return async (...args: Parameters<typeof db.$transaction>) => {
+                if (args[1]?.isolationLevel === "RepeatableRead") await change();
+                return target.$transaction(...args);
+              };
+            },
+          }),
+          apply,
+        );
+      const setEndDate = (value: string) =>
+        db.festivalEdition.update({
+          where: { id: edition.id },
+          data: { endDate: new Date(value) },
+        });
+      assert.deepEqual(await applyAfter(() => setEndDate("2027-06-07")), {
+        status: "blocked",
+        reason: "selectionRefused",
+        detail: "Executable recipe catalogue baseline changed",
       });
+      await setEndDate(endDate);
+      const setGeneration = (generation: number) =>
+        db.importerRecipeActivation.update({
+          where: { sourceId: source.id },
+          data: { generation },
+        });
+      const { generation } = inspection;
+      assert.deepEqual(await applyAfter(() => setGeneration(generation + 1)), {
+        status: "blocked",
+        reason: "caseNotCurrent",
+      });
+      await setGeneration(generation);
+      const applied = await reviewProgramRepairEvent(db, apply);
       assert(applied.status === "applied", JSON.stringify(applied));
       assert.deepEqual((await run(false, true)).result, { status: "unchanged" });
     }

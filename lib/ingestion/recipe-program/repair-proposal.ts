@@ -8,6 +8,7 @@ import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
   isArchiveProgramScope,
+  ordinaryAdmissionRefusal,
   programAuthorityReceipt,
   programPairSha256,
   programSelectionTarget,
@@ -397,7 +398,8 @@ async function replayRepair(
   )
     return repairBlocked("editionIntervalChanged");
 
-  return { status: "verified" as const, newFailed, healthyResult };
+  const { observation } = fixed;
+  return { status: "verified" as const, newFailed, healthyResult, observation };
 }
 
 export function replayReviewedPageRepair(
@@ -413,7 +415,11 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const replay = await replayRepair(snapshot, snapshot.replacementAuthority);
   if (replay.status === "blocked") return replay;
   const { failed, replacement, authority, baseline, metadata } = snapshot;
-  const { newFailed, healthyResult } = replay;
+  const { newFailed, healthyResult, observation } = replay;
+  const refusal =
+    "candidate" in observation &&
+    ordinaryAdmissionRefusal(replacement.binding, authority, observation.candidate);
+  if (refusal) return { ...repairBlocked("selectionRefused"), detail: refusal };
   // A pair written in the same event cannot independently introduce a new admission claim.
   if (snapshot.replacementAuthority) {
     const original = failed.programResult;

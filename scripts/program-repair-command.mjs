@@ -31,6 +31,7 @@ export const programRepairRequestLimit = REPAIR_REQUEST_BYTES;
 const digest = /^[a-f0-9]{64}$/u;
 const identifier = /^[a-zA-Z0-9_-]{1,160}$/u;
 const reasonCode = /^[A-Za-z]{1,64}$/u;
+const line = /^[^\p{Cc}]{1,500}$/u;
 const matches = (value, pattern) => typeof value === "string" && pattern.test(value);
 const hasKeys = (value, keys) => Object.keys(value).sort().join() === keys;
 export const textSha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -476,10 +477,11 @@ const replacementStops = {
   replacementUnproven: "Не удалось подтвердить данные замены по сохранённым снимкам",
   editionIntervalChanged:
     "Результат замены не соответствует выбранному году фестиваля или его датам",
+  selectionRefused: "Правила выбора версии не допускают эту замену",
 };
 
-function blockedRepair(request, { reason, noReply, replay, failure }) {
-  const result = { status: "blocked", reason };
+function blockedRepair(request, { reason, noReply, replay, failure, detail }) {
+  const result = { status: "blocked", reason, ...(matches(detail, line) && { detail }) };
   if (noReply === true) return { ...result, noReply: true };
   if (replay === undefined) return result;
   const {
@@ -511,6 +513,7 @@ function blockedRepair(request, { reason, noReply, replay, failure }) {
   const original = Object.hasOwn(originalReplayStops, reason);
   if (!original && !Object.hasOwn(replacementStops, reason)) return result;
   const cause = original ? originalReplayStops[reason] : replacementStops[reason];
+  const note = failure ?? result.detail;
   const subject = verificationSha256 ? "парсер и верификатор" : "только парсер";
   const fault =
     originalFailure === "resourceLimit"
@@ -519,7 +522,7 @@ function blockedRepair(request, { reason, noReply, replay, failure }) {
   const terminalMessage =
     `${festivalSlug} ${editionYear}. Исходный сбой версии ${previousRevision} — ${fault}. ` +
     `Замена (${subject}, ${previousRevision} → ${revision}) не применена. ` +
-    `${cause}${failure ? " (" + failure + ")" : ""}. ` +
+    `${cause}${note ? " (" + note + ")" : ""}. ` +
     (original ? "Замену не проверяли. " : "") +
     `Случай ${caseId}. Время следующей попытки не менялось.`;
   return {
@@ -578,7 +581,7 @@ export function executeProgramRepair(
     body.revision > 0 &&
     Number.isSafeInteger(body.generation) &&
     body.generation > 0 &&
-    matches(body.terminalMessage, /^[^\p{Cc}]{1,500}$/u)
+    matches(body.terminalMessage, line)
   )
     return {
       status: "applied",

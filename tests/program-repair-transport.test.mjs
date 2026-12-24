@@ -107,6 +107,16 @@ test("the relay and client explain blocked repairs using only the bound submissi
   const rejected = receive({ status: "blocked", reason: "replacementUnproven", replay });
   assert.match(rejected.terminalMessage, /подтвердить данные замены/u);
   assert.doesNotMatch(rejected.terminalMessage, /не проверяли/u);
+  const refusal = { status: "blocked", reason: "selectionRefused" };
+  const detail = "Executable recipe selection requires verified ordinary admission";
+  const refused = receive({ ...refusal, detail, replay });
+  assert.equal(refused.detail, detail);
+  assert.ok(
+    refused.terminalMessage.includes(`Правила выбора версии не допускают эту замену (${detail}).`),
+  );
+  assert.deepEqual(receive({ ...refusal, detail: "x".repeat(500) }).detail, "x".repeat(500));
+  for (const unsafe of ["x".repeat(501), "two\nlines", { nested: detail }])
+    assert.deepEqual(receive({ ...refusal, detail: unsafe }), refusal);
   const verification = "function parse() { return {}; }";
   const pair = { ...apply, verification };
   const paired = receive(

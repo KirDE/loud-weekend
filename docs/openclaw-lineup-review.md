@@ -511,6 +511,12 @@ command and files. The service binds the receipt to both submitted digests,
 replays both retained captures and preserves scope and discovery. The
 service keeps the original retry time and uses the existing lineup review
 for subsequent observations. Only an `applied` receipt confirms activation.
+`caseNotCurrent` means that the case or the selection changed after the
+inspection. `selectionRefused` means that the case is still current but the
+selection rules do not allow this replacement. Its `detail` names the rule,
+for example a required ticket page without proven
+[ordinary admission](ingestion-persistence.md#executable-recipes-returning-an-ingestion-candidate).
+Report that rule. The same files can succeed only after its cause is gone.
 Honor `noReply`. Otherwise send one Russian reply in the configured topic.
 Summarize the specific edit attempted and include the client's `terminalMessage`
 verbatim. A blocked replay distinguishes a failure to reproduce the original
