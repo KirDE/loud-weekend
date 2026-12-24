@@ -3,6 +3,7 @@ import { NotificationChannel, NotificationFrequency, NotificationStatus } from "
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { notificationProviderState } from "@/lib/notification-providers";
+import { channelTestKey } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({ channel: z.nativeEnum(NotificationChannel) });
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
   }
   const event = await db.notificationEvent.create({
     data: {
-      dedupeKey: `user-test:${user.id}:${parsed.data.channel}:${Date.now()}`,
+      dedupeKey: `${channelTestKey(user.id)}${parsed.data.channel}:${Date.now()}`,
       festivalId: "notification-test",
       type: "TIMETABLE_PUBLISHED",
       title: "Loud Weekend test",

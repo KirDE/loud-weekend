@@ -6,6 +6,15 @@ Existing event links and notification preferences are not rewritten.
 
 Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email, Telegram, or web-push endpoints at `/api/notifications/subscriptions`. Preferences support immediate, daily, and weekly delivery.
 
+A festival preference stores the festival slug and covers every edition; published events carry `slug:year`.
+A preference stored with an exact `slug:year` applies to that edition only. When several enabled preferences
+of one user match an event on the same channel, the narrowest scope (edition, festival, all festivals) sets the
+delivery frequency and only one delivery is queued. A disabled preference does not mute a wider enabled one.
+
+Before contacting the provider, the dispatcher checks again that an enabled matching preference, active since
+before the event, still exists. Otherwise the queued delivery becomes `SKIPPED`. The user's own channel test
+needs no preference.
+
 ## Follow an artist across festivals
 
 In notification settings, select a delivery channel and frequency, then search for
@@ -13,7 +22,7 @@ an artist in **Follow an artist across festivals**. Choose the verified catalogu
 identity (the origin and unique artist slug distinguish equal names), and save.
 This is an explicit opt-in, independent of saved festivals and planner favourites.
 Disable or delete the artist row to unsubscribe; queued deliveries recheck that
-watch before contacting the provider. Disabling or deleting a watch cannot recall
+watch in the same way as festival preferences. Disabling or deleting a watch cannot recall
 a provider request already in flight or a delivered message.
 
 Artist watches use the same authenticated preferences API with `artistId`,

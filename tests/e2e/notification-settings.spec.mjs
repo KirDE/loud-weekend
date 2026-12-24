@@ -53,6 +53,10 @@ test("canonical event values persist and authenticated mobile layout does not ov
     .locator("option")
     .evaluateAll((options) => options.map((option) => option.value).filter(Boolean));
   expect(scopeOptions.length).toBeGreaterThan(0);
+  // Alert matching relies on the page saving festival slugs.
+  expect(await db.festival.count({ where: { slug: { in: scopeOptions } } })).toBe(
+    scopeOptions.length,
+  );
 
   for (const [index, eventType] of events.entries()) {
     await eventSelect.selectOption(eventType);

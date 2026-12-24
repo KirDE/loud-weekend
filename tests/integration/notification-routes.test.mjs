@@ -234,6 +234,17 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   assert.equal((await client.json("/api/notifications/subscriptions")).status, 200);
   assert.equal(await db.notificationSubscription.count({ where: { userId: user.id } }), 1);
 
+  // A channel test needs no alert preference.
+  assert.equal(
+    (await client.json("/api/notifications/status", "POST", { channel: "EMAIL" })).status,
+    202,
+  );
+  await internal("/api/notifications/dispatch", {});
+  assert.deepEqual(
+    providerCalls.map((call) => call.body.subject),
+    ["Loud Weekend test"],
+  );
+
   const global = {
     festivalId: null,
     eventType: "ARTIST_ADDED",
@@ -277,9 +288,10 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   assert.equal(await db.notificationPreference.count({ where: { userId: user.id } }), 2);
   assert.equal((await client.json("/api/notifications/preferences")).status, 200);
 
+  // Preferences hold the festival slug; published events carry its edition.
   const event = {
     dedupeKey: "lineup:festival-a:artist-1",
-    festivalId: "festival-a",
+    festivalId: "festival-a:2027",
     type: "ARTIST_ADDED",
     title: "Artist added",
     message: "Artist One",
@@ -311,12 +323,12 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   await internal("/api/notifications/events", {
     ...event,
     dedupeKey: "daily",
-    festivalId: "festival-b",
+    festivalId: "festival-b:2027",
   });
   await internal("/api/notifications/events", {
     ...event,
     dedupeKey: "weekly",
-    festivalId: "festival-c",
+    festivalId: "festival-c:2027",
   });
   const daily = await db.notificationDelivery.findFirstOrThrow({
     where: { event: { dedupeKey: "daily" }, frequency: "DAILY" },
@@ -382,7 +394,7 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   await internal("/api/notifications/events", {
     ...event,
     dedupeKey: "skip",
-    festivalId: "festival-d",
+    festivalId: "festival-d:2027",
   });
   const callsBeforeSkip = providerCalls.length;
   await internal("/api/notifications/dispatch", { frequency: "IMMEDIATE" });
