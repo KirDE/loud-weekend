@@ -598,7 +598,9 @@ ticket navigation. Structured city and ordered performers require an exact
 current Event identity corroborated by the visible dates. A performer label shaped
 like a date, clock time, stage or countdown withholds the whole observation, here and
 in an approved separate lineup region. Such words inside a band name do not, and
-neither does one bare weekday label. Several of them count as day headings. A city-authorized
+neither does one bare weekday or day label such as "October 31". Several of them count as day headings.
+A complete date with its weekday behind a name is removed. A range of days is withheld, and so is a date after
+a word such as "from" or "el". Weekdays and months are known in English, German, French and Spanish. A city-authorized
 program pins the shared catalogue city in its comparison context. A city
 change requires protected review because it affects other editions.
 An image-only announcement keeps the original review warning. The source
