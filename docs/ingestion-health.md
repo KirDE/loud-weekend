@@ -4,7 +4,8 @@ Scheduled ingestion runs inside production and stores attempts, candidates, evid
 state of each source in PostgreSQL. One source runs per call. A failure affects only that source.
 
 - A failed check retries after 1 hour, 6 hours, 1 day, 3 days and then weekly. A response with
-  `Retry-After` can move the retry later. A deferred check is not a failure and creates no candidate.
+  `Retry-After` can move the retry later, for every source on that website and by at most seven days. A
+  deferred check is not a failure and creates no candidate.
 - An unexpected error in a scheduled check is a failed check too (`post_attempt_error`), so the next due
   source can run. A page that the importer's own parser cannot process is a `parser_error`.
 - If the catalogue or the review state no longer matches when the result is staged for review, the source

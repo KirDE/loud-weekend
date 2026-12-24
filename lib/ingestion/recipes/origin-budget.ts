@@ -1,4 +1,6 @@
 export const RECIPE_ACQUISITION_MS = 20_000;
+/** One wrong Retry-After header must not stop an official website for longer than this. */
+export const MAX_ORIGIN_PAUSE_MS = 7 * 86_400_000;
 
 type Denied = { reason: "originBusy" } | { reason: "originPaused"; retryAt: number };
 
@@ -8,11 +10,12 @@ export type RecipeOriginBudget = (
 
 export function recipeOriginRetryAt(value: string | null, now: number): number {
   const minimum = now + 1_000;
+  const maximum = now + MAX_ORIGIN_PAUSE_MS;
   if (value !== null && /^\d+$/.test(value)) {
-    return Math.max(minimum, Math.min(Number.MAX_SAFE_INTEGER, now + Number(value) * 1_000));
+    return Math.max(minimum, Math.min(maximum, now + Number(value) * 1_000));
   }
   const date = value?.endsWith(" GMT") ? Date.parse(value) : NaN;
-  return Number.isFinite(date) ? Math.max(minimum, date) : now + 30_000;
+  return Number.isFinite(date) ? Math.max(minimum, Math.min(maximum, date)) : now + 30_000;
 }
 
 /** Fixture-only. Native workers use the PostgreSQL implementation. */

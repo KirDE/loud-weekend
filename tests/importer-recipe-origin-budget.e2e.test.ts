@@ -158,3 +158,81 @@ test("a lost request fence cannot yield a capture or refresh evidence", async ()
   assert.deepEqual(result.failures, [{ reason: "deadline", stepId: "home" }]);
   assert.equal(result.replay.requiredCollectionComplete, false);
 });
+
+const week = 7 * 86_400_000;
+const pausePrefix = "https://retry-after-";
+/** These pauses last for days, so a row that stays behind would block the next run. */
+const deletePauses = () =>
+  db1.importerRecipeOriginBudget.deleteMany({ where: { origin: { startsWith: pausePrefix } } });
+
+test("one Retry-After header pauses an origin for at most seven days", async (t) => {
+  await deletePauses();
+  t.after(deletePauses);
+  const shorter = new Date(Date.now() + 5 * 86_400_000).toUTCString();
+  const cases: [name: string, header: string, wait: (now: number) => number][] = [
+    ["far-date", "Fri, 01 Jan 2100 00:00:00 GMT", () => week],
+    ["many-seconds", "9".repeat(20), () => week],
+    ["shorter-date", shorter, (now) => Date.parse(shorter) - now],
+    ["shorter-seconds", "518400", () => 518_400_000],
+  ];
+  for (const [name, header, wait] of cases) {
+    const pair = [binding(`${pausePrefix}${name}.example.test`, name), recipe] as const;
+    let starts = 0;
+    const acquire = createRecipeAcquirer(
+      async () => {
+        starts++;
+        return new Response(null, { status: 503, headers: { "Retry-After": header } });
+      },
+      Date.now,
+      createPostgresRecipeOriginBudget(db1),
+    );
+    const before = await databaseEpochMs();
+    assert.deepEqual((await acquire(...pair)).failures, [
+      { reason: "http", status: 503, stepId: "home" },
+    ]);
+    const after = await databaseEpochMs();
+    const [paused] = (await acquire(...pair)).failures;
+    assert.ok(paused?.reason === "originPaused", name);
+    assert.ok(paused.retryAt >= before + wait(before), name);
+    assert.ok(paused.retryAt <= after + wait(after), name);
+    assert.equal(starts, 1);
+  }
+});
+
+test("a stored pause beyond seven days does not block the origin and is replaced", async (t) => {
+  await deletePauses();
+  t.after(deletePauses);
+  const origin = `${pausePrefix}stored.example.test`;
+  const where = { origin };
+  const storePause = async (wait: number) => {
+    const retryAtMs = BigInt((await databaseEpochMs()) + wait);
+    await db1.importerRecipeOriginBudget.upsert({
+      where,
+      create: { origin, retryAtMs },
+      update: { retryAtMs },
+    });
+  };
+  let response = new Response(null, { status: 503, headers: { "Retry-After": "30" } });
+  const acquire = createRecipeAcquirer(
+    async () => response,
+    Date.now,
+    createPostgresRecipeOriginBudget(db1),
+  );
+  const check = async () => (await acquire(binding(origin, "stored"), recipe)).failures[0]?.reason;
+
+  await storePause(week - 60_000);
+  assert.equal(await check(), "originPaused");
+
+  await storePause(week + 60_000);
+  assert.equal(await check(), "http");
+  const { retryAtMs } = await db1.importerRecipeOriginBudget.findUniqueOrThrow({ where });
+  assert.ok(Number(retryAtMs) <= (await databaseEpochMs()) + 30_000);
+  assert.equal(await check(), "originPaused");
+
+  // Without a new pause, the old one must not block the origin again during its last seven days.
+  await storePause(week + 60_000);
+  response = new Response(Buffer.from(body));
+  assert.equal(await check(), undefined);
+  const cleared = await db1.importerRecipeOriginBudget.findUniqueOrThrow({ where });
+  assert.equal(cleared.retryAtMs, BigInt(0));
+});
