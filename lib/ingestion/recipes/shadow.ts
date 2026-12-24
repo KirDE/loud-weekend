@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { programAcquirerFor, createRecipeAcquirer } from "./acquisition.ts";
+import { isOnOfficialSite } from "../../official-site.ts";
 import { pageLogo } from "../public-page-route.mjs";
 import { sha256Text, supportsCaptureFormat, supportsPageFormat } from "./capture.ts";
 import {
@@ -66,21 +67,6 @@ export const programShadowInput = z.strictObject({
     revision: revision.nullable(),
   }),
 });
-
-function officialHost(value: string) {
-  const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password || url.port)
-    throw new Error("Invalid official origin");
-  return url.hostname.replace(/^www\./, "");
-}
-
-function matchesOfficialHost(officialUrl: string, origin: string, reviewed: boolean) {
-  const parent = officialHost(officialUrl);
-  const host = officialHost(origin);
-  if (host === parent) return true;
-  // The registration and current authority audit already pin the exact child URL.
-  return reviewed && parent.includes(".") && host.slice(host.indexOf(".") + 1) === parent;
-}
 
 function readProgramShadow(
   db: PrismaClient,
@@ -158,7 +144,10 @@ function readProgramShadow(
       if (
         !status?.festival ||
         status.festival.slug !== source.identity.festivalSlug ||
-        !matchesOfficialHost(status.festival.officialUrl, binding.origin, !!pins.scope) ||
+        // The registration and current authority audit already pin the exact child URL.
+        !isOnOfficialSite(binding.origin, status.festival.officialUrl, {
+          reviewedSubdomain: !!pins.scope,
+        }) ||
         (status.recipeActivation?.generation ?? 0) !== selection.generation ||
         (status.recipeActivation?.revision ?? null) !== selection.revision
       )

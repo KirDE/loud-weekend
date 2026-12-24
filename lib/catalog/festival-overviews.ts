@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { Festival } from "../domain/festival.ts";
+import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 import type { SupportedLanguage } from "./public.ts";
 
 export type PublicFestivalOverview = {
@@ -8,29 +9,11 @@ export type PublicFestivalOverview = {
   summary: Record<SupportedLanguage, string>;
 };
 
-export function overviewSourceHost(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (
-      url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      !url.port &&
-      !url.search &&
-      !url.hash
-    ) {
-      return url.hostname.replace(/^www\./, "");
-    }
-  } catch {
-    // Unparseable URLs are not eligible sources.
-  }
-}
-
 export async function readFestivalOverview(
   db: PrismaClient,
   item: Pick<Festival, "slug" | "editionYear" | "city" | "countryCode" | "officialUrl">,
 ): Promise<PublicFestivalOverview | undefined> {
-  const organizerHost = overviewSourceHost(item.officialUrl);
+  const organizerHost = officialSiteHost(item.officialUrl, { plain: true });
   if (!organizerHost || !item.city || item.editionYear === undefined) return;
 
   const row = await db.editionOverview.findFirst({
@@ -58,7 +41,7 @@ export async function readFestivalOverview(
   });
   if (
     !row?.sourceUrls.length ||
-    row.sourceUrls.some((url) => overviewSourceHost(url) !== organizerHost)
+    row.sourceUrls.some((url) => !isOnOfficialSite(url, item.officialUrl, { plainPage: true }))
   )
     return;
 

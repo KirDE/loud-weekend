@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Festival, TimetableEntry } from "./domain/festival.ts";
+import { isOnOfficialSite } from "./official-site.ts";
 
 export function timetableLocalDateTime(instant: string | number, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -171,8 +172,7 @@ export function groupTimetable(entries: TimetableEntry[]): TimetableDay[] {
 }
 
 export function isOfficialTimetableSource(sourceUrl: string, officialUrl: string) {
-  const official = URL.parse(officialUrl);
-  return official !== null && URL.parse(sourceUrl)?.hostname === official.hostname;
+  return isOnOfficialSite(sourceUrl, officialUrl, { httpOfficial: true });
 }
 
 export function validateFestivalTimetable(festival: Festival, entries: TimetableEntry[]) {

@@ -1,16 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Festival, PublicCampingFact } from "../domain/festival.ts";
-
-export function campingSourceHost(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol === "https:" && !url.username && !url.password && !url.port) {
-      return url.hostname.replace(/^www\./, "");
-    }
-  } catch {
-    // An invalid URL cannot establish organizer identity.
-  }
-}
+import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 
 export const campingFactSelect = {
   editionYear: true,
@@ -35,7 +25,7 @@ export async function readCampingFacts(
   db: PrismaClient,
   item: CampingEdition,
 ): Promise<PublicCampingFact[]> {
-  const organizerHost = campingSourceHost(item.officialUrl);
+  const organizerHost = officialSiteHost(item.officialUrl);
   if (!organizerHost || !item.city || item.editionYear === undefined) return [];
 
   const rows = await db.editionCampingFact.findMany({
@@ -64,7 +54,7 @@ export function publicCampingFacts(
   item: CampingEdition,
   rows: readonly CampingRow[],
 ): PublicCampingFact[] {
-  const organizerHost = campingSourceHost(item.officialUrl);
+  const organizerHost = officialSiteHost(item.officialUrl);
   if (!organizerHost || !item.city || item.editionYear === undefined) return [];
   const facts: PublicCampingFact[] = [];
   for (const row of rows) {
@@ -73,7 +63,7 @@ export function publicCampingFacts(
       row.countryCode === item.countryCode &&
       row.city === item.city &&
       row.organizerHost === organizerHost &&
-      campingSourceHost(row.sourceUrl) === organizerHost
+      isOnOfficialSite(row.sourceUrl, item.officialUrl)
     ))
       continue;
     const source = {

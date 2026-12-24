@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { campingSourceHost } from "../../catalog/camping-facts.ts";
+import { officialSiteHost } from "../../official-site.ts";
 import { campingObservation } from "../../catalog/camping-import.ts";
 import { campingCandidate } from "../camping-candidate.ts";
 import { programPage } from "../recipes/capture.ts";
@@ -36,7 +36,7 @@ export function verifyCampingEvidence(
     baseline.year !== editionYear ||
     capture.url !== sourceUrl ||
     !capture.body.trim() ||
-    campingSourceHost(sourceUrl) !== scope.organizerHost ||
+    officialSiteHost(sourceUrl) !== scope.organizerHost ||
     stepId !== "entry" ||
     capture.format !== "html" ||
     !programPage.safeParse(capture).success ||

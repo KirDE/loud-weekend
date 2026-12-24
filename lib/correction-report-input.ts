@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOnOfficialSite } from "./official-site.ts";
 
 const slug = z
   .string()
@@ -23,33 +24,8 @@ export const correctionReportInput = z.discriminatedUnion("target", [
 export type CorrectionReportInput = z.infer<typeof correctionReportInput>;
 
 export function officialCorrectionUrl(value: string, knownUrls: (string | null)[]) {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (
-    url.protocol !== "https:" ||
-    url.port ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    return null;
-
-  const trusted = knownUrls.some((known) => {
-    if (!known) return false;
-    try {
-      const official = new URL(known);
-      return (
-        ["https:", "http:"].includes(official.protocol) &&
-        official.hostname.replace(/^www\./, "") === url.hostname.replace(/^www\./, "")
-      );
-    } catch {
-      return false;
-    }
-  });
-  return trusted ? url.toString() : null;
+  const trusted = knownUrls.some(
+    (known) => known && isOnOfficialSite(value, known, { httpOfficial: true, plainPage: true }),
+  );
+  return trusted ? new URL(value).toString() : null;
 }

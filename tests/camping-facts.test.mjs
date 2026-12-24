@@ -1,19 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { campingSourceHost } from "../lib/catalog/camping-facts.ts";
 import { campingObservation, publishCampingObservation } from "../lib/catalog/camping-import.ts";
-
-test("camping source identity requires credential-free HTTPS on the normal port", () => {
-  assert.equal(campingSourceHost("https://www.organizer.example/camping"), "organizer.example");
-  for (const url of [
-    "not a URL",
-    "http://organizer.example",
-    "https://user@organizer.example",
-    "https://organizer.example:444",
-  ]) {
-    assert.equal(campingSourceHost(url), undefined);
-  }
-});
 
 test("camping rejects foreign sources, invalid dates and duplicate fields before DB access", async () => {
   const arrival = { field: "arrival", earliestDate: "2027-08-05" };

@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { isOnOfficialSite } from "../official-site.ts";
 import { publishedChangeReader, type PublishedChange } from "./public-history-changes.ts";
 
 const categories = {
@@ -46,10 +47,8 @@ function lineupHistorySource(
 
   const url = URL.parse(evidence.sourceUrl);
   if (
-    url?.protocol === "https:" &&
-    url.origin === URL.parse(officialUrl)?.origin &&
-    !url.username &&
-    !url.password &&
+    url &&
+    isOnOfficialSite(url.href, officialUrl) &&
     !url.href.includes("?") &&
     !url.href.includes("#")
   )

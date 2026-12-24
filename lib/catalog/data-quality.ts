@@ -4,6 +4,7 @@ import { festivalDateInterval } from "../festival-dates";
 import { hasAnnouncedLineup } from "../festival-lineup";
 import { isCalendarDate } from "../domain/edition-dates";
 import { editionOnHiatus } from "../edition-lifecycle";
+import { isOnOfficialSite } from "../official-site";
 import { isOfficialTimetableSource, timetableEntrySchema } from "../timetables";
 
 export function summarizeDataQuality(
@@ -52,18 +53,11 @@ export function summarizeDataQuality(
     // Day assignments are published separately from timed stage schedules.
     const { startDate, endDate, lineupDays } = festival;
     if (dateInterval && startDate && endDate && lineupDays?.length) {
-      const officialOrigin = URL.parse(festival.officialUrl)?.origin;
       if (
         lineupDays.some(({ cancelled, dates, sourceUrl, observedAt }) => {
           if (cancelled || !dates.length || !sourceUrl || !verifiedTime(observedAt)) return false;
-          const source = URL.parse(sourceUrl);
           return (
-            source?.protocol === "https:" &&
-            source.origin === officialOrigin &&
-            !source.username &&
-            !source.password &&
-            !source.search &&
-            !source.hash &&
+            isOnOfficialSite(sourceUrl, festival.officialUrl, { plainPage: true }) &&
             dates.every((date) => isCalendarDate(date) && date >= startDate && date <= endDate)
           );
         })

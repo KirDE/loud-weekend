@@ -42,6 +42,13 @@ two scheduled artists assigned to the same stage slot. A cancellation is kept
 as an explicit row so the public timetable does not silently erase a change.
 All entries for one festival must use the same timezone.
 
+A source is official when it is an HTTPS page on the host of the festival's
+stored official address, without a user name, password or port. The host with
+and without `www.` is the same site; every other host or subdomain is refused.
+The timetable and lineup-by-day imports, the data-quality figures and the
+public edition history share this rule from `lib/official-site.ts`. A
+lineup-by-day source must also have no query or fragment.
+
 Use the optional window only when the official schedule gives the end time
 (or start and duration) for that same performance and edition. Supply both
 startsAt and endsAt as ISO 8601 instants with an explicit offset or UTC Z;

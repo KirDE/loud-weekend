@@ -86,7 +86,7 @@ import {
   recipeEntryFetchUrl,
   recipeRevision,
 } from "./schema.ts";
-import { campingSourceHost } from "../../catalog/camping-facts.ts";
+import { officialSiteHost } from "../../official-site.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -616,7 +616,7 @@ export async function matchesProgramSourceAuthority(
       source.festival?.slug === source.identity.festivalSlug &&
       source.festival.city === camping.city &&
       source.festival.countryCode === camping.countryCode &&
-      campingSourceHost(source.festival.officialUrl) === camping.organizerHost &&
+      officialSiteHost(source.festival.officialUrl) === camping.organizerHost &&
       transport === "directEntry" &&
       fields.length === 1 &&
       fields[0] === "camping" &&

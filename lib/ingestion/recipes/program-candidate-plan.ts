@@ -5,7 +5,7 @@ import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { APPROVED_SCOPE_REVIEW, evaluateCandidate, PROVIDER_REVIEW_WARNING } from "../policy.ts";
 import { campingReview } from "../camping-candidate.ts";
-import { campingSourceHost } from "../../catalog/camping-facts.ts";
+import { officialSiteHost } from "../../official-site.ts";
 import {
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
@@ -198,7 +198,7 @@ export async function planProgramCandidate(
       policy !== true ||
       baseline.version !== 5 ||
       festival.countryCode !== candidate.camping.countryCode ||
-      campingSourceHost(festival.officialUrl) !== candidate.camping.organizerHost
+      officialSiteHost(festival.officialUrl) !== candidate.camping.organizerHost
     )
       return { status: "blocked" as const, reason: "catalogueChanged" as const };
     return {
