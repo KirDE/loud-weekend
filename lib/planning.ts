@@ -1,3 +1,4 @@
+import { festivalArtistMatch } from "./discovery-artists.ts";
 import type { Festival } from "./domain/festival.ts";
 import {
   discoveryFavoriteSlugs,
@@ -6,7 +7,12 @@ import {
 } from "./discovery-sort.ts";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { festivalDateInterval } from "./festival-dates.ts";
-import { distanceKm, festivalGenres, type Coordinates } from "./festival-discovery.ts";
+import {
+  distanceKm,
+  festivalGenres,
+  sharedGenres,
+  type Coordinates,
+} from "./festival-discovery.ts";
 import { announcedArtists } from "./festival-lineup.ts";
 
 export function festivalArtists(item: Festival) {
@@ -86,17 +92,14 @@ export function similarFestivals(
   limit = relatedLimit,
 ) {
   const collator = new Intl.Collator(options.locale, { sensitivity: "base" });
-  const artistSlugs = options.lineups?.artistSlugsByFestival;
-  const artists = new Set(artistSlugs?.[item.slug]);
+  const artists = options.lineups?.artistSlugsByFestival[item.slug] ?? [];
   const genres = new Set(festivalGenres([item]));
-  const favorites = discoveryFavoriteSlugs(options.favorites ?? [], options.lineups);
+  const favorites = [...discoveryFavoriteSlugs(options.favorites ?? [], options.lineups)];
   const dates = festivalDateInterval(item);
   return relatedCandidates(item, festivals)
     .map((festival) => {
-      const candidateArtists = [...new Set(artistSlugs?.[festival.slug])];
-      const shared = candidateArtists.filter((slug) => artists.has(slug)).length;
-      const favoriteCount = candidateArtists.filter((slug) => favorites.has(slug)).length;
-      const sharedGenres = festivalGenres([festival]).filter((genre) => genres.has(genre));
+      const matchCount = (slugs: readonly string[]) =>
+        festivalArtistMatch(festival, slugs, options.lineups).matched.length;
       const candidateDates = festivalDateInterval(festival);
       const gapDays =
         dates && candidateDates
@@ -112,9 +115,9 @@ export function similarFestivals(
           : null;
       return {
         festival,
-        shared,
-        favoriteCount,
-        sharedGenres,
+        shared: matchCount(artists),
+        favoriteCount: matchCount(favorites),
+        sharedGenres: sharedGenres(festival, genres),
         gapDays: gapDays !== null && gapDays <= nearbyDays ? gapDays : null,
         distance: distance !== null && distance <= nearbyKm ? distance : null,
       };
