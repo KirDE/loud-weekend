@@ -12,6 +12,9 @@ async function loadWorker({ fetchImpl, cachesImpl } = {}) {
     Request,
     Response,
     Blob,
+    AbortSignal,
+    setTimeout: () => undefined,
+    clearTimeout: () => undefined,
     fetch: fetchImpl || (() => Promise.reject(new TypeError("offline"))),
     caches: cachesImpl || { open: async () => ({ match: async () => new Response("offline") }) },
     self: {
@@ -121,7 +124,7 @@ test("asset eviction keeps the installed trip shell, module and public catalogue
 
 test("worker activation removes only obsolete caches for its scope", async () => {
   const obsolete = "festival-radar-public-v9";
-  const current = "festival-radar-public-v13";
+  const current = "festival-radar-public-v14";
   const keys = new Set([obsolete, current, obsolete + ":%2Fradar", "unrelated-app-cache"]);
   const { listeners } = await loadWorker({
     cachesImpl: {
@@ -612,6 +615,31 @@ test("install succeeds without static snapshots when the DB catalogue is unavail
     assert.ok(await cache.match("/offline.html"));
     assert.equal(await cache.match(CATALOG_URL), undefined);
   }
+});
+
+test("the offline page opens from the device first, other pages and a missing copy use the network", async () => {
+  const { cache, caches } = memoryCache();
+  await cache.put("/offline.html", new Response("saved shell"));
+  const requested = [];
+  const { listeners } = await loadWorker({
+    cachesImpl: caches,
+    fetchImpl: async (request) => {
+      requested.push(new URL(request.url).pathname);
+      return new Response("network page");
+    },
+  });
+  const open = async (path) => {
+    const url = `https://festivals.test${path}`;
+    return (await dispatch(listeners, { method: "GET", url, mode: "navigate" })).text();
+  };
+  assert.equal(await open("/offline.html"), "saved shell");
+  assert.deepEqual(requested, []);
+  assert.equal(await open("/en/"), "network page");
+  await cache.delete("/offline.html");
+  assert.equal(await open("/offline.html"), "network page");
+  caches.open = () => Promise.reject(new Error("storage unavailable"));
+  assert.equal(await open("/offline.html"), "network page");
+  assert.deepEqual(requested, ["/en/", "/offline.html", "/offline.html"]);
 });
 
 test("navigation fallback cannot read another cache's private response", async () => {

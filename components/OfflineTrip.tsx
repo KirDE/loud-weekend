@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   fetchOfflineTrip,
   offlineTripCopy,
+  offlineTripFailure,
   offlineTripKey,
   readOfflineTrip,
   saveOfflineTrip,
@@ -18,9 +19,9 @@ export function OfflineTripDownload({ slug, year }: { slug: string; year: number
   const { language, locale } = useLanguage();
   const t = offlineTripCopy[language];
   const [record, setRecord] = useState<OfflineTripRecord | null>(null);
-  const [notice, setNotice] = useState<"saved" | "removed" | "unavailable" | "storage" | null>(
-    null,
-  );
+  const [notice, setNotice] = useState<
+    "saved" | "removed" | "unavailable" | "withdrawn" | "storage" | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const key = offlineTripKey(slug, year);
 
@@ -48,8 +49,8 @@ export function OfflineTripDownload({ slug, year }: { slug: string; year: number
       let trip: OfflineTrip;
       try {
         trip = await fetchOfflineTrip(basePath, slug, year);
-      } catch {
-        return setNotice("unavailable");
+      } catch (error) {
+        return setNotice(offlineTripFailure(error));
       }
       // Match the offline shell: another tab's edit or removal wins over
       // a response to an earlier request.

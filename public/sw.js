@@ -1,12 +1,17 @@
 /* Loud Weekend public-only service worker. DB catalogue freshness uses its ETag. */
 const BASE = new URL(self.registration?.scope ?? self.location.origin).pathname.replace(/\/$/, "");
 const CACHE_SCOPE = BASE ? `:${encodeURIComponent(BASE)}` : "";
-const CACHE_VERSION = `festival-radar-public-v13${CACHE_SCOPE}`;
+// Raise this and ?shell= in offline.html with every change of an installed offline file.
+const VERSION = 14;
+const CACHE_VERSION = `festival-radar-public-v${VERSION}${CACHE_SCOPE}`;
 const CATALOG = `${BASE}/api/offline/catalog`;
 const TRIP_MODULE = `${BASE}/offline-trips.mjs`;
-const TRIP_SHELL_QUERY = "?shell=13";
+const TRIP_SHELL_QUERY = `?shell=${VERSION}`;
 const MAX_ENTRIES = 80;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// A saved catalogue replaces an answer that takes longer; the request itself may go on up to its own limit.
+const CATALOG_WAIT_MS = 4_000;
+const CATALOG_TIMEOUT_MS = 30_000;
 const OFFLINE_PAGE = `${BASE}/offline.html`;
 const PRECACHE = [
   OFFLINE_PAGE,
@@ -245,16 +250,19 @@ async function catalogResponse() {
       cache: "no-store",
       redirect: "error",
       headers: { Accept: "application/json", ...(etag ? { "If-None-Match": etag } : {}) },
+      signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
     });
   const save = async (response) => {
     if (!cache) return response;
     return accessCatalogCache(async () => {
       // An earlier 304 only describes the body used for that request, not the newer cache entry.
       if (order < lastCachedRequest) return (await readCachedCatalog(cache)) ?? response;
-      await cache.put(CATALOG, await stamped(response));
+      const copy = await stamped(response);
+      await cache.put(CATALOG, copy.clone());
       lastCachedRequest = order;
       await trim(cache);
-      return response;
+      // The stamp tells the page that this body is stored.
+      return copy;
     }).catch(() => response);
   };
   const savedCopy = async (status) => {
@@ -289,6 +297,33 @@ async function catalogResponse() {
     return new Response(null, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
   return response;
+}
+
+// A stalled connection must not hide a saved catalogue. A late answer is still saved for the next request.
+async function promptCatalogResponse(event) {
+  const askedAt = Date.now();
+  const refresh = catalogResponse();
+  let timer;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(resolve, CATALOG_WAIT_MS);
+  });
+  const response = await Promise.race([refresh, limit]).finally(() => clearTimeout(timer));
+  if (response) return response;
+  const cached = await caches
+    .open(CACHE_VERSION)
+    .then((cache) => accessCatalogCache(() => readCachedCatalog(cache)))
+    .catch(() => undefined);
+  if (!cached) return refresh;
+  event.waitUntil(refresh.catch(() => undefined));
+  // Another request may have checked this copy in the meantime.
+  const checkedAt = Number(cached.headers.get("x-festival-radar-cached-at"));
+  return checkedAt >= askedAt ? cached : staleCatalog(cached, 200);
+}
+
+async function offlineShell() {
+  const cache = await caches.open(CACHE_VERSION);
+  const page = await cache.match(OFFLINE_PAGE);
+  return cacheable(page) ? page : undefined;
 }
 
 async function precache(cache) {
@@ -356,18 +391,18 @@ self.addEventListener("fetch", (event) => {
     !request.headers?.has("authorization") &&
     !request.headers?.has("cookie")
   ) {
-    event.respondWith(catalogResponse());
+    event.respondWith(promptCatalogResponse(event));
     return;
   }
   if (isPrivatePath(localPath)) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request).catch(async () => {
-        const cache = await caches.open(CACHE_VERSION);
-        const page = await cache.match(OFFLINE_PAGE);
-        return cacheable(page) ? page : Response.error();
-      }),
+      url.pathname === OFFLINE_PAGE
+        ? offlineShell()
+            .catch(() => undefined)
+            .then((page) => page ?? fetch(request))
+        : fetch(request).catch(async () => (await offlineShell()) ?? Response.error()),
     );
     return;
   }
