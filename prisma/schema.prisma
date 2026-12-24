@@ -972,6 +972,7 @@ model NotificationDelivery {
   nextAttemptAt DateTime?
   claimedAt     DateTime?
   claimToken    String?
+  messageId     String?
   sentAt        DateTime?
   lastError     String?
   createdAt     DateTime              @default(now())

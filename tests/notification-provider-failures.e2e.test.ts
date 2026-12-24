@@ -7,7 +7,8 @@ import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
-const festivalId = "provider-failure-fixture:2027";
+const prefix = "provider-failure-fixture-";
+const fixtures = { festivalId: { startsWith: prefix } };
 const originalTimeout = AbortSignal.timeout;
 let answer: { status: number; retryAfter?: string } | undefined;
 let requests = 0;
@@ -22,15 +23,16 @@ const provider = createServer((_request, response) => {
 
 const alerts = () =>
   db.notificationDelivery.findMany({
-    where: { event: { festivalId } },
+    where: { event: fixtures },
     orderBy: { createdAt: "asc" },
   });
+/** One change at each of this many festivals, so that each alert is a message of its own. */
 async function queue(count: number) {
-  await db.notificationEvent.deleteMany({ where: { festivalId } });
+  await db.notificationEvent.deleteMany({ where: fixtures });
   for (let index = 0; index < count; index++)
     await recordChange({
-      dedupeKey: `${festivalId}:${index}`,
-      festivalId,
+      dedupeKey: `${prefix}${index}`,
+      festivalId: `${prefix}${index}:2027`,
       type: "ARTIST_ADDED",
       title: "Fixture festival",
       message: `artist added: Fixture ${index}`,
@@ -40,7 +42,7 @@ async function queue(count: number) {
 }
 async function dispatch(limit?: number) {
   await db.notificationDelivery.updateMany({
-    where: { status: "PENDING", event: { festivalId } },
+    where: { status: "PENDING", event: fixtures },
     data: { nextAttemptAt: new Date(0) },
   });
   return (await dispatchDue(undefined, limit)).map((result) => result.status);
@@ -66,7 +68,7 @@ test.beforeEach(() => {
 
 test.after(async () => {
   await db.user.deleteMany({ where: { email: "provider-failure@example.test" } });
-  await db.notificationEvent.deleteMany({ where: { festivalId } });
+  await db.notificationEvent.deleteMany({ where: fixtures });
   await db.$disconnect();
   provider.closeAllConnections();
   provider.close();

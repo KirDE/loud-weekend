@@ -11,13 +11,14 @@ const fixture = `dispatch-memory-${randomUUID()}`;
 const email = `${fixture}@example.test`;
 let userId: string;
 
+/** One change at each of this many festivals, so that each alert is a message of its own. */
 async function queue(count: number) {
   const keys = Array.from({ length: count }, (_, index) => `user-test:${userId}:${index}`);
   await db.notificationEvent.createMany({
     data: keys.map((key) => ({
       id: key,
       dedupeKey: key,
-      festivalId: fixture,
+      festivalId: `${fixture}-${key}`,
       type: "TIMETABLE_PUBLISHED",
       title: "Fixture",
       message: "Synthetic only",
@@ -44,7 +45,7 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   await db.user.deleteMany({ where: { email } });
-  await db.notificationEvent.deleteMany({ where: { festivalId: fixture } });
+  await db.notificationEvent.deleteMany({ where: { festivalId: { startsWith: fixture } } });
 });
 
 test.after(() => db.$disconnect());
