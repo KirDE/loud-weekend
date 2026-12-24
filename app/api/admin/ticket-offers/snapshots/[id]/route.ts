@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { currentAdmin } from "@/lib/admin-access";
+import { adminFailure } from "@/lib/admin-responses";
 import { db } from "@/lib/db";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { decideTicketOffers } from "@/lib/ingestion/ticket-offer-proposal-store";
@@ -60,7 +61,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
     // Do not expose persisted actor IDs, audit records or database diagnostics.
     return reply({ snapshotId: result.snapshotId, decision: result.decision });
-  } catch {
-    return reply({ error: "Tier decision conflict or unavailable proposal" }, 409);
+  } catch (cause) {
+    return adminFailure(cause, "ticket-offers.decide");
   }
 }

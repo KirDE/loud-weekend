@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
+import { AdminRequestError } from "../admin-request-error.ts";
 import {
   lifecycleProposalSchema as schema,
   publicEditionLifecycleSchema,
@@ -187,7 +188,7 @@ export async function decideEditionLifecycle(
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.actorId} FOR SHARE`;
     const actor = await tx.user.findUnique({ where: { id: input.actorId } });
     if (!proposalReviewerAllowed(actor)) {
-      throw new Error("Authorized lifecycle reviewer required");
+      throw new AdminRequestError("concurrent_change", "Authorized lifecycle reviewer required");
     }
     const initial = await tx.editionLifecycleProposalSnapshot.findUniqueOrThrow({
       where: { id: input.snapshotId },
@@ -199,7 +200,7 @@ export async function decideEditionLifecycle(
     });
     validateTarget(row.edition, validateSnapshot(row));
     if (row.contentHash !== input.expectedContentHash)
-      throw new Error("Lifecycle revision conflict");
+      throw new AdminRequestError("revision_conflict", "Lifecycle revision conflict");
     const prior = await tx.editionLifecycleReviewDecision.findUnique({
       where: { snapshotId: row.id },
       include: { audit: true },
@@ -207,14 +208,14 @@ export async function decideEditionLifecycle(
     if (prior) {
       validateDecision(row, prior);
       if (prior.decision === input.decision && prior.actorId === actor.id) return prior;
-      throw new Error("Lifecycle snapshot already decided");
+      throw new AdminRequestError("already_decided", "Lifecycle snapshot already decided");
     }
     const latest = await tx.editionLifecycleProposalSnapshot.findFirstOrThrow({
       where: { editionId: row.editionId },
       orderBy: { observedAt: "desc" },
     });
     if (latest.id !== row.id || !fresh(row.observedAt))
-      throw new Error("Superseded or expired lifecycle proposal");
+      throw new AdminRequestError("revision_conflict", "Superseded or expired lifecycle proposal");
     const audit = await tx.adminAuditEntry.create({
       data: {
         actorId: actor.id,

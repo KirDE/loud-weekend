@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as adminResponses from "../lib/admin-responses.ts";
 import { requestHasTrustedOrigin } from "../lib/request-origin.ts";
 import { loadReviewRoute, loadCurrentAdmin } from "./support/lifecycle-review-routes.mjs";
 const hash = "a".repeat(64);
@@ -28,6 +29,7 @@ async function harness(actor = { id: "session-actor" }, service = {}) {
         return actor;
       },
     },
+    "@/lib/admin-responses": adminResponses,
     "@/lib/db": { db: {} },
     "@/lib/request-origin": { requestHasTrustedOrigin },
     "@/lib/ingestion/edition-lifecycle-proposal-store": {
@@ -105,7 +107,8 @@ test("actual review route binds path/hash and session actor; returns only minima
   });
   assert.deepEqual(await res.json(), { snapshotId: "synthetic-snapshot", decision: "approve" });
 });
-test("actual routes hide DB diagnostics and return conflicts rather than false success", async () => {
+test("actual routes hide DB diagnostics and return server errors rather than false success", async (t) => {
+  t.mock.method(console, "error", () => {});
   const fail = async () => {
     throw new Error("private database diagnostic");
   };
@@ -117,7 +120,7 @@ test("actual routes hide DB diagnostics and return conflicts rather than false s
     await h.post(request(), ctx),
     await h.get(new Request("https://lifecycle.example.invalid"), ctx),
   ]) {
-    assert.equal(res.status, 409);
+    assert.equal(res.status, 500);
     assert.doesNotMatch(await res.text(), /private database/);
   }
 });

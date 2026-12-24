@@ -1,6 +1,8 @@
 import { AdminRequestError } from "@/lib/admin-request-error";
 import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
 
+const headers = { "cache-control": "private, no-store" };
+
 export async function readAdminBody(request: Request) {
   try {
     return await request.json();
@@ -20,9 +22,17 @@ export function adminFailure(cause: unknown, operation: string) {
   if (refusal instanceof AdminRequestError)
     return Response.json(
       { error: refusal.message, code: refusal.code },
-      { status: refusal.status },
+      { status: refusal.status, headers },
     );
-  // Only the type, code and call sites: a message can quote submitted values, addresses or a URL.
+  logAdminFailure(cause, operation);
+  return Response.json(
+    { error: "The request failed", code: "internal_error" },
+    { status: 500, headers },
+  );
+}
+
+/** Log only the type, code and call sites: a message can quote submitted values, addresses or a URL. */
+export function logAdminFailure(cause: unknown, operation: string) {
   const failure = cause instanceof Error ? (cause as Error & { code?: unknown }) : undefined;
   console.error("admin_request_failed", {
     operation,
@@ -33,5 +43,4 @@ export function adminFailure(cause: unknown, operation: string) {
       .filter((line) => /^\s+at /.test(line))
       .join("\n"),
   });
-  return Response.json({ error: "The request failed", code: "internal_error" }, { status: 500 });
 }

@@ -4,6 +4,7 @@ import {
   catalogueConflict,
   invalidValues,
 } from "@/lib/admin-request-error";
+import { logAdminFailure } from "@/lib/admin-responses";
 import {
   preparePlaylistDraft,
   publishAdminPlaylistChange,
@@ -1027,7 +1028,10 @@ async function refreshSelectedRecipe(
   const result = await executeDueRecipe(db, claim, {
     trigger: "MANUAL",
     sourceCommit: process.env.DEPLOYED_COMMIT ?? "local",
-  }).catch(() => ({ status: "failed" as const }));
+  }).catch((cause: unknown) => {
+    logAdminFailure(cause, "festival.refresh-source");
+    return { status: "failed" as const };
+  });
   const finishedAt = new Date();
   const queued = result.status === "reviewPending" || result.status === "partialReview" ? 1 : 0;
   const status =

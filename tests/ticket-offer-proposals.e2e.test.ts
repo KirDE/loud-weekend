@@ -365,6 +365,7 @@ test("explicit review validates revision and authorization, audits and supports 
 test("actual HTTP handlers: session-derived review through durable DB audit and approved readback", async () => {
   // Test-only JavaScript route loader executes transpiled actual handlers.
   const { loadReviewRoute } = await import("./support/ticket-offer-review-routes.mjs");
+  const adminResponses = await import("../lib/admin-responses.ts");
   const { rejectUntrustedOrigin } = await import("../lib/request-origin.ts");
   const store = await import("../lib/ingestion/ticket-offer-proposal-store.ts");
   const oldAllowlist = process.env.ADMIN_EMAILS;
@@ -383,6 +384,7 @@ test("actual HTTP handlers: session-derived review through durable DB audit and 
     // Only cookie/session lookup is stubbed. Store, origin guard and isolated DB are real.
     const deps = {
       "@/lib/admin-access": { currentAdmin: async () => ({ id: actor.id }) },
+      "@/lib/admin-responses": adminResponses,
       "@/lib/db": { db },
       "@/lib/request-origin": { rejectUntrustedOrigin },
       "@/lib/ingestion/ticket-offer-proposal-store": store,

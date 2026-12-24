@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { currentAdmin } from "@/lib/admin-access";
+import { logAdminFailure } from "@/lib/admin-responses";
 import { FestivalRefreshError, refreshFestival } from "@/lib/admin-store";
 import { error } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -21,6 +22,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     return NextResponse.json(refreshed, { status: 201 });
   } catch (cause) {
     if (cause instanceof FestivalRefreshError) return error(cause.message, cause.status);
+    logAdminFailure(cause, "festival.refresh");
     return error("Festival source refresh failed.", 502);
   }
 }

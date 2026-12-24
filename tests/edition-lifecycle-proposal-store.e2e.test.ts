@@ -579,6 +579,7 @@ test("new rejected observation does not silently inherit previous approval", asy
 test("actual lifecycle handlers→currentAdmin→DB decision/audit/read/replay and revoked-role conflict", async () => {
   const { loadReviewRoute, loadCurrentAdmin } =
     await import("./support/lifecycle-review-routes.mjs");
+  const adminResponses = await import("../lib/admin-responses.ts");
   const { requestHasTrustedOrigin } = await import("../lib/request-origin.ts");
   const priorAllow = process.env.ADMIN_EMAILS;
   const priorApp = process.env.APP_URL;
@@ -591,6 +592,7 @@ test("actual lifecycle handlers→currentAdmin→DB decision/audit/read/replay a
   );
   const deps = {
     "@/lib/admin-access": { currentAdmin },
+    "@/lib/admin-responses": adminResponses,
     "@/lib/db": { db },
     "@/lib/request-origin": { requestHasTrustedOrigin },
     "@/lib/ingestion/edition-lifecycle-proposal-store": {

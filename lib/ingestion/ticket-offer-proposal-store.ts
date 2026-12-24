@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
+import { AdminRequestError } from "../admin-request-error.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
 
 const digest = (value: z.infer<typeof schema>) =>
@@ -83,7 +84,7 @@ export async function decideTicketOffers(
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.actorId} FOR SHARE`;
     const actor = await tx.user.findUnique({ where: { id: input.actorId } });
     if (!proposalReviewerAllowed(actor)) {
-      throw new Error("Authorized tier reviewer required");
+      throw new AdminRequestError("concurrent_change", "Authorized tier reviewer required");
     }
     const initial = await tx.ticketOfferProposalSnapshot.findUniqueOrThrow({
       where: { id: input.snapshotId },
@@ -95,7 +96,7 @@ export async function decideTicketOffers(
     });
     const proposal = validateSnapshot(row);
     if (row.contentHash !== input.expectedContentHash)
-      throw new Error("Tier review revision conflict");
+      throw new AdminRequestError("revision_conflict", "Tier review revision conflict");
     const prior = await tx.ticketOfferReviewDecision.findUnique({ where: { snapshotId: row.id } });
     if (prior) {
       if (
@@ -104,15 +105,17 @@ export async function decideTicketOffers(
         prior.actorId === actor.id
       )
         return prior;
-      throw new Error("Tier snapshot already decided");
+      throw new AdminRequestError("already_decided", "Tier snapshot already decided");
     }
     const latest = await tx.ticketOfferProposalSnapshot.findFirstOrThrow({
       where: { editionId: row.editionId },
       orderBy: { observedAt: "desc" },
     });
-    if (latest.id !== row.id) throw new Error("Superseded tier proposal");
+    if (latest.id !== row.id)
+      throw new AdminRequestError("revision_conflict", "Superseded tier proposal");
     const age = Date.now() - row.observedAt.getTime();
-    if (age < -60_000 || age > 86_400_000) throw new Error("Expired tier proposal");
+    if (age < -60_000 || age > 86_400_000)
+      throw new AdminRequestError("revision_conflict", "Expired tier proposal");
     const result = await tx.ticketOfferReviewDecision.create({
       data: {
         snapshotId: row.id,
