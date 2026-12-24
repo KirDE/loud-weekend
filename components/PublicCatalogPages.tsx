@@ -5,7 +5,7 @@ import { hasSeasonCalendarDates } from "@/lib/catalog/seasons";
 import { calendarEligible, calendarFile } from "@/lib/planning";
 import { editionRecordCompleteness } from "@/lib/edition-status";
 import { editionSourceNotes, type FieldChange } from "@/lib/edition-source-notes";
-import { festivalDateInterval } from "@/lib/festival-dates";
+import { festivalDateInterval, formatFestivalDateRange } from "@/lib/festival-dates";
 import { lineupPresentation } from "@/lib/festival-lineup";
 import { StageTimetable } from "./StageTimetable";
 import { LineupByDay } from "./LineupByDay";
@@ -19,6 +19,7 @@ import { FestivalDirectionLink, useSavedDirectionsOrigin } from "./PlanningTools
 import { FestivalArrival } from "./FestivalArrival";
 import { FestivalOverview } from "./FestivalOverview";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
+import type { SharedPlanFestival } from "@/lib/catalog/shared-plan-festivals";
 import { FestivalCamping } from "./FestivalCamping";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
 import { FestivalExplorer } from "./FestivalExplorer";
@@ -556,16 +557,27 @@ export function FestivalEditionContent({
 
 export function SharedPlanContent({
   attendance,
+  festivals,
   updatedAt,
 }: {
   attendance: Record<string, string>;
+  festivals: readonly SharedPlanFestival[];
   updatedAt: string;
 }) {
-  const { t, dateTime } = usePublicCopy();
+  const { t, dateTime, locale, translateLabel } = usePublicCopy();
   const status = (value: string) =>
     value === "going" || value === "maybe" || value === "not-going"
       ? t.attendanceValues[value]
       : t.unspecified;
+  const details = (item: SharedPlanFestival) =>
+    [
+      status(attendance[item.slug]),
+      item.editionYear &&
+        formatFestivalDateRange(item, locale, t.datesTba, translateLabel("editionHiatus")),
+      item.city,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   return (
     <div className="plannerPage">
       <div className="plannerHero">
@@ -579,11 +591,21 @@ export function SharedPlanContent({
       </div>
       <section className="plannerSection">
         <h2>{t.attendance}</h2>
-        {Object.keys(attendance).length ? (
+        {festivals.length ? (
           <ul>
-            {Object.entries(attendance).map(([festival, value]) => (
-              <li key={festival}>
-                <strong>{festival}</strong> — {status(value)}
+            {festivals.map((item) => (
+              <li key={item.slug}>
+                <strong>
+                  {item.editionYear ? (
+                    <Link
+                      className="textLink"
+                      href={`/festivals/${item.slug}/${item.editionYear}/`}
+                    >{`${item.name} ${item.editionYear}`}</Link>
+                  ) : (
+                    item.name
+                  )}
+                </strong>{" "}
+                — {details(item)}
               </li>
             ))}
           </ul>
