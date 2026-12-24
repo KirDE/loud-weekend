@@ -100,7 +100,7 @@ test("an administrator moves an idle source to its new address without touching 
 
   await assert.rejects(moveRecipeSource(db, command, "no-admin"), RecipeAdministratorRequiredError);
   for (const change of [{ expectedUrl: after + "x/" }, { editionId: "other" }])
-    await assert.rejects(move(change), RecipeSelectionConflictError);
+    await assert.rejects(move(change), /No source has this ID, edition and address/);
   for (const url of [
     before,
     "http://festival.example.test/new/",
@@ -109,18 +109,19 @@ test("an administrator moves an idle source to its new address without touching 
     "https://festival.example.test/#top",
   ])
     await assert.rejects(move({ url }), { name: "ZodError" });
-  await assert.rejects(move({ url: other.url }));
-  for (const [change, restore] of [
+  await assert.rejects(move({ url: other.url }), /Another source of the festival/);
+  for (const [reason, change, restore] of [
     [
+      "Source has a live lease or no current edition",
       { leaseOwner: "worker", leaseExpiresAt: nextRunAt },
       { leaseOwner: null, leaseExpiresAt: null },
     ],
-    [{ enabled: false }, { enabled: true }],
-    [{ deprecatedAt: new Date() }, { deprecatedAt: null }],
-    [{ fetchUrl: after }, { fetchUrl: null }],
-  ]) {
+    ["Source is disabled", { enabled: false }, { enabled: true }],
+    ["Source is deprecated", { deprecatedAt: new Date() }, { deprecatedAt: null }],
+    ["Source has a fetch override", { fetchUrl: after }, { fetchUrl: null }],
+  ] as const) {
     await db.festivalSource.update({ where, data: change });
-    await assert.rejects(move(), RecipeSelectionConflictError);
+    await assert.rejects(move(), new RecipeSelectionConflictError(reason));
     await db.festivalSource.update({ where, data: restore });
   }
   const entryPath = new URL(before).pathname;
@@ -152,6 +153,11 @@ test("an administrator moves an idle source to its new address without touching 
   });
   assert.equal((await db.festivalSource.findUniqueOrThrow({ where })).url, before);
 
+  // Only a claim lifts the pin of a check that ended in review, and no deselected source is claimed.
+  const attempt = { sourceId, revision: 1, generation: 1, claimedAt: new Date() };
+  const pin = () => db.recipeAttemptPin.create({ data: { id: randomUUID(), ...attempt } });
+  const { id: reviewPinId } = await pin();
+  await db.festivalSource.update({ where, data: { reviewPinId } });
   const receipt = await move();
   const row = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(row.url, after);
@@ -162,6 +168,7 @@ test("an administrator moves an idle source to its new address without touching 
   assert.equal(row.httpEtag, null);
   assert.equal(row.httpLastModified, null);
   assert.ok(row.legacyReviewAfter);
+  assert.equal(row.reviewPinId, null);
   const audits = await db.adminAuditEntry.findMany({
     where: { action: sourceMoveAction, resourceKey: sourceId },
   });
@@ -176,17 +183,36 @@ test("an administrator moves an idle source to its new address without touching 
       {
         id: receipt.auditId,
         actorId: admin.id,
-        beforeValue: { url: before, followLinkPattern: row.followLinkPattern },
+        beforeValue: {
+          url: before,
+          followLinkPattern: row.followLinkPattern,
+          reviewPinId,
+          leaseRecipeAttemptId: null,
+        },
         afterValue: { url: after, followLinkPattern: row.followLinkPattern },
       },
     ],
   );
   await assert.rejects(move(), RecipeSelectionConflictError);
 
+  // A worker that stopped before the recipe was deselected leaves its claim behind.
+  const { id: leaseRecipeAttemptId } = await pin();
+  const claim = {
+    leaseOwner: "stopped-worker",
+    leaseExpiresAt: new Date(Date.now() + 60_000),
+    leaseRecipeAttemptId,
+    leaseRecipeRevision: 1,
+    leaseRecipeGeneration: 1,
+  };
+  await db.festivalSource.update({ where, data: claim });
+  await assert.rejects(move({ expectedUrl: after, clearFollowLink: true }), /live lease/);
+  const expired = new Date(Date.now() - 60_000);
+  await db.festivalSource.update({ where, data: { leaseExpiresAt: expired } });
   await move({ expectedUrl: after, clearFollowLink: true });
   const cleared = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(cleared.url, after);
   assert.equal(cleared.followLinkPattern, null);
+  for (const key of Object.keys(claim) as (keyof typeof claim)[]) assert.equal(cleared[key], null);
 });
 
 test("an administrator registers a page of the current edition once, without a fetch or parser", async (t) => {

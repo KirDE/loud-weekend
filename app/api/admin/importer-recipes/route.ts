@@ -594,6 +594,18 @@ function decision(result: { status: string }) {
   return reply(result, result.status === "blocked" ? 409 : 200);
 }
 
+/** Quote only errors with fixed sentences. Other messages can contain captures or stored values. */
+function refusalDetail(error: unknown) {
+  if (isPrismaSerializationConflict(error))
+    return "A concurrent change stopped this request. Check the current state and repeat it";
+  return error instanceof RecipeSelectionConflictError ||
+    error instanceof RecipeSelectionInputError ||
+    error instanceof RecipeNotApplicableError ||
+    error instanceof RecipeTargetError
+    ? error.message
+    : undefined;
+}
+
 export async function POST(request: Request) {
   if (rejectUntrustedOrigin(request)) return reply({ error: "Untrusted request origin." }, 403);
   const auth = await requireAdminActor(["ADMIN"]);
@@ -615,7 +627,10 @@ export async function POST(request: Request) {
       error instanceof RecipeReplayError ||
       error instanceof RecipeSelectionInputError
     ) {
-      return reply({ error: "Invalid recipe or capture evidence." }, 422);
+      return reply(
+        { error: "Invalid recipe or capture evidence.", detail: refusalDetail(error) },
+        422,
+      );
     }
     if (
       error instanceof RecipeNotApplicableError ||
@@ -624,7 +639,10 @@ export async function POST(request: Request) {
       (error instanceof Prisma.PrismaClientKnownRequestError &&
         ["P2002", "P2025"].includes(error.code))
     ) {
-      return reply({ error: "Recipe state does not match this request." }, 409);
+      return reply(
+        { error: "Recipe state does not match this request.", detail: refusalDetail(error) },
+        409,
+      );
     }
     return reply({ error: "Recipe operation failed." }, 500);
   }

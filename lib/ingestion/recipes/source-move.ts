@@ -59,8 +59,10 @@ export const sourceRegisterAction = "importer.source.registered";
 
 /**
  * Follow an official page to its new address. A selected recipe binds the old address, so it must be
- * deselected first. Schedule, retry deadline and failure history stay with the source. A stored page
- * sequence finds its own pages, so the move can also drop the legacy follow pattern.
+ * deselected first. Only a claim clears the review pin or the expired lease of that recipe, and a
+ * deselected source is never claimed, so the move clears them. Schedule, retry deadline and failure
+ * history stay with the source. A stored page sequence finds its own pages, so the move can also drop
+ * the legacy follow pattern.
  */
 export async function moveRecipeSource(
   db: PrismaClient,
@@ -78,25 +80,32 @@ export async function moveRecipeSource(
       `;
       if (selection?.revision != null)
         throw new RecipeSelectionConflictError("Deselect the recipe before moving its source");
-      const previous = await tx.festivalSource.findUnique({
-        where: { id: sourceId },
-        select: { followLinkPattern: true },
-      });
+      // A concurrent change of this row aborts the update below, so these checks stay true.
+      const previous = await tx.festivalSource.findUnique({ where: { id: sourceId } });
+      if (previous?.url !== expectedUrl || previous.editionId !== editionId)
+        throw new RecipeSelectionConflictError("No source has this ID, edition and address");
+      if (!previous.enabled) throw new RecipeSelectionConflictError("Source is disabled");
+      if (previous.deprecatedAt) throw new RecipeSelectionConflictError("Source is deprecated");
+      if (previous.fetchUrl) throw new RecipeSelectionConflictError("Source has a fetch override");
+      const { festivalSlug, followLinkPattern, reviewPinId, leaseRecipeAttemptId } = previous;
+      if (await tx.festivalSource.count({ where: { festivalSlug, url, id: { not: sourceId } } }))
+        throw new RecipeSelectionConflictError("Another source of the festival has this address");
       const moved = await tx.$executeRaw`
         UPDATE "FestivalSource" s
         SET url = ${url},
           "followLinkPattern" = CASE WHEN ${Boolean(clearFollowLink)} THEN NULL ELSE "followLinkPattern" END,
           "httpEtag" = NULL, "httpLastModified" = NULL,
+          "reviewPinId" = NULL, "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
+          "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
           "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC',
           "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
-        WHERE s.id = ${sourceId} AND s.url = ${expectedUrl} AND s."editionId" = ${editionId}
-          AND enabled AND "deprecatedAt" IS NULL AND "fetchUrl" IS NULL
+        WHERE s.id = ${sourceId}
           AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
-          AND "leaseRecipeAttemptId" IS NULL AND "reviewPinId" IS NULL
           AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
             AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
       `;
-      if (moved !== 1) throw new RecipeSelectionConflictError("Source is not eligible for a move");
+      if (moved !== 1)
+        throw new RecipeSelectionConflictError("Source has a live lease or no current edition");
       const source = await tx.festivalSource.findUniqueOrThrow({
         where: { id: sourceId },
         include: { edition: { select: { festivalId: true, year: true } } },
@@ -108,7 +117,7 @@ export async function moveRecipeSource(
           actorLabel: "administrator",
           action: sourceMoveAction,
           resourceKey: sourceId,
-          beforeValue: { url: expectedUrl, followLinkPattern: previous?.followLinkPattern ?? null },
+          beforeValue: { url: expectedUrl, followLinkPattern, reviewPinId, leaseRecipeAttemptId },
           afterValue: { url, followLinkPattern: source.followLinkPattern },
           metadata: { editionId, reason },
         },

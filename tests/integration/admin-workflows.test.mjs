@@ -1890,7 +1890,15 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal(invalid.status, 422);
   assert.deepEqual(await readSelection(), { revision: null, generation: 0 });
   assert.equal((await post(admin, selection)).status, 200);
-  assert.equal((await post(admin, selection)).status, 409);
+  const refusal = async (body) => {
+    const response = await post(admin, body);
+    return [response.status, (await response.json()).detail];
+  };
+  assert.deepEqual(await refusal(selection), [409, "Recipe activation has changed"]);
+  assert.deepEqual(await refusal({ ...selection, reason: " " }), [
+    422,
+    "Recipe activation requires a concise audit reason",
+  ]);
   const receipt = await post(admin, { ...selection, operation: "selectionReceipt" });
   assert.equal(receipt.status, 200);
   assert.equal((await receipt.json()).receipt.revision, 2);
@@ -2049,6 +2057,14 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   } = await (await post(admin, pendingRequest)).json();
   const readStale = { operation: "candidate", candidateId: staleCandidateId };
   assert.equal((await (await post(admin, readStale)).json()).status, "pendingMatch");
+  const move = {
+    operation: "moveSource",
+    ...scope,
+    expectedUrl: source.url,
+    url: source.url + "/moved",
+    reason: "The organizer moved the page",
+  };
+  assert.deepEqual(await refusal(move), [409, "Deselect the recipe before moving its source"]);
   const changedSelection = await post(admin, {
     ...selection,
     expectedGeneration: 4,
@@ -2056,6 +2072,39 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     target: null,
   });
   assert.equal(changedSelection.status, 200);
+  const taken = source.url + "/taken";
+  const registered = await post(admin, {
+    operation: "registerSource",
+    festivalSlug: festival.slug,
+    editionId: edition.id,
+    url: taken,
+    refreshPolicy: "weekly",
+    reason: "The organizer opened a second page",
+  });
+  assert.equal(registered.status, 200);
+  assert.deepEqual(await refusal({ ...move, url: taken }), [
+    409,
+    "Another source of the festival has this address",
+  ]);
+  const { raced } = await db.$transaction(
+    async (tx) => {
+      await tx.festivalSource.update({ where, data: { cadenceSeconds: before.cadenceSeconds } });
+      const raced = refusal(move);
+      const waiting = () => tx.$queryRaw`SELECT 1 FROM pg_locks WHERE NOT granted LIMIT 1`;
+      while (!(await waiting()).length) await new Promise((resolve) => setTimeout(resolve, 50));
+      return { raced };
+    },
+    { timeout: 30_000 },
+  );
+  assert.deepEqual(await raced, [
+    409,
+    "A concurrent change stopped this request. Check the current state and repeat it",
+  ]);
+  // The last check ended in review, and a deselected source is never claimed again.
+  assert.ok((await db.festivalSource.findUniqueOrThrow({ where })).reviewPinId);
+  const moved = await post(admin, move);
+  assert.equal(moved.status, 200);
+  assert.equal((await moved.json()).url, move.url);
   const stale = await (await post(admin, readStale)).json();
   assert.equal(stale.status, "pendingBlocked");
   assert.equal(stale.supersession.expectedGeneration, 5);

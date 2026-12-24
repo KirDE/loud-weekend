@@ -686,7 +686,9 @@ recorded when the decision was made.
 Use `POST /api/admin/importer-recipes` with a current administrator session,
 the trusted application `Origin` header and a JSON object with an `operation`
 field. Editors and ingestion-agent credentials do not grant access. Replies
-are not cacheable. The usual request envelope is 5 MiB of UTF-8 JSON.
+are not cacheable. When a request is refused with 409 or 422, `detail` names
+the reason if the service knows it. The usual request envelope is 5 MiB of
+UTF-8 JSON.
 Validation, registration, preview, selection, selection receipts and repair
 application allow up to 301 MiB to accommodate escaped input. Decoded byte
 limits, document counts and binding checks still apply independently.
@@ -759,8 +761,10 @@ wire limit. Submit only public-source captures, not credentials or private data.
   `editionId`, the registered `expectedUrl`, the new `url` and a short
   `reason`. A binding names the registered address, so select `target: null`
   first, move the source, then register and select a revision for the new
-  address. A live lease, review pin, fetch override or deprecated source blocks
-  the move. The schedule, retry deadline and failure history do not change.
+  address. A live lease, fetch override or deprecated source blocks the move.
+  The move clears the review pin or expired lease that the deselected recipe
+  left, and its audit entry keeps their IDs. The schedule, retry deadline and
+  failure history do not change.
   A page sequence finds its own pages, so its source must not keep a stored
   follow pattern: add `clearFollowLink: true`, with the same address if only
   the pattern has to go. The audit entry keeps the previous pattern.
