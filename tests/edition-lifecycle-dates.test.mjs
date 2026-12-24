@@ -78,12 +78,7 @@ function explorerWithState(
   const module = { exports: {} };
   new Function("require", "module", "exports", code)(
     (id) => {
-      if (id === "react")
-        return {
-          ...require("react"),
-          useState: (initial) =>
-            require("react").useState(Array.isArray(initial) ? selected : initial),
-        };
+      if (id === "./useKeptResults") return { useKeptResults: () => ({ selected }) };
       if (id === "./LocalPlanner")
         return {
           useLocalPlanner: () => ({

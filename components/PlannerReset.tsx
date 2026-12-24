@@ -3,6 +3,7 @@ import { useId, useRef, useState } from "react";
 import { serializePlannerState } from "@/lib/planner-storage";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner, type PlannerState } from "./LocalPlanner";
+import { clearKeptResults } from "./useKeptResults";
 import {
   browserRunningOrderSnapshot,
   clearBrowserRunningOrders,
@@ -165,6 +166,7 @@ export function PlannerReset({
         setChanged(true);
         return false;
       }
+      clearKeptResults();
       setUndoError(false);
       setBackup({ ...previous, runningOrders });
       setFailed(false);
