@@ -114,6 +114,8 @@ async function recoverExpiredLeases(tx: Prisma.TransactionClient, festivalSlug: 
 async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
   // Select newest requested-provider publication BEFORE checking eligibility. Old generations must
   // never overwrite a newer one just because its other provider is blocked.
+  // Do not limit this list (at most one row per current edition): most reasons to skip a job are
+  // checked under the festival lock below, so a limit would let such jobs hide a newer one.
   if (await isProviderPaused(db, provider)) return null;
   const candidates = await db.$queryRaw<{ id: string; festivalSlug: string }[]>`
   SELECT latest.id, latest."festivalSlug" FROM (
@@ -128,7 +130,7 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
    ORDER BY j."festivalSlug",p."editionYear",p."createdAt" DESC,j.id DESC
   ) latest WHERE latest.status<>'SUCCEEDED' AND NOT EXISTS (SELECT 1 FROM "OperationalState" held
    WHERE held.key='playlist-provider:v1:' || ${provider} || ':' || latest.id AND held.payload->>'status'='BLOCKED')
-   ORDER BY latest."requestedAt" LIMIT 128`;
+   ORDER BY latest."requestedAt"`;
   for (const candidate of candidates) {
     const result = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(210,hashtext(${candidate.festivalSlug}))`;

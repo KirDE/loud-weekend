@@ -677,6 +677,49 @@ test("unknown creation is held per provider without poisoning other festivals or
       );
     }),
   ));
+test("128 older jobs that cannot start do not keep a newer job waiting", () =>
+  stagedFixture(async ({ id: newer }) => {
+    const provider = "youtube_music";
+    const retryAt = new Date(Date.now() + 86400000).toISOString();
+    const states = [
+      { status: "SUCCEEDED", retryAt: null },
+      { status: "FAILED", retryAt },
+    ];
+    const occupy = async (count: number, run: () => Promise<void>): Promise<void> => {
+      if (!count) return run();
+      await fixture(async ({ id }) => {
+        // In turn: finished for this provider, waiting for a retry, on hold, without a song report.
+        const kind = count % 4;
+        await db.catalogPlaylistRefresh.update({
+          where: { id },
+          data: {
+            requestedAt: new Date("1800-01-01"),
+            status: kind === 2 ? "FAILED" : "PENDING",
+            desiredPlan: kind === 3 ? undefined : { edition_year: 2027 },
+          },
+        });
+        if (states[kind])
+          await db.operationalState.create({
+            data: {
+              key: `playlist-provider:v1:${provider}:${id}`,
+              payload: { version: 1, provider, jobId: id, attempts: 1, ...states[kind] },
+            },
+          });
+        await occupy(count - 1, run);
+      });
+    };
+    await occupy(128, async () => {
+      assert.deepEqual(await runProviderWorker(db, provider, async () => {}), {
+        status: "SUCCEEDED",
+        provider,
+        jobId: newer,
+      });
+      const next = await runProviderWorker(db, provider, async () => {
+        throw Error("a job that must wait was started");
+      });
+      assert.equal(next.status, "IDLE");
+    });
+  }));
 test("bounded insert readback remains retryable rather than held", () =>
   stagedFixture(async ({ id }) => {
     await runProviderWorker(db, "youtube_music", async () => {

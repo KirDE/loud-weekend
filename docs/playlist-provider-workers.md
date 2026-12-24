@@ -23,6 +23,9 @@ counts no attempt, sets no delay and is not a failed refresh. If a newer Spotify
 exists, the missing report can no longer arrive and YouTube records a failure.
 Newest edition publications are selected before eligibility, so older generations
 cannot win by being older in the queue.
+A run goes through the open jobs, oldest first, until it can claim one. Their number
+is not limited, so jobs that are finished for this provider, held or waiting cannot
+keep a newer job from its turn.
 
 Only an exact structured `403 quotaExceeded` response establishes an account-wide
 YouTube block. Its reset uses America/Los_Angeles midnight including DST. Read
