@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
@@ -323,7 +324,11 @@ test("dated additive failures carry exact profile, preserve native backoff and d
   const newer = await prepareRecipeImportEvent(db, repeated.event);
   assert.equal(newer.event?.eventId, first.event.eventId);
   assert.deepEqual(await verifyDispatchEvent(db, first.event), { ready: false, obsolete: true });
-  assert.deepEqual(await fixture.drain(repeated.attemptId, send), { delivered: 0, failed: 0 });
+  assert.deepEqual(await fixture.drain(repeated.attemptId, send), {
+    delivered: 0,
+    failed: 0,
+    settled: { already_sent: 1 },
+  });
   assert.equal(sent.length, 1);
 
   const malformed = await fixture.run(
@@ -348,7 +353,58 @@ test("dated additive failures carry exact profile, preserve native backoff and d
     data: { endDate: new Date("2027-08-23") },
   });
   assert.deepEqual(await verifyDispatchEvent(db, dates.event), { ready: false, obsolete: true });
-  assert.deepEqual(await fixture.drain(contradicted.attemptId, send), { delivered: 0, failed: 0 });
+  assert.deepEqual(await fixture.drain(contradicted.attemptId, send), {
+    delivered: 0,
+    failed: 0,
+    settled: { catalogue_changed: 1 },
+  });
+  assert.equal(sent.length, 1);
+});
+
+test("a review survives a release that cannot read it and a superseded one keeps its reason", async (t) => {
+  const fixture = await lineupEventFixture(t);
+  await fixture.select(true);
+  const { attemptId, event } = await fixture.run(datedLineupFixtureHtml());
+  assert(event?.notice === "review");
+  const where = { key: "import-event-recipe-" + attemptId };
+  const stored = async () =>
+    (await db.operationalState.findUniqueOrThrow({ where })).payload as Prisma.JsonObject;
+  const store = (payload: Prisma.JsonObject) =>
+    db.operationalState.update({ where, data: { payload } });
+  const queued = await stored();
+  const sent: RecipeDispatchEvent[] = [];
+  const send = async (value: RecipeDispatchEvent) => {
+    sent.push(value);
+  };
+
+  // An older release does not know the profile. Only the retry time may change.
+  const unknown = { ...queued, profile: "future-review" };
+  await store(unknown);
+  assert.deepEqual(await fixture.drain(attemptId, send), { delivered: 0, failed: 1 });
+  const { notBefore, ...waiting } = await stored();
+  assert.deepEqual({ ...waiting, notBefore: queued.notBefore }, unknown);
+  assert(Date.parse(String(notBefore)) > Date.now());
+
+  // The next release knows the profile again and the retry is due.
+  await store(queued);
+  assert.deepEqual(await fixture.drain(attemptId, send), { delivered: 1, failed: 0 });
+  assert.deepEqual(await stored(), { ...queued, status: "done" });
+  await fixture.drain(attemptId, send);
+  assert.deepEqual(
+    sent.map((value) => value.attemptId),
+    [attemptId],
+  );
+
+  // A later observation replaces a review that was still waiting.
+  await store(queued);
+  await db.operationalState.deleteMany({ where: { key: "import-dispatch-" + sent[0].eventId } });
+  await fixture.run("temporarily unavailable", 503);
+  assert.deepEqual(await fixture.drain(attemptId, send), {
+    delivered: 0,
+    failed: 0,
+    settled: { superseded: 1 },
+  });
+  assert.deepEqual(await stored(), { ...queued, status: "done", reason: "superseded" });
   assert.equal(sent.length, 1);
 });
 

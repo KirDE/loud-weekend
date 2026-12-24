@@ -691,7 +691,9 @@ test("protected media archive selection preserves cadence, quiet checks, exact h
   const same = await fixture.observe(ambiguous);
   const repeated = await readRecipeImportEvent(db, same.claim.pin.attemptId);
   assert(repeated?.profile === "archive");
-  assert.deepEqual(await prepareRecipeImportEvent(db, repeated, new Date(), {}), {});
+  assert.deepEqual(await prepareRecipeImportEvent(db, repeated, new Date(), {}), {
+    reason: "review_closed",
+  });
   assert.equal(same.stored.candidate?.reviewState, "PENDING");
   const failed = await fixture.observe("Not found", 404);
   assert.deepEqual(failed.outcome, { status: "failed", reason: "fetch_error" });
@@ -798,7 +800,7 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
     );
     assert.deepEqual(
       await prepareRecipeImportEvent(db, saved, new Date(), { dispatchId: "2".repeat(64) }),
-      {},
+      { reason: "superseded" },
     );
     assert.deepEqual(
       await db.$transaction((tx) => lockCompletedRecipeCandidate(tx, decision), {
@@ -817,7 +819,9 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
     assert.equal(rejected.status, "rejected");
     assert.deepEqual(await rejectRecipeReview(db, decision), rejected);
     assert.equal((await inspectStagedRecipeReview(db, decision)).status, "rejected");
-    assert.deepEqual(await prepareRecipeImportEvent(db, saved, new Date(), {}), {});
+    assert.deepEqual(await prepareRecipeImportEvent(db, saved, new Date(), {}), {
+      reason: "review_closed",
+    });
   }
   const privateState = await db.festivalSource.findUniqueOrThrow({ where: fixture.where });
   const failed = await fixture.observe("Not found", 404);
@@ -905,7 +909,11 @@ test("one archive notice follows identical evidence to its latest exact candidat
   assert.notEqual(current.candidateId, notice.candidateId);
   assert.deepEqual(await verifyDispatchEvent(db, notice), { ready: false, obsolete: true });
   assert.deepEqual(await verifyDispatchEvent(db, current), { ready: true, obsolete: false });
-  assert.deepEqual(await fixture.drain(current.attemptId, send), { delivered: 0, failed: 0 });
+  assert.deepEqual(await fixture.drain(current.attemptId, send), {
+    delivered: 0,
+    failed: 0,
+    settled: { already_sent: 1 },
+  });
   assert.deepEqual(sent, [notice]);
   const latest = await inspectArchiveCase(db, key);
   assert(latest.status === "pendingMatch");
@@ -1065,6 +1073,7 @@ test("an archive case recovers a delayed or ambiguous handoff after a native fet
   assert.deepEqual(await fixture.drain(unprocessedNotice.attemptId, send), {
     delivered: 0,
     failed: 0,
+    settled: { superseded: 1 },
   });
   assert.deepEqual(await fixture.drain(renewedNotice.attemptId, send), { delivered: 1, failed: 0 });
   assert.equal(submissions, 3);
@@ -1213,7 +1222,9 @@ test("archive operator binds an audited hold to the current exact proof while ke
   const refreshed = await fixture.observe(body);
   const pendingEvent = await readRecipeImportEvent(db, refreshed.claim.pin.attemptId);
   assert(pendingEvent?.profile === "archive");
-  assert.deepEqual(await prepareRecipeImportEvent(db, pendingEvent, new Date(), {}), {});
+  assert.deepEqual(await prepareRecipeImportEvent(db, pendingEvent, new Date(), {}), {
+    reason: "review_closed",
+  });
   const stillPending = await inspectArchiveCase(db, lead);
   assert(stillPending.status === "pendingMatch");
   assert.notEqual(stillPending.candidateId, latest.candidateId);

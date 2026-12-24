@@ -3,7 +3,11 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { currentCampingEvidence } from "../camping-candidate.ts";
-import { recipeEventPrefix, queueImportEvent } from "../import-event-queue.ts";
+import {
+  recipeEventPrefix,
+  queueImportEvent,
+  type ImportEventReason,
+} from "../import-event-queue.ts";
 import {
   hasStoredVerificationChild,
   reviewsPageSequenceRoster,
@@ -98,6 +102,7 @@ const outbox = z.union([
   candidateOutbox,
   programRepairOutbox,
 ]);
+const retiredNotice = z.object({ kind: z.enum(["source", "repair"]) });
 
 export type RecipeImportEvent = z.infer<typeof outbox>;
 export type RecipeDispatchEvent = (
@@ -110,6 +115,11 @@ export type RecipeDispatchEvent = (
 ) & {
   eventId: string;
 };
+/** An event is ready, waits for a lease or is settled for one reason. */
+type PreparedImportEvent =
+  | { event: RecipeDispatchEvent; defer?: undefined; reason?: undefined }
+  | { defer: Date; event?: undefined; reason?: undefined }
+  | { reason: ImportEventReason; event?: undefined; defer?: undefined };
 export const organizerReviewEvent = z.strictObject({
   ...review.shape,
   eventId: digest,
@@ -419,16 +429,31 @@ export async function prepareRecipeImportEvent(
   value: RecipeImportEvent,
   now = new Date(),
   expected: { outboxKey?: string; dispatchId?: string } = {},
-): Promise<{ event?: RecipeDispatchEvent; defer?: Date }> {
+): Promise<PreparedImportEvent> {
   const parsed = outbox.safeParse(value);
-  if (!parsed.success) return {};
+  if (!parsed.success) {
+    if (retiredNotice.safeParse(value).success) return { reason: "retired" };
+    // After a rollback this can be an event of the newer release. Only that release can judge it.
+    throw new Error("Unreadable import event");
+  }
   const { completedAt, ...dispatch } = parsed.data;
   const { sourceId, attemptId, notice, profile } = dispatch;
-  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, dispatch)) return {};
+  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, dispatch))
+    return { reason: "contract_mismatch" };
   return db.$transaction(
     async (tx) => {
       const pin = await tx.recipeAttemptPin.findUnique({ where: { id: attemptId, sourceId } });
-      if (!pin || pin.claimedAt > new Date(completedAt)) return {};
+      if (!pin || pin.claimedAt > new Date(completedAt)) return { reason: "attempt_missing" };
+      const source = await tx.festivalSource.findUnique({
+        where: {
+          id: sourceId,
+          enabled: true,
+          configurationBackfilledAt: { not: null },
+          edition: { recordState: "CURRENT" },
+        },
+      });
+      if (!source) return { reason: "source_changed" };
+      if (source.lastAttemptAt?.toISOString() !== completedAt) return { reason: "superseded" };
 
       // Protected review repeats its own sealed replay and authorization before
       // any decision can be applied. This read only determines wake-up readiness.
@@ -439,13 +464,16 @@ export async function prepareRecipeImportEvent(
         },
       );
       if (selection?.revision !== pin.revision || selection.generation !== pin.generation)
-        return {};
+        return { reason: "recipe_changed" };
       if (dispatch.profile === "program-repair") {
-        if (selection.kind !== "program") return {};
+        if (selection.kind !== "program") return { reason: "contract_mismatch" };
         const eventId = exactDispatchIdentity({ ...dispatch, completedAt });
-        if (expected.dispatchId && expected.dispatchId !== eventId) return {};
+        if (expected.dispatchId && expected.dispatchId !== eventId) return { reason: "superseded" };
         const event = { ...dispatch, eventId };
-        if ((await readProgramRepairEvent(tx, event)) !== completedAt) return {};
+        if ((await readProgramRepairEvent(tx, event)) !== completedAt)
+          return { reason: "contract_mismatch" };
+        // A new claim or an edit of the source does not mean that the failure is over.
+        if (source.updatedAt.toISOString() !== completedAt) return { reason: "source_changed" };
         return (await programRepairFailureIsCurrent(
           tx,
           selection,
@@ -453,7 +481,7 @@ export async function prepareRecipeImportEvent(
           now,
         ))
           ? { event }
-          : {};
+          : { reason: "failure_closed" };
       }
       // Any selected recipe can lose its pages. Only typed reviews depend on its capabilities.
       const collectionFailure =
@@ -491,17 +519,9 @@ export async function prepareRecipeImportEvent(
               ? !selection.recipe.steps[0].archiveWatch
               : recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer"))
       )
-        return {};
-      const source = await tx.festivalSource.findUnique({
-        where: {
-          id: sourceId,
-          enabled: true,
-          configurationBackfilledAt: { not: null },
-          edition: { recordState: "CURRENT" },
-        },
-      });
-      if (source?.lastAttemptAt?.toISOString() !== completedAt) return {};
-      if (profile === "archive" && !isArchiveWatchSource(source)) return {};
+        return { reason: "contract_mismatch" };
+      if (profile === "archive" && !isArchiveWatchSource(source))
+        return { reason: "source_changed" };
       const archiveEpisode =
         profile === "archive" ? await readArchiveReviewEpisode(tx, sourceId) : null;
       if (
@@ -513,14 +533,14 @@ export async function prepareRecipeImportEvent(
           archiveEpisode.attemptPinId !== attemptId ||
           archiveEpisode.candidateId !== dispatch.candidateId)
       )
-        return {};
+        return { reason: "superseded" };
       const error = notice === "recipeEditionDatesMismatch" ? "parser_error" : notice;
       const episode = notice === "review" ? dispatch.candidateId : source.failureStartedAt;
       if (
         !episode ||
         (notice !== "review" && (source.lastError !== error || source.consecutiveFailures === 0))
       )
-        return {};
+        return { reason: "failure_closed" };
       const eventId = archiveEpisode
         ? archiveEpisodeEventId(archiveEpisode)
         : parsed.data.profile === "admission" ||
@@ -528,10 +548,10 @@ export async function prepareRecipeImportEvent(
             parsed.data.profile === "candidate"
           ? exactDispatchIdentity(parsed.data)
           : dispatchIdentity(parsed.data, pin.generation, episode);
-      if (expected.dispatchId && expected.dispatchId !== eventId) return {};
+      if (expected.dispatchId && expected.dispatchId !== eventId) return { reason: "superseded" };
 
       if (notice === "review") {
-        if (source.reviewPinId !== attemptId) return {};
+        if (source.reviewPinId !== attemptId) return { reason: "superseded" };
         const candidate = await tx.ingestionCandidate.findUnique({
           where: {
             id: dispatch.candidateId,
@@ -585,16 +605,16 @@ export async function prepareRecipeImportEvent(
             : profile === "admission"
               ? 4
               : 3;
+        if (!candidate) return { reason: "review_closed" };
+        if (baseline?.version !== baselineVersion) return { reason: "contract_mismatch" };
         if (
-          !candidate ||
-          baseline?.version !== baselineVersion ||
-          (profile !== "archive" &&
-            !catalogueContextMatches(
-              await readRecipeCatalogueContext(tx, selection.editionId, baselineVersion),
-              baseline,
-            ))
+          profile !== "archive" &&
+          !catalogueContextMatches(
+            await readRecipeCatalogueContext(tx, selection.editionId, baselineVersion),
+            baseline,
+          )
         )
-          return {};
+          return { reason: "catalogue_changed" };
         if (dispatch.profile === "dates" || dispatch.profile === "candidate") {
           const capture = candidate.attempt.recipeCapture;
           if (
@@ -606,7 +626,7 @@ export async function prepareRecipeImportEvent(
             capture.recordedAt > new Date(completedAt) ||
             source.lastSuccessAt?.toISOString() !== completedAt
           )
-            return {};
+            return { reason: "evidence_mismatch" };
           const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
           if (
             manifest?.version !== 3 ||
@@ -634,12 +654,13 @@ export async function prepareRecipeImportEvent(
             })) ||
             (await readProgramReviewEvent(tx, { ...dispatch, eventId })) !== completedAt
           )
-            return {};
+            return { reason: "evidence_mismatch" };
           if (dispatch.profile === "dates") {
             const observation = readSealedProgramDateObservation(manifest);
-            if (!observation || baseline.version !== 4) return {};
+            if (!observation || baseline.version !== 4) return { reason: "evidence_mismatch" };
             const plan = projectDateReview(observation, source.url, baseline);
-            if (plan.status !== "planned" || plan.changes.length === 0) return {};
+            if (plan.status !== "planned" || plan.changes.length === 0)
+              return { reason: "evidence_mismatch" };
           } else {
             const admissionHold = dispatch.decision === "admissionWarningHold";
             if (
@@ -653,7 +674,7 @@ export async function prepareRecipeImportEvent(
                     selection.programAuthority.evidenceAuthority.storedVerification,
                   )))
             )
-              return {};
+              return { reason: "evidence_mismatch" };
             if (candidateWarningDecision.safeParse(dispatch.decision).success) {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
                 tx,
@@ -661,11 +682,9 @@ export async function prepareRecipeImportEvent(
                 baseline.year,
                 completedAt,
               );
-              if (
-                !diagnostic ||
-                !(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256))
-              )
-                return {};
+              if (!diagnostic) return { reason: "evidence_mismatch" };
+              if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
+                return { reason: "review_closed" };
             }
           }
         }
@@ -682,20 +701,20 @@ export async function prepareRecipeImportEvent(
             ...(archiveEpisode && { archiveEpisode }),
           }))
         )
-          return {};
+          return { reason: "evidence_mismatch" };
         if (
           dispatch.profile === "admission" &&
           (await readAdmissionEventHold(tx, { ...dispatch, eventId }, completedAt)).status !==
             "missing"
         )
-          return {};
+          return { reason: "review_closed" };
         if (
           archiveEpisode &&
           (await readArchiveEventHold(tx, { sourceId, eventId })).status === "recorded"
         )
-          return {};
+          return { reason: "review_closed" };
       } else {
-        if (source.reviewPinId !== null) return {};
+        if (source.reviewPinId !== null) return { reason: "superseded" };
         // A date mismatch is bound to the compared interval. Other typed
         // failures are tied to the acknowledged source attempt and health.
         if (notice === "recipeEditionDatesMismatch") {
@@ -704,13 +723,13 @@ export async function prepareRecipeImportEvent(
             where: { id: selection.editionId, recordState: "CURRENT" },
             select: { startDate: true, endDate: true },
           });
+          if (baseline?.version !== 3) return { reason: "contract_mismatch" };
           if (
-            baseline?.version !== 3 ||
             !edition ||
             (edition.startDate?.toISOString().slice(0, 10) ?? null) !== baseline.startDate ||
             (edition.endDate?.toISOString().slice(0, 10) ?? null) !== baseline.endDate
           )
-            return {};
+            return { reason: "catalogue_changed" };
         }
       }
       if (source.leaseExpiresAt && source.leaseExpiresAt > now)
@@ -720,7 +739,7 @@ export async function prepareRecipeImportEvent(
         source.leaseExpiresAt ||
         source.updatedAt.toISOString() !== completedAt
       )
-        return {};
+        return { reason: "source_changed" };
       return { event: { ...dispatch, eventId } };
     },
     {

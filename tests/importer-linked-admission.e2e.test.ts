@@ -872,7 +872,7 @@ test("the exact admission event applies through the operator and replays its sta
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
   assert.deepEqual(
     await prepareRecipeImportEvent(db, queued, new Date(staged.run.expiresAt.getTime() + 1)),
-    {},
+    { reason: "review_closed" },
   );
   for (const tampered of [
     { ...event, generation: event.generation + 1 },

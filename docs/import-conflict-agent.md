@@ -13,9 +13,30 @@ to the retired importer and answer 410. Decisions go through the
 
 Completing an attempt writes a small durable event into `OperationalState` in the same transaction. The
 due tick sends at most ten pending events after its fetch, also when the fetch failed or found no due
-source. An event is checked again before it is sent. A superseded, resolved or unchanged case is settled
-without a message, and so is a queued event of the retired importer. Identical failures share one event
-within a failure episode. Database, startup and server failures start no agent.
+source. An event is checked again before it is sent. Identical failures share one event within a failure
+episode. Database, startup and server failures start no agent.
+
+An event that needs no message any more is settled. Its row gets `status: "done"` and one `reason`:
+
+| Reason | Why no message was sent |
+| --- | --- |
+| `retired` | The retired importer queued the event. |
+| `contract_mismatch` | The key, profile or baseline does not fit the selected recipe or this release. |
+| `attempt_missing` | The attempt of the event is not stored. |
+| `recipe_changed` | Another recipe revision or none is selected now, or the selected one cannot be used for the source. |
+| `source_changed` | The source was disabled, changed or claimed again after the attempt. |
+| `superseded` | A later attempt or review of the same source replaced the case. |
+| `review_closed` | The candidate was decided or held, or its capture expired. |
+| `failure_closed` | The failure is over, or its capture can no longer prove it. |
+| `catalogue_changed` | The catalogue edition changed after the attempt. |
+| `evidence_mismatch` | The sealed capture does not support the event or is too old for it. |
+| `already_sent` | The same case was sent before. |
+| `receiver_obsolete` | The receiver found the case obsolete. |
+
+After a rollback the older release can meet an event that it cannot read. The event stays pending, counts as
+failed and is tried again every 15 minutes, until a release that knows its type sends or settles it. Other
+events do not wait for it. The [tick audit](db-due-manual-operation.md) shows the failed events and the
+number per reason.
 
 Transport uses optional production secrets `IMPORT_EVENTS_SSH_TARGET`,
 `IMPORT_EVENTS_SSH_KEY_B64` and `IMPORT_EVENTS_KNOWN_HOSTS` (pinned host key).
@@ -131,7 +152,7 @@ on the OpenClaw host before selecting a pilot source. Verify both installed file
 hashes against the release SHA and run the existing connectivity probe. The probe
 only covers SSH and the restricted command. Validate the new event contract in
 disposable or mocked transport so the check cannot invoke Gateway on live work.
-The outbox retains events with unsupported profiles for retry.
+The [outbox](#outbox-and-transport) keeps events that the receiver or the release does not support.
 
 ## Source failures
 

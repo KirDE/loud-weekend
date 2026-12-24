@@ -3539,7 +3539,7 @@ test("direct organizer review fences observed dates and retains evidence after c
     assert.deepEqual(await readiness(event), obsolete);
     return "obsolete";
   });
-  assert.deepEqual(race, { delivered: 0, failed: 0 });
+  assert.deepEqual(race, { delivered: 0, failed: 0, settled: { receiver_obsolete: 1 } });
   assert.equal(superseded.length, 1);
   assert.equal(
     await db.operationalState.findUnique({

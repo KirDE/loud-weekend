@@ -487,7 +487,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     await prepareRecipeImportEvent(db, staged.event, new Date(), {
       outboxKey: "import-event-recipe-" + event.attemptId,
     }),
-    {},
+    { reason: "contract_mismatch" },
   );
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
   const key = { ...staged.key, actorId: OPERATOR_ID };

@@ -14,6 +14,9 @@ on idle and failed fetches. Its audited heartbeat distinguishes fetch and drain
 errors. The tick audit may include a fixed `stage` on fetch-side failure:
 `claim` (claiming a due source failed), `source_setup` (its stored recipe is not usable),
 `capture_cleanup`, `fetch` or `extraction`; raw child diagnostics are not forwarded.
+After a successful drain, `import_failed` counts the import events that will be tried again.
+`import_settled` counts those settled without a message by [reason](import-conflict-agent.md#outbox-and-transport),
+for example `import_settled=superseded:2,already_sent:1`.
 Missing or stale heartbeat evidence is not healthy.
 
 Deployment stops the ingestion timer and rearms it only after exact release and

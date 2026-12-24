@@ -32,19 +32,120 @@ test("queued notices of the retired importer settle without a delivery", async (
     data: notices.map((notice, index) => ({
       key: keys[index],
       payload: { ...notice, status: "pending", notBefore },
+      updatedAt: new Date(index),
     })),
   });
   const send = () => Promise.reject(new Error("must not send"));
-  assert.deepEqual(await drainImportEvents(db, send), { delivered: 0, failed: 0 });
+  // Other suites leave due events in this database. Drain only these rows, ahead of them.
+  assert.deepEqual(await drainImportEvents(db, send, notices.length), {
+    delivered: 0,
+    failed: 0,
+    settled: { retired: notices.length },
+  });
   const rows = await db.operationalState.findMany({
     where: { key: { in: keys } },
     orderBy: { updatedAt: "asc" },
   });
   for (const { payload, leaseOwner } of rows) {
     assert.equal((payload as { status: string }).status, "done");
+    assert.equal((payload as { reason: string }).reason, "retired");
     assert.equal(leaseOwner, null);
   }
   assert.equal(rows.length, notices.length, "history stays readable");
+});
+
+const recipeNotice = () => ({
+  kind: "recipe",
+  sourceId: "fixture-source",
+  attemptId: randomUUID(),
+  notice: "review",
+  candidateId: "fixture-candidate",
+  completedAt: new Date(0).toISOString(),
+});
+const exactNotice = () => ({
+  ...recipeNotice(),
+  editionId: "fixture-edition",
+  captureId: randomUUID(),
+  generation: 1,
+  manifestSha256: "0".repeat(64),
+});
+
+/** Queue due rows ahead of everything that other suites left in this database. */
+async function queueFirst(t: TestContext, notices: Array<{ prefix: string; payload: object }>) {
+  const keys = notices.map(({ prefix }) => prefix + randomUUID());
+  t.after(() => db.operationalState.deleteMany({ where: { key: { in: keys } } }));
+  const notBefore = new Date(0).toISOString();
+  await db.operationalState.createMany({
+    data: notices.map(({ payload }, index) => ({
+      key: keys[index],
+      payload: { ...payload, status: "pending", notBefore },
+      updatedAt: new Date(index),
+    })),
+  });
+  const read = async (index: number) => {
+    const row = await db.operationalState.findUniqueOrThrow({ where: { key: keys[index] } });
+    assert.equal(row.leaseOwner, null);
+    return row.payload as { status: string; notBefore: string; reason?: string };
+  };
+  return { keys, read };
+}
+
+test("events that this release cannot read stay pending, and other drops keep a reason", async (t) => {
+  const missing = recipeNotice();
+  const events = [
+    { prefix: "import-event-", payload: { ...recipeNotice(), profile: "future-review" } },
+    {
+      prefix: "import-candidate-review-v1-",
+      payload: { ...exactNotice(), profile: "candidate", decision: "futureDecision" },
+    },
+    { prefix: "import-event-", payload: { ...recipeNotice(), kind: "future-kind" } },
+    { prefix: "import-event-", payload: missing },
+  ];
+  const { keys, read } = await queueFirst(t, events);
+  const attemptKey = "import-event-recipe-" + missing.attemptId;
+  await db.operationalState.create({
+    data: {
+      key: attemptKey,
+      payload: { ...missing, status: "pending", notBefore: missing.completedAt },
+      updatedAt: new Date(keys.length),
+    },
+  });
+  keys.push(attemptKey);
+
+  const send = () => Promise.reject(new Error("must not send"));
+  assert.deepEqual(await drainImportEvents(db, send, keys.length), {
+    delivered: 0,
+    failed: 3,
+    settled: { contract_mismatch: 1, attempt_missing: 1 },
+  });
+  for (const index of [0, 1, 2]) {
+    const { status, notBefore, ...stored } = await read(index);
+    assert.equal(status, "pending");
+    assert(Date.parse(notBefore) > Date.now() + 14 * 60_000, "waits for the usual delay");
+    assert.deepEqual(stored, events[index].payload, "the event itself stays complete");
+  }
+  assert.equal((await read(3)).reason, "contract_mismatch");
+  const { status, reason } = await read(4);
+  assert.deepEqual({ status, reason }, { status: "done", reason: "attempt_missing" });
+});
+
+test("an event that stays unreadable does not hold up newer events", async (t) => {
+  const { keys, read } = await queueFirst(t, [
+    { prefix: "import-event-", payload: { ...recipeNotice(), profile: "future-review" } },
+    { prefix: "import-event-", payload: { kind: "repair", repairId: "b".repeat(64) } },
+  ]);
+  const send = () => Promise.reject(new Error("must not send"));
+  assert.deepEqual(await drainImportEvents(db, send, 1), { delivered: 0, failed: 1 });
+  // Due again before the newer event had its turn. Raw SQL keeps the time of the last try.
+  await db.$executeRaw`UPDATE "OperationalState"
+    SET payload = jsonb_set(payload, '{notBefore}', '"1970-01-01T00:00:00.000Z"') WHERE key = ${keys[0]}`;
+  assert.deepEqual(await drainImportEvents(db, send, 1), {
+    delivered: 0,
+    failed: 0,
+    settled: { retired: 1 },
+  });
+  assert.equal((await read(0)).status, "pending");
+  assert.equal((await read(1)).status, "done");
 });
 
 test("retired agent commands are refused plainly, and only for an authorized client", async (t) => {

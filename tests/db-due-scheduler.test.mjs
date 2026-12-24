@@ -11,7 +11,7 @@ test("bounded tick drains on idle and fetch failure; audits drain failure separa
     const calls = [];
     const counts = await runTick(async (operation) => {
       calls.push(operation);
-      if (operation === "drain") return { delivered: 100 };
+      if (operation === "drain") return { delivered: 100, importEvents: { failed: 0 } };
       if (fetch === "failed") throw new Error("private");
       if (fetch === "deferred") return { status: "RECIPE_DEFERRED", attempted: 0, fetchErrors: 0 };
       return fetch === "idle"
@@ -23,13 +23,44 @@ test("bounded tick drains on idle and fetch failure; audits drain failure separa
     assert.equal(counts.fetch_error, Number(["failed", "oversized"].includes(fetch)));
     assert.equal(counts.drain_ok, 1);
     assert.equal(counts.delivered, 100);
+    assert.equal(counts.import_failed, 0);
+    assert(!("import_settled" in counts));
   }
   const failed = await runTick(async (op) => {
     if (op === "fetch") return { status: "NO_DUE_SOURCES", attempted: 0 };
-    return { delivered: 101 };
+    return { delivered: 101, importEvents: { failed: 0 } };
   });
   assert.equal(failed.drain_error, 1);
   assert.equal(failed.idle, 1);
+});
+
+test("tick reports failed import events and the number per fixed settlement reason", async () => {
+  const tick = (importEvents) =>
+    runTick(async (operation) =>
+      operation === "drain"
+        ? { delivered: 0, importEvents }
+        : { status: "NO_DUE_SOURCES", attempted: 0 },
+    );
+  const counts = await tick({
+    delivered: 1,
+    failed: 2,
+    settled: { superseded: 3, attempt_missing: 1 },
+  });
+  assert.equal(counts.drain_ok, 1);
+  assert.equal(counts.import_failed, 2);
+  assert.equal(counts.import_settled, "superseded:3,attempt_missing:1");
+  for (const invalid of [
+    undefined,
+    { failed: "private" },
+    { failed: 11 },
+    { failed: 0, settled: { private: 1 } },
+    { failed: 0, settled: { superseded: "private" } },
+  ]) {
+    const rejected = await tick(invalid);
+    assert.equal(rejected.drain_error, 1);
+    assert(!("import_failed" in rejected));
+    assert(!JSON.stringify(rejected).includes("private"));
+  }
 });
 
 test("tick CLI runs from relative path and symlink; rejects overrides before touching DB", async () => {
@@ -67,7 +98,7 @@ test("tick retains only one bounded collection failure label and still drains", 
     ["x".repeat(65536) + "\ndb_due_failure_stage=fetch", undefined],
   ]) {
     const counts = await runTick(async (operation) => {
-      if (operation === "drain") return { delivered: 1 };
+      if (operation === "drain") return { delivered: 1, importEvents: { failed: 0 } };
       throw Object.assign(new Error("not for audit"), { stderr });
     });
     assert.equal(counts.stage, expected);

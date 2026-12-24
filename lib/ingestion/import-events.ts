@@ -9,6 +9,7 @@ import {
   PROGRAM_DIAGNOSTIC_EVENT_PREFIX,
   PROGRAM_ROSTER_EVENT_PREFIX,
   PROGRAM_PAGE_ROSTER_EVENT_PREFIX,
+  type ImportEventReason,
 } from "./import-event-queue.ts";
 import {
   prepareRecipeImportEvent,
@@ -39,6 +40,7 @@ export async function drainImportEvents(
     throw new Error("Invalid import event batch");
   let delivered = 0,
     failed = 0;
+  const settled: Partial<Record<ImportEventReason, number>> = {};
   const deadline = Date.now() + 60_000;
   for (let n = 0; n < limit && Date.now() < deadline; n++) {
     const owner = randomUUID();
@@ -64,16 +66,18 @@ key,payload
     const row = rows[0];
     let payload = row.payload;
     try {
-      // A queued notice of the retired importer is not a recipe event and settles without delivery.
       const prepared = await prepareRecipeImportEvent(db, payload, new Date(), {
         outboxKey: row.key,
       });
       if (prepared.defer) payload = { ...payload, notBefore: prepared.defer.toISOString() };
       else {
+        let { reason } = prepared;
         if (prepared.event) {
           const receiptKey = "import-dispatch-" + prepared.event.eventId;
           const receipt = await db.operationalState.findUnique({ where: { key: receiptKey } });
-          if (!receipt && (await send(prepared.event)) !== "obsolete") {
+          if (receipt) reason = "already_sent";
+          else if ((await send(prepared.event)) === "obsolete") reason = "receiver_obsolete";
+          else {
             await db.operationalState.upsert({
               where: { key: receiptKey },
               create: { key: receiptKey, payload: { acceptedAt: new Date().toISOString() } },
@@ -82,10 +86,12 @@ key,payload
             delivered++;
           }
         }
-        payload = { ...payload, status: "done" };
+        payload = { ...payload, status: "done", ...(reason && { reason }) };
+        if (reason) settled[reason] = (settled[reason] ?? 0) + 1;
       }
     } catch {
       // Transport/database/receiver failure is not a reason to spend model tokens.
+      // An event that this release cannot read waits here for a release that can.
       failed++;
       payload = { ...payload, notBefore: new Date(Date.now() + 15 * 60_000).toISOString() };
     }
@@ -98,5 +104,5 @@ key,payload
       },
     });
   }
-  return { delivered, failed };
+  return { delivered, failed, ...(Object.keys(settled).length > 0 && { settled }) };
 }
