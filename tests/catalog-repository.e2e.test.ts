@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 import { seedCatalog } from "./support/seed-catalog.ts";
+import { logoFixture } from "./support/logo-fixtures.ts";
+import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import { DatabaseCatalogRepository, readCatalog } from "../lib/catalog/repository.ts";
 import { catalogSeed, festival } from "./support/catalog.ts";
 import { createIngestionRun, recordIngestionCandidate } from "../lib/ingestion/repository.ts";
@@ -69,6 +71,22 @@ test("database repository preserves the public catalogue projection", async () =
     )?.recordState,
     "archived",
   );
+});
+
+test("the catalogue marks a festival that has a stored logo", async () => {
+  const read = async () => {
+    const { festivals, editions } = await new DatabaseCatalogRepository(db).read();
+    return [...festivals, ...editions].map(({ hasLogo }) => hasLogo);
+  };
+  assert.deepEqual(await read(), [undefined, undefined, undefined]);
+  const { bytes, mimeType, sha256 } = await logoFixture();
+  await saveFestivalLogo(db, "synthetic-fest", bytes, mimeType);
+  try {
+    assert.deepEqual(await read(), [true, true, true]);
+  } finally {
+    await db.festivalLogo.deleteMany({ where: { assetHash: sha256 } });
+    await db.assetBlob.delete({ where: { sha256 } });
+  }
 });
 
 test("the sitemap includes only public festival editions and seasons", async () => {

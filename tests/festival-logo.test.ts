@@ -14,7 +14,7 @@ const slug = "synthetic-logo";
 test("valid slugs render the DB logo route", () => {
   assert.equal(createFestivalLogoState(slug).src, `/api/logos/${slug}.png`);
   const html = renderToStaticMarkup(
-    createElement(FestivalLogo, { slug, name: "Test Festival", large: true }),
+    createElement(FestivalLogo, { slug, name: "Test Festival", hasLogo: true, large: true }),
   );
   assert.match(html, /src="\/api\/logos\/synthetic-logo.png"/);
   assert.match(html, /alt="Test Festival logo"/);
@@ -22,12 +22,21 @@ test("valid slugs render the DB logo route", () => {
 });
 
 test("only the large logo loads with the page; card logos wait until they come near the view", () => {
-  const props = { slug, name: "Test Festival" };
+  const props = { slug, name: "Test Festival", hasLogo: true };
   const card = renderToString(createElement(FestivalLogo, props));
   assert.match(card, /<img[^>]* loading="lazy"/);
   assert.doesNotMatch(card, /rel="preload"/);
   const large = renderToString(createElement(FestivalLogo, { ...props, large: true }));
   assert.doesNotMatch(large, /loading=/);
+});
+
+test("a festival without a stored logo renders its initials at once and requests no image", () => {
+  for (const large of [false, true]) {
+    const props = { slug, name: "Test Festival", hasLogo: undefined, large };
+    const html = renderToString(createElement(FestivalLogo, props));
+    assert.match(html, /<span role="img" aria-label="Test Festival logo">TF<\/span>/);
+    assert.doesNotMatch(html, /<img|<link|api\/logos/);
+  }
 });
 
 for (const failure of ["DB 503", "missing binding 404", "browser image error"]) {
@@ -47,7 +56,7 @@ test("initials handle whitespace and single words", () => {
 });
 
 test("slug or name changes remount fresh state; size changes preserve the attempt", () => {
-  const props = { slug, name: "Test Festival" };
+  const props = { slug, name: "Test Festival", hasLogo: true };
   const key = FestivalLogo(props).key;
   assert.equal(key, festivalLogoKey(props.slug, props.name));
   assert.equal(FestivalLogo({ ...props, large: true }).key, key);

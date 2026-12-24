@@ -108,7 +108,7 @@ for (const [language, t] of Object.entries(expected)) {
     });
     assert.match(comparison, new RegExp(`Sample City · 111 ${t.distance} `));
     const detail = html(language, FestivalDetail, {
-      item: festival,
+      item: { ...festival, hasLogo: true },
       festivals: [festival],
       artistSlugs: {},
     });

@@ -15,16 +15,29 @@ const logoLabel: Record<Language, (name: string) => string> = {
   ru: (name) => `Логотип ${name}`,
 };
 
-type FestivalLogoProps = { slug: string; name: string; large?: boolean; language?: Language };
+type FestivalLogoProps = {
+  slug: string;
+  name: string;
+  hasLogo: boolean | undefined;
+  large?: boolean;
+  language?: Language;
+};
 
 export function FestivalLogo(props: FestivalLogoProps) {
   return <FestivalLogoImage key={festivalLogoKey(props.slug, props.name)} {...props} />;
 }
 
-function FestivalLogoImage({ slug, name, large = false, language = "en" }: FestivalLogoProps) {
+function FestivalLogoImage({
+  slug,
+  name,
+  hasLogo,
+  large = false,
+  language = "en",
+}: FestivalLogoProps) {
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
   const [state, setState] = useState(() => createFestivalLogoState(slug, basePath));
-  const src = state.src;
+  const src = hasLogo ? state.src : null;
+  const fail = (failedSrc: string) => setState((current) => failFestivalLogo(current, failedSrc));
   return (
     <div className={`festivalLogo ${large ? "large" : ""}`}>
       {src === null ? (
@@ -39,7 +52,11 @@ function FestivalLogoImage({ slug, name, large = false, language = "en" }: Festi
           alt={logoLabel[language](name)}
           width={large ? 114 : 50}
           height={large ? 84 : 36}
-          onError={() => setState((current) => failFestivalLogo(current, src))}
+          // The error event of a request that failed before hydration never reaches onError.
+          ref={(image) => {
+            if (image?.complete && image.naturalWidth === 0) fail(src);
+          }}
+          onError={() => fail(src)}
         />
       )}
     </div>
