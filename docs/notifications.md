@@ -14,8 +14,8 @@ of one user match an event on the same channel, the narrowest scope (edition, fe
 delivery frequency and only one delivery is queued. A disabled preference does not mute a wider enabled one.
 
 Before contacting the provider, the dispatcher checks again that an enabled matching preference, active since
-before the event, still exists. Otherwise the queued delivery becomes `SKIPPED`. The user's own channel test
-needs no preference.
+before the event, still exists. Otherwise the queued delivery becomes `SKIPPED` and its change is left out of the
+message. Nothing is sent when no change remains. The user's own channel test needs no preference.
 
 ## Alerts for all saved festivals in one step
 
@@ -139,9 +139,27 @@ The method `getWebhookInfo` shows the registered address and the last error. The
 without the secret, so register the webhook again after a new secret is deployed. Then connect your own chat, send a
 test from the settings, and end it with `/stop`.
 
+## One message for several changes
+
+A run combines the due changes of one user, channel and frequency. A daily or weekly message has a section for each
+festival. Immediate alerts are combined for each festival edition, so the changes of one publication arrive together.
+A change that is queued after a run has claimed the message goes into the next one.
+
+Artists of a festival alert share a line, for example "12 artists added: …". An alert for a followed artist keeps its
+own line. Artists come after the other changes of their festival, and every festival keeps its link.
+
+The text has at most 4096 characters for Telegram, 1000 for web push and 20,000 for email. A longer message names as many
+changes of each festival as fit and counts the others, for example "and 12 more changes". Festivals without room for
+one change are counted at the end, with a link to the announcements. The texts are English, like those of the events.
+
+The deliveries of a message get the same `messageId` before the first attempt: the delivery ID for a single change,
+otherwise a hash of all delivery IDs. A retry takes these deliveries only and sends the same text. If the user stopped
+following one of the changes in the meantime, the rest becomes a different message with another ID. Status, attempts
+and errors stay on the delivery of each change.
+
 ## Claiming, retries, and observability
 
-Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED` and a unique claim token before provider access. This prevents overlapping workers from selecting the same delivery. Email and web-push requests include the delivery ID as `Idempotency-Key` and in the JSON body. Successful rows become `SENT`; failures return to `PENDING` with exponential backoff capped at one hour. Claims abandoned for more than 15 minutes are recoverable by a later run.
+Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED` and a unique claim token before provider access. This prevents overlapping workers from selecting the same delivery. The claims of a channel take turns, so that two workers do not share out the changes of one message. Email and web-push requests include the message ID as `Idempotency-Key` and as `deliveryId` in the JSON body. Successful rows become `SENT`; failures return to `PENDING` with exponential backoff capped at one hour. Claims abandoned for more than 15 minutes are recoverable by a later run.
 
 A network error, no answer within ten seconds, missing configuration, `408`, `425`, `429` and `5xx` count as an outage:
 the delivery becomes `FAILED` only after 29 attempts, about 24 hours after the first. Any other error status refuses the
@@ -152,9 +170,9 @@ After `429` or an outage answer with `Retry-After`, the rest of that channel's b
 time, at least one second, or for ten seconds if a `429` names no time. The run continues after a wait that fits into its
 200 seconds. Otherwise it ends for that channel, and the rest becomes due when the wait is over.
 
-A run handles the channels at the same time. Each channel has its own batch, up to the requested limit, and stops after
-200 seconds, so a silent provider does not delay the other channels. Deliveries that a run did not reach return to
-`PENDING` without a counted attempt.
+A run handles the channels at the same time. Each channel has its own batch, up to the requested number of messages,
+and stops after 200 seconds, so a silent provider does not delay the other channels. Deliveries that a run did not
+reach return to `PENDING` without a counted attempt.
 
 `/api/health/notification-scheduler` separates scheduler freshness from delivery readiness. It reports `schedulerStatus`, redacted provider booleans, `deliveryReady`, the current run counts, and the most recent non-empty delivery outcome. A fresh empty dispatcher run cannot erase the last delivery evidence, and a healthy timer with no configured provider is `degraded`/HTTP 503 rather than an overall healthy notification feature. The same applies while the most recent non-empty outcome has retries or failures and nothing sent; the next successful delivery clears it. Per-delivery attempts, timestamps and errors are retained in PostgreSQL. The user can read these errors, so they are fixed texts with at most the HTTP status, never the original error. Provider request bodies contain only the configured destination and notification content.
 
@@ -162,8 +180,8 @@ A run handles the channels at the same time. Each channel has its own batch, up 
 
 1. Inspect the systemd service result and `/api/health/notification-scheduler`, then inspect delivery status in PostgreSQL by ID. Never paste endpoint or secret columns into an issue.
 2. Correct provider configuration or availability, redeploy the protected environment when configuration changed, and start `festival-radar-notifications.service`. Pending deliveries keep their scheduled retry time; stale claims recover after 15 minutes.
-3. To retry a terminal failure after the cause is fixed, set only that delivery to `PENDING`, clear `claimedAt`, `claimToken`, and `lastError`, and set `nextAttemptAt=timezone('UTC', NOW())` (the column holds UTC). Preserve `attempts` for audit history.
-4. Do not reset a `SENT` delivery. If a provider timed out after accepting a request, verify the provider using the delivery ID/idempotency key before changing state.
+3. To retry a terminal failure after the cause is fixed, set only the `FAILED` deliveries with that `messageId` to `PENDING`, clear `claimedAt`, `claimToken`, and `lastError`, and set `nextAttemptAt=timezone('UTC', NOW())` (the column holds UTC). Preserve `attempts` for audit history.
+4. Do not reset a `SENT` delivery. If a provider timed out after accepting a request, verify the provider using the `messageId` (idempotency key) before changing state.
 
 The staging end-to-end test uses a disposable PostgreSQL database and local provider receiver to prove detected change → persisted event/delivery → claimed due delivery → one provider request. No production destination is contacted.
 

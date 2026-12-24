@@ -98,14 +98,14 @@ const requestTest = async () => {
   const { POST } = await import("../app/api/notifications/status/route.ts");
   return (await browser(POST, "POST", { channel: "TELEGRAM" })).status;
 };
-/** Queues alerts for this account and returns the results of one dispatcher run. */
+/** Queues alerts of this many festivals for this account and returns the results of one dispatcher run. */
 async function alert(count = 1) {
   received.length = 0;
   for (let index = 0; index < count; index++)
     await db.notificationEvent.create({
       data: {
         dedupeKey: randomUUID(),
-        festivalId,
+        festivalId: `${index}-${festivalId}`,
         type: "TICKETS_ON_SALE",
         title: "Fixture festival",
         message: "Tickets are on sale",
@@ -162,7 +162,7 @@ test.beforeEach(async () => {
 
 test.after(async () => {
   await db.user.deleteMany({ where: { email } });
-  await db.notificationEvent.deleteMany({ where: { festivalId } });
+  await db.notificationEvent.deleteMany({ where: { festivalId: { endsWith: festivalId } } });
   await db.$disconnect();
   telegram.close();
 });
