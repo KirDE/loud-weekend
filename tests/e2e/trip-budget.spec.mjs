@@ -128,7 +128,7 @@ test("explicit sync restores an estimate on another device; sharing sends only a
     expect(route.request().postDataJSON()).toEqual({
       documentId: "plans",
       expiresAt: null,
-      consent: "festival-attendance-v1",
+      consent: "festival-attendance-v2",
     });
     await route.fulfill({
       status: 201,

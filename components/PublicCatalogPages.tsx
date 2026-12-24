@@ -18,6 +18,7 @@ import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-rea
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { FestivalEdition } from "@/lib/domain/edition";
+import { legacyPlannerYear } from "@/lib/planner-storage";
 import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
 import { FestivalDirectionLink, useSavedDirectionsOrigin } from "./PlanningTools";
 import { FestivalArrival } from "./FestivalArrival";
@@ -589,10 +590,12 @@ export function FestivalEditionContent({
 
 export function SharedPlanContent({
   attendance,
+  seasonAttendance,
   festivals,
   updatedAt,
 }: {
   attendance: Record<string, string>;
+  seasonAttendance: Record<string, string>;
   festivals: readonly SharedPlanFestival[];
   updatedAt: string;
 }) {
@@ -601,9 +604,13 @@ export function SharedPlanContent({
     value === "going" || value === "maybe" || value === "not-going"
       ? t.attendanceValues[value]
       : t.unspecified;
+  const choice = ({ slug, editionYear = legacyPlannerYear }: SharedPlanFestival) =>
+    editionYear === legacyPlannerYear
+      ? attendance[slug]
+      : seasonAttendance[`${editionYear}:${slug}`];
   const details = (item: SharedPlanFestival) =>
     [
-      status(attendance[item.slug]),
+      status(choice(item)),
       item.editionYear &&
         formatFestivalDateRange(item, locale, t.datesTba, translateLabel("editionHiatus")),
       item.city,
@@ -626,7 +633,7 @@ export function SharedPlanContent({
         {festivals.length ? (
           <ul>
             {festivals.map((item) => (
-              <li key={item.slug}>
+              <li key={`${item.slug}-${item.editionYear}`}>
                 <strong>
                   {item.editionYear ? (
                     <Link

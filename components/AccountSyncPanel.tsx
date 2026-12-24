@@ -3,7 +3,7 @@
 import { CalendarSubscription } from "./CalendarSubscription";
 import { useEffect, useState } from "react";
 import { z } from "zod";
-import { planShareScope } from "@/lib/plan-share-policy";
+import { planShareScope, planShareSlug } from "@/lib/plan-share-policy";
 import { readTripBudgets } from "@/lib/trip-budget";
 import { readDiscoveryPreferences } from "@/lib/discovery-preferences";
 import { readCollections, mergeCollections } from "@/lib/collections";
@@ -38,7 +38,7 @@ const favoritesPayload = z.object({
 });
 const shareResult = z.object({
   share: z
-    .object({ slug: z.string().regex(/^plan1-[A-Za-z0-9_-]{24}$/), expiresAt: z.iso.datetime() })
+    .object({ slug: z.string().regex(planShareSlug), expiresAt: z.iso.datetime() })
     .nullable(),
 });
 const plansPayload = z.object({
@@ -62,7 +62,6 @@ const labels = {
   en: {
     title: "Account sync",
     local: "Your local plan remains available while signed out.",
-    season: "Attendance from other seasons stays private and is not included in public plan links.",
     migrate: "Merge this device into my account",
     replace: "Use account data on this device",
     noAccountData: "No account data to use yet.",
@@ -75,7 +74,8 @@ const labels = {
     keepRemote: "Use other device",
     share: "Create public plan link",
     shareScope:
-      "Anyone with the link can see your synced festival attendance, including future changes.",
+      "Anyone with the link can see your synced festival attendance for every season, " +
+      "including future changes.",
     consent: "I agree to share my festival attendance.",
     rotate: "Replace public plan link",
     revoke: "Revoke public plan link",
@@ -101,8 +101,6 @@ const labels = {
   de: {
     title: "Konto-Synchronisierung",
     local: "Dein lokaler Plan bleibt ohne Anmeldung verfügbar.",
-    season:
-      "Teilnahmeangaben aus anderen Saisons bleiben privat und erscheinen nicht in öffentlichen Plan-Links.",
     migrate: "Dieses Gerät mit meinem Konto zusammenführen",
     replace: "Kontodaten auf diesem Gerät verwenden",
     noAccountData: "Im Konto sind noch keine Daten gespeichert.",
@@ -115,7 +113,8 @@ const labels = {
     keepRemote: "Anderes Gerät verwenden",
     share: "Öffentlichen Plan-Link erstellen",
     shareScope:
-      "Wer den Link hat, kann deine synchronisierten Teilnahmeangaben und spätere Änderungen sehen.",
+      "Wer den Link hat, kann deine synchronisierten Teilnahmeangaben aus allen Saisons " +
+      "und spätere Änderungen sehen.",
     consent: "Ich möchte meine Teilnahmeangaben teilen.",
     rotate: "Öffentlichen Plan-Link ersetzen",
     revoke: "Öffentlichen Plan-Link widerrufen",
@@ -142,7 +141,6 @@ const labels = {
   ru: {
     title: "Синхронизация аккаунта",
     local: "Без входа локальный план останется доступен.",
-    season: "Отметки об участии в других сезонах остаются личными и не видны по публичным ссылкам.",
     migrate: "Объединить данные устройства с аккаунтом",
     replace: "Использовать данные аккаунта на устройстве",
     noAccountData: "В аккаунте пока нет сохранённых данных.",
@@ -156,7 +154,8 @@ const labels = {
     keepRemote: "Взять данные другого устройства",
     share: "Создать публичную ссылку на план",
     shareScope:
-      "Любой, у кого есть ссылка, увидит синхронизированные отметки об участии и будущие изменения.",
+      "Любой, у кого есть ссылка, увидит синхронизированные отметки об участии за все сезоны " +
+      "и будущие изменения.",
     consent: "Я согласен поделиться отметками об участии.",
     rotate: "Заменить публичную ссылку на план",
     revoke: "Отозвать публичную ссылку на план",
@@ -603,6 +602,14 @@ export function AccountSyncPanel({
           ? (docs.plans ??
             (await put("plans", { attendance: planner.attendance }, undefined, "replace", signal)))
           : null;
+      if (plan && planner.seasonAttendance && !docs["season-attendance"])
+        await put(
+          "season-attendance",
+          { seasonAttendance: planner.seasonAttendance },
+          undefined,
+          "replace",
+          signal,
+        );
       signal.throwIfAborted();
       const response = await fetch("/api/share", {
         method,
@@ -721,7 +728,6 @@ export function AccountSyncPanel({
           {t.sync}
         </button>
       </div>
-      <p>{t.season}</p>
       {conflict && (
         <div className="syncConflict" role="alert">
           <strong>{t.conflict}</strong>

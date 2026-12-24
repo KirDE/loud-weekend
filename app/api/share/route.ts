@@ -56,7 +56,7 @@ export async function POST(request: Request) {
   const expiresAt = new Date(parsed.data.expiresAt ?? maximum);
   if (expiresAt.getTime() <= now || expiresAt.getTime() > maximum)
     return respond({ error: "Expiry must be within the next 30 days." }, 400);
-  const slug = `plan1-${randomBytes(18).toString("base64url")}`;
+  const slug = `plan2-${randomBytes(18).toString("base64url")}`;
   const link = await db.shareLink.upsert({
     where: { documentId: document.id, userId: user.id },
     create: { documentId: document.id, userId: user.id, slug, expiresAt },
