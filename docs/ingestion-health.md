@@ -11,6 +11,10 @@ state of each source in PostgreSQL. One source runs per call. A failure affects 
 - If the catalogue or the review state no longer matches when the result is staged for review, the source
   becomes due again after 30 seconds. This is not a failure. If the importer cannot record the result of
   a check, it only releases the source and leaves its schedule unchanged.
+- The audit entry `ingestion.recipe.collection-failed` names the failing step and its reason, also for an admin
+  refresh, or the name and code of an unexpected error in a scheduled check. `ingestion.recipe.claim-refused`
+  states why a check could not start, for example because the approval no longer matches the selected recipe.
+  Neither entry contains page text or the message of an unexpected error.
 - After 21 days of failures the source is marked deprecated. Its weekly checks continue, and the next
   success clears the mark. Published facts stay. The site shows an edition as deprecated only when all
   its enabled sources are.

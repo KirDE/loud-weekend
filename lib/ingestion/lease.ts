@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
 import { readActiveStoredRecipe } from "./recipes/active-recipe.ts";
+import { RECIPE_WORKER_LABEL } from "./recipes/capture-store.ts";
 import { programCatalogueVersion, type ProgramAuthority } from "./recipes/program-selection.ts";
 import {
   readRecipeCatalogueContext,
@@ -259,14 +260,26 @@ export async function claimNextDueSource(db: PrismaClient, { owner, now, ttlMs }
               ? "catalogueContextUnavailable"
               : null;
         if (!reason) throw error;
-        // The claim and its pre-attempt backoff commit together. The source is
-        // still locked and no recipe lease or attempt has been installed.
+        // The claim, its pre-attempt backoff and its audit entry commit together. The source
+        // is still locked and no recipe lease or attempt has been installed.
+        const outcome = "pre_attempt_error";
         const recorded = await acknowledgeSourceLease(
           tx,
-          { ...lease, now: bounded.now, outcome: "pre_attempt_error" },
+          { ...lease, now: bounded.now, outcome },
           Prisma.sql`AND "leaseRecipeRevision" IS NULL`,
         );
         if (!recorded) throw error;
+        // Both error classes have only fixed sentences, so this message quotes no address or page.
+        const { message } = error as Error;
+        await tx.adminAuditEntry.create({
+          data: {
+            actorLabel: RECIPE_WORKER_LABEL,
+            action: "ingestion.recipe.claim-refused",
+            resourceKey: id,
+            createdAt: bounded.now,
+            metadata: { outcome, reason, message },
+          },
+        });
         return { kind: "recipeBlocked" as const, reason };
       }
     })();

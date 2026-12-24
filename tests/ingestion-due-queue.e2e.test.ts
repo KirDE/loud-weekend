@@ -4,9 +4,10 @@ import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 import { load } from "cheerio";
 import { db } from "../lib/db.ts";
-import { claimNextDueSource } from "../lib/ingestion/lease.ts";
+import { claimNextDueSource, claimRefreshRecipeLease } from "../lib/ingestion/lease.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
   archiveFixtureBinding,
@@ -106,14 +107,33 @@ async function queue(t: TestContext) {
   return { failing, tick, healthyRunsNext, state };
 }
 
+/** What the audit keeps about the failed checks of one source. */
+const failureCauses = async (sourceId: string) => {
+  const audits = await db.adminAuditEntry.findMany({
+    where: { resourceKey: sourceId, action: collectionFailureAction },
+  });
+  return audits.map(({ metadata }) => metadata);
+};
+
 test("a source with an unexpected error backs off and the next due source runs", async (t) => {
   const { failing, tick, healthyRunsNext, state } = await queue(t);
   const began = Date.now();
   const failed = await tick(() => {
-    throw new TypeError("unexpected importer error");
+    throw Object.assign(new TypeError("unexpected importer error"), { code: "ERR_FIXTURE" });
   });
   assert.deepEqual(failed, { sourceId: failing, outcome: "unexpected importer error" });
   await healthyRunsNext();
+  const pin = await db.recipeAttemptPin.findFirstOrThrow({ where: { sourceId: failing } });
+  // The message can quote an address or page text, so the entry never contains it.
+  assert.deepEqual(await failureCauses(failing), [
+    {
+      attemptPinId: pin.id,
+      generation: 1,
+      revision: 1,
+      outcome: "post_attempt_error",
+      error: { name: "TypeError", code: "ERR_FIXTURE" },
+    },
+  ]);
 
   const after = await state();
   assert.equal(after.lastError, "post_attempt_error");
@@ -121,6 +141,46 @@ test("a source with an unexpected error backs off and the next due source runs",
   assert.equal(after.lastSuccessAt, null);
   assert.equal(after.leaseOwner, null);
   assert(after.nextRunAt && after.nextRunAt.getTime() >= began + hour);
+});
+
+test("a failed admin refresh keeps its step and queues no import event", async (t) => {
+  const sourceId = await dueSource(t, new Date(0));
+  // A typed failure of a scheduled check queues a notice when it is the third in a row.
+  const { editionId } = await db.festivalSource.update({
+    where: { id: sourceId },
+    data: { consecutiveFailures: 2, failureStartedAt: new Date() },
+  });
+  const now = new Date();
+  const claim = await db.$transaction((tx) =>
+    claimRefreshRecipeLease(tx, {
+      sourceId,
+      editionId: editionId!,
+      revision: 1,
+      generation: 1,
+      owner: randomUUID(),
+      now,
+      ttlMs: 120_000,
+    }),
+  );
+  assert(claim);
+  const input = { trigger: "MANUAL" as const, sourceCommit: "1".repeat(40) };
+  assert.deepEqual(
+    await executeDueRecipe(db, claim, input, () => async () => new Response("", { status: 404 })),
+    { status: "failed", reason: "fetch_error" },
+  );
+  assert.deepEqual(await failureCauses(sourceId), [
+    {
+      attemptPinId: claim.pin.attemptId,
+      generation: 1,
+      revision: 1,
+      outcome: "fetch_error",
+      failures: [{ stepId: "homepage", reason: "http", status: 404 }],
+    },
+  ]);
+  assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
+  const after = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+  assert.equal(after.consecutiveFailures, 3);
+  assert.equal(after.nextRunAt!.getTime() - after.lastAttemptAt!.getTime(), 24 * hour);
 });
 
 test("a page the host parser cannot process is a parser error of its own source", async (t) => {
