@@ -587,77 +587,6 @@
   grid-column: 1/-1;
 }
 
-.europeMap {
-  position: relative;
-  min-height: 560px;
-  overflow: visible;
-  border: 1px solid var(--line);
-  background: linear-gradient(135deg, #cce5ed, #e8f3f5);
-}
-
-.mapLand {
-  position: absolute;
-  inset: 9% 15% 8% 18%;
-  display: grid;
-  place-items: center;
-  color: #62634f;
-  font:
-    clamp(60px, 13vw, 170px) "Archivo Black",
-    sans-serif;
-  letter-spacing: -0.08em;
-  background: #dbdcc4;
-  clip-path: polygon(
-    23% 8%,
-    45% 14%,
-    55% 2%,
-    73% 22%,
-    92% 34%,
-    81% 56%,
-    91% 82%,
-    64% 91%,
-    51% 73%,
-    36% 94%,
-    24% 65%,
-    2% 55%,
-    14% 36%
-  );
-}
-
-.mapMarker {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  z-index: 2;
-}
-/* stylelint-disable-next-line no-descending-specificity -- Map buttons do not share notification styles. */
-.mapMarker > button {
-  list-style: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border: 3px solid white;
-  border-radius: 50%;
-  background: var(--orange);
-  color: var(--solid);
-  font-weight: 900;
-  cursor: pointer;
-  box-shadow: 0 3px 12px #0005;
-}
-/* stylelint-disable-next-line no-descending-specificity -- Map labels are not channel labels. */
-.mapMarker > button span {
-  position: absolute;
-  top: 42px;
-  color: var(--ink);
-  font-size: 10px;
-  padding-inline: 0.2em;
-  background: var(--paper);
-  border-radius: 0.2em;
-}
-
-.mapMarker[data-open="true"] {
-  z-index: 3;
-}
-
 .mapTextList {
   margin-block: 1rem;
 }
@@ -671,21 +600,6 @@
 
 .mapTextList a {
   text-decoration: underline;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .planList article > div.
-*/
-.mapMarker > div {
-  position: absolute;
-  left: 24px;
-  top: 24px;
-  width: 235px;
-  max-height: 240px;
-  overflow: auto;
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  box-shadow: 7px 7px 0 #17171244;
 }
 
 .catalogueGroups a {
@@ -706,17 +620,6 @@
   text-decoration: underline;
 }
 
-.mapMarker > div a {
-  display: flex;
-  flex-direction: column;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.mapMarker > div small {
-  color: var(--muted);
-}
-
 @media (width <= 700px) {
   .plannerPage {
     padding: 24px 18px;
@@ -730,36 +633,11 @@
   .calendarGrid {
     grid-template-columns: 1fr;
   }
-
-  .europeMap {
-    min-height: 440px;
-  }
-
-  .mapMarker > div {
-    position: fixed;
-    inset: auto 18px 18px;
-    width: auto;
-    z-index: 20;
-  }
 }
 
 @media (width <= 700px) {
   .plannerPage {
     overflow-x: clip;
-  }
-
-  .europeMap {
-    overflow: clip;
-  }
-
-  .mapMarker {
-    transform: none;
-    margin: -20px;
-  }
-
-  .mapMarker > div {
-    box-sizing: border-box;
-    max-width: calc(100vw - 36px);
   }
 
   .filterBar > * {
@@ -1286,7 +1164,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .festivalCard > a {
   display: flex;
@@ -1367,7 +1245,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .comparisonTable a {
   font-weight: 800;
@@ -1598,7 +1476,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .actionGrid > a,
 /* stylelint-disable-next-line no-descending-specificity
@@ -1622,9 +1500,6 @@ main {
   color: var(--solid);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div small.
-*/
 .actionGrid small {
   color: var(--muted);
   text-transform: uppercase;
@@ -1679,7 +1554,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .headlinerGrid a {
   min-height: 130px;
@@ -1717,7 +1592,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .lineupGrid a {
   padding: 15px;
@@ -1759,7 +1634,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .sourceNote a {
   text-decoration: underline;
@@ -1782,7 +1657,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .planningActions a,
 /* stylelint-disable-next-line no-descending-specificity
@@ -1967,7 +1842,7 @@ main {
 
 .recommendations h3,
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .recommendations a {
   margin: 0;
@@ -1976,7 +1851,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .recommendations a {
   display: flex;
@@ -2076,7 +1951,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .artistActions a {
   padding: 12px 16px;
@@ -2250,7 +2125,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .artistSources a,
 .artistSources code {
@@ -2268,7 +2143,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .appearances > a {
   display: grid;
@@ -2583,7 +2458,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .adminNav > a {
   margin-top: auto;
@@ -2697,9 +2572,6 @@ main {
   align-items: center;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div small.
-*/
 .reviewMeta small {
   color: var(--muted);
 }
@@ -2759,9 +2631,6 @@ main {
   background: var(--surface);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div small.
-*/
 .diff small,
 .adminPanel label {
   font-size: 10px;
@@ -3041,9 +2910,6 @@ main {
 
 /* stylelint-enable no-duplicate-selectors */
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div small.
-*/
 .adminRole small {
   font-weight: 500;
   text-transform: none;
@@ -3058,9 +2924,6 @@ main {
 
 /* stylelint-enable no-duplicate-selectors */
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div small.
-*/
 .reviewMeta small,
 .reviewCard :is(p, a, h3),
 .adminPanel :is(p, a, h3),
@@ -3245,7 +3108,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 .shareResult a {
   overflow-wrap: anywhere;
@@ -3534,9 +3397,6 @@ summary:is(:hover, :focus-visible),
 .recommendations a:is(:hover, :focus-visible),
 .calendarGrid > a:is(:hover, :focus-visible),
 .festivalLocationPopup :where(a):is(:hover, :focus-visible),
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a:is(:hover, :focus-visible).
-*/
 .artistChips a:is(:hover, :focus-visible) {
   background: var(--acid);
   color: var(--solid);
@@ -3559,14 +3419,14 @@ summary:is(:hover, :focus-visible),
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker summary.
+   -- Preserve component cascade against earlier .mapTextList summary.
 */
 summary {
   cursor: pointer;
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a.
+   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
 */
 a:focus-visible,
 /* stylelint-disable-next-line no-descending-specificity
@@ -3614,27 +3474,11 @@ summary:focus-visible {
   color: var(--ink);
 }
 
-:root[data-theme="dark"] .europeMap {
-  background: linear-gradient(135deg, #1b333c, #263c42);
-}
-
-:root[data-theme="dark"] .mapLand {
-  background: #3c4435;
-  color: #a8b196;
-}
-
 :root[data-theme="dark"] .syncConflict {
   background: #423816;
 }
 
-:root[data-theme="dark"] .timetableUnavailable {
-  color: #ffab98;
-}
-
 .festivalCard:is(:hover, :focus-within),
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapMarker > div a:is(:hover, :focus-visible).
-*/
 .actionGrid > a:is(:hover, :focus-visible) {
   --muted: #55564d;
 }
