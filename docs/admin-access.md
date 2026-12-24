@@ -58,6 +58,7 @@ the text can change.
 | 403    | `forbidden`                                                                       | Only an administrator may review this identity    |
 | 404    | `not_found`                                                                       | The draft or parser run does not exist            |
 | 409    | `revision_conflict`, `already_decided`, `catalogue_conflict`, `concurrent_change` | Load the current state before you decide again    |
+| 409    | `pause_proposal_conflict`                                                         | A pause proposal needs the present address        |
 | 422    | `invalid_values`                                                                  | The submitted or the stored value is not accepted |
 | 500    | `internal_error`                                                                  | See the server log                                |
 

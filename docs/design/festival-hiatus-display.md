@@ -26,8 +26,17 @@ An accepted one waits for the review below. The host never decides or publishes 
 A repeated observation adds nothing while the announcement is decided or still fresh enough for a decision.
 An undecided announcement is recorded again after it expired. A changed text or return year is a new proposal.
 
-Do not change the slug or the official address of a festival while its current edition has a snapshot, decided or not.
-The snapshot then no longer matches the festival, and neither the public catalogue nor the admin console loads.
+## Official address and slug
+
+Every catalogue read checks that a snapshot of the current edition still names the slug and the official address of
+its festival. The official address therefore cannot change while the current edition has a snapshot, decided or not.
+A draft with another address is not saved. The approval of an earlier draft publishes nothing, and the change stays
+pending. Both answer 409 with the code `pause_proposal_conflict`, and the admin console names the reason.
+All other fields can change, and snapshots of archived editions do not matter.
+A festival that really moves its website during a pause needs a decision by the owner.
+
+No code changes a slug. Do not change it in the database while the current edition has a snapshot:
+neither the public catalogue nor the admin console would load.
 
 ## Review
 

@@ -39,6 +39,7 @@ import {
   type FestivalChange,
   type IngestionResult,
 } from "../ingestion/types.ts";
+import { checkAddressChange } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
 import { readActiveStoredRecipe } from "../ingestion/recipes/active-recipe.ts";
 import { candidateEvidenceRows } from "../ingestion/repository.ts";
@@ -459,6 +460,8 @@ async function applyFestivalChanges(
       case "name":
       case "country":
       case "officialUrl": {
+        if (change.field === "officialUrl")
+          await checkAddressChange(db, edition.id, festival.officialUrl, change.after);
         current = trimFact(festival[change.field]);
         const before = trimFact(change.before);
         const next = trimFact(change.after);

@@ -4,6 +4,8 @@ import { countryList } from "../country-names";
 import { isFestivalLink, parseCoordinates } from "../festival-input";
 import { storedCoordinates } from "./publication";
 
+import { checkAddressChange } from "../ingestion/edition-lifecycle-proposal-store";
+
 const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 
 /** Check typed links and places, and return the values in the form that the approval publishes. */
@@ -50,6 +52,7 @@ export async function prepareFestivalDraft(
   if (festival.editions.length !== 1)
     throw catalogueConflict("Select a festival with exactly one current edition");
   const [edition] = festival.editions;
+  await checkAddressChange(tx, edition.id, festival.officialUrl, values.officialUrl);
   const roster = (billing: LineupBilling) =>
     edition.lineup.filter((entry) => entry.billing === billing).map(({ artist }) => artist.name);
   const current: Record<string, unknown> = {
