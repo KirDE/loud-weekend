@@ -87,14 +87,14 @@ const relatedCopy = {
 };
 
 export function useSavedDirectionsOrigin() {
+  const { t } = useLanguage();
   const planner = useLocalPlanner();
   return planner.ready
     ? {
         ...(planner.savedFilters.customOrigin ??
           discoveryOrigins[planner.savedFilters.origin].coordinates),
         label:
-          planner.savedFilters.customOrigin?.name ??
-          discoveryOrigins[planner.savedFilters.origin].label,
+          planner.savedFilters.customOrigin?.name ?? t(`origin_${planner.savedFilters.origin}`),
       }
     : undefined;
 }

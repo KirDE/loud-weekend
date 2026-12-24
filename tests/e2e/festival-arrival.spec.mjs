@@ -167,6 +167,15 @@ test("arrival details come from reviewed rows for the exact edition and organize
         "href",
         "https://www.openstreetmap.org/?mlat=50.123&mlon=8.456#map=17/50.123/8.456",
       );
+      const presetRoute = page.locator('a[href*="google.com/maps/dir/"]');
+      for (const [locale, label] of [
+        ["de", "Route ab Berlin, Deutschland"],
+        ["ru", "Маршрут из Берлина, Германия"],
+        ["en", "Directions from Berlin, Germany"],
+      ]) {
+        await page.locator(".languagePicker select").selectOption(locale);
+        await expect(presetRoute).toContainText(label);
+      }
 
       for (const locale of ["en", "de", "ru"])
         for (const width of [320, 1280]) {

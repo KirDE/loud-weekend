@@ -9,7 +9,7 @@ import { formatFreshnessDate } from "@/lib/freshness-date";
 import type { Festival } from "@/lib/domain/festival";
 import { FestivalLocationMap } from "./FestivalLocationMap";
 import { FestivalLogo } from "./FestivalLogo";
-import { useLanguage } from "./LanguageProvider";
+import { useLanguage, type Language } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import {
   discoverySorts,
@@ -149,7 +149,13 @@ export function FestivalExplorer({
     ru: "Показать ещё фестивали",
   }[language];
   const [selected, setSelected] = useState<string[]>([]);
-  const [comparisonStatus, setComparisonStatus] = useState("");
+  const [comparisonStatus, setComparisonStatus] = useState<{
+    language: Language;
+    key: "comparisonSelected" | "comparisonRemoved" | "comparisonLimit";
+    values: Record<string, string | number>;
+  }>();
+  // Changing the language is not a comparison event: clear the message so it is not announced again.
+  if (comparisonStatus && comparisonStatus.language !== language) setComparisonStatus(undefined);
   const displayNames = useMemo(() => new Intl.DisplayNames([locale], { type: "region" }), [locale]);
   const countries = useMemo(
     () =>
@@ -176,7 +182,7 @@ export function FestivalExplorer({
   const originCoordinates = customOrigin ?? origins[origin].coordinates;
   const originLabel = customOrigin
     ? `${customOrigin.name}, ${displayNames.of(customOrigin.countryCode)}`
-    : origins[origin].label;
+    : t(`origin_${origin}`);
   const searchIndex = useMemo(
     () => discoveryFestivalSearchIndex(festivals, suggestionArtists ?? [], discoveryLineups),
     [festivals, suggestionArtists, discoveryLineups],
@@ -277,15 +283,23 @@ export function FestivalExplorer({
     setSelected((current) => {
       if (current.includes(item.slug)) {
         const next = current.filter((value) => value !== item.slug);
-        setComparisonStatus(t("comparisonRemoved", { festival: item.name, count: next.length }));
+        setComparisonStatus({
+          language,
+          key: "comparisonRemoved",
+          values: { festival: item.name, count: next.length },
+        });
         return next;
       }
       if (current.length >= 3) {
-        setComparisonStatus(t("comparisonLimit", { festival: item.name }));
+        setComparisonStatus({ language, key: "comparisonLimit", values: { festival: item.name } });
         return current;
       }
       const next = [...current, item.slug];
-      setComparisonStatus(t("comparisonSelected", { festival: item.name, count: next.length }));
+      setComparisonStatus({
+        language,
+        key: "comparisonSelected",
+        values: { festival: item.name, count: next.length },
+      });
       return next;
     });
   };
@@ -364,6 +378,7 @@ export function FestivalExplorer({
         </select>
         <select
           aria-label={t("filterOrigin")}
+          title={t("fromOrigin", { origin: originLabel })}
           value={customOrigin ? "custom" : origin}
           onChange={(event) => {
             if (event.target.value !== "custom") {
@@ -378,9 +393,9 @@ export function FestivalExplorer({
           {customOrigin && (
             <option value="custom">{t("fromOrigin", { origin: originLabel })}</option>
           )}
-          {Object.entries(origins).map(([value, item]) => (
+          {(Object.keys(origins) as DiscoveryPreferences["origin"][]).map((value) => (
             <option key={value} value={value}>
-              {t("fromOrigin", { origin: item.label })}
+              {t("fromOrigin", { origin: t(`origin_${value}`) })}
             </option>
           ))}
         </select>
@@ -451,7 +466,7 @@ export function FestivalExplorer({
         </div>
       </div>
       <p className="srOnly" role="status" aria-live="polite" aria-atomic="true">
-        {comparisonStatus}
+        {comparisonStatus && t(comparisonStatus.key, comparisonStatus.values)}
       </p>
       <OriginSearch
         activeCustomOriginLabel={customOrigin ? originLabel : undefined}
