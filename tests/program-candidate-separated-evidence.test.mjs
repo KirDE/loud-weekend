@@ -226,6 +226,19 @@ test("the approved separate region preserves complete channel grouping and encou
   );
 });
 
+test("a separate credit whose name contains a day or time word does not block the region", () => {
+  const withCredit = (name) =>
+    verify(
+      fixture({ credits: credits.replace("Third Static", name) }),
+      { ...withCredits, lineup: withCredits.lineup.with(2, name) },
+      lineupProof,
+      approvedLineup,
+    );
+  for (const name of ["Three Days Grace", "Sam Fender", "Thursday"])
+    assert.equal(withCredit(name).status, "verified");
+  for (const label of ["Main Stage", "12 days left"]) assert.deepEqual(withCredit(label), rejected);
+});
+
 test("a separate lineup region cannot offer visibly archived credits as the current edition", () => {
   const current = fixture({ credits });
   const candidate = withCredits;
