@@ -3,6 +3,7 @@ import {
   preparePlaylistDraft,
   publishAdminPlaylistChange,
 } from "@/lib/catalog/admin-playlist-publication";
+import { prepareFestivalDraft } from "@/lib/catalog/admin-festival-draft";
 import { prepareLogoDraft, publishAdminLogoChange } from "@/lib/catalog/admin-logo-publication";
 import {
   prepareArtistDraft,
@@ -207,10 +208,17 @@ async function draftChanges(
     resourceKind === AdminResourceKind.PLAYLIST
       ? await preparePlaylistDraft(tx, resourceKey, values)
       : null;
+  const festivalDraft =
+    resourceKind === AdminResourceKind.FESTIVAL || resourceKind === AdminResourceKind.LINK
+      ? await prepareFestivalDraft(tx, resourceKey, values)
+      : null;
+  if (resourceKind === AdminResourceKind.FESTIVAL && !festivalDraft)
+    throw new Error("Select an existing festival by its canonical slug");
   const changes =
     artistDraft?.changes ??
     logoDraft?.changes ??
     playlistDraft?.changes ??
+    festivalDraft?.changes ??
     Object.entries(values).map(([field, afterValue]) => ({
       field,
       beforeValue: before[field] ?? null,
@@ -241,7 +249,13 @@ async function draftChanges(
         ? { kind: "logo-draft", festivalId: logoDraft.festivalId }
         : playlistDraft
           ? { kind: "playlist-draft", editionId: playlistDraft.editionId }
-          : {}),
+          : festivalDraft
+            ? {
+                kind: "festival-draft",
+                editionId: festivalDraft.editionId,
+                editionYear: festivalDraft.editionYear,
+              }
+            : {}),
   };
   const data = queuedChanges.map(({ field, beforeValue, afterValue }) => ({
     field,
@@ -728,9 +742,27 @@ export async function decideChange(
         );
       }
 
+      const catalogFestival =
+        change.resourceKind === AdminResourceKind.FESTIVAL
+          ? true
+          : change.resourceKind === AdminResourceKind.LINK
+            ? Boolean(
+                await tx.festival.findUnique({
+                  where: { slug: change.resourceKey },
+                  select: { id: true },
+                }),
+              )
+            : false;
+
       let publication: Awaited<ReturnType<typeof publishReviewedResource>>;
+      let catalogPublication: Awaited<ReturnType<typeof publishAdminFestivalChange>> = null;
       try {
         publication = await publishReviewedResource(tx, change, decision, spotifyApproval?.proof);
+        if (decision === "approve" && catalogFestival)
+          catalogPublication = await publishAdminFestivalChange(tx, {
+            change,
+            actorLabel: actor.email,
+          });
       } catch (cause) {
         if (!(cause instanceof CanonicalReviewConflict)) throw cause;
         return recordReviewConflict(
@@ -749,21 +781,6 @@ export async function decideChange(
         data: { status, decidedById: actor.id, decidedAt: new Date() },
       });
       if (updated.count !== 1) throw new Error("Change was decided concurrently");
-      const catalogFestival =
-        change.resourceKind === AdminResourceKind.FESTIVAL
-          ? true
-          : change.resourceKind === AdminResourceKind.LINK
-            ? Boolean(
-                await tx.festival.findUnique({
-                  where: { slug: change.resourceKey },
-                  select: { id: true },
-                }),
-              )
-            : false;
-      const catalogPublication =
-        decision === "approve" && catalogFestival
-          ? await publishAdminFestivalChange(tx, { change, actorLabel: actor.email })
-          : null;
       if (decision === "approve") {
         const existing =
           resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
