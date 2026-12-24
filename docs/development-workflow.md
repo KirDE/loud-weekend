@@ -101,4 +101,7 @@ For the same entry, the last successful explicit edit wins. Storage notification
 without writing the snapshot again. Without a secure context and Web Locks, edits remain in the tab
 with the existing unsaved warning and backup option; there is no unlocked write fallback. Tabs open on
 older releases must reload before they can participate in this protocol. Account synchronization retains
-its separate server document revision and explicit user actions.
+its separate server document revision and explicit user actions. The snapshot also records, per synchronized
+document, the account content that this browser last loaded or saved (`syncedDocuments`). "Sync now" asks
+before it replaces account content that differs from this record, for example on a new or stale device,
+after a local reset or after switching accounts.

@@ -343,7 +343,11 @@ test("taking remote favorites leaves unrelated unsynced planner data on this dev
   ).toBeVisible();
   await expect
     .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey))
-    .toEqual({ ...local, ...latest });
+    .toEqual({
+      ...local,
+      ...latest,
+      syncedDocuments: { favorites: { id: document.id, payload: latest } },
+    });
 
   const savedFilters = await page.request.get("/api/sync/saved-filters/");
   expect((await savedFilters.json()).document).toBeNull();

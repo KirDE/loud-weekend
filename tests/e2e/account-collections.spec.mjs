@@ -280,6 +280,16 @@ for (const [locale, t] of Object.entries(copy))
       const festival = page.getByRole("checkbox", { name: "Synthetic Fest", exact: true });
       await festival.click();
       await expect(festival).toBeChecked();
+      // After a local reset, each account document that differs needs an explicit choice.
+      for (const kind of ["favorites", "collections"]) {
+        const { revision } = docs[kind];
+        await panel.getByRole("button", { name: t.sync, exact: true }).click();
+        await expect(panel.getByRole("alert")).toContainText(t.conflict);
+        expect(docs[kind].revision).toBe(revision);
+        await panel.getByRole("button", { name: t.keep, exact: true }).click();
+        await expect(panel.getByRole("alert")).toHaveCount(0);
+        expect(docs[kind].revision).toBe(revision + 1);
+      }
       await panel.getByRole("button", { name: t.sync, exact: true }).click();
       await expect(panel).toHaveAttribute("aria-busy", "false");
       expect(docs.collections.payload.playlistExcludedArtists).toEqual([]);

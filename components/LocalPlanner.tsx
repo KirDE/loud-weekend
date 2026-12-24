@@ -173,9 +173,15 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
     replaceFields: (fields: Partial<PlannerState>, expected: PlannerState) =>
       void update((current) => {
         // The selected account document may have been loading while the device was edited.
-        const keys = Object.keys(fields) as (keyof PlannerState)[];
-        if (keys.some((key) => !Object.is(current[key], expected[key]))) return current;
-        return { ...current, ...fields };
+        const { syncedDocuments, ...selections } = fields;
+        const keys = Object.keys(selections) as (keyof PlannerState)[];
+        if (keys.some((key) => !Object.is(current[key], expected[key])))
+          return mergePlannerState(current, fields, expected);
+        return {
+          ...current,
+          ...selections,
+          syncedDocuments: { ...current.syncedDocuments, ...syncedDocuments },
+        };
       }),
     merge: (next: Partial<PlannerState>, expected?: PlannerState) =>
       void update((current) => mergePlannerState(current, next, expected)),

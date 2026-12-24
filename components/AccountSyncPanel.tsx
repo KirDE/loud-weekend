@@ -7,7 +7,7 @@ import { planShareScope } from "@/lib/plan-share-policy";
 import { readTripBudgets } from "@/lib/trip-budget";
 import { readDiscoveryPreferences } from "@/lib/discovery-preferences";
 import { readCollections, mergeCollections } from "@/lib/collections";
-import { readSeasonAttendance } from "@/lib/planner-storage";
+import { readSeasonAttendance, sameValue } from "@/lib/planner-storage";
 import { useLanguage } from "./LanguageProvider";
 import { emptyPlannerState, type PlannerState, useLocalPlanner } from "./LocalPlanner";
 type Kind =
@@ -183,7 +183,7 @@ function spotifySelection(remote: unknown, planner: ReturnType<typeof useLocalPl
     playlistExcludedArtists: planner.playlistExcludedArtists ?? collections.playlistExcludedArtists,
   };
 }
-function payloads(p: ReturnType<typeof useLocalPlanner>): Record<Kind, unknown> {
+function payloads(p: PlannerState): Record<Kind, unknown> {
   return {
     favorites: { favoriteFestivals: p.favoriteFestivals, favoriteArtists: p.favoriteArtists },
     collections: readCollections({
@@ -214,6 +214,20 @@ function plannerFrom(documents: Partial<Record<Kind, Document>>): PlannerState {
       : undefined,
     tripBudgets: readTripBudgets(documents.budgets?.payload),
   };
+}
+/** A document's device-owned content in one form, so that equal selections compare equal. */
+function comparablePayload(kind: Kind, state: PlannerState) {
+  const { playlistExcludedArtists = [] } = state;
+  return payloads({ ...state, playlistExcludedArtists })[kind];
+}
+/** Whether sending this device's copy would drop account content that it has never had. */
+function replacesUnseen(kind: Kind, remote: Document, device: PlannerState) {
+  const account = comparablePayload(kind, plannerFrom({ [kind]: remote }));
+  if (sameValue(account, comparablePayload(kind, device))) return false;
+  const synced = device.syncedDocuments?.[kind];
+  const known =
+    synced?.id === remote.id ? synced.payload : comparablePayload(kind, emptyPlannerState);
+  return !sameValue(account, known);
 }
 function mergePayload(kind: Kind, remote: unknown, local: unknown) {
   const a = remote as Partial<PlannerState>;
@@ -418,9 +432,13 @@ export function AccountSyncPanel({
     const document = await readWriteAcknowledgement(kind, response, accountId, base);
     signal.throwIfAborted();
     setDocs((current) => ({ ...current, [kind]: document }));
+    if (mode === "replace") {
+      const { syncedDocuments } = accountDocumentFields(kind, document);
+      planner.merge({ syncedDocuments }, planner);
+    }
     return document;
   }
-  function accountDocumentFields(kind: Kind, document: Document) {
+  function accountDocumentFields(kind: Kind, document: Document): Partial<PlannerState> {
     const state = plannerFrom({ [kind]: document });
     const fields = {
       favorites: {
@@ -436,7 +454,8 @@ export function AccountSyncPanel({
       "season-attendance": { seasonAttendance: state.seasonAttendance },
       budgets: { tripBudgets: state.tripBudgets },
     };
-    return fields[kind];
+    const payload = comparablePayload(kind, state);
+    return { ...fields[kind], syncedDocuments: { [kind]: { id: document.id, payload } } };
   }
 
   async function synchronize(mode: "merge" | "remote" | "normal" = "normal") {
@@ -445,7 +464,7 @@ export function AccountSyncPanel({
     setBusy(true);
     setStatus("");
     setConflict(null);
-    const merged: Partial<PlannerState> = {};
+    const merged: Partial<PlannerState>[] = [];
     try {
       if (mode === "remote") {
         const latest = await readDocuments(accountId, signal);
@@ -467,6 +486,10 @@ export function AccountSyncPanel({
         const remote = docs[kind];
         if (kind === "season-attendance" && !remote && !planner.seasonAttendance) continue;
         if (kind === "budgets" && !remote && !Object.keys(planner.tripBudgets).length) continue;
+        if (mode === "normal" && remote && replacesUnseen(kind, remote, planner)) {
+          setConflict({ kind, remote, mode: "replace" });
+          return;
+        }
         const content =
           mode === "merge" && remote
             ? mergePayload(kind, remote.payload, local[kind])
@@ -479,7 +502,7 @@ export function AccountSyncPanel({
           signal,
         );
         signal.throwIfAborted();
-        if (mode === "merge") Object.assign(merged, accountDocumentFields(kind, saved));
+        if (mode === "merge") merged.push(accountDocumentFields(kind, saved));
       }
       setStatus(t.current);
     } catch (reason) {
@@ -488,7 +511,7 @@ export function AccountSyncPanel({
     } finally {
       if (!signal.aborted) {
         // Keep acknowledged changes only while the same account is active.
-        if (Object.keys(merged).length) planner.merge(merged, planner);
+        for (const fields of merged) planner.merge(fields, planner);
         setBusy(false);
       }
     }
@@ -507,7 +530,7 @@ export function AccountSyncPanel({
         if (mode === "spotify") content = spotifySelection(remote.payload, planner);
         const saved = await put(kind, content, remote, mode, signal);
         if (signal.aborted) return;
-        if (mode === "merge") planner.merge(accountDocumentFields(kind, saved), planner);
+        if (mode !== "replace") planner.merge(accountDocumentFields(kind, saved), planner);
       } else {
         const latest = await readDocument(kind, accountId, signal);
         if (signal.aborted) return;
@@ -588,7 +611,7 @@ export function AccountSyncPanel({
       const selection = spotifySelection(docs.collections?.payload, planner);
       const saved = await put("collections", selection, docs.collections, "spotify", signal);
       signal.throwIfAborted();
-      planner.merge(playlistSelection(saved.payload), planner);
+      planner.merge(accountDocumentFields("collections", saved), planner);
       const response = await fetch("/api/spotify/sync", {
         method: "POST",
         signal,
