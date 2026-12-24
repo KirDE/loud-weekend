@@ -18,7 +18,11 @@ import { runClaimedRecipe } from "./run-claimed-recipe.ts";
 
 // Storage pressure can last until expiry. Avoid reacquiring large inputs on every scheduler tick.
 const CAPTURE_QUOTA_RETRY_MS = 60 * 60_000;
+const LOCAL_RETRY_MS = 30_000;
 export const collectionFailureAction = "ingestion.recipe.collection-failed";
+
+/** Stale inputs or a changed review fence are not failures of the source. */
+class StaleRecipeInputError extends Error {}
 
 /** Dispatch one already-claimed recipe and acknowledge only its original fenced lease. */
 export async function executeDueRecipe(
@@ -31,6 +35,14 @@ export async function executeDueRecipe(
   try {
     const result = await runClaimedRecipe(db, claim, input, requestForBinding).catch(
       (error: unknown) => {
+        // The host parser cannot process this page. The engine reports its limits as RangeError.
+        if (error instanceof RangeError)
+          return {
+            status: "blocked",
+            reason: "unprocessablePage",
+            collectionOutcome: "parser_error",
+            failures: [{ reason: "unprocessablePage" }],
+          } as const;
         if (!(error instanceof CaptureQuotaError)) throw error;
         const retryAt = Math.max(Date.now() + CAPTURE_QUOTA_RETRY_MS, error.originRetryAt ?? 0);
         return { status: "deferred", denial: { reason: "captureQuota", retryAt } } as const;
@@ -57,7 +69,7 @@ export async function executeDueRecipe(
           ? { status: "reviewPending" as const, ...pending }
           : { status: "partialReview" as const, reason: completed.outcome, ...pending };
       }
-      throw new Error("Recipe review handoff is no longer current");
+      throw new StaleRecipeInputError("Recipe review handoff is no longer current");
     }
 
     const now = new Date();
@@ -68,7 +80,7 @@ export async function executeDueRecipe(
       const retryAt = new Date(
         denial.reason === "originPaused" || denial.reason === "captureQuota"
           ? Math.min(now.getTime() + 7 * 86400_000, Math.max(now.getTime() + 1000, denial.retryAt))
-          : now.getTime() + 30_000,
+          : now.getTime() + LOCAL_RETRY_MS,
       );
       const completion = { ...lease, now, outcome: "deferred" as const, retryAt };
       const acknowledged = earlyRequestId
@@ -96,8 +108,7 @@ export async function executeDueRecipe(
               (outcome) => outcome === result.collectionOutcome,
             )
           : undefined;
-    // Stale inputs or a changed review fence are not failures of the source.
-    if (!outcome) throw new Error("Recipe review staging is no longer applicable");
+    if (!outcome) throw new StaleRecipeInputError("Recipe review staging is no longer applicable");
     const notice =
       result.status === "blocked" && result.reason === "recipeEditionDatesMismatch"
         ? result.reason
@@ -203,10 +214,20 @@ export async function executeDueRecipe(
     }
     return { status: "failed" as const, reason: outcome };
   } catch (error) {
-    // Unexpected infrastructure errors aren't source observations; release
-    // this owner only, without clearing a replacement or recording success.
+    // The queue is ordered by due time, so a scheduled source has to move behind the others.
+    // Stale inputs retry soon. Any other error counts as a failed check with the native backoff.
+    const now = new Date();
+    const completion: SourceLeaseCompletion =
+      error instanceof StaleRecipeInputError
+        ? { ...lease, now, outcome: "deferred", retryAt: new Date(now.getTime() + LOCAL_RETRY_MS) }
+        : { ...lease, now, outcome: "post_attempt_error" };
+    const acknowledged =
+      !earlyRequestId &&
+      !adminRefresh &&
+      (await completeRecipeSourceLease(db, completion, pin).catch(() => false));
+    // Otherwise release this owner only, without clearing a replacement or recording success.
     try {
-      await releaseOwnedSourceLease(db, lease);
+      if (!acknowledged) await releaseOwnedSourceLease(db, lease);
     } catch {
       /* retain the dispatch error */
     }
