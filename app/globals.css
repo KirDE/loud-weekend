@@ -4057,6 +4057,15 @@ summary:focus-visible {
   margin-bottom: 1rem;
 }
 
+/* Keep the focused toggle clear of the sticky filter bar. */
+.festivalLocationMap > :where(.outlineButton) {
+  scroll-margin-top: 50vh;
+}
+
+.festivalLocationMap > :where(.outlineButton + div) {
+  margin-top: 0.5rem;
+}
+
 .festivalLocationViewport {
   position: relative;
   height: clamp(300px, 55vw, 480px);

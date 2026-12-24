@@ -2,6 +2,7 @@
 
 import Link from "./CatalogLink";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { MapLibreMap } from "maplibre-gl";
 import Supercluster from "supercluster";
 import type { Festival } from "@/lib/domain/festival";
@@ -11,6 +12,7 @@ import { useLanguage } from "./LanguageProvider";
 const festivalMapLabels = {
   en: {
     show: "Show festival map",
+    hide: "Hide festival map",
     loading: "Loading map…",
     unavailable: "Map unavailable. Use the festival list below.",
     empty: "No coordinates for these festivals.",
@@ -33,6 +35,7 @@ const festivalMapLabels = {
   },
   de: {
     show: "Festivalkarte anzeigen",
+    hide: "Festivalkarte ausblenden",
     loading: "Karte wird geladen…",
     unavailable: "Karte nicht verfügbar. Nutze die Festivalliste unten.",
     empty: "Für diese Festivals fehlen Koordinaten.",
@@ -55,6 +58,7 @@ const festivalMapLabels = {
   },
   ru: {
     show: "Показать карту фестивалей",
+    hide: "Скрыть карту фестивалей",
     loading: "Загрузка карты…",
     unavailable: "Карта недоступна. Используйте список фестивалей ниже.",
     empty: "Координаты этих фестивалей неизвестны.",
@@ -382,7 +386,24 @@ export function FestivalLocationMap({
 
   return (
     <div className="festivalLocationMap">
-      {enabled ? (
+      {optIn && (
+        <button
+          type="button"
+          className="outlineButton"
+          onClick={({ currentTarget }) => {
+            // Safari does not focus a clicked button, so closing would drop focus with the map.
+            currentTarget.focus({ preventScroll: true });
+            flushSync(() => setEnabled(!enabled));
+            // Removing the map can cancel the scroll that brings a focused toggle into view.
+            if (enabled && currentTarget.matches(":focus-visible")) {
+              currentTarget.scrollIntoView({ block: "nearest" });
+            }
+          }}
+        >
+          {enabled ? t.hide : t.show}
+        </button>
+      )}
+      {enabled && (
         <div ref={activationTarget} role="region" aria-label={t.mapLabel} tabIndex={-1}>
           {festivals.some(festivalMapPoint) ? (
             <FestivalMapViewport festivals={festivals} t={t} />
@@ -390,10 +411,6 @@ export function FestivalLocationMap({
             <p role="status">{t.empty}</p>
           )}
         </div>
-      ) : (
-        <button type="button" className="outlineButton" onClick={() => setEnabled(true)}>
-          {t.show}
-        </button>
       )}
       {enabled && groups.length > 0 && (
         <details className="mapTextList">
