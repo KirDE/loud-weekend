@@ -34,7 +34,9 @@ def parse_report_tracks(report: dict) -> list[dict]:
     for entry in report.get("report", []):
         lineup_artist = entry.get("artist") or entry.get("query_artist") or ""
         query_artist = entry.get("query_artist") or lineup_artist
-        for label in entry.get("tracks", []):
+        labels = entry.get("tracks", [])
+        chosen = [choice for choice in entry.get("choice_log", []) if "skip" not in choice]
+        for index, label in enumerate(labels):
             if " - " not in label:
                 continue
             artist, title = label.split(" - ", 1)
@@ -50,6 +52,9 @@ def parse_report_tracks(report: dict) -> list[dict]:
                     "artist": artist,
                     "title": title,
                     "label": label,
+                    "source": (
+                        chosen[index].get("source") if len(chosen) == len(labels) else None
+                    ),
                 }
             )
     return tracks

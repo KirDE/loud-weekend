@@ -19,6 +19,7 @@ cp -a lib "$stage/app/"
 cp scripts/add-artist-aliases.mjs scripts/near-artist-names.mjs scripts/ingest-festivals.mjs\
  scripts/drain-ingestion-notifications.mjs scripts/export-ingestion-review-queue.mjs "$stage/app/scripts/"
 cp scripts/configure-spotify-repertoire.ts scripts/configure-artist-track-policy.ts "$stage/app/scripts/"
+cp scripts/artist-repertoires.ts "$stage/app/scripts/"
 cp scripts/import-event-receiver.mjs "$stage/app/scripts/"
 cp scripts/admin-operator.mjs "$stage/app/scripts/"
 cp scripts/organizer-review-command.mjs scripts/organizer-review-relay.mjs "$stage/app/scripts/"

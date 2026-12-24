@@ -58,6 +58,34 @@ reset or replayed by configuring a profile. Configuration itself does not enqueu
 jobs or call Spotify/YouTube write endpoints. New discovery uses the profile;
 replanning existing work remains a separately reconciled operation.
 
+## Songs on the artist page
+
+The artist page shows the songs that the worker chose for a festival playlist. There is no second selection.
+`ArtistRepertoire` holds one ordered list per artist and provider: title, track ID, reason and check time.
+`lib/catalog/artist-repertoire.ts` writes it from the frozen plan, in the transaction that publishes the
+playlist after its read-back. If an artist plays at several festivals, the playlist read back last wins.
+
+- A YouTube Music song without a verified match stays in the list without an ID, and the page says so.
+- An act without songs loses its lists only if the search was complete and found nothing eligible. After a
+  failed lookup, or if another act in that Spotify playlist already used the song, the previous list stays.
+- An act with an edition-scoped profile or track policy is left out, because that evidence covers one festival only.
+- A new profile binding or track policy takes effect with the next refresh of a playlist with that act. Lists of
+  both providers that are older than the rule are then removed, also if the new search finds nothing or the act
+  is left out. An act that its global track policy excludes gets no new list, neither here nor in the backfill below.
+- A corrected `ArtistIdentity` changes the list with the next refresh that finds songs.
+
+Playlists from before this table are added once, from their stored plans and without a provider call. A YouTube
+Music plan from that time does not say which video belongs to which artist, so its list comes with the next refresh.
+Run this in the release directory with the production environment:
+
+```bash
+.runtime/node --experimental-strip-types scripts/artist-repertoires.ts --backfill
+```
+
+It prints the number of playlists it read and the number of artists with songs per provider. Without `--backfill` it
+only reports the artists. A repeat changes nothing, and an older playlist never replaces a newer list. Songs that
+are older than a profile binding or track policy of the act are left out.
+
 ## Single-artist disambiguation
 
 An empty collaboration list requires exactly one reviewed search artist and one anchor.

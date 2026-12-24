@@ -2000,6 +2000,33 @@ main {
   font-weight: 800;
 }
 
+.artistRepertoire {
+  margin: 12px 0 28px;
+}
+
+.artistRepertoire ol {
+  margin: 0 0 8px;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.artistRepertoire li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.artistRepertoire iframe {
+  grid-column: 1 / -1;
+  width: 100%;
+  border: 0;
+}
+
 .freshnessNote {
   margin: 12px 0 0;
   color: var(--muted);

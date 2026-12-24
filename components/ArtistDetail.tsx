@@ -2,6 +2,7 @@
 
 import { sharedSeasonYear } from "@/lib/catalog/seasons";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import { ArtistRepertoire } from "./ArtistRepertoire";
 import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
 import type { Festival } from "@/lib/domain/festival";
@@ -141,6 +142,7 @@ export function ArtistDetail({
             </a>
           ))}
       </div>
+      <ArtistRepertoire repertoire={artist.repertoire} />
       {(artist.biography || artist.genres.length > 0) && (
         <section className="artistMetadata">
           <div>

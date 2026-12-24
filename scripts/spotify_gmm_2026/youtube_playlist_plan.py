@@ -126,20 +126,27 @@ def discover_plan(source, search=None):
             return candidate
 
     eligible_artists = {query.get("lineup_artist") or query["artist"] for query in queries}
-    ids, artists, duplicate_artists = [], set(), set()
+    ids, artists, duplicate_artists, matches = [], set(), set(), []
     for query in queries:
         candidate = search(query)
+        match = {
+            "artist": query.get("lineup_artist") or query["artist"],
+            "title": query["title"],
+            "source": query["source"],
+            "videoId": None,
+        }
+        matches.append(match)
         if not candidate:
             continue
         video = candidate.get("videoId")
         if not isinstance(video, str) or not VIDEO_ID.fullmatch(video):
             raise ValueError("Invalid discovered video")
-        artist = query.get("lineup_artist") or query["artist"]
         if video in ids:
-            duplicate_artists.add(artist)
+            duplicate_artists.add(match["artist"])
             continue
+        match["videoId"] = video
         ids.append(video)
-        artists.add(artist)
+        artists.add(match["artist"])
     if not ids:
         raise NoVerifiedSongs("youtube_discovery_empty")
     unmatched = eligible_artists - artists
@@ -165,6 +172,7 @@ def discover_plan(source, search=None):
         "artists": len(artists),
         "sourceTracks": len(queries),
         "eligibleArtists": len(eligible_artists),
+        "matches": matches,
     }
     if unmatched_reasons:
         plan['unmatchedReasons'] = unmatched_reasons

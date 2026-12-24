@@ -612,6 +612,14 @@ const translations = {
     checked: "checked",
     recentSetlists: "Recent setlists",
     viewSetlist: "View setlist",
+    repertoire: "Listen to this artist",
+    repertoireNone: "No verified songs yet.",
+    repertoirePlayerNote:
+      "These songs come from our festival playlists. " +
+      "Spotify or YouTube is contacted only when you open a player.",
+    repertoireOpenPlayer: "Open player",
+    repertoireClosePlayer: "Close player",
+    repertoireNoMatch: "No verified match",
     freshnessProfile: "Profile compared with MusicBrainz every {days} days",
     filterSearch: "Search festivals, artists or cities",
     shareDiscovery: "Share filters",
@@ -859,6 +867,14 @@ const translations = {
     checked: "geprüft",
     recentSetlists: "Aktuelle Setlists",
     viewSetlist: "Setlist ansehen",
+    repertoire: "Musik zum Reinhören",
+    repertoireNone: "Noch keine geprüften Titel.",
+    repertoirePlayerNote:
+      "Diese Titel stammen aus unseren Festival-Playlists. " +
+      "Eine Verbindung zu Spotify oder YouTube entsteht erst, wenn du einen Player öffnest.",
+    repertoireOpenPlayer: "Player öffnen",
+    repertoireClosePlayer: "Player schließen",
+    repertoireNoMatch: "Kein geprüfter Treffer",
     freshnessProfile: "Profil wird alle {days} Tage mit MusicBrainz abgeglichen",
     filterSearch: "Festivals, Künstler oder Städte durchsuchen",
     shareDiscovery: "Filter teilen",
@@ -1109,6 +1125,14 @@ const translations = {
     checked: "проверено",
     recentSetlists: "Недавние сетлисты",
     viewSetlist: "Открыть сетлист",
+    repertoire: "Послушать артиста",
+    repertoireNone: "Проверенных песен пока нет.",
+    repertoirePlayerNote:
+      "Эти песни взяты из наших фестивальных плейлистов. " +
+      "Соединение со Spotify или YouTube появится, только когда вы откроете плеер.",
+    repertoireOpenPlayer: "Открыть плеер",
+    repertoireClosePlayer: "Закрыть плеер",
+    repertoireNoMatch: "Нет подтверждённого совпадения",
     freshnessProfile: "Профиль сверяется с MusicBrainz каждые {days} дней",
     filterSearch: "Поиск по фестивалям, артистам и городам",
     shareDiscovery: "Поделиться фильтрами",
