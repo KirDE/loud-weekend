@@ -1,5 +1,9 @@
 import type { Festival } from "./domain/festival.ts";
-import { discoveryFavoriteSlugs, type DiscoveryLineups } from "./discovery-sort.ts";
+import {
+  discoveryFavoriteSlugs,
+  lineupsOfFestivals,
+  type DiscoveryLineups,
+} from "./discovery-sort.ts";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { festivalDateInterval } from "./festival-dates.ts";
 import { distanceKm, festivalGenres, type Coordinates } from "./festival-discovery.ts";
@@ -51,10 +55,6 @@ export function relatedFestivalData(
   const needed =
     candidates.map(({ shared }) => shared).sort((a, b) => b - a)[relatedLimit - 1] ?? 0;
   const related = candidates.flatMap(({ festival, shared }) => (shared < needed ? [] : [festival]));
-  const lineups = Object.fromEntries(
-    [item, ...related].map(({ slug }) => [slug, artistSlugsByFestival[slug] ?? []]),
-  );
-  const sent = new Set(Object.values(lineups).flat());
   return {
     festivals: related.map(
       ({ slug, name, editionYear, startDate, endDate, genres, coordinates }) => ({
@@ -67,12 +67,11 @@ export function relatedFestivalData(
         coordinates,
       }),
     ),
-    discoveryLineups: {
-      artistSlugsByFestival: lineups,
-      legacyFavoriteSlugs: Object.fromEntries(
-        Object.entries(legacyFavoriteSlugs).filter(([, slug]) => sent.has(slug)),
-      ),
-    },
+    // Without the artist names: the ranking does not use them.
+    discoveryLineups: lineupsOfFestivals([item, ...related], {
+      artistSlugsByFestival,
+      legacyFavoriteSlugs,
+    }),
   };
 }
 

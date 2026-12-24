@@ -54,6 +54,9 @@ Next.js writes the props of client components into the HTML, so everything a pag
   browser knows the favourites. Shared acts rank first, so `relatedFestivalData()` leaves out each festival with
   fewer shared acts than the third-best one. If fewer than three festivals share acts, favourites can bring up any
   festival of the season, and the page needs all of them.
+- Country and month pages send the line-ups, artist names and favourite names of the listed festivals only.
+  `lineupsOfFestivals()` cuts them from the complete line-ups, for the related festivals too. It keeps no name
+  that several artists of the whole catalogue share, even if only one of them plays at a listed festival.
 
 `tests/page-size.e2e.test.mjs` fails when a page of the large fixture exceeds its limit. The `release-tests` job
 runs it with the production build. To run it locally, create and migrate the database of step 1 above, run
@@ -65,6 +68,10 @@ the sizes of December 24:
 | `/en/`                                             | 1,623,069 B | 535,008 B | 600,000 B |
 | `/en/festivals/mobile-fest-1/`, enough shared acts | 1,191,799 B |  37,085 B |  50,000 B |
 | `/en/festivals/mobile-fest-100/`, every festival   | 1,192,168 B | 475,176 B | 530,000 B |
+| `/countries/de/`, 92 festivals                     |     ~617 KB |   ~260 KB | 290,000 B |
+| `/months/07/`, 92 festivals                        |     ~617 KB |   ~260 KB | 290,000 B |
+
+The sizes with `~` are calculated from the page data and the rendered content, not measured with a build.
 
 Find out what grew before you raise a limit. The target for the production catalogue is 200 KB per page.
 

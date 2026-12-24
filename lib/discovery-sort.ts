@@ -14,6 +14,27 @@ export type DiscoveryLineups = {
   artistNamesBySlug?: Readonly<Record<string, string>>;
 };
 
+/** The part of the catalogue's line-ups that a page with these festivals needs in the browser. */
+export function lineupsOfFestivals(
+  festivals: readonly Pick<Festival, "slug">[],
+  { artistSlugsByFestival, artistNamesBySlug = {}, legacyFavoriteSlugs }: DiscoveryLineups,
+): DiscoveryLineups {
+  const lineups = Object.fromEntries(
+    festivals.map(({ slug }) => [slug, artistSlugsByFestival[slug] ?? []]),
+  );
+  const acts = new Set(Object.values(lineups).flat());
+  return {
+    artistSlugsByFestival: lineups,
+    artistNamesBySlug: Object.fromEntries(
+      Object.entries(artistNamesBySlug).filter(([slug]) => acts.has(slug)),
+    ),
+    // Filtered, not built again: a name that several artists of the catalogue share stays left out.
+    legacyFavoriteSlugs: Object.fromEntries(
+      Object.entries(legacyFavoriteSlugs).filter(([, slug]) => acts.has(slug)),
+    ),
+  };
+}
+
 export function uniqueFavoriteSlugs(artists: readonly ArtistKey[], current: ReadonlySet<string>) {
   const matches = new Map<string, string | null>();
   for (const artist of artists) {

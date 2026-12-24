@@ -14,7 +14,15 @@ const item = {
   completeness: "partial",
   provenance: [],
 };
-const elsewhere = { ...item, slug: "elsewhere", headliners: ["Act Elsewhere"], lineup: [] };
+const elsewhere = {
+  ...item,
+  slug: "elsewhere",
+  countryCode: "FI",
+  startDate: "2027-08-10",
+  endDate: "2027-08-12",
+  headliners: ["Act Elsewhere"],
+  lineup: [],
+};
 const catalogue = {
   festivals: [item, elsewhere],
   editions: [item],
@@ -25,13 +33,25 @@ const catalogue = {
   ],
   playlists: {},
   editionPlaylists: {},
-  discoveryLineups: { artistSlugsByFestival: {}, legacyFavoriteSlugs: {} },
+  discoveryLineups: {
+    artistSlugsByFestival: {
+      [item.slug]: ["sample-artist", "second-artist"],
+      elsewhere: ["act-elsewhere"],
+    },
+    artistNamesBySlug: {
+      "sample-artist": "Sample Artist",
+      "second-artist": "Second Artist",
+      "act-elsewhere": "Act Elsewhere",
+    },
+    legacyFavoriteSlugs: { "Old Sample Name": "sample-artist", "Act Elsewhere": "act-elsewhere" },
+  },
 };
 const routes = {
   festival: ["festivals/[slug]", { slug: item.slug }],
   localizedFestival: ["[lang]/festivals/[slug]", { lang: "de", slug: item.slug }],
   edition: ["festivals/[slug]/[year]", { slug: item.slug, year: "2027" }],
   country: ["countries/[code]", { code: "de" }],
+  month: ["months/[month]", { month: "06" }],
 };
 
 // Run the real route with its database readers replaced and its content component left unrendered.
@@ -55,7 +75,11 @@ async function openRoute([route, params]) {
     "@/lib/catalog/public-history": { readEditionHistory: async () => [] },
     "@/components/EditionHistory": { EditionHistory: () => null },
     "@/components/FestivalDetail": { FestivalDetail: content },
-    "@/components/PublicCatalogPages": { FestivalEditionContent: content, CountryContent: content },
+    "@/components/PublicCatalogPages": {
+      FestivalEditionContent: content,
+      CountryContent: content,
+      MonthContent: content,
+    },
   };
   const source = await readFile(new URL(`../app/${route}/page.tsx`, import.meta.url), "utf8");
   const { code } = await transform(source, { loader: "tsx", jsx: "automatic", format: "cjs" });
@@ -105,6 +129,18 @@ for (const name of ["festival", "localizedFestival", "edition"]) {
       );
       assert.doesNotMatch(JSON.stringify(props.festivals), /Act Elsewhere/);
     }
+  });
+}
+
+for (const name of ["country", "month"]) {
+  test(`${name} page: the browser receives only the line-ups of the listed festivals`, async () => {
+    const { props } = await openRoute(routes[name]);
+    assert.deepEqual(props.festivals, [item]);
+    assert.deepEqual(props.discoveryLineups, {
+      artistSlugsByFestival: { [item.slug]: ["sample-artist", "second-artist"] },
+      artistNamesBySlug: { "sample-artist": "Sample Artist", "second-artist": "Second Artist" },
+      legacyFavoriteSlugs: { "Old Sample Name": "sample-artist" },
+    });
   });
 }
 
