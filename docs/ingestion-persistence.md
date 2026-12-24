@@ -169,9 +169,9 @@ table.
 | --- | --- | --- | --- | --- |
 | Automatic import | no, read from the candidate | yes | yes | yes, except inventory sources |
 | Approved date correction of an import | corrected dates | yes | yes | yes, except inventory sources |
-| Signed roster decision | yes | yes | no | only for a [first line-up](#playlists-after-a-published-line-up) |
+| Signed roster decision | yes | yes | yes | only for a [first line-up](#playlists-after-a-published-line-up) |
 | Line-up decision with the `scopedLineupAdditions` scope | yes | yes | yes | yes |
-| Other reviewed line-up addition | yes | no | no | only for a first line-up |
+| Other reviewed line-up addition | yes | no | yes | only for a first line-up |
 | Admission or date decision | yes | yes | yes | no |
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
 | Organizer, camping or arrival decision | no | no | no | no |
@@ -180,6 +180,8 @@ table.
 The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
 with a supported event type, and a playlist refresh needs a changed roster. Every writer that adds an artist also
 serves the [followers of that artist](notifications.md), except for a change that the editor marks as a correction.
+An act alerts the followers of a festival once per edition, whichever writer adds it. A line-up decision for an
+archived or hidden edition alerts nobody.
 [Administrator alerts](notifications.md#approved-administrator-changes) can wait for a second decision. The first
 receipt keeps the wait as its reason in `omittedEffects`, even after the alert was sent.
 
@@ -252,8 +254,8 @@ prevents approval. The normal review flags stay on the stored diff.
 During repair both samples must still match the registered edition and
 its catalogue interval, including null dates. The parser cannot propose dates.
 
-These scopes preserve existing positions, record the observed clock and use
-existing artist-follow notifications. Additions to a published line-up
+These scopes preserve existing positions, record the observed clock and alert
+the followers of the festival and of each new artist. Additions to a published line-up
 [defer their playlists](#playlists-after-a-published-line-up).
 
 A source whose other facts may publish on their own can set `reviewLineupChanges`

@@ -3092,7 +3092,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
         { id: created.id, name: missing },
       ]);
     assert.equal(publication.playlistRefresh, null);
-    assert.deepEqual(publication.notificationOutbox, []);
+    assert.equal(publication.notificationOutbox.length, 2);
     assert.deepEqual((await observe()).result, { status: "unchanged" });
     assert.deepEqual(await publications(), [publication]);
     assert.deepEqual(await namesCreated(), [created]);
@@ -3118,7 +3118,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     [["lineup"], ["ticketStatus"]],
   );
   assert(timeline.every(({ playlistRefresh }) => !playlistRefresh));
-  assert.deepEqual(timeline[0].notificationOutbox, []);
+  assert.equal(timeline[0].notificationOutbox.length, 1);
 
   const fault = await observe(true);
   assert.deepEqual(fault.result, { status: "failed", reason: "parser_error" });
@@ -5208,7 +5208,7 @@ test("an undated announcement rechecks corrected credits before signed additions
   assert.equal(publications.length, 1);
   assert.deepEqual(publications[0].fields, ["lineup"]);
   assert.equal(publications[0].playlistRefresh, null);
-  assert.deepEqual(publications[0].notificationOutbox, []);
+  assert.equal(publications[0].notificationOutbox.length, 1);
 });
 
 test("a dated unranked entry appends reviewed artists without changing billing or dates", async (t) => {
@@ -5305,7 +5305,7 @@ test("a dated unranked entry appends reviewed artists without changing billing o
   assert.equal(publications[0].id, receipt.publicationId);
   assert.deepEqual(publications[0].fields, ["lineup"]);
   assert.equal(publications[0].playlistRefresh, null);
-  assert.deepEqual(publications[0].notificationOutbox, []);
+  assert.equal(publications[0].notificationOutbox.length, 2);
 });
 
 test("the stored reviewed roster capability adds only exact artists and replays its terminal receipt", async (t) => {
@@ -5459,7 +5459,7 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   assert.equal(publication?.id, applied.publicationId);
   assert.deepEqual(publication.fields, ["headliners", "lineup"]);
   assert.equal(publication.playlistRefresh, null);
-  assert.deepEqual(publication.notificationOutbox, []);
+  assert.equal(publication.notificationOutbox.length, 2);
   const notices = await db.notificationEvent.findMany({
     where: { festivalId: f.slug + ":" + String(editionYear), type: "ARTIST_ADDED" },
     select: { artistId: true },

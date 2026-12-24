@@ -213,8 +213,10 @@ billing group. `createUnresolvedArtists` also creates the displayed names with
 a null ID and zero owners. Existing positions, billing and omissions in the
 announcement stay as recorded in the catalogue. New identities have no
 provider binding. Approval publishes only the roster additions and records
-the mapping and evidence in the audit and publication receipts. Dates,
-admission and importer notification jobs stay outside this decision. If the
+the mapping and evidence in the audit and publication receipts. Dates and
+admission stay outside this decision. Followers of the festival get the
+[same alert as after an import](ingestion-persistence.md#effects-of-each-catalogue-writer),
+and a repeated approval sends no other. If the
 additions are the first line-up of the edition, approval also
 [queues its playlists](ingestion-persistence.md#playlists-after-a-published-line-up),
 and the workers then create them at the providers. Later additions leave the
