@@ -20,6 +20,12 @@ export function readSeasonAttendance(value: unknown): Record<string, Attendance>
   );
 }
 
+/**
+ * The account content that this browser last loaded or saved, by sync document kind.
+ * It is stored with the plan it belongs to. Losing it is safe: the next sync asks first.
+ */
+type SyncedDocuments = Record<string, { id: string; payload: unknown }>;
+
 type PlannerState = {
   favoriteFestivals: string[];
   favoriteArtists: string[];
@@ -29,6 +35,7 @@ type PlannerState = {
   tripBudgets?: TripBudgets;
   playlistExcludedArtists?: string[];
   savedFilters?: unknown;
+  syncedDocuments?: SyncedDocuments;
 };
 
 export function readEditionAttendance(
@@ -62,7 +69,7 @@ function applyLocalChanges<T>(
 ) {
   const result = new Map(Object.entries(remote));
   for (const key of new Set([...Object.keys(expected), ...Object.keys(current)])) {
-    if (current[key] === expected[key]) continue;
+    if (sameValue(current[key], expected[key])) continue;
     if (Object.hasOwn(current, key)) result.set(key, current[key]);
     else result.delete(key);
   }
@@ -113,6 +120,12 @@ export function mergePlannerState(
           ),
         ) ?? current.playlistExcludedArtists)
       : (remote.playlistExcludedArtists ?? current.playlistExcludedArtists);
+  const budgetsFit = Object.keys(tripBudgets).length <= maxTripBudgets;
+  const syncedDocuments = { ...current.syncedDocuments, ...remote.syncedDocuments };
+  // At a limit this device keeps its own entries and has not taken over the account copy.
+  if (!budgetsFit) delete syncedDocuments.budgets;
+  if (remote.playlistExcludedArtists && playlistExcludedArtists === current.playlistExcludedArtists)
+    delete syncedDocuments.collections;
   return {
     favoriteFestivals: mergeSelection(
       current.favoriteFestivals,
@@ -131,10 +144,10 @@ export function mergePlannerState(
     ),
     attendance,
     seasonAttendance,
-    tripBudgets:
-      Object.keys(tripBudgets).length <= maxTripBudgets ? tripBudgets : (current.tripBudgets ?? {}),
+    tripBudgets: budgetsFit ? tripBudgets : (current.tripBudgets ?? {}),
     playlistExcludedArtists,
     savedFilters: readDiscoveryPreferences(filters),
+    ...(Object.keys(syncedDocuments).length > 0 && { syncedDocuments }),
   };
 }
 
@@ -185,12 +198,15 @@ export function parsePlannerState(value: string) {
     playlistFestivals: readSelection(parsed.playlistFestivals, (slug) => persistedSlug.test(slug)),
     playlistExcludedArtists: readPlaylistExclusions(parsed.playlistExcludedArtists),
     savedFilters: readDiscoveryPreferences(parsed.savedFilters),
+    ...(Object.hasOwn(parsed, "syncedDocuments") && {
+      syncedDocuments: record(parsed.syncedDocuments) as SyncedDocuments,
+    }),
   };
 }
 
 export type BrowserPlanner = ReturnType<typeof parsePlannerState>;
 
-function sameValue(left: unknown, right: unknown): boolean {
+export function sameValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
   if (Array.isArray(left) || Array.isArray(right))

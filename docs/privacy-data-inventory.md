@@ -18,6 +18,9 @@ This is an engineering inventory for the review in [#430](https://github.com/Kir
 
 The authenticated export provides a session-scoped JSON download of allowlisted product data. It omits authentication secrets, bearer share URLs, provider credentials, push endpoints and internal diagnostics. It also omits group-trip records and plans stored only in the browser. It does not clear the browser or revoke sessions. Token expiration, disabling a setting, logout and account deletion have different effects; none should be described as equivalent.
 
+The planner keeps a copy of the last synchronized account documents in the
+[browser's storage](../lib/planner-storage.ts); "Clear local data" removes it, but signing out does not.
+
 ## Inputs for operator review
 
 - The operator and public contact in the [EN/DE/RU draft](legal-notices-draft.json) come from
