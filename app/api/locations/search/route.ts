@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { normalizeOriginName, readOriginCountries, searchOrigins } from "@/lib/origin-gazetteer";
 import { requestHasTrustedOrigin } from "@/lib/request-origin";
@@ -30,7 +31,7 @@ export async function GET() {
 export async function POST(request: Request) {
   if (!requestHasTrustedOrigin(request))
     return Response.json({ error: "Untrusted origin" }, { status: 403, headers });
-  const body = input.safeParse(await request.json().catch(() => null));
+  const body = input.safeParse(await readSmallJson(request));
   if (!body.success)
     return Response.json({ error: "Invalid place search" }, { status: 400, headers });
   const result = await searchOrigins(db, body.data);

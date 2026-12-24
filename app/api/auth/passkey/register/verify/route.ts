@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { verifyRegistrationResponse, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { createSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
@@ -13,7 +14,7 @@ const responseSchema = z.object({ id: z.string().min(1).max(2048) }).passthrough
 export async function POST(request: Request) {
   const originError = rejectUntrustedOrigin(request);
   if (originError) return originError;
-  const parsed = responseSchema.safeParse(await request.json().catch(() => null));
+  const parsed = responseSchema.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid passkey response.");
   const ceremony = await consumePasskeyCeremony("registration");
   if (!ceremony) return error("Passkey registration expired. Please try again.", 400);

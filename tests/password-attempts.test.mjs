@@ -58,6 +58,7 @@ function handlers({ compare, beforeLookup = () => {} } = {}) {
       error: (message, status = 400) => Response.json({ error: message }, { status }),
     },
     "@/lib/admin-operator-identity": { isOperatorEmail: () => false },
+    "@/lib/bounded-json": { readSmallJson: (request) => request.json() },
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
     "@prisma/client": require("@prisma/client"),
   };

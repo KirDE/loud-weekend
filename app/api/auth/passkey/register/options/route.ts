@@ -1,5 +1,6 @@
 import { generateRegistrationOptions } from "@simplewebauthn/server";
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
 import { error } from "@/lib/api";
@@ -11,7 +12,7 @@ const input = z.object({ email: z.email() });
 export async function POST(request: Request) {
   const originError = rejectUntrustedOrigin(request);
   if (originError) return originError;
-  const parsed = input.safeParse(await request.json().catch(() => null));
+  const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("A valid email is required.");
   const email = parsed.data.email.trim().toLowerCase();
   if (

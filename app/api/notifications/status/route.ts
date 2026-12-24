@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { NotificationChannel, NotificationFrequency, NotificationStatus } from "@prisma/client";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { notificationProviderState } from "@/lib/notification-providers";
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
   if (originError) return originError;
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
-  const parsed = requestSchema.safeParse(await request.json().catch(() => null));
+  const parsed = requestSchema.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid channel.");
   if (!notificationProviderState()[parsed.data.channel])
     return error("This channel is unavailable.", 503);

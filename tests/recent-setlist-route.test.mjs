@@ -1,3 +1,4 @@
+import * as boundedJson from "../lib/bounded-json.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -30,6 +31,7 @@ async function handler({ error, signedIn = true, connected = true, tokenError } 
       requireUser: async () => (signedIn ? { id: "synthetic" } : null),
       error: (message, status) => Response.json({ error: message }, { status }),
     },
+    "@/lib/bounded-json": boundedJson,
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
     "@/lib/spotify": {
       SpotifyReconnectRequired,

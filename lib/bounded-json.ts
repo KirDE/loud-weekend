@@ -24,3 +24,8 @@ export async function readBoundedJson(
     while (!(await reader.read().catch(() => ({ done: true }))).done);
   }
 }
+
+/** Any visitor can call these routes, and their documented input stays far below this size. */
+export async function readSmallJson(request: Request) {
+  return (await readBoundedJson(request, 32 * 1024)).value;
+}

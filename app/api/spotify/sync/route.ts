@@ -1,5 +1,6 @@
 import { Prisma, SyncKind } from "@prisma/client";
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { spotifyAccessToken, spotifyDeadline, spotifyEndpoints } from "@/lib/spotify";
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
     return error("The signed-in account changed.", 409);
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
   if (!connection) return error("Connect Spotify first.", 409);
-  const parsed = input.safeParse(await request.json().catch(() => null));
+  const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Collections revision is required.", 400);
   const previous = await db.syncDocument.findUnique({
     where: { userId_kind: { userId: user.id, kind: SyncKind.COLLECTIONS } },

@@ -4,6 +4,7 @@ import {
   RecentSetlistRateLimit,
   NoRecentSetlistTracks,
 } from "@/lib/catalog/recent-setlists";
+import { readBoundedJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import {
@@ -29,6 +30,8 @@ import {
 } from "@/lib/playlist-selection";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
+// The longest valid selection stays below this size.
+const maxBodyBytes = 256 * 1024;
 const label = z.string().trim().min(1).max(200);
 const depth = z.enum(playlistDepths).optional();
 const payload = z.union([
@@ -71,7 +74,7 @@ export async function POST(request: Request) {
   if (originError) return originError;
   const user = await requireUser();
   if (!user) return error("Sign in before creating a playlist.", 401);
-  const parsed = payload.safeParse(await request.json().catch(() => null));
+  const parsed = payload.safeParse((await readBoundedJson(request, maxBodyBytes)).value);
   if (!parsed.success) return error("Select at least one valid festival lineup.", 400);
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
   const needsSpotify = () =>

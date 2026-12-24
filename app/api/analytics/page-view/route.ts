@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readSmallJson } from "@/lib/bounded-json";
 import { ANALYTICS_CONSENT_HEADER } from "@/lib/privacy-analytics.mjs";
 import { db } from "@/lib/db";
 import { countedPath } from "@/lib/page-view-path";
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
       { error: "Content-Type must be application/json." },
       { status: 415, headers: responseHeaders },
     );
-  const parsed = pageView.safeParse(await request.json().catch(() => null));
+  const parsed = pageView.safeParse(await readSmallJson(request));
   if (!parsed.success)
     return Response.json(
       { error: "Invalid page view." },
