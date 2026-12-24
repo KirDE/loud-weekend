@@ -111,6 +111,7 @@ jobs:
       - run: node --import tsx --test tests/youtube-recovery.e2e.test.ts
       - run: npm run test:sources
       - run: npm run test:catalog-db
+      - run: node --import tsx --test tests/admin-festival-drafts.e2e.test.ts
       - run: node --import tsx --test tests/ticket-offer-proposals.e2e.test.ts
       - run: npm run test:ingestion-db
       - run: node --import tsx --test tests/initial-playlist-publication.e2e.test.ts

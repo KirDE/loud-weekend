@@ -1,3 +1,4 @@
+import { CanonicalReviewConflict } from "./admin-review-conflict.ts";
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -297,7 +298,8 @@ async function replaceLineup(
   const cancelled = existing.filter(({ status }) => status === "CANCELLED");
   const current = announced.map(({ artist }) => artist.name);
   if (same(current, names)) return null;
-  if (expected && !same(current, expected)) throw new Error("Stale reviewed lineup");
+  if (expected && !same(current, expected))
+    throw new CanonicalReviewConflict("Stale reviewed lineup");
   const other = await db.lineupEntry.findMany({
     where: { editionId, billing: otherBilling },
     include: { artist: true },
@@ -404,7 +406,7 @@ async function applyFestivalChanges(
     throw new Error(`Ambiguous current edition for ${input.festivalSlug}`);
   const edition = festival.editions[0];
   if (input.expectedEditionId !== undefined && edition.id !== input.expectedEditionId)
-    throw new Error("Reviewed edition is no longer current");
+    throw new CanonicalReviewConflict("Reviewed edition is no longer current");
   if (input.expectedYear !== undefined && edition.year !== input.expectedYear)
     throw new Error(
       `Candidate edition ${input.expectedYear} does not match catalogue edition ${edition.year}`,
@@ -452,7 +454,9 @@ async function applyFestivalChanges(
         const next = trimFact(change.after);
         if (typeof next !== "string" || !next) throw new Error(`Invalid ${change.field}`);
         if (input.strictBefore && !same(current, before) && !same(current, next))
-          throw new Error(`Stale ${change.field} value for ${input.festivalSlug}`);
+          throw new CanonicalReviewConflict(
+            `Stale ${change.field} value for ${input.festivalSlug}`,
+          );
         if (!same(current, next)) {
           await db.festival.update({ where: { id: festival.id }, data: { [change.field]: next } });
           changed = true;
@@ -465,7 +469,9 @@ async function applyFestivalChanges(
         const next = proposed.get(change.field);
         const before = change.before === "" ? null : change.before;
         if (input.strictBefore && !same(current, before) && !same(current, next))
-          throw new Error(`Stale ${change.field} value for ${input.festivalSlug}`);
+          throw new CanonicalReviewConflict(
+            `Stale ${change.field} value for ${input.festivalSlug}`,
+          );
         if (!same(current, next)) {
           await db.festivalEdition.update({
             where: { id: edition.id },
@@ -484,7 +490,7 @@ async function applyFestivalChanges(
           !same(current, normalizeTicketLink(change.before)) &&
           !same(current, next)
         )
-          throw new Error(`Stale ticketsUrl value for ${input.festivalSlug}`);
+          throw new CanonicalReviewConflict(`Stale ticketsUrl value for ${input.festivalSlug}`);
         if (!same(current, next)) {
           await db.festivalEdition.update({
             where: { id: edition.id },
@@ -502,7 +508,7 @@ async function applyFestivalChanges(
           ];
         if (!next) throw new Error(`Invalid festival status: ${String(change.after)}`);
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
-          throw new Error(`Stale status value for ${input.festivalSlug}`);
+          throw new CanonicalReviewConflict(`Stale status value for ${input.festivalSlug}`);
         if (edition.status !== next) {
           await db.festivalEdition.update({ where: { id: edition.id }, data: { status: next } });
           changed = true;
@@ -515,7 +521,7 @@ async function applyFestivalChanges(
           ticketStatuses[String(change.after).toLocaleLowerCase() as keyof typeof ticketStatuses];
         if (!next) throw new Error(`Invalid ticket status: ${String(change.after)}`);
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
-          throw new Error(`Stale ticketStatus value for ${input.festivalSlug}`);
+          throw new CanonicalReviewConflict(`Stale ticketStatus value for ${input.festivalSlug}`);
         if (edition.ticketStatus !== next) {
           await db.festivalEdition.update({
             where: { id: edition.id },
@@ -1235,6 +1241,7 @@ export async function publishAdminFestivalChange(
       afterValue: unknown;
       sourceEvidence: unknown;
       parserRunId: string | null;
+      draftId?: string | null;
     };
     actorLabel: string;
   },
@@ -1265,7 +1272,7 @@ export async function publishAdminFestivalChange(
     editionYear?: number;
     editionId?: string;
   } | null;
-  const scoped = input.change.parserRunId ? evidence : null;
+  const scoped = input.change.parserRunId || input.change.draftId ? evidence : null;
   // Older parser runs recorded field evidence but not the edition that was read.
   // Never recover that binding from today's source configuration or current edition.
   if (
@@ -1279,6 +1286,11 @@ export async function publishAdminFestivalChange(
       "Refresh proposal is missing its edition binding. Run an edition-scoped refresh and review the new proposal.",
     );
   }
+  // Drafts queued before this binding existed cannot show whether the catalogue has changed since.
+  if (input.change.draftId && scoped?.kind !== "festival-draft")
+    throw new CanonicalReviewConflict(
+      "This draft does not record the catalogue value that it replaces. Queue the edit again.",
+    );
   const applied = await applyFestivalChanges(
     db,
     {
@@ -1286,7 +1298,7 @@ export async function publishAdminFestivalChange(
       expectedYear: scoped?.editionYear,
       expectedEditionId: scoped?.editionId,
       changes: [{ field: input.change.field, before: input.change.beforeValue, after: afterValue }],
-      strictBefore: Boolean(input.change.parserRunId),
+      strictBefore: Boolean(scoped),
     },
     artistResolver(db, observedAt),
   );

@@ -14,6 +14,16 @@ Use `USER` to revoke access. Review the target email and requested role before c
 
 After deployment, smoke-test `/admin` and `/api/admin` as anonymous, an allowlisted ordinary user, editor, and administrator accounts. Anonymous and ordinary-user requests must be denied, including when the ordinary user's email is allowlisted. Editors must be denied refresh with 403, and administrators must be able to trigger a refresh. Cross-origin mutation requests must return 403 for every role.
 
+## Festival and link drafts
+
+A saved draft records the current catalogue value of each changed field and the current edition.
+The review queue shows that value as "Current". Approval publishes the draft only while the catalogue
+still has this value and this edition. If an import or another review changed either of them, the approval
+changes nothing in the catalogue and the change ends as `CONFLICT`. Queue the edit again to review it
+against the newer value. A field that already has the drafted value is not a conflict.
+
+Drafts that were saved without this record also end as `CONFLICT` on approval and must be queued again.
+
 ## Correction reports
 
 The separate correction queue uses the same allowlist and role checks. Its reports record the authenticated reviewer ID and decision timestamp in a single conditional update. Neither decision publishes catalogue data. Submitted evidence URLs are checked against existing official hosts and are never fetched by the application.
