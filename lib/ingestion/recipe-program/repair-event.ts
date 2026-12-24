@@ -272,8 +272,12 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
   } catch (error) {
     const replay = await readAppliedRepair(db, event);
     if (replay && matchesSubmission(replay, command)) return replay;
-    if (error instanceof RecipeSelectionConflictError) return blocked("caseNotCurrent");
-    throw error;
+    if (!(error instanceof RecipeSelectionConflictError)) throw error;
+    // One error class reports both a lost race and a refusal. A case that is still current was refused.
+    const current = await readProgramRepairCase(db, { actorId, sourceId, caseId });
+    return current.status === "blocked"
+      ? blocked("caseNotCurrent")
+      : { ...blocked("selectionRefused"), detail: error.message };
   }
   const receipt = await readAppliedRepair(db, event);
   if (!receipt || !matchesSubmission(receipt, command))

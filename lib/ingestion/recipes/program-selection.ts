@@ -240,14 +240,14 @@ export const isArchiveProgramScope = (scope: {
   profile?: "candidate";
   evidenceAuthority?: { archiveOnly?: true };
 }) => scope.profile === "candidate" && scope.evidenceAuthority?.archiveOnly === true;
-export function isRequiredHtmlProgramScope(scope: ProgramSelectionEvidence) {
+export function isRequiredHtmlProgramScope(scope: ProgramSelectionEvidence | ProgramAuthority) {
   return (
     "profile" in scope &&
     !isOptionalHtmlProgramScope(scope) &&
     hasStoredVerificationChild(scope.evidenceAuthority.storedVerification)
   );
 }
-export function isOptionalHtmlProgramScope(scope: ProgramSelectionEvidence) {
+export function isOptionalHtmlProgramScope(scope: ProgramSelectionEvidence | ProgramAuthority) {
   return (
     "profile" in scope &&
     scope.evidenceAuthority.storedVerification?.completeCandidate?.optionalHtml === true
@@ -684,6 +684,19 @@ export async function matchesProgramRegistration(
   );
 }
 
+/** Name the rule that keeps a parser with an admission document from selection without proven tickets. */
+export function ordinaryAdmissionRefusal(
+  { linkedHtmlChain, pageSequence }: StoredProgramDraft["binding"],
+  scope: ProgramSelectionEvidence | ProgramAuthority,
+  candidate: { ticketSupplement?: unknown; warnings: readonly string[] },
+) {
+  const required =
+    isRequiredHtmlProgramScope(scope) || linkedHtmlChain || inventoryRoute(pageSequence);
+  return required && (!candidate.ticketSupplement || candidate.warnings.length)
+    ? "Executable recipe selection requires verified ordinary admission"
+    : undefined;
+}
+
 export async function prepareProgramSelection(
   draft: StoredProgramDraft,
   approval: ProgramSelectionEvidence,
@@ -812,15 +825,8 @@ export async function prepareProgramSelection(
         !matchesProgramAnnouncementInterval(baseline, proof.announcementInterval))
     )
       return blocked("Executable announcement interval does not match the reviewed edition");
-    if (
-      (isRequiredHtmlProgramScope(approval) ||
-        chain ||
-        inventoryRoute(draft.binding.pageSequence)) &&
-      (!("ticketSupplement" in proof.candidate) ||
-        !proof.candidate.ticketSupplement ||
-        proof.candidate.warnings.length)
-    )
-      return blocked("Executable recipe selection requires verified ordinary admission");
+    const refusal = ordinaryAdmissionRefusal(draft.binding, approval, proof.candidate);
+    if (refusal) return blocked(refusal);
     return {
       status: "verified" as const,
       documents: sealed.manifest.documents,
