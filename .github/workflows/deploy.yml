@@ -38,6 +38,7 @@ jobs:
           AUTH_SECRET: build-only-secret-that-is-never-used-at-runtime
           APP_URL: https://loudweekend.eu
           NEXT_PUBLIC_ANALYTICS_ENDPOINT: /api/analytics/page-view/
+          NEXT_PUBLIC_PRODUCT_EVENTS_ENABLED: ${{ vars.NEXT_PUBLIC_PRODUCT_EVENTS_ENABLED || 'false' }}
       - name: Build and package production container
         env:
           RELEASE_CONTAINER: "1"
@@ -92,6 +93,8 @@ jobs:
           SETLIST_API_KEY: ${{ secrets.SETLIST_API_KEY }}
           LEGAL_NOTICES_JSON: ${{ vars.LEGAL_NOTICES_JSON }}
           ACCOUNT_SELF_DELETION_ENABLED: ${{ vars.ACCOUNT_SELF_DELETION_ENABLED || 'false' }}
+          CALENDAR_SUBSCRIPTIONS_ENABLED: ${{ vars.CALENDAR_SUBSCRIPTIONS_ENABLED || '0' }}
+          PRODUCT_EVENTS_ENABLED: ${{ vars.PRODUCT_EVENTS_ENABLED || 'false' }}
         run: |
           for name in DATABASE_URL AUTH_SECRET APP_URL ADMIN_EMAILS INTERNAL_API_SECRET \
           ANALYTICS_OPERATOR_TOKEN ANALYTICS_RETENTION_TOKEN SPOTIFY_CLIENT_ID \
@@ -137,6 +140,8 @@ jobs:
               printf 'LEGAL_NOTICES_JSON_B64=%s\n' "$(printf '%s' "$LEGAL_NOTICES_JSON" | base64 -w0)"
             fi
             printf 'ACCOUNT_SELF_DELETION_ENABLED=%q\n' "$ACCOUNT_SELF_DELETION_ENABLED"
+            printf 'CALENDAR_SUBSCRIPTIONS_ENABLED=%q\n' "$CALENDAR_SUBSCRIPTIONS_ENABLED"
+            printf 'PRODUCT_EVENTS_ENABLED=%q\n' "$PRODUCT_EVENTS_ENABLED"
             printf 'DEPLOYED_COMMIT=%q\n' "$GITHUB_SHA"
           } > production.env
       - name: Upload and activate release

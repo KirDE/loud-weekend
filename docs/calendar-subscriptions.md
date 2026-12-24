@@ -31,8 +31,10 @@ client-address forwarding. Other paths retain their existing logs. This is
 installed on every release; a local webserver tweak would be overwritten.
 Keep request tracing and analytics from recording these URLs as well. Verify
 with a disposable canary that successful and failed feed requests leave no
-key in the actual edge/backend logs before enabling
-`CALENDAR_SUBSCRIPTIONS_ENABLED=1` in the application runtime. Disabled
+key in the actual edge/backend logs before enabling the feature. To enable it,
+set the GitHub Actions `production` environment variable
+`CALENDAR_SUBSCRIPTIONS_ENABLED` to `1` and run the deployment. Without the
+variable, every deployment turns subscriptions off. Disabled
 installations cannot issue or fetch links, but logged-in owners can revoke
 existing links. The
 management endpoint is authenticated and no-store; the feed is private,
