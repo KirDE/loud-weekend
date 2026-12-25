@@ -1,4 +1,5 @@
-export type ArtistSource = "official" | "spotify" | "musicbrainz" | "setlist.fm" | "wikimedia";
+export type ArtistSource =
+  "official" | "spotify" | "musicbrainz" | "wikidata" | "setlist.fm" | "wikimedia";
 
 /** The enrichment job compares a resolved profile with MusicBrainz again after this time. */
 export const profileCheckDays = 90;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AdminChange, Prisma } from "@prisma/client";
 import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
+import { linkNetwork } from "../artist-links";
 import { artistAliasIndex } from "./artist-aliases";
 
 const officialSite = { label: "Official site", source: "official" } as const;
@@ -45,14 +46,20 @@ function readSite(artist: Artist) {
   return rows[0];
 }
 
+// An unconfirmed address from MusicBrainz is what an editor confirms here, not another link.
+const unconfirmed = { source: "musicbrainz", verified: false } as const;
+
 function hasConflictingLink(artist: Artist, url: string, officialLinkId?: string) {
-  return artist.links.some((link) => link.url === url && link.id !== officialLinkId);
+  return artist.links.some(
+    (link) =>
+      link.url === url &&
+      link.id !== officialLinkId &&
+      (link.source !== unconfirmed.source || link.verified),
+  );
 }
 
 const conflictingLinkMessage = "This URL already belongs to a different artist link";
 
-const socialHost =
-  /^(?:www\.)?(?:instagram\.com|facebook\.com|tiktok\.com|x\.com|twitter\.com|youtube\.com)$/;
 const observation = {
   sourceUrl: z.string().max(2048),
   observedAt: z.string().datetime({ offset: true }),
@@ -79,6 +86,7 @@ function officialObservation(artist: Artist, proof: { sourceUrl: string; observe
   const evidence = new URL(urlValue(proof.sourceUrl));
   if (
     !site?.verified ||
+    site.withdrawnReason ||
     evidence.origin !== new URL(urlValue(site.url)).origin ||
     evidence.search ||
     evidence.hash
@@ -153,7 +161,7 @@ function reviewSocialLink(artist: Artist, value: unknown) {
   const url = new URL(urlValue(candidate.url));
   const { site, sourceUrl, observedAt } = officialObservation(artist, proof);
   if (
-    !socialHost.test(url.hostname) ||
+    !linkNetwork(url.href) ||
     url.port ||
     url.pathname === "/" ||
     url.search ||
@@ -268,8 +276,12 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
       // A reviewed official site must not overwrite an independent provider link.
       if (hasConflictingLink(artist, url, existing?.id))
         throw new CanonicalReviewConflict(conflictingLinkMessage);
+      await tx.artistLink.deleteMany({ where: { artistId: artist.id, url, ...unconfirmed } });
       if (existing) {
-        await tx.artistLink.update({ where: { id: existing.id }, data: { url, verified: true } });
+        await tx.artistLink.update({
+          where: { id: existing.id },
+          data: { url, verified: true, automatic: false, withdrawnReason: null },
+        });
       } else {
         const position = (artist.links.at(-1)?.position ?? -1) + 1;
         await tx.artistLink.create({

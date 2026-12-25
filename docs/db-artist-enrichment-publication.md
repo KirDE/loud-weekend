@@ -1,8 +1,8 @@
 # Artist enrichment publication
 
 The hourly `artist-enrichment` job (`scripts/enrich-artists.mjs`) looks up catalogue artists
-in MusicBrainz and fills missing identities, origins, genres and links. It never replaces a
-stored value.
+in MusicBrainz and fills missing identities, origins and genres. It never replaces a stored
+value. Then it checks the [official links](#official-links).
 
 ## Batches
 
@@ -41,6 +41,56 @@ hashes invalidate a previous receipt when evidence changes.
 Bounds of one batch: 1000 profile/review entries, 10 MB serialized evidence, bounded object depth
 and string length; credential-bearing evidence is refused without being echoed.
 
+## Official links
+
+Each run checks the website and the social profiles of at most 20 artists: never-checked artists first, then
+the oldest `Artist.linksCheckedAt`. An artist is due again after 14 days, or after one day while one of its
+links is withdrawn. The job requests the public addresses of every artist.
+
+It looks for new addresses only if the artist has a verified Spotify identity and a MusicBrainz ID. It
+publishes an address without a review only if all of this is true:
+
+- The MusicBrainz artist names the verified Spotify artist. The stored MusicBrainz ID alone is not enough,
+  because it can come from an equal name.
+- The MusicBrainz artist names the address, and so does the Wikidata item of the artist. MusicBrainz must
+  link exactly one item, and the item must state exactly this MusicBrainz ID.
+- The Wikidata statement is current. It does not count if all its references name MusicBrainz.
+- Both sources agree on no other address of the same kind. The kinds are the website, Instagram,
+  Facebook, X, TikTok and YouTube.
+- The address works.
+
+Every other address that MusicBrainz names stays unverified for the editorial review. The artist editor
+suggests such a website in the field of the official URL and lists the social profiles.
+
+[`artist-link-sources.ts`](../lib/catalog/artist-link-sources.ts) gives each address one HTTPS spelling without
+tracking parameters. It ignores addresses with other parameters and pages that are not a profile. Only an
+`official homepage` of MusicBrainz counts as a website. A `social network` address on any other network is ignored.
+
+The job requests each public address and each new one once per check:
+
+| Answer                                                      | Artist page                                       |
+| ----------------------------------------------------------- | ------------------------------------------------- |
+| 404, 410 or unknown host                                    | Leaves the link out (`withdrawnReason` is `gone`) |
+| Redirect to another site or network, which is not requested | Leaves the link out (`foreign`)                   |
+| Server error, timeout or invalid certificate                | Stays as it is; a new link waits (`unknown`)      |
+| Any other answer, also a refusal such as 403 or 429         | Shows the link                                    |
+
+A link returns as soon as a check finds it working. A deleted profile is not recognized if its network
+answers with a login page.
+
+An automatic link also leaves the page when the sources no longer agree on it. So a profile that changed in both
+sources is replaced, and one that changed in only one of them waits for the review. If MusicBrainz merges the
+artist into another one, its answer has another ID: the automatic links leave the page until the stored ID is
+corrected.
+
+The rule never changes an editorial decision. If an editor has queued, approved or rejected the website of an
+artist or a profile on one network, the rule leaves that website or network alone. An approved link stays
+approved, but the page leaves it out while the address is `gone` or `foreign`, and a withdrawn website is no
+source for a biography or a profile. To replace a wrong automatic website, submit the right one in the artist
+editor. Correct a wrong automatic profile in MusicBrainz or Wikidata.
+
+Each change has the audit entry `ARTIST_LINK_PUBLICATION` with the addresses of both sources and the answers.
+
 ## Operation
 
 `festival-radar-collection-artist-enrichment.timer` starts the job at minute 47. A deployment switches
@@ -48,9 +98,11 @@ the timer off and on together with the playlist timers. After each complete run
 `shared/collection-jobs/artist-enrichment/latest.json` contains:
 
 - `checked`, `failed`, `deferred` (due, but left for a later run) and `changed` fields of this run,
-  and `pausedUntil`, the end of the last long wait that MusicBrainz asked for;
+  and `pausedUntil`, the end of the last long wait that MusicBrainz or Wikidata asked for;
 - `catalogue`: all artists, how many are checked and resolved, the unresolved ones by reason, and how
-  many have genres and an origin.
+  many have genres and an origin;
+- `links`: `checked`, `failed` and `deferred` artists, those with a `changed` link, and how many artists have
+  a public website (`withWebsite`) and a public social profile (`withSocialProfile`).
 
 A failed run writes its reason to the journal and keeps the previous file:
 `journalctl -u festival-radar-collection@artist-enrichment.service`.

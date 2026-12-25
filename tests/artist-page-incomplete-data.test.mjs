@@ -114,6 +114,34 @@ test("a refresh interval is shown only with a real check of a resolved profile",
   }
 });
 
+test("each official link names its site or network, the artist and the new tab", async () => {
+  const link = { label: "Social profile", source: "musicbrainz", verified: true };
+  const links = [
+    { ...link, label: "Official site", source: "official", url: "https://artist.example.test/" },
+    { ...link, url: "https://www.instagram.com/artist/" },
+    { ...link, url: "https://x.com/artist" },
+    { ...link, url: "https://www.tiktok.com/@artist", withdrawnReason: "gone" },
+    { ...link, url: "https://www.facebook.com/artist", verified: false },
+  ];
+  for (const [language, website, newTab] of [
+    ["en", "Official website", "opens in a new tab"],
+    ["de", "Offizielle Website", "öffnet in einem neuen Tab"],
+    ["ru", "Официальный сайт", "откроется в новой вкладке"],
+  ]) {
+    const html = await renderStoredArtist({ links }, language);
+    for (const [label, { url }] of [
+      [website, links[0]],
+      ["Instagram", links[1]],
+      ["X", links[2]],
+    ]) {
+      const name = `aria-label="${label}: ${row.name} (${newTab})"`;
+      const anchor = `<a href="${url}" target="_blank" rel="noreferrer" ${name}>${label} ↗</a>`;
+      assert.ok(html.replaceAll("<!-- -->", "").includes(anchor), html);
+    }
+    assert.doesNotMatch(html, /tiktok|facebook/);
+  }
+});
+
 test("the sources section is left out only when nothing is stored for it", async () => {
   const empty = { identities: [], links: [], spotifyStatsCheckedAt: null };
   for (const identities of [[], [{ provider: "spotify", externalId: "" }]]) {

@@ -10,6 +10,7 @@ import {
   readEnrichmentState,
 } from "../lib/catalog/artist-enrichment-state.ts";
 import { artistBatch } from "../lib/catalog/artist-batch.ts";
+import { runArtistLinks } from "../lib/catalog/artist-link-job.ts";
 import { jobFailureReason } from "../lib/catalog/job-failure.ts";
 import { profileCheckDays } from "../lib/domain/artist.ts";
 import { retryAfterMs } from "../lib/notification-retry.ts";
@@ -68,30 +69,6 @@ async function request(url, pause, attempts = 4) {
       throw new Error(`musicbrainz_http_${response.status}`, { cause: { requestedWait } });
     await pause(Math.max(2 ** attempt * 1000, requestedWait));
   }
-}
-
-function relationLinks(relations = []) {
-  const allowed = new Map([
-    ["official homepage", "Official site"],
-    ["social network", "Social profile"],
-  ]);
-  return relations
-    .flatMap((relation) => {
-      const label = allowed.get(relation.type);
-      const url = relation.url?.resource;
-      let parsed;
-      try {
-        parsed = new URL(url);
-      } catch {
-        return [];
-      }
-      return label && parsed.protocol === "https:" && !parsed.username && !parsed.password
-        ? [{ label, url, source: "official", verified: true }]
-        : [];
-    })
-    .filter(
-      (item, index, links) => links.findIndex((candidate) => candidate.url === item.url) === index,
-    );
 }
 
 /**
@@ -206,7 +183,8 @@ export async function runEnrichment({
             .sort((a, b) => b.count - a.count)
             .slice(0, 5)
             .map(({ name: tag }) => tag),
-          links: relationLinks(artist.relations),
+          // A search result has no relations. lib/catalog/artist-link-job.ts reads the links.
+          links: [],
           provenance: [
             { field: "identity", source: "musicbrainz", url: sourceUrl, checkedAt },
             ...(artist.area?.name || artist["begin-area"]?.name
@@ -253,13 +231,39 @@ async function enrichmentCoverage(db) {
   };
 }
 
+const linkSources = {
+  fetchMusicBrainz: (id) =>
+    request(`https://musicbrainz.org/ws/2/artist/${id}?inc=url-rels&fmt=json`, sleep).catch(
+      (error) => {
+        // A deleted artist names no links any more.
+        if (error.message === "musicbrainz_http_404") return { id, relations: [] };
+        throw error;
+      },
+    ),
+  fetchWikidata: (item) =>
+    request(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${item}&props=claims&format=json`,
+      sleep,
+    ),
+};
+
 async function main() {
   const { db } = await import("../lib/db.ts");
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   let store;
   try {
     store = await claimOperationalState(db, "artist-enrichment");
-    process.stdout.write(`${JSON.stringify(await runEnrichment({ db, store }))}\n`);
+    const deadline = Date.now() + maxRunMs;
+    const enrichment = await runEnrichment({ db, store });
+    const links = await runArtistLinks({
+      db,
+      store,
+      ...linkSources,
+      pause: () => sleep(requestIntervalMs),
+      deadline,
+      longestWaitMs,
+    });
+    process.stdout.write(`${JSON.stringify({ ...enrichment, links })}\n`);
   } finally {
     await store?.release();
     await db.$disconnect();

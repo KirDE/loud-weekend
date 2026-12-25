@@ -8,6 +8,7 @@ import type { Festival } from "@/lib/domain/festival";
 import { type ArtistProfile, profileCheckDays } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
+import { linkNetwork, officialSiteLabel } from "@/lib/artist-links";
 import { countedNoun } from "@/lib/festival-count";
 import { localizedCountryName } from "@/lib/country-names";
 import { ArtistFavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
@@ -130,16 +131,21 @@ export function ArtistDetail({
         </Link>
         {artist.links
           .filter((link) => link.verified)
-          .map((link) => (
-            <a
-              href={link.url}
-              key={`${link.source}-${link.label}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {link.label} ↗
-            </a>
-          ))}
+          .map((link) => {
+            const website = link.label === officialSiteLabel && t("officialWebsite");
+            const label = linkNetwork(link.url) ?? (website || link.label);
+            return (
+              <a
+                href={link.url}
+                key={link.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t("artistLinkName", { label, artist: artist.name })}
+              >
+                {label} ↗
+              </a>
+            );
+          })}
       </div>
       {(artist.biography || artist.genres.length > 0) && (
         <section className="artistMetadata">
