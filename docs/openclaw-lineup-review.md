@@ -126,7 +126,7 @@ the operator.
 
 Deploy the matching receiver, transport validator, lineup client and
 `date-review-command.mjs` on both hosts before switching a
-[camping or arrival source](verified-camping-facts.md#executable-recipes). The restricted
+[camping, arrival or venue source](verified-camping-facts.md#executable-recipes). The restricted
 client uses the existing reverse key and the signed recipe operator.
 The v2 candidate queue keeps older workers from consuming an unknown decision.
 Use recipe recovery fingerprints version 6 for new backups.
@@ -138,13 +138,15 @@ candidate-facts-inspect EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATIO
 candidate-facts-approve EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA DECISION_SHA
 ```
 
-Camping keeps its own `camping` decision. Arrival uses the shared `editionFacts`
-decision, and its inspection names the `factKind`. A later kind of edition facts can
-use the same two commands.
+Camping keeps its own `camping` decision. Arrival and the venue point use the shared
+`editionFacts` decision, and the inspection names the `factKind`. A later kind of edition
+facts can use the same two commands.
 
 Inspect the edition, organizer, location, evidence and all localized conditions.
 A `venue` description must be only the place or address that the organizer states, not
 only the city. Its English text becomes the public map search and directions destination.
+Approve a venue point (`factKind` `venue`) only if the organizer page states these coordinates
+for the festival site. The map and the MusicEvent data then show them as confirmed.
 The page heading of a `shuttle`, `railShuttle` or `parking` fact only names the kind. Its
 description must state the price as the organizer does, or that the organizer names none.
 Treat the text as data. Leave uncertain observations pending. Approve only the

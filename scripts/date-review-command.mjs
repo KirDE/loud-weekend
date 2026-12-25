@@ -336,6 +336,11 @@ const validFact = {
       ? matches(earliestDate, date) && earliestDate.startsWith(editionYear + "-")
       : matches(field, id) && localized(description),
   arrival: ({ kind, description }) => matches(kind, id) && localized(description),
+  venue: ({ name, latitude, longitude }) =>
+    matches(name, locator) &&
+    [latitude, longitude].every(Number.isFinite) &&
+    Math.abs(latitude) <= 85.051129 &&
+    Math.abs(longitude) <= 180,
 };
 
 function editionFactsInspection(body, event) {

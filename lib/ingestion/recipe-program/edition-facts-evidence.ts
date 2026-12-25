@@ -4,6 +4,7 @@ import { officialSiteHost } from "../../official-site.ts";
 import { arrivalObservation } from "../../catalog/arrival-import.ts";
 import { campingObservation } from "../../catalog/camping-import.ts";
 import { reviewedEditionShape } from "../../catalog/reviewed-edition.ts";
+import { venueObservation } from "../../catalog/venue-import.ts";
 import { editionFactsCandidate, type EditionFactKind } from "../edition-facts.ts";
 import { programPage } from "../recipes/capture.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
@@ -21,6 +22,7 @@ export const editionFactsAuthority = z.strictObject({
 const factSchemas = {
   camping: campingObservation.shape.facts,
   arrival: arrivalObservation.shape.facts,
+  venue: venueObservation.shape.facts,
 };
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
 
@@ -59,8 +61,11 @@ export function verifyEditionFactsEvidence(
   )
     return blocked;
   const { facts } = parser.data;
+  const names = facts.map((fact) =>
+    "kind" in fact ? fact.kind : "field" in fact ? fact.field : "venue",
+  );
   if (
-    new Set(facts.map((fact) => ("kind" in fact ? fact.kind : fact.field))).size !== facts.length ||
+    new Set(names).size !== facts.length ||
     facts.some(
       (fact) =>
         "earliestDate" in fact &&

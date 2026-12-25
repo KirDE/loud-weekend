@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { ArrivalObservation } from "../catalog/arrival-import.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
+import type { VenueObservation } from "../catalog/venue-import.ts";
 import { INGESTION_SCHEMA_VERSION, type FestivalCandidate, type IngestionResult } from "./types.ts";
 
 /** Facts of one edition that a recipe may supply for review. Each kind has its own authority. */
-export const editionFactKinds = ["camping", "arrival"] as const;
+export const editionFactKinds = ["camping", "arrival", "venue"] as const;
 export type EditionFactKind = (typeof editionFactKinds)[number];
 type FactHolder = Partial<Record<EditionFactKind, unknown>>;
 type FactsIn<Holder extends FactHolder> = {
@@ -49,7 +50,7 @@ export function currentEditionFactEvidence(observedAt: string, now: Date) {
 export function editionFactsCandidate(
   kind: EditionFactKind,
   observation: Omit<ArrivalObservation, "facts"> & {
-    facts: ArrivalObservation["facts"] | CampingObservation["facts"];
+    facts: ArrivalObservation["facts"] | CampingObservation["facts"] | VenueObservation["facts"];
   },
   html: string,
   fetchedAt: string,
@@ -96,7 +97,7 @@ export function editionFactsReview(
 /** The published rows that an approval of this candidate would replace. */
 export async function storedEditionFacts(
   tx: Prisma.TransactionClient,
-  { camping, arrival }: Pick<FestivalCandidate, EditionFactKind>,
+  { camping, arrival, venue }: Pick<FestivalCandidate, EditionFactKind>,
 ) {
   if (camping)
     return tx.editionCampingFact.findMany({
@@ -111,5 +112,6 @@ export async function storedEditionFacts(
       where: { editionId: arrival.editionId, kind: { in: arrival.facts.map((fact) => fact.kind) } },
       orderBy: { kind: "asc" },
     });
+  if (venue) return tx.editionVenue.findMany({ where: { editionId: venue.editionId } });
   return [];
 }

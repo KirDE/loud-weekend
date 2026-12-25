@@ -1,7 +1,7 @@
 # Organizer camping and arrival guidance
 
-The site reads reviewed camping and arrival guidance from the matching festival edition in PostgreSQL. It
-does not ship guidance with the application or reuse it across years.
+The site reads reviewed camping and arrival guidance and the venue point from the matching festival edition
+in PostgreSQL. It does not ship them with the application or reuse them across years.
 
 A selected recipe stages a review-only observation. Publication needs the signed decision described in
 [Camping and arrival guidance](openclaw-lineup-review.md#camping-guidance). It checks the current edition,
@@ -13,12 +13,12 @@ unchanged facts moves their check date only, and an older check cannot replace a
 
 For an existing direct manual source, approve the exact parser and a separate
 verifier with the stored source authority. Use `directEntry`, one field and
-exactly `manualReview` and `publication` as effects. The field is `camping` or
-`arrival`. Select `profile: "candidate"`, the same field as the only entry of
+exactly `manualReview` and `publication` as effects. The field is `camping`,
+`arrival` or `venue`. Select `profile: "candidate"`, the same field as the only entry of
 `allowedFields` and `evidenceAuthority.<field>` containing the verifier `sha256`,
 `editionId`, `city`, `countryCode` and `organizerHost`. Use the version 5
 catalogue baseline. The source must match the current edition and the approved
-place and organizer. A recipe that is approved for one field cannot supply the other.
+place and organizer. A recipe that is approved for one field cannot supply another.
 
 Both programs receive the same single direct HTML capture. The parser returns
 `{candidate: {status: "parsed", facts}}`. The independent verifier checks the
@@ -37,9 +37,15 @@ the source. A kind without evidence has no row, and the page leaves it out.
 - `venue`: only the place or address that the organizer names, without dates,
   directions or other text. Do not derive it from the festival city. The English
   description is the public map search and the destination of the directions link
-  while the edition has no reviewed venue point. No recipe supplies that point yet.
+  while the edition has no reviewed venue point.
 - `shuttle`, `railShuttle` and `parking`: the heading on the page only names the kind. The
   description states the price or condition, or that the organizer names no price.
+
+The field `venue` supplies the venue point: exactly one fact with the `name`, `latitude` and
+`longitude` of the festival site in decimal degrees. All three must come from the organizer page.
+Convert degrees, minutes and seconds in both programs. Do not geocode an address and do not use the
+city coordinates of the catalogue. Withhold the result if the page states no coordinates. The approved
+point replaces the approximate city point on the map and adds coordinates to the MusicEvent data.
 
 ## Directions from the saved discovery origin
 
