@@ -197,7 +197,7 @@ festival, and the next call continues with it.
 | `wrongEdition` | The recipe and the request name different years, or the year is over. |
 | `wrongSource` | The recipe starts at another page than `source.url`, or the page is not on the official host. |
 | `submissionPending` | A visitor sent the same festival. An editor has to decide on that submission first. |
-| `submissionRejected` | An editor rejected this festival. Do not send it again. |
+| `submissionRejected` | The submission of an earlier request was rejected. Do not send it again. |
 | `evidenceSite` | `evidenceUrl` or the visitor's address is not on the official site. |
 | `evidenceName`, `evidenceEdition`, `evidenceCity`, `evidenceCountry` | The excerpt does not contain this fact. |
 | `unknownCountry` | The catalogue has no festival of this country. Check the code, then set `firstOfCountry`. |
@@ -213,6 +213,10 @@ festival, and the next call continues with it.
 | `selectionRefused` | The selection rules refused the recipe, or an administrator stopped this source. |
 | `concurrentChange` | Another request changed the same data. Repeat the request. |
 | `operationFailed` | The server stopped with an error, perhaps after a stored step. Repeat the same request. |
+
+A rejected entry of the public form does not stop the operation. An editor may have rejected only its incomplete
+data. The operation then records a submission of its own, and the first audit entry of this submission names the
+rejected one as `rejectedSubmission`.
 
 The relay of the key names `invalidRequest` and `operationFailed`. The route itself answers these two with an
 HTTP error and an `error` text. If `operationFailed` stays, an administrator has to find the cause. An

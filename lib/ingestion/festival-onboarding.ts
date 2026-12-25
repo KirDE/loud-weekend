@@ -141,17 +141,38 @@ function readRecipe({ festival, editionYear, source, recipe }: Command) {
 }
 type Recipe = ReturnType<typeof readRecipe>;
 
-/** Find the festival of an earlier call, or prove that the catalogue does not have it. */
-function readProgress(db: PrismaClient, { festival, editionYear }: Command, actorId: string) {
-  return db.$transaction(async (tx) => {
-    await requireRecipeAdministrator(tx, actorId);
-    const submission = await tx.festivalSubmission.findUnique({
-      where: {
-        fingerprint: submissionFingerprint(festival.name, editionYear, festival.officialUrl),
-      },
+const formEntry = z.object({ source: z.literal("public-form") });
+
+/**
+ * Find the submission that decides here. A rejected entry of the public form does not. The form still finds
+ * it by its unique fingerprint, so the operation derives another one from it for a submission of its own.
+ */
+async function readSubmission(tx: Prisma.TransactionClient, { festival, editionYear }: Command) {
+  const find = (fingerprint: string) =>
+    tx.festivalSubmission.findUnique({
+      where: { fingerprint },
       include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
     });
-    const reference = submission?.publicReference;
+  const shared = submissionFingerprint(festival.name, editionYear, festival.officialUrl);
+  const submission = await find(shared);
+  // The first audit entry tells the origin.
+  if (
+    submission?.status !== "REJECTED" ||
+    !formEntry.safeParse(submission.audit[0]?.detail).success
+  )
+    return { submission, fingerprint: shared };
+  const fingerprint = submissionDigest(`onboarding|${shared}`);
+  const rejectedSubmission = submission.publicReference;
+  return { submission: await find(fingerprint), fingerprint, rejectedSubmission };
+}
+
+/** Find the festival of an earlier call, or prove that the catalogue does not have it. */
+function readProgress(db: PrismaClient, command: Command, actorId: string) {
+  const { festival, editionYear } = command;
+  return db.$transaction(async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    const found = await readSubmission(tx, command);
+    const { submission } = found;
     if (submission?.status === "PENDING") refuse("submissionPending", submission.publicReference);
     if (submission?.status === "REJECTED") refuse("submissionRejected", submission.publicReference);
     const link = submission && readSubmissionEditionLink(submission.audit);
@@ -161,7 +182,7 @@ function readProgress(db: PrismaClient, { festival, editionYear }: Command, acto
       for (const field of ["slug", "name", "countryCode", "city", "officialUrl"] as const)
         if (draft[field] !== festival[field])
           refuse("identityChanged", `${field} of ${link.slug} differs from the first call`);
-      return { reference, editionId: link.editionId };
+      return { ...found, editionId: link.editionId };
     }
     const checked = await checkNewFestival(
       tx,
@@ -172,7 +193,7 @@ function readProgress(db: PrismaClient, { festival, editionYear }: Command, acto
     if (checked.refused) refuse(checked.refused);
     if (checked.candidates.length)
       refuse("duplicateFestival", checked.candidates.map(({ slug }) => slug).join(", "));
-    return { reference, editionId: undefined };
+    return { ...found, editionId: undefined };
   });
 }
 
@@ -246,14 +267,14 @@ async function createFestival(
   db: PrismaClient,
   { festival, editionYear, reason, access }: Command,
   actorId: string,
-  submitted?: string,
+  { submission, fingerprint, rejectedSubmission }: Awaited<ReturnType<typeof readSubmission>>,
 ) {
-  const reference = submitted ?? randomBytes(18).toString("base64url");
-  if (!submitted)
+  const reference = submission?.publicReference ?? randomBytes(18).toString("base64url");
+  if (!submission)
     await db.festivalSubmission.create({
       data: {
         publicReference: reference,
-        fingerprint: submissionFingerprint(festival.name, editionYear, festival.officialUrl),
+        fingerprint,
         name: festival.name,
         editionYear,
         officialUrl: festival.officialUrl,
@@ -263,7 +284,14 @@ async function createFestival(
         reviewedById: actorId,
         reviewNote: reason,
         audit: {
-          create: { action: "APPROVED", actorId, detail: { source: access ?? "administrator" } },
+          create: {
+            action: "APPROVED",
+            actorId,
+            detail: {
+              source: access ?? "administrator",
+              ...(rejectedSubmission && { rejectedSubmission }),
+            },
+          },
         },
       },
     });
@@ -455,7 +483,7 @@ export async function onboardFestival(
   const { festival, source, reason } = command;
   try {
     const recipe = readRecipe(command);
-    const { reference, editionId: existing } = await readProgress(db, command, actorId);
+    const { editionId: existing, ...found } = await readProgress(db, command, actorId);
     const registered = await db.festivalSource.findUnique({
       where: { festivalSlug_url: { festivalSlug: festival.slug, url: source.url } },
       select: { id: true, recipeActivation: { select: { revision: true } } },
@@ -478,7 +506,7 @@ export async function onboardFestival(
       }));
     if (selected) refuse("sourceConflict", selected.url);
     const observed = await observe(db, command, recipe, requestForBinding);
-    const editionId = existing ?? (await createFestival(db, command, actorId, reference));
+    const editionId = existing ?? (await createFestival(db, command, actorId, found));
     const { sourceId } = await step("sourceConflict", () =>
       registerRecipeSource(
         db,
