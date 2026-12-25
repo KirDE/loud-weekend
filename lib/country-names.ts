@@ -1,7 +1,7 @@
 const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 const regionCodes = letters.flatMap((first) => letters.map((second) => first + second));
-const regionNames = (locale: string) =>
-  new Intl.DisplayNames([locale], { type: "region", fallback: "none" });
+const regionNames = (locale: string, style: "long" | "short" = "long") =>
+  new Intl.DisplayNames([locale], { type: "region", fallback: "none", style });
 // Unions, test locales and parts of countries that Intl names like a country.
 const otherRegions = "AC CP CQ DG EA EU EZ IC QO TA UN XA XB ZZ".split(" ");
 
@@ -29,6 +29,16 @@ export function ownCountryNames(code: string) {
     const name = names.resolvedOptions().locale === locale && names.of(code);
     return name ? [name, name.toLocaleUpperCase(locale)] : [];
   });
+}
+
+/**
+ * The usual short names of a country in the languages of the site, such as UK. Compare them in their exact case.
+ * Intl has none for Czechia. US is left out because it is also a word in capitals: CONTACT US. Short names in
+ * other languages are left out for the same reason: the Welsh DU is a German word.
+ */
+export function shortCountryNames(code: string) {
+  const names = ["en", "de", "ru"].flatMap((locale) => regionNames(locale, "short").of(code) ?? []);
+  return [...names, ...(code === "CZ" ? ["ČR"] : [])].filter((name) => name !== "US");
 }
 
 /** Translate a stored English country name. A city, region or unknown name stays as published. */
