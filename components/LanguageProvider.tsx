@@ -641,6 +641,11 @@ const translations = {
     repertoireClosePlayer: "Close player",
     repertoireNoMatch: "No verified match",
     freshnessProfile: "Profile compared with MusicBrainz every {days} days",
+    setlistsRefreshed: "refreshed every {days} days",
+    mostPlayedLive: "Most played live recently",
+    mostPlayedBasis:
+      "Based on the setlists of {shows} shows between {from} and {to}. Covers are not counted.",
+    playedAtShows: "{played} of {shows} shows",
     filterSearch: "Search festivals, artists or cities",
     shareDiscovery: "Share filters",
     shareDiscoveryPrivacy:
@@ -898,6 +903,12 @@ const translations = {
     repertoireClosePlayer: "Player schließen",
     repertoireNoMatch: "Kein geprüfter Treffer",
     freshnessProfile: "Profil wird alle {days} Tage mit MusicBrainz abgeglichen",
+    setlistsRefreshed: "Aktualisierung alle {days} Tage",
+    mostPlayedLive: "Zuletzt am häufigsten live gespielt",
+    mostPlayedBasis:
+      "Grundlage sind die Setlists von {shows} Konzerten zwischen dem {from} und dem {to}. " +
+      "Coverversionen zählen nicht.",
+    playedAtShows: "bei {played} von {shows} Konzerten",
     filterSearch: "Festivals, Künstler oder Städte durchsuchen",
     shareDiscovery: "Filter teilen",
     shareDiscoveryPrivacy:
@@ -1158,6 +1169,10 @@ const translations = {
     repertoireClosePlayer: "Закрыть плеер",
     repertoireNoMatch: "Нет подтверждённого совпадения",
     freshnessProfile: "Профиль сверяется с MusicBrainz каждые {days} дней",
+    setlistsRefreshed: "обновление каждые {days} дней",
+    mostPlayedLive: "Чаще всего играют на последних концертах",
+    mostPlayedBasis: "Период: {from} — {to}, сетлисты {shows} концертов. Каверы не учитываются.",
+    playedAtShows: "на {played} из {shows} концертов",
     filterSearch: "Поиск по фестивалям, артистам и городам",
     shareDiscovery: "Поделиться фильтрами",
     shareDiscoveryPrivacy:

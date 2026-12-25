@@ -19,6 +19,9 @@ case "$job" in
   artist-enrichment)
     "$current/.runtime/node" scripts/enrich-artists.mjs > "$output/latest.json.tmp"
     mv -f "$output/latest.json.tmp" "$output/latest.json" ;;
+  artist-setlists)
+    "$current/.runtime/node" --experimental-strip-types scripts/refresh-artist-setlists.ts > "$output/latest.json.tmp"
+    mv -f "$output/latest.json.tmp" "$output/latest.json" ;;
   source-monitor)
     # Exit 1 with a report means review is required; a run that breaks earlier prints no report.
     status=0

@@ -18,6 +18,8 @@ JSON output directories. The offline API is a live database export, not a fallba
 - Artist identity, [enrichment](db-artist-enrichment-publication.md) and Spotify statistics use
   their durable database state and bounded publishers. A job that a deployment stops releases its
   lease before it exits, and the next start continues from the saved state.
+- Set lists on artist pages: `festival-radar-collection-artist-setlists.timer` runs the
+  [set list job](artist-setlists.md). It is installed, but an operator must switch it on.
 - Source monitor: `festival-radar-collection-source-monitor.timer` writes its last complete
   report to `shared/collection-jobs/source-monitor/latest.json`. The service also fails when the
   report says `REVIEW_REQUIRED`. A run that fails without a report keeps the previous one.

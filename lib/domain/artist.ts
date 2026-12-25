@@ -15,6 +15,21 @@ export type ArtistRepertoire = Partial<
   Record<"spotify" | "youtube_music", { checkedAt: string; songs: RepertoireSong[] }>
 >;
 
+/** The set list job reads an artist again after this time, and the artist page says so. */
+export const setlistCheckDays = 7;
+
+export type ArtistLiveSets = {
+  checkedAt: string;
+  shows: ArtistProfile["recentSetlists"];
+  /** Null when too few recent shows have a set list with counted songs. */
+  mostPlayed: {
+    from: string;
+    to: string;
+    shows: number;
+    songs: { name: string; shows: number }[];
+  } | null;
+};
+
 export type ArtistProfile = {
   name: string;
   slug: string;
@@ -34,9 +49,10 @@ export type ArtistProfile = {
     sourceUrl: string;
   } | null;
   topTracks: string[];
-  /** Read for the artist page only. */
+  recentSetlists: { date: string; venue: string; city?: string; url: string }[];
+  /** Both are read for the artist page only. */
   repertoire?: ArtistRepertoire;
-  recentSetlists: { date: string; venue: string; url: string }[];
+  liveSets?: ArtistLiveSets;
   provenance: { field: string; source: ArtistSource; url: string; checkedAt: string }[];
   /** Last completed enrichment check, only for an artist with a verified MusicBrainz identity. */
   profileCheckedAt?: string;

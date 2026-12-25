@@ -3,6 +3,7 @@ import { cache } from "react";
 import { localizedAlternates } from "./seo";
 import { socialPreviewMetadata } from "./social-preview";
 import { readArtistRepertoire } from "./catalog/artist-repertoire";
+import { readArtistSetlists } from "./catalog/artist-setlists";
 import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
@@ -59,8 +60,16 @@ export const readArtistPage = cache(async (slug: string) => {
   const legacySlugs = Object.fromEntries(
     Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => slug === artist.slug),
   );
-  const repertoire = await readArtistRepertoire(slug);
-  return { artist: { ...artist, repertoire }, appearances, pastAppearances, legacySlugs };
+  const [repertoire, liveSets] = await Promise.all([
+    readArtistRepertoire(slug),
+    readArtistSetlists(slug),
+  ]);
+  return {
+    artist: { ...artist, repertoire, liveSets },
+    appearances,
+    pastAppearances,
+    legacySlugs,
+  };
 });
 
 export function artistMetadata(
