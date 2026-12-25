@@ -387,9 +387,13 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     setArtistLoading(false);
     if (!authenticated || artistQuery.trim().length < 2) return () => controller.abort();
     setArtistLoading(true);
-    void fetch(`/api/notifications/artists?q=${encodeURIComponent(artistQuery.trim())}`, {
-      signal: controller.signal,
-    })
+    // Each search reads all linked artists. After an abort, fetch rejects without a request.
+    void new Promise((resolve) => window.setTimeout(resolve, 250))
+      .then(() =>
+        fetch(`/api/notifications/artists?q=${encodeURIComponent(artistQuery.trim())}`, {
+          signal: controller.signal,
+        }),
+      )
       .then(async (response) => {
         if (!response.ok) throw new Error("Artist search failed");
         const data = await response.json();

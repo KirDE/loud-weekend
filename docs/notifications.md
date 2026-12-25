@@ -63,7 +63,8 @@ a provider request already in flight or a delivered message.
 
 Artist watches use the same authenticated preferences API with `artistId`,
 `eventType: ARTIST_ADDED`, and no festival restriction. Artist lookup is authenticated,
-limited to 20 linked identities and 2–100 search characters. Search failure keeps
+limited to 20 linked identities and 2–100 search characters. It matches and ranks names and aliases
+like the other artist searches (`lib/discovery-suggestions.ts`), so accents are optional. Search failure keeps
 saving disabled. Email verification and provider readiness are unchanged. The
 account export includes `artistWatches` (canonical ID, channel, cadence, state and
 timestamps, including effective activation); watches cascade with account/artist deletion, without exporting endpoints.
