@@ -2291,9 +2291,10 @@ for (const mode of [
     const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: approved.auditId } });
     assert.partialDeepStrictEqual(audit.metadata, { effects: ready.effects, intent: ready.intent });
     assert.equal(publication.playlistRefresh, null);
+    // One alert for each new act, also after the repeated approval above.
     assert.equal(
       await db.ingestionNotificationOutbox.count({ where: { publicationId: publication.id } }),
-      0,
+      2,
     );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();

@@ -1388,14 +1388,14 @@ async function scopedLineupPublicationEffects(
   const observedAt = new Date(lineupSource.observedAt);
   if (!Number.isFinite(observedAt.getTime()))
     throw new Error("Invalid reviewed lineup observation time");
-  const edition = await db.festivalEdition.findUniqueOrThrow({
+  await db.festivalEdition.findUniqueOrThrow({
     where: {
       id: input.editionId,
       year: input.editionYear,
       recordState: "CURRENT",
       festival: { slug: input.festivalSlug },
     },
-    select: { festival: { select: { slug: true, name: true } } },
+    select: { id: true },
   });
   const createdNames = new Map(created?.artists.map(({ id, name }) => [id, name]));
   if (
@@ -1416,20 +1416,40 @@ async function scopedLineupPublicationEffects(
     )
   )
     throw new Error("Reviewed lineup addition identity changed");
+  return { observedAt };
+}
+
+/** The alert that an import of the same acts has. Its keys let each act alert only once. */
+async function reviewedRosterAlert(
+  db: Prisma.TransactionClient,
+  { editionId, editionYear, festivalSlug }: ReviewedRosterPublication,
+  groups: readonly { field: "headliners" | "lineup"; group?: ReviewedRosterGroup }[],
+): Promise<PublicationEffects["festivalAlert"]> {
+  const { recordState, festival } = await db.festivalEdition.findUniqueOrThrow({
+    where: { id: editionId, year: editionYear, festival: { slug: festivalSlug } },
+    select: { recordState: true, festival: { select: { slug: true, name: true } } },
+  });
+  if (recordState !== "CURRENT")
+    return { none: "Only a current edition alerts the followers of its festival" };
+  const artists = await db.artist.findMany({
+    where: { id: { in: groups.flatMap(({ group }) => group?.artistIds ?? []) } },
+    select: { id: true, name: true },
+  });
   const names = new Map(artists.map(({ id, name }) => [id, name]));
-  return {
-    observedAt,
-    notificationEvents: notificationEventsForChanges(
-      { ...edition.festival, editionYear: input.editionYear },
-      artistIds.map((id) => ({
-        kind: "artist_added",
-        field: "lineup",
-        after: names.get(id)!,
-        reviewRequired: false,
-      })),
-      lineupSource.observedAt,
-    ),
-  };
+  return groups.flatMap(({ field, group }) =>
+    group
+      ? notificationEventsForChanges(
+          { ...festival, editionYear },
+          group.artistIds.map((id) => ({
+            kind: field === "headliners" ? "headliner_added" : "artist_added",
+            field,
+            after: names.get(id)!,
+            reviewRequired: false,
+          })),
+          group.lineupSource.observedAt,
+        )
+      : [],
+  );
 }
 
 async function publishReviewedRoster(
@@ -1486,6 +1506,7 @@ async function publishReviewedRoster(
           : "Reviewed official lineup additions",
     });
   }
+  const festivalAlert = await reviewedRosterAlert(db, input, groups);
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
@@ -1501,7 +1522,7 @@ async function publishReviewedRoster(
       ? {
           sourceNote,
           sourceClock: scopedEffects.observedAt,
-          festivalAlert: scopedEffects.notificationEvents,
+          festivalAlert,
           playlist: "refresh",
         }
       : {
@@ -1509,7 +1530,7 @@ async function publishReviewedRoster(
           sourceClock: advanceSourceClock
             ? new Date(Math.max(...observations))
             : { none: "This review records only the additions and their source notes" },
-          festivalAlert: { none: "Reviewed roster additions do not alert festival followers" },
+          festivalAlert,
           playlist: firstLineup
             ? "refresh"
             : { none: "Additive recipe review does not generate or refresh playlists" },

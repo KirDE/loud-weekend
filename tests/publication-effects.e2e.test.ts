@@ -231,7 +231,7 @@ test("each writer keeps its own effects of a catalogue change", () => {
     Object.fromEntries(Object.entries(outcomes).map(([writer, item]) => [writer, item.effects])),
     {
       "automatic import": effects(false, true, true, true),
-      "signed roster decision": effects(true, true, false, false),
+      "signed roster decision": effects(true, true, true, false),
       "line-up day import": effects(false, false, false, false),
       "timetable import": effects(false, false, true, false),
       "administrator change": effects(false, true, true, true),

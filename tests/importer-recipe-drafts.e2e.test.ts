@@ -4927,7 +4927,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   const health = await db.festivalSource.findUniqueOrThrow({ where });
   const jobs = () =>
     Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
-  const beforeJobs = await jobs();
+  const [playlistJobs, alerts] = await jobs();
   const blocked = (reason: string) => ({ status: "blocked", reason });
   await assert.rejects(inspectRecipeLineupIdentities(db, user.id, [added.id]), /administrator/);
   await assert.rejects(approveRecipeLineup(db, { ...input, actorId: user.id }), /administrator/);
@@ -5053,7 +5053,9 @@ test("sealed single-page lineup review appends only the exact approved existing 
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: noop.auditId } });
   const receipt = audit.metadata as { lineup: { evidence: { valueLocation: string } }[] };
   assert.equal(new Set(receipt.lineup.map(({ evidence }) => evidence.valueLocation)).size, 4);
-  assert.deepEqual(await jobs(), beforeJobs);
+  // Both new acts alert the followers of the festival once.
+  const afterJobs = [playlistJobs, alerts + 2];
+  assert.deepEqual(await jobs(), afterJobs);
   assert.deepEqual(await provenance(), recordedProvenance);
 
   const stale = { ...input, ...(await stage()).keys };
@@ -5111,7 +5113,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
     }),
     1,
   );
-  assert.deepEqual(await jobs(), beforeJobs);
+  assert.deepEqual(await jobs(), afterJobs);
 });
 
 test("native due dispatch defers a paused origin, stages an exact attempt and backs off stale selection", async (t) => {
@@ -5831,7 +5833,8 @@ test("isolated headliner publication appends without rebilling or queueing provi
         assert.equal(provenance.field, "headliners");
         assert.equal(provenance.url, source.url);
         assert.equal(provenance.checkedAt.toISOString(), observedAt);
-        assert.deepEqual(await queueSizes(tx), queues);
+        const [playlistJobs, alerts] = queues;
+        assert.deepEqual(await queueSizes(tx), [playlistJobs, alerts + 1]);
         throw rolledBack;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
