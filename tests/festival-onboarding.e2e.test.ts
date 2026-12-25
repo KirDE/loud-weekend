@@ -20,6 +20,11 @@ import {
   prepareRecipeImportEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  enableRecipeSource,
+  moveRecipeSource,
+  retireRecipeSource,
+} from "../lib/ingestion/recipes/source-move.ts";
 import { readSharedPlan } from "../lib/plan-share.ts";
 import { submissionFingerprint } from "../lib/submission-fingerprint.ts";
 import { reviewNewFestival } from "../lib/submission-new-festival.ts";
@@ -240,6 +245,19 @@ test("a corrected page replaces a source that never had a recipe", async () => {
     reason: "sourceConflict",
     detail: `${f.url}en/`,
   });
+  // An administrator can switch the unused source off and on and move it while the festival is hidden.
+  const unused = await db.festivalSource.findFirstOrThrow({
+    where: { festivalSlug: f.slug, url: f.url },
+  });
+  const reason = "Exercise the source operations of a hidden festival";
+  const scope = { sourceId: unused.id, editionId: unused.editionId!, expectedUrl: f.url, reason };
+  await retireRecipeSource(db, { operation: "retireSource", ...scope }, admin.id);
+  const enable = { operation: "enableSource", refreshPolicy: "daily", ...scope } as const;
+  assert.ok((await enableRecipeSource(db, enable, admin.id)).nextRunAt);
+  const url = `${f.url}de/`;
+  await moveRecipeSource(db, { operation: "moveSource", ...scope, url }, admin.id);
+  assert.equal((await db.festivalSource.findUniqueOrThrow({ where: { id: unused.id } })).url, url);
+  assert.equal(await visible(f.slug), false);
 });
 
 test("a repeated call continues after every interrupted step", async () => {

@@ -984,7 +984,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
   if the slot is still unchanged. The receipt alone proves only scheduling.
-- `moveSource` follows an official page to a new address. Supply `sourceId`,
+- `moveSource` follows an official page of a current or
+  [still hidden](festival-onboarding.md) edition to a new address. Supply `sourceId`,
   `editionId`, the registered `expectedUrl`, the new `url` and a short
   `reason`. A binding names the registered address, so select `target: null`
   first, move the source, then register and select a revision for the new
@@ -1003,8 +1004,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   candidates and publications stay. Nothing checks a current edition after its last enabled source, so
   that request needs `confirmLastSource: true`. The audit entry keeps the reason, the previous address
   and pin IDs, and whether it was the last source.
-- `enableSource` switches a disabled source of a current edition on again. Supply `sourceId`, `editionId`,
-  the registered `expectedUrl`, a `refreshPolicy` and a short `reason`. A selected recipe or a live lease
+- `enableSource` switches a disabled source of a current or still hidden edition on again. Supply `sourceId`,
+  `editionId`, the registered `expectedUrl`, a `refreshPolicy` and a short `reason`. A selected recipe or a live lease
   blocks the operation. It clears the old failures, review pin and expired lease, and the audit entry keeps
   the previous values. The source then behaves like a registered one: it stays unclaimed until a recipe is
   selected and first becomes due one regular cadence later. The operation fetches and publishes nothing.

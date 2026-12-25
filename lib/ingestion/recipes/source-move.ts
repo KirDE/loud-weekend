@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { importedEditionWhere } from "../../catalog/new-edition.ts";
+import { importedEditionSql, importedEditionWhere } from "../../catalog/new-edition.ts";
 import { mapSource, refreshCadence } from "../../sources/repository.ts";
 import type { RefreshPolicy } from "../types.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
@@ -108,9 +108,9 @@ async function lockDeselectedSource(
 const noLiveLease = Prisma.sql`
   ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
 `;
-/** Both updates name the source `s`. */
+/** Both updates name the source `s`. A hidden new edition counts as well. */
 const hasCurrentEdition = Prisma.sql`
-  EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
+  EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND ${importedEditionSql("e")}
     AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
 `;
 /** Only a claim clears the review pin or expired lease of a recipe, and no deselected source is claimed. */
