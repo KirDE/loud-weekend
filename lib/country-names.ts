@@ -18,6 +18,19 @@ export function countryList(locale: string) {
   );
 }
 
+/**
+ * The names of a country in its own languages: those for which Intl has a locale of this country, such as
+ * nl-BE and fr-BE. Each name also in capitals, because Greek and Turkish ones change more than the case.
+ */
+export function ownCountryNames(code: string) {
+  return regionCodes.flatMap((letters) => {
+    const locale = `${letters.toLowerCase()}-${code}`;
+    const names = regionNames(locale);
+    const name = names.resolvedOptions().locale === locale && names.of(code);
+    return name ? [name, name.toLocaleUpperCase(locale)] : [];
+  });
+}
+
 /** Translate a stored English country name. A city, region or unknown name stays as published. */
 export function localizedCountryName(name: string, locale: string) {
   // Georgia is also a US state, so this name alone does not identify the country.
