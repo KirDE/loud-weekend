@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import type { Coordinates } from "../festival-discovery.ts";
-import { isFestivalLink } from "../festival-input.ts";
+import { isFestivalLink, removedActs } from "../festival-input.ts";
 import type { OrganizerObservation } from "./edition-organizer.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { nearArtistIndex, nearNameReason } from "./artist-near-names.ts";
@@ -150,7 +150,7 @@ export function reviewedLineupNameConflicts(
   });
 }
 
-function stringList(value: unknown, field: string) {
+export function stringList(value: unknown, field: string) {
   // A structured roster is a full replacement, so dropping an invalid slot
   // could silently remove existing artists. Only text accepts blank lines, and it
   // has one artist per line because an official name can contain a comma.
@@ -1246,6 +1246,7 @@ export async function publishAdminFestivalChange(
     kind?: string;
     editionYear?: number;
     editionId?: string;
+    removal?: object;
   } | null;
   const scoped = input.change.parserRunId || input.change.draftId ? evidence : null;
   // Older parser runs recorded field evidence but not the edition that was read.
@@ -1265,6 +1266,15 @@ export async function publishAdminFestivalChange(
   if (input.change.draftId && scoped?.kind !== "festival-draft")
     throw new CanonicalReviewConflict(
       "This draft does not record the catalogue value that it replaces. Queue the edit again.",
+    );
+  if (
+    input.change.draftId &&
+    !scoped?.removal &&
+    Array.isArray(afterValue) &&
+    removedActs(stringList(input.change.beforeValue, input.change.field), afterValue).length
+  )
+    throw new CanonicalReviewConflict(
+      "This draft removes acts without an official page. Queue the edit again.",
     );
   const applied = await applyFestivalChanges(
     db,

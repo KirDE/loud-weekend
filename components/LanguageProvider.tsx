@@ -135,6 +135,12 @@ export const adminTranslations = {
     startDate: "Start date",
     endDate: "End date",
     headliners: "Headliners, one per line",
+    lineup: "Other acts, one per line",
+    removalNotice: "Official page about the removed acts",
+    removedActs: "Removed by this draft: {acts}.",
+    removalNoticeHelp:
+      "Enter a page on the official festival site that confirms this, " +
+      "for example the cancellation notice or the full lineup.",
     saveFestival: "Save festival draft",
     manualRefresh: "Manual refresh",
     refreshHelp:
@@ -292,6 +298,12 @@ export const adminTranslations = {
     startDate: "Startdatum",
     endDate: "Enddatum",
     headliners: "Headliner, einer pro Zeile",
+    lineup: "Weitere Acts, einer pro Zeile",
+    removalNotice: "Offizielle Seite zu den entfernten Acts",
+    removedActs: "Dieser Entwurf entfernt: {acts}.",
+    removalNoticeHelp:
+      "Eine Seite der offiziellen Festival-Website angeben, die das bestätigt, " +
+      "zum Beispiel die Absage oder das vollständige Line-up.",
     saveFestival: "Festivalentwurf speichern",
     manualRefresh: "Manuelle Aktualisierung",
     refreshHelp:
@@ -446,6 +458,12 @@ export const adminTranslations = {
     startDate: "Дата начала",
     endDate: "Дата окончания",
     headliners: "Хедлайнеры, по одному в строке",
+    lineup: "Остальные артисты, по одному в строке",
+    removalNotice: "Официальная страница об удалённых артистах",
+    removedActs: "Этот черновик удаляет: {acts}.",
+    removalNoticeHelp:
+      "Укажите страницу официального сайта фестиваля, где это подтверждено: " +
+      "например, сообщение об отмене выступления или полный лайнап.",
     saveFestival: "Сохранить черновик фестиваля",
     manualRefresh: "Ручное обновление",
     refreshHelp:

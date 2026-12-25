@@ -284,9 +284,12 @@ async function draftChanges(
       beforeValue: before[field] ?? null,
       afterValue: afterValue ?? null,
     }));
-  const queuedChanges: { field: string; beforeValue: unknown; afterValue: unknown }[] = [
-    ...changes,
-  ];
+  const queuedChanges: {
+    field: string;
+    beforeValue: unknown;
+    afterValue: unknown;
+    evidence?: object;
+  }[] = [...changes];
   if (spotifyProof) {
     if (artistDraft?.artistId !== spotifyProof.artistId)
       throw new CanonicalReviewConflict("The reviewed artist identity has changed");
@@ -317,7 +320,7 @@ async function draftChanges(
               }
             : {}),
   };
-  const data = queuedChanges.map(({ field, beforeValue, afterValue }) => ({
+  const data = queuedChanges.map(({ field, beforeValue, afterValue, evidence }) => ({
     field,
     resourceKind,
     resourceKey,
@@ -333,7 +336,7 @@ async function draftChanges(
             proof: spotifyProof,
             proofSha256: reviewedSpotifyIdentityEvidenceSha256(spotifyProof),
           }
-        : sourceEvidence,
+        : { ...sourceEvidence, ...evidence },
     confidence: 100,
     draftId: draft.id,
   }));

@@ -1,19 +1,21 @@
 import type { Festival, LineupBilling, Prisma } from "@prisma/client";
 import { catalogueConflict, invalidValues } from "../admin-request-error";
 import { countryList } from "../country-names";
-import { isFestivalLink, parseCoordinates } from "../festival-input";
-import { storedCoordinates } from "./publication";
+import { isFestivalLink, isRemovalNotice, parseCoordinates, removedActs } from "../festival-input";
+import { storedCoordinates, stringList } from "./publication";
 
 import { checkAddressChange } from "../ingestion/edition-lifecycle-proposal-store";
 
 const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 
-/** Check typed links and places, and return the values in the form that the approval publishes. */
+/** Check typed links, places and acts, and return the values in the form that the approval publishes. */
 function draftValues(values: Record<string, unknown>, festival: Festival) {
   const { coordinates, ...result } = values;
   for (const field of ["officialUrl", "ticketsUrl"] as const)
     if (Object.hasOwn(result, field) && !isFestivalLink(field, result[field]))
       throw invalidValues(`${field} must be a complete http or https address without credentials`);
+  for (const field of ["headliners", "lineup"] as const)
+    if (Object.hasOwn(result, field)) result[field] = stringList(result[field], field);
   if (Object.hasOwn(result, "country")) {
     const country = countryList("en").find(({ code }) => code === result.country);
     if (!country) throw invalidValues("Select the country by its ISO code");
@@ -27,11 +29,20 @@ function draftValues(values: Record<string, unknown>, festival: Festival) {
   return { ...result, coordinates: point && { city, country, ...point } };
 }
 
+/** Only the two act lists are arrays. The reviewer sees who leaves a list and the page that says so. */
+function removalEvidence(before: unknown, after: unknown, notice: unknown, officialUrl: string) {
+  const acts = Array.isArray(before) && Array.isArray(after) ? removedActs(before, after) : [];
+  if (!acts.length) return {};
+  if (!isRemovalNotice(notice, officialUrl))
+    throw invalidValues("Removed acts need a page on the official festival site that confirms it");
+  return { evidence: { removal: { acts, noticeUrl: notice.trim() } } };
+}
+
 /** Read what a draft replaces, in the form that publishAdminFestivalChange compares on approval. */
 export async function prepareFestivalDraft(
   tx: Prisma.TransactionClient,
   slug: string,
-  values: Record<string, unknown>,
+  { removalNotice, ...values }: Record<string, unknown>,
 ) {
   const festival = await tx.festival.findUnique({
     where: { slug },
@@ -69,12 +80,18 @@ export async function prepareFestivalDraft(
     headliners: roster("HEADLINER"),
     lineup: roster("LINEUP"),
   };
+  if (!Object.keys(values).length) throw invalidValues("Draft has no fields");
   return {
     editionId: edition.id,
     editionYear: edition.year,
     changes: Object.entries(draftValues(values, festival)).map(([field, afterValue]) => {
       if (!Object.hasOwn(current, field)) throw invalidValues("Unsupported festival field");
-      return { field, beforeValue: current[field], afterValue: afterValue ?? null };
+      return {
+        field,
+        beforeValue: current[field],
+        afterValue: afterValue ?? null,
+        ...removalEvidence(current[field], afterValue, removalNotice, festival.officialUrl),
+      };
     }),
   };
 }
