@@ -224,12 +224,12 @@ printf '%s\\n' "$*" >> "$FIXTURE/log"
 unit="\${@: -1}"
 [[ "$1" != restart ]] || cat "$FIXTURE/libexec/run-web-release" >> "$FIXTURE/log"
 case "$1" in
+  show) if [[ -f "$FIXTURE/system/$unit" ]]; then echo loaded; else echo not-found; fi ;;
   is-enabled) if [[ -f "$FIXTURE/state-$unit" ]]; then cut -d ' ' -f1 "$FIXTURE/state-$unit"; else echo disabled; fi ;;
   is-active) if [[ -f "$FIXTURE/state-$unit" ]]; then cut -d ' ' -f2 "$FIXTURE/state-$unit"; else echo inactive; fi ;;
   disable) echo 'disabled inactive' > "$FIXTURE/state-$unit" ;;
   enable) echo 'enabled active' > "$FIXTURE/state-$unit"
     if [[ "$unit" == festival-radar-db-due.timer && "$PARTIAL_ENABLE" == true ]]; then exit 7; fi ;;
-  show) echo loaded ;;
   restart) cat "$APP/current/CONTAINER_IMAGE_ID" "$APP/shared/production.env" >> "$FIXTURE/restarts" ;;
   stop) : ;; # Failed oneshots stay failed; stopping does not reset them.
   reset-failed) echo 'disabled inactive' > "$FIXTURE/state-$unit" ;;
@@ -253,11 +253,11 @@ esac
       dir + "/state-" + unit,
       options.oldFailures ? "disabled failed\n" : "disabled inactive\n",
     );
-  for (const unit of providerTimers)
-    await writeFile(
-      dir + "/state-" + unit,
-      options.playlistsPaused ? "disabled inactive\n" : "enabled active\n",
-    );
+  for (const unit of providerTimers) {
+    const paused = options.playlistsPaused === true || options.playlistsPaused?.includes(unit);
+    await writeFile(dir + "/system/" + unit, "");
+    await writeFile(dir + "/state-" + unit, paused ? "disabled inactive\n" : "enabled active\n");
+  }
   await writeFile(
     dir + "/installer",
     mapped(await readFile("scripts/deploy/install-release.sh", "utf8")),
@@ -445,6 +445,9 @@ test("a failed deployment gives the active release its environment and playlist 
     assert.ok(h.owners.includes(`chown 33:33 ${h.root}/shared`));
     for (const unit of providerTimers)
       assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
+    // The timers run again, so no marker may undo a later pause by an operator.
+    const markers = await readdir(h.dir + "/scheduler");
+    assert.ok(!markers.some((name) => name.startsWith("rearm-pending-")));
     if (restored)
       assert.ok(h.result.stderr.includes(`active release: ${oldSha}; restored: ${restored}\n`));
     if (failure.unhealthy)
@@ -592,6 +595,28 @@ test("activation and rollback transition failures decide restoration from actual
     await rm(retained[1], { recursive: true, force: true });
     await rm(retained[2], { recursive: true, force: true });
   }
+});
+
+test("an uncertain release leaves its playlist timer pending and a paused one off", async (t) => {
+  const unit = (job) => `festival-radar-collection-${job}.timer`;
+  const failed = await fixture(t, {
+    activation: "missing",
+    playlistsPaused: [unit("playlists-youtube")],
+  });
+  const state = (job) => readFile(`${failed.dir}/state-${unit(job)}`, "utf8");
+  const pending = async () =>
+    (await readdir(failed.dir + "/scheduler")).filter((name) => name.includes("playlists"));
+  assert.equal(failed.result.status, 9, failed.result.stderr);
+  assert.match(failed.result.stderr, /active release uncertain/);
+  assert.equal(await state("playlists-db"), "disabled inactive\n");
+  assert.deepEqual(await pending(), ["rearm-pending-playlists-db"]);
+
+  const next = await failed.deploy();
+  assert.equal(next.result.status, 0, next.result.stderr);
+  assert.equal(await state("playlists-db"), "enabled active\n");
+  assert.equal(await state("playlists-youtube"), "disabled inactive\n");
+  assert.match(next.result.stderr, /playlists-youtube\.timer was already off and stays off/);
+  assert.deepEqual(await pending(), []);
 });
 
 test("failed cleanup retains recovery snapshots and the original failure status", async (t) => {

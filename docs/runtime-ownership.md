@@ -28,7 +28,7 @@ remain reserved until exact owned readback or correlated rejection resolves them
 Cancelled or held jobs are not resumed by deployment. Catalogue and archive
 identities are not inferred from mutable playlist titles.
 
-Deployment preserves a paused ingestion timer, serializes release changes with
+Deployment preserves a paused ingestion or provider timer, serializes release changes with
 fetches, verifies exact release/database health, and restores pinned scheduler
 assets on failed activation. Current provider timers start only after release
 health succeeds; a [failed deployment](production-deployment.md#failed-and-repeated-deployments)

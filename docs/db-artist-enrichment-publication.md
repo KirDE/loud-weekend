@@ -94,7 +94,8 @@ Each change has the audit entry `ARTIST_LINK_PUBLICATION` with the addresses of 
 ## Operation
 
 `festival-radar-collection-artist-enrichment.timer` starts the job at minute 47. A deployment switches
-the timer off and on together with the playlist timers. After each complete run
+the timer off and on by the same rules as the
+[playlist timers](spotify-playlist-operations.md#failure-alerting-and-recovery). After each complete run
 `shared/collection-jobs/artist-enrichment/latest.json` contains:
 
 - `checked`, `failed`, `deferred` (due, but left for a later run) and `changed` fields of this run,
