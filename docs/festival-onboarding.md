@@ -15,6 +15,8 @@ the follow-on review of its submission.
 - Open the official site yourself. The address has to belong to the organizer.
 - Copy one passage that names the festival, the year and the country. The country has to stand there in its
   basic form, in English, German, Russian or a language of the country: `Eesti`, but not `Eestis`.
+  A usual short name such as `UK` or `ČR` also counts, written exactly like this. A country code counts only
+  as `"addressCountry":"DE"`, quoted from the event data in the HTML of the page.
   Add the city if the recipe reads it, because the importer never changes a city without a review.
   The operation compares this passage with the request. It does not read `evidenceUrl`, so whoever sends
   the request answers for the passage.

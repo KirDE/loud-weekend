@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { hiddenEditionField } from "./catalog/new-edition";
-import { countryList, ownCountryNames } from "./country-names";
+import { countryList, ownCountryNames, shortCountryNames } from "./country-names";
 import { isOnOfficialSite } from "./official-site";
 import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition";
 import {
@@ -56,6 +56,14 @@ const regionLabels = ["en", "de", "ru"].map(
 );
 const includesWords = (excerpt: string, phrase: string) =>
   ` ${excerpt} `.includes(` ${normalizeEvidenceWords(phrase)} `);
+/** A code counts only as the country of quoted schema.org data. In a sentence IT or AT is also a word. */
+const hasShortCountry = (excerpt: string, code: string) => {
+  const words = ` ${excerpt.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  return (
+    shortCountryNames(code).some((name) => words.includes(` ${name} `)) ||
+    new RegExp(`"addressCountry"\\s*:\\s*(?:\\{[^{}]*"name"\\s*:\\s*)?"${code}"`).test(excerpt)
+  );
+};
 const sitesOverlap = (left: string, right: string) =>
   sameOfficialSite(left, right) || sameOfficialSite(right, left);
 /** Whatever the path. One host may also be a direct subdomain of the other one. */
@@ -128,7 +136,8 @@ export async function checkNewFestival(
       const label = labels.of(countryCode);
       return label && includesWords(excerpt, label);
     }) &&
-    !ownCountryNames(countryCode).some((name) => includesWords(excerpt, name))
+    !ownCountryNames(countryCode).some((name) => includesWords(excerpt, name)) &&
+    !hasShortCountry(evidence.excerpt, countryCode)
   )
     return { refused: "evidenceCountry" as const };
 
