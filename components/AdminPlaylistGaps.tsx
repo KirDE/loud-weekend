@@ -26,6 +26,7 @@ const copy: Record<
       tooFewSongs: "Too few songs are verified. The search is repeated.",
       identity:
         "It is unclear which playlist or change the provider has stored. Check it there first.",
+      login: "The login to the provider is missing or was refused. Check the credentials.",
       failed: "The last run failed.",
       noJob: "There is no job. The next published lineup change creates one.",
       held: "The job is on hold and is not repeated.",
@@ -45,6 +46,7 @@ const copy: Record<
       tooFewSongs: "Zu wenige Titel sind bestätigt. Die Suche wird wiederholt.",
       identity:
         "Es ist unklar, welche Playlist oder Änderung beim Anbieter gespeichert ist. Prüfe es zuerst dort.",
+      login: "Die Anmeldung beim Anbieter fehlt oder wurde abgelehnt. Prüfe die Zugangsdaten.",
       failed: "Der letzte Lauf ist fehlgeschlagen.",
       noJob: "Es gibt keinen Auftrag. Die nächste veröffentlichte Line-up-Änderung legt einen an.",
       held: "Der Auftrag ist angehalten und wird nicht wiederholt.",
@@ -64,6 +66,7 @@ const copy: Record<
       tooFewSongs: "Подтверждено слишком мало треков. Поиск повторится.",
       identity:
         "Неясно, какой плейлист или какое изменение сохранил сервис. Сначала проверьте это в самом сервисе.",
+      login: "Данные для входа в сервис не заданы или отклонены. Проверьте их.",
       failed: "Последний запуск завершился ошибкой.",
       noJob: "Задания нет. Его создаст следующее опубликованное изменение лайнапа.",
       held: "Задание приостановлено и не повторяется.",

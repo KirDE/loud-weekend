@@ -23,12 +23,16 @@ const reasons = [
   "spotify_rate_limited",
   "spotify_not_found",
   "spotify_plan_superseded",
+  "playlist_no_eligible_artist",
   "playlist_rpc_failed",
   "playlist_rpc_timeout",
   "spotify_discovery_checkpoint",
   "spotify_discovery_empty",
   "spotify_paused",
   "youtube_discovery_empty",
+  "youtube_search_unavailable",
+  "youtube_credentials_missing",
+  "youtube_unauthorized",
   "youtube_quota_bound_reached",
   "youtube_reconciliation_required",
   "youtube_provider_quota_exceeded",
@@ -57,7 +61,7 @@ export function isPlaylistRefreshFailure(value: unknown): boolean {
 
 /** The visitor and operator texts depend on this cause, not on the single reasons. */
 export type PlaylistFailureCause =
-  "waiting" | "providerLimit" | "tooFewSongs" | "identity" | "failed";
+  "waiting" | "providerLimit" | "tooFewSongs" | "identity" | "login" | "failed";
 const causes: Record<string, PlaylistFailureCause> = {
   spotify_discovery_checkpoint: "waiting",
   spotify_rate_limited: "providerLimit",
@@ -67,9 +71,13 @@ const causes: Record<string, PlaylistFailureCause> = {
   youtube_provider_rejected_403_quotaExceeded: "providerLimit",
   spotify_discovery_empty: "tooFewSongs",
   youtube_discovery_empty: "tooFewSongs",
+  playlist_no_eligible_artist: "tooFewSongs",
   ...Object.fromEntries(youtubeHoldReasons.map((reason) => [reason, "identity"])),
   youtube_invalid_owned_discovery_id: "identity",
   youtube_reconciliation_required: "identity",
+  spotify_unauthorized: "login",
+  youtube_credentials_missing: "login",
+  youtube_unauthorized: "login",
 };
 
 export function playlistFailureCause(value: unknown): PlaylistFailureCause {

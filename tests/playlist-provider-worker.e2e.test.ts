@@ -845,6 +845,20 @@ for (const reason of [
     }));
 }
 
+test("a run that a newer plan overtook reports no failure and keeps its stored state", () =>
+  fixture(async ({ id }) => {
+    const result = await runProviderWorker(db, "spotify", async () => {
+      throw Error("Spotify plan superseded");
+    });
+    assert.equal(result.status, "UNFINISHED");
+    const { payload } = await db.operationalState.findUniqueOrThrow({
+      where: { key: `playlist-provider:v1:spotify:${id}` },
+    });
+    const { status, attempts, retryAt, diagnostic } = payload as any;
+    assert.deepEqual([status, attempts, diagnostic], ["FAILED", 1, result.diagnostic]);
+    assert.ok(Date.parse(retryAt) > Date.now());
+  }));
+
 // Checkpoints preserve prior real-failure history but do not inflate the next failure delay.
 test("discovery chunks do not count toward ordinary failure backoff", () =>
   fixture(async ({ id }) => {

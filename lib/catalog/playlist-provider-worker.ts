@@ -11,7 +11,12 @@ import {
   renewPlaylistRefreshLease,
   type PlaylistLease,
 } from "./playlist-queue.ts";
-import { youtubeHoldReasons, playlistFailure, type PlaylistStage } from "./playlist-failure.ts";
+import {
+  isPlaylistRefreshFailure,
+  playlistFailure,
+  youtubeHoldReasons,
+  type PlaylistStage,
+} from "./playlist-failure.ts";
 import { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
 import { isProviderPaused, pauseProvider } from "./provider-pause.ts";
 export { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
@@ -371,10 +376,9 @@ ${claim.attempts}
         : restore(state.parent!),
     });
   });
-  return {
-    status: error ? "FAILED" : "SUCCEEDED",
-    provider,
-    jobId: claim.id,
-    ...(error ? { diagnostic: playlistFailure(stage(), error) } : {}),
-  };
+  if (!error) return { status: "SUCCEEDED", provider, jobId: claim.id };
+  const diagnostic = playlistFailure(stage(), error);
+  // Saved search progress or a newer plan ends a run too, but only a failure may fail the service.
+  const status = isPlaylistRefreshFailure(diagnostic) ? "FAILED" : "UNFINISHED";
+  return { status, provider, jobId: claim.id, diagnostic };
 }
