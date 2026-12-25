@@ -32,7 +32,7 @@
       {
         "heading": "External services and notifications",
         "paragraphs": [
-          "Spotify receives data only for Spotify features you choose to use. We store the connected Spotify identifier and encrypted connection credentials; playlist actions may send track selections to Spotify. Google sign-in and the application’s email, Telegram and web push delivery channels are not enabled in the current production configuration.",
+          "Spotify receives data only for Spotify features you choose to use. We store the connected Spotify identifier and encrypted connection credentials; playlist actions may send track selections to Spotify. If you open a song player on an artist page, your browser connects to Spotify or YouTube, which then receives your IP address and browser data; nothing is sent before. Google sign-in and the application’s email, Telegram and web push delivery channels are not enabled in the current production configuration.",
           "External ticket, music and calendar services operate separately. When you follow their links or subscribe from their software, they can receive connection or subscription data under their own privacy policies."
         ]
       },
@@ -92,7 +92,7 @@
       {
         "heading": "Externe Dienste und Benachrichtigungen",
         "paragraphs": [
-          "Spotify erhält Daten nur für Spotify-Funktionen, die Sie verwenden. Wir speichern die verknüpfte Spotify-Kennung und verschlüsselte Zugangsdaten. Aktionen an Playlists können eine Titelauswahl an Spotify senden. Google-Anmeldung sowie die E-Mail-, Telegram- und Web-Push-Zustellkanäle der Anwendung sind in der aktuellen Produktionskonfiguration nicht aktiviert.",
+          "Spotify erhält Daten nur für Spotify-Funktionen, die Sie verwenden. Wir speichern die verknüpfte Spotify-Kennung und verschlüsselte Zugangsdaten. Aktionen an Playlists können eine Titelauswahl an Spotify senden. Wenn Sie auf einer Künstlerseite einen Player öffnen, verbindet sich Ihr Browser mit Spotify oder YouTube. Der Anbieter erhält dann Ihre IP-Adresse und Browserdaten, vorher wird nichts übertragen. Google-Anmeldung sowie die E-Mail-, Telegram- und Web-Push-Zustellkanäle der Anwendung sind in der aktuellen Produktionskonfiguration nicht aktiviert.",
           "Externe Ticket-, Musik- und Kalenderdienste werden separat betrieben. Beim Öffnen ihrer Links oder beim Abonnieren in einer externen Anwendung können dort Verbindungs- oder Abonnementdaten nach den jeweiligen Datenschutzregeln verarbeitet werden."
         ]
       },
@@ -152,7 +152,7 @@
       {
         "heading": "Внешние сервисы и уведомления",
         "paragraphs": [
-          "Spotify получает данные только при использовании выбранных вами функций Spotify. Мы сохраняем идентификатор связанного аккаунта и зашифрованные данные подключения. При работе с плейлистом Spotify может получить список треков. Вход через Google и доставка приложением через почту, Telegram и веб-пуш в текущей конфигурации продакшена не включены.",
+          "Spotify получает данные только при использовании выбранных вами функций Spotify. Мы сохраняем идентификатор связанного аккаунта и зашифрованные данные подключения. При работе с плейлистом Spotify может получить список треков. Если вы открываете плеер на странице артиста, ваш браузер соединяется со Spotify или YouTube. Сервис получает ваш IP-адрес и данные браузера, до этого ничего не передаётся. Вход через Google и доставка приложением через почту, Telegram и веб-пуш в текущей конфигурации продакшена не включены.",
           "Внешние билетные, музыкальные и календарные сервисы действуют самостоятельно. При переходе по их ссылкам или подписке из их приложений они могут обрабатывать данные соединения или подписки по своим правилам."
         ]
       },

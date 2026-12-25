@@ -515,6 +515,19 @@ model Artist {
   lineupDays     EditionLineupDayAllocation[]
   timetable      TimetablePerformance[]
   artistWatches ArtistWatch[]
+  repertoires   ArtistRepertoire[]
+}
+
+/// The songs of the last festival playlist that was read back from the provider, in playlist order.
+/// A song without a trackId has no verified match there. lib/catalog/artist-repertoire.ts owns the format.
+model ArtistRepertoire {
+  artistId  String
+  provider  String
+  songs     Json
+  checkedAt DateTime
+  artist    Artist   @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([artistId, provider])
 }
 
 model ArtistIdentity {

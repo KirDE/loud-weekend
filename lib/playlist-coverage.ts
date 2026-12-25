@@ -48,7 +48,7 @@ const spotifyRejectionReasons = new Set([
   "soundtrack_style_version",
 ]);
 
-function spotifyUnmatchedReason(
+export function spotifyUnmatchedReason(
   entry: Record<string, unknown>,
 ): keyof PlaylistUnmatchedReasons | undefined {
   if (

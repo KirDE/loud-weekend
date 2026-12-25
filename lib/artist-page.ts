@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { localizedAlternates } from "./seo";
 import { socialPreviewMetadata } from "./social-preview";
+import { readArtistRepertoire } from "./catalog/artist-repertoire";
 import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
@@ -51,7 +52,8 @@ export const readArtistPage = cache(async (slug: string) => {
   const legacySlugs = Object.fromEntries(
     Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => slug === artist.slug),
   );
-  return { artist, appearances, pastAppearances, legacySlugs };
+  const repertoire = await readArtistRepertoire(slug);
+  return { artist: { ...artist, repertoire }, appearances, pastAppearances, legacySlugs };
 });
 
 export function artistMetadata(

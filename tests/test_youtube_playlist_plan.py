@@ -855,12 +855,35 @@ class YoutubePlanTests(unittest.TestCase):
         self.assertEqual(plan['eligibleArtists'], 4)
         self.assertEqual(plan['artists'], 2)
         self.assertEqual(plan['unmatchedReasons'], {'duplicateTrack': 1, 'noEligibleTrack': 1})
+        self.assertEqual(
+            [(match['artist'], match['title'], match['videoId']) for match in plan['matches']],
+            [('First', 'One', VIDEOS[0]), ('Duplicate', 'Two', None), ('No Match', 'Three', None),
+             ('Later Match', 'Four', None), ('Later Match', 'Five', VIDEOS[1])],
+        )
         with self.assertRaises(NoVerifiedSongs) as empty:
             discover_plan(
                 {"sourceReport": report, "slug": "synthetic", "editionYear": 2027, "expectedUrl": ""},
                 search=lambda query: None,
             )
         self.assertEqual(failure_diagnostic(empty.exception), "youtube_discovery_empty")
+
+    def test_discovery_keeps_the_reason_of_each_source_song(self):
+        report = {'playlist_name': 'Festival', 'report': [
+            {'artist': 'First', 'tracks': ['First - One', 'First - Two'], 'choice_log': [
+                {'source': 'setlist.fm', 'skip': 'bad_version'},
+                {'source': 'setlist.fm', 'name': 'One'},
+                {'source': 'spotify-fallback', 'name': 'Two'},
+            ]},
+            {'artist': 'Old Report', 'tracks': ['Old Report - Three']},
+        ]}
+        ids = iter(VIDEOS)
+        plan = discover_plan(
+            {"sourceReport": report, "slug": "synthetic", "editionYear": 2027, "expectedUrl": ""},
+            search=lambda query: {'videoId': next(ids)},
+        )
+        self.assertEqual(
+            [match['source'] for match in plan['matches']], ['setlist.fm', 'spotify-fallback', None]
+        )
 
     def test_cli_failure_is_sanitized(self):
         script = Path(__file__).parents[1] / "scripts/spotify_gmm_2026/youtube_playlist_plan.py"

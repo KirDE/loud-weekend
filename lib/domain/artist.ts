@@ -4,6 +4,17 @@ export type ArtistSource =
 /** The enrichment job compares a resolved profile with MusicBrainz again after this time. */
 export const profileCheckDays = 90;
 
+export type RepertoireSong = {
+  title: string;
+  /** Null when the provider has no verified match for this song. */
+  trackId: string | null;
+  reason: "recent_setlist" | "top_track" | "reviewed_release";
+};
+
+export type ArtistRepertoire = Partial<
+  Record<"spotify" | "youtube_music", { checkedAt: string; songs: RepertoireSong[] }>
+>;
+
 export type ArtistProfile = {
   name: string;
   slug: string;
@@ -23,6 +34,8 @@ export type ArtistProfile = {
     sourceUrl: string;
   } | null;
   topTracks: string[];
+  /** Read for the artist page only. */
+  repertoire?: ArtistRepertoire;
   recentSetlists: { date: string; venue: string; url: string }[];
   provenance: { field: string; source: ArtistSource; url: string; checkedAt: string }[];
   /** Last completed enrichment check, only for an artist with a verified MusicBrainz identity. */

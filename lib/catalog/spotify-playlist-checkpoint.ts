@@ -1,5 +1,6 @@
 import { coverageEvidence, spotifyCoverageCounts } from "../playlist-coverage.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { publishArtistRepertoires, spotifyChoices } from "./artist-repertoire.ts";
 import {
   assertSpotifyPlanCurrent,
   withPlaylistRefreshLease,
@@ -92,6 +93,12 @@ export async function publishSpotifyCheckpoint(
       await tx.festivalPlaylist.create({
         data: { editionId: edition.id, provider: "spotify", ...data },
       });
+    await publishArtistRepertoires(tx, {
+      edition: { id: edition.id, year: publication.editionYear, festivalSlug: claim.festivalSlug },
+      provider: "spotify",
+      choices: spotifyChoices(plan),
+      checkedAt: syncedAt,
+    });
     // Only normalize binding metadata after the provider read-back. Track URIs,
     // artist choices and the YouTube plan remain exactly as originally staged.
     await tx.catalogPlaylistRefresh.update({
