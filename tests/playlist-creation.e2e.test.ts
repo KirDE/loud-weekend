@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
-  claimPlaylistRefresh,
-  finishPlaylistRefresh,
   spotifyCreationState,
   stagePlaylistPlan,
+  type PlaylistLease,
+  type SpotifyCreation,
   PlaylistLeaseLostError,
 } from "../lib/catalog/playlist-queue.ts";
 import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
@@ -71,36 +71,46 @@ test("creation intent survives reclaim and newer publications; worker publishes 
       return publication;
     };
     const original = await publish(0);
-    const claimed = await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120_000 });
-    assert.ok(claimed.claim);
-    const claim = claimed.claim;
-    assert.equal(claim.publicationId, original.id);
     const plan = {
       playlist_url: "",
       edition_year: 2027,
       track_uris: ["spotify:track:" + "b".repeat(22)],
     };
-    assert.deepEqual(await stagePlaylistPlan(db, claim, plan), plan);
-    assert.deepEqual(
-      await stagePlaylistPlan(db, claim, { other: "must not replace durable plan" }),
-      plan,
-    );
-    const intent = await spotifyCreationState(db, claim, "reserve", "");
-    assert.equal(intent.sent, true);
-    await assert.rejects(spotifyCreationState(db, claim, "reserve", ""), /already sent/);
-    await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
-AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${claim.id}`;
+    let lost!: PlaylistLease, intent!: SpotifyCreation;
+    // The first run reserves the creation and then loses its lease.
     await assert.rejects(
-      spotifyCreationState(db, claim, "bind", "", "a".repeat(22)),
-      PlaylistLeaseLostError,
+      runProviderWorker(db, "spotify", async (claim) => {
+        lost = claim;
+        assert.equal(claim.publicationId, original.id);
+        assert.deepEqual(await stagePlaylistPlan(db, claim, plan), plan);
+        assert.deepEqual(
+          await stagePlaylistPlan(db, claim, { other: "must not replace durable plan" }),
+          plan,
+        );
+        intent = await spotifyCreationState(db, claim, "reserve", "");
+        assert.equal(intent.sent, true);
+        await assert.rejects(spotifyCreationState(db, claim, "reserve", ""), /already sent/);
+        await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
+AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${claim.id}`;
+        await assert.rejects(
+          spotifyCreationState(db, claim, "bind", "", "a".repeat(22)),
+          PlaylistLeaseLostError,
+        );
+      }),
+      /Provider lease lost/,
     );
-    const reclaimed = (await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120_000 }))
-      .claim;
-    assert.ok(reclaimed);
-    assert.equal(reclaimed.attempts, claim.attempts + 1);
-    assert.deepEqual(await spotifyCreationState(db, reclaimed, "read", ""), intent);
-    await spotifyCreationState(db, reclaimed, "bind", "", "a".repeat(22));
-    await finishPlaylistRefresh(db, reclaimed, "FAILED");
+    const reclaimed = await runProviderWorker(db, "spotify", async (claim) => {
+      assert.equal(claim.attempts, lost.attempts + 1);
+      assert.deepEqual(await spotifyCreationState(db, claim, "read", ""), intent);
+      await spotifyCreationState(db, claim, "bind", "", "a".repeat(22));
+      throw Object.assign(Error("unfinished"), { stderr: "spotify_readback_mismatch" });
+    });
+    assert.deepEqual(reclaimed, {
+      status: "FAILED",
+      provider: "spotify",
+      jobId: lost.id,
+      diagnostic: "playlist_worker_failed stage=setup reason=spotify_readback_mismatch",
+    });
 
     const newer = await publish(1);
     const result = await runProviderWorker(db, "spotify", async (active, guard) => {

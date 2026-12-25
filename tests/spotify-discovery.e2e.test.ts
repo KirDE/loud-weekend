@@ -8,7 +8,7 @@ import {
   discoverSpotifyChunk,
   pruneSpotifyDiscovery,
 } from "../lib/catalog/spotify-discovery.ts";
-import { claimPlaylistRefresh } from "../lib/catalog/playlist-queue.ts";
+import { leasePlaylistJob } from "./support/playlist-fixtures.ts";
 import { providerRetryDelay } from "../lib/catalog/playlist-provider-worker.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -51,9 +51,7 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
   });
   const key = `playlist-discovery:spotify:v1:${j.id}`;
   try {
-    const { claim } = await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120000 });
-    assert.ok(claim);
-    assert.equal(claim.id, j.id);
+    const claim = await leasePlaylistJob(db, j.id);
     const checkpoint = { followers: { Alpha: 1 }, report: [], uris: [], songKeys: [] };
     await assert.rejects(
       discoverSpotifyChunk(db, claim, { season: 2027 }, async () => ({
