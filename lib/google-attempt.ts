@@ -10,13 +10,14 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 export async function beginGoogleAttempt(db: PrismaClient, sessionId: string | null) {
   const challenge = newGoogleOAuthChallenge();
   const browserToken = randomBytes(32).toString("base64url");
+  // A plain subquery can run again for every row, and then the limit does not hold.
   await db.$executeRaw`
-    DELETE FROM "GoogleOAuthAttempt"
-    WHERE "stateHash" IN (
+    WITH expired AS MATERIALIZED (
       SELECT "stateHash" FROM "GoogleOAuthAttempt"
       WHERE "expiresAt" <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       ORDER BY "expiresAt" LIMIT 100 FOR UPDATE SKIP LOCKED
     )
+    DELETE FROM "GoogleOAuthAttempt" WHERE "stateHash" IN (SELECT "stateHash" FROM expired)
   `;
   await db.googleOAuthAttempt.create({
     data: {
