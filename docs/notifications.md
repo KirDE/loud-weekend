@@ -1,6 +1,6 @@
 # Notifications runbook
 
-Loud Weekend records lineup additions/cancellations, announced or moved dates, ticket on-sale/low/sold-out transitions, and first timetable publication as part of a successful `ingest --publish` run. A changed start or end date produces one event with the resulting interval.
+Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. No publication creates `TIMETABLE_PUBLISHED` yet, so the settings do not offer it. The API still accepts it, and saved alerts of this type stay. A changed start or end date produces one event with the resulting interval.
 Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT` once per edition: its key is the same with and without day tickets on sale.
 Keys contain the festival slug, edition year, event type and normalized changed value. Re-observing a change therefore returns the existing event and cannot create another delivery. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
@@ -16,6 +16,22 @@ delivery frequency and only one delivery is queued. A disabled preference does n
 Before contacting the provider, the dispatcher checks again that an enabled matching preference, active since
 before the event, still exists. Otherwise the queued delivery becomes `SKIPPED` and its change is left out of the
 message. Nothing is sent when no change remains. The user's own channel test needs no preference.
+
+## Approved administrator changes
+
+Approving a festival change in the admin console alerts followers about dates, ticket states and added or removed
+artists. The alert is stored in the transaction that publishes the change.
+
+A draft can change both dates or both roster lists, and each field gets its own decision. The alert then waits for
+the second decision and describes the result: one date interval, and nothing about an artist who only moves between
+headliners and line-up. To move an artist, put both lists into one draft. If the second change is rejected or ends
+as a conflict, the alert covers the first change alone, and an artist whose move stays incomplete is announced as
+cancelled. A delayed alert leaves out what no longer holds, such as a replaced date or a removed artist who is on
+the roster again.
+
+When you repair wrong catalogue data, select **Correction: do not alert subscribers** before the approval. API clients send
+`"correction": true` with the decision to `POST /api/admin/changes/<id>/`. Neither festival nor artist followers get
+an alert about this change. The audit entry and the publication record the mark.
 
 ## Alerts for all saved festivals in one step
 
@@ -55,7 +71,7 @@ timestamps, including effective activation); watches cascade with account/artist
 Publication compares the actual before/after lineup IDs in the existing transaction.
 Only newly added, announced **linked** artists in current, non-TBA, non-hiatus editions
 produce artist-watch events. An alias is resolved by the existing collision-checked
-identity boundary, never by notification text. Removal, promotion, ambiguous or
+identity boundary, never by notification text. Removal, promotion, a marked correction, ambiguous or
 unlinked identities, archived/tracking editions and unchanged publication do not
 produce new artist-watch events. The publication, canonical event and queued
 subscriber deliveries commit or roll back together. There is no new worker, timer,

@@ -173,13 +173,15 @@ table.
 | Line-up decision with the `scopedLineupAdditions` scope | yes | yes | yes | yes |
 | Other reviewed line-up addition | yes | no | no | only for a first line-up |
 | Admission or date decision | yes | yes | yes | no |
-| Administrator change | no, read from the receipt | yes | no | yes |
+| Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
 | Organizer, camping or arrival decision | no | no | no | no |
 | Import of line-up days | no | no | no | no |
 
 The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
 with a supported event type, and a playlist refresh needs a changed roster. Every writer that adds an artist also
-serves the [followers of that artist](notifications.md).
+serves the [followers of that artist](notifications.md), except for a change that the editor marks as a correction.
+[Administrator alerts](notifications.md#approved-administrator-changes) can wait for a second decision. The first
+receipt keeps the wait as its reason in `omittedEffects`, even after the alert was sent.
 
 ## Universal importer configuration and replay
 

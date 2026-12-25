@@ -454,6 +454,45 @@ for (const [language, copy] of Object.entries(adminTranslations))
     assert.equal(notice.children[0], copy.invalidRequest);
   });
 
+test("only a change with an alert offers the correction mark, which goes with the approval", async () => {
+  const sent = [];
+  const state = statefulHooks();
+  const render = await loadAdminConsole(
+    { ...state, useEffect() {} },
+    undefined,
+    async (url, { body }) => {
+      sent.push([url, JSON.parse(body)]);
+      return reply({ status: "APPROVED" });
+    },
+  );
+  const view = (tag) => {
+    state.restart();
+    const props = { festivals: [], artists: [], parserRuns: [], auditEntries: [], submissions: [] };
+    const initialChanges = ["city", "headliners", "endDate"].map((field) => ({
+      id: field,
+      field,
+      status: "pending",
+    }));
+    return elements(render({ ...queueProps(3), ...props, initialChanges }), tag);
+  };
+  const marks = view("input");
+  assert.equal(marks.length, 2);
+  marks[0].onChange({ target: { checked: true } });
+  assert.deepEqual(
+    view("input").map(({ checked }) => checked),
+    [true, false],
+  );
+  for (let waiting = 3; waiting; waiting--)
+    await view("button")
+      .find(({ children }) => children === "approve")
+      .onClick();
+  assert.deepEqual(sent, [
+    ["/api/admin/changes/city", { decision: "approve" }],
+    ["/api/admin/changes/headliners", { decision: "approve", correction: true }],
+    ["/api/admin/changes/endDate", { decision: "approve" }],
+  ]);
+});
+
 for (const [status, code, message] of [
   ["SUCCEEDED", 201, "refreshResult"],
   ["PARTIAL", 201, "refreshWarning"],

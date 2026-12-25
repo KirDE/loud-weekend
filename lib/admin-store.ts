@@ -49,6 +49,7 @@ import { lockRecipeReviewAdministrator } from "@/lib/ingestion/recipes/review-pr
 import { listSourceHealth } from "@/lib/ingestion/source-detail";
 import type { Festival } from "@/lib/domain/festival";
 import { db } from "@/lib/db";
+import { releaseWaitingAlert } from "@/lib/catalog/admin-change-alerts";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
 import { readCatalog } from "@/lib/catalog/repository";
 
@@ -575,6 +576,7 @@ async function recordReviewConflict(
   });
   if (updated.count !== 1)
     throw new AdminRequestError("already_decided", "Change was decided concurrently");
+  await releaseWaitingAlert(tx, change);
   if (draftId) await finishReviewedDraft(tx, draftId);
   await tx.adminAuditEntry.create({
     data: {
@@ -762,6 +764,7 @@ export async function decideChange(
   id: string,
   decision: "approve" | "reject",
   actor: { id: string; email: string },
+  correction = false,
 ) {
   const pendingSpotifyChange =
     decision === "approve"
@@ -832,6 +835,7 @@ export async function decideChange(
           catalogPublication = await publishAdminFestivalChange(tx, {
             change,
             actorLabel: actor.email,
+            correction,
           });
       } catch (cause) {
         if (!(cause instanceof CanonicalReviewConflict)) throw cause;
@@ -844,6 +848,7 @@ export async function decideChange(
           "CANONICAL_STATE_CHANGED",
         );
       }
+      if (!catalogPublication) await releaseWaitingAlert(tx, change);
       const status =
         decision === "approve" ? AdminChangeStatus.APPROVED : AdminChangeStatus.REJECTED;
       const updated = await tx.adminChange.updateMany({
@@ -924,6 +929,7 @@ export async function decideChange(
           metadata: json({
             changeId: change.id,
             field: change.field,
+            ...(decision === "approve" && correction && { correction }),
             ...publication,
             catalogPublicationId: catalogPublication?.id ?? null,
             playlistRefreshRequested: catalogPublication?.playlistRefreshRequested ?? false,

@@ -185,6 +185,10 @@ test.after(async () => {
     app.kill("SIGTERM");
     await once(app, "exit");
   }
+  // The approvals queue alerts for followers. A later suite on this database must not deliver them.
+  await db.ingestionNotificationOutbox.deleteMany({
+    where: { publication: { festivalSlug: "wacken-open-air" } },
+  });
   await db.$disconnect();
 });
 
