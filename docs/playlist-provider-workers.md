@@ -70,6 +70,34 @@ Spotify batches also use explicit insertion positions and verify each acknowledg
 chunk before submitting the next. Creation retries read only after transient 404;
 acknowledged or ambiguous creation requests are never resent.
 
+### Limits of the accounts
+
+As documented by the providers on 24 December 2026:
+
+- YouTube API: all calls except search and video upload share
+  [10,000 units a day](https://developers.google.com/youtube/data/determine_quota_cost) by default. A new playlist costs
+  50 units and each song 50, so 60 acts with five songs each need about 15,000 units, more than one day. A larger quota
+  requires a [compliance audit](https://developers.google.com/youtube/terms/developer-policies).
+- YouTube channel: the number of playlists has a maximum (`maxPlaylistExceeded`, 400), and new public or unlisted ones
+  have a rate limit (`RATE_LIMIT_EXCEEDED`, 429); see the
+  [error list](https://developers.google.com/youtube/data/reference/rest/v3/errors). Creating playlists and adding
+  videos have [daily limits](https://support.google.com/youtube/answer/9890437), which may be higher with advanced
+  features. New public playlists [count together](https://support.google.com/youtube/answer/57792) in YouTube,
+  YouTube Music and the API. YouTube gives no numbers on these pages.
+- YouTube content: the [spam policy](https://support.google.com/youtube/answer/2801973) forbids automated mass
+  production of similar content. It covers all types of content and does not name playlists.
+- Spotify account: up to about
+  [11,000 playlists](https://developer.spotify.com/documentation/web-api/reference/create-playlist). The API
+  [cannot delete one](https://developer.spotify.com/documentation/web-api/concepts/playlists).
+- Spotify API: all apps of one developer account in the
+  [Personal tier](https://developer.spotify.com/documentation/web-api/concepts/access-tiers) share a
+  [request quota](https://developer.spotify.com/documentation/web-api/concepts/rate-limits). It applies per group of
+  endpoints; the groups and their limits are not published. A refusal is a 429 with the reason `QUOTA_EXCEEDED`. Its
+  `Retry-After` can be much longer than after a rate limit. What is known about the tier of our app is in
+  [Verified user-selection playlists](selection-playlist-safeguards.md).
+
+The decision about playlists per artist belongs to [#1115](https://github.com/KirDE/loud-weekend/issues/1115).
+
 ## Spotify failure reasons
 
 A failed run logs `playlist_worker_failed stage=<stage> reason=<reason>` and keeps the same text as
