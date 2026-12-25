@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { hiddenEditionField } from "./catalog/new-edition";
+import { countryList } from "./country-names";
 import { isOnOfficialSite } from "./official-site";
 import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition";
 import {
@@ -27,6 +28,8 @@ export const newFestivalEvidence = z
     /** Other names of the festival. They only serve the search for duplicates. */
     aliases: z.array(festivalName).max(10).optional(),
     countryCode: z.string().regex(/^[A-Z]{2}$/),
+    /** The reviewer confirms a country without a festival. Otherwise its code counts as mistyped. */
+    firstOfCountry: z.literal(true).optional(),
     city: festivalName.optional(),
     officialUrl: officialEvidenceUrl,
     evidenceUrl: officialEvidenceUrl,
@@ -116,8 +119,10 @@ export async function checkNewFestival(
     select: { id: true, slug: true, name: true, countryCode: true, officialUrl: true },
   });
   const country = regionLabels[0].of(countryCode);
-  if (!country || !catalogue.some((festival) => festival.countryCode === countryCode))
-    return { refused: "unknownCountry" as const };
+  const known =
+    catalogue.some((festival) => festival.countryCode === countryCode) ||
+    (evidence.firstOfCountry && countryList("en").some(({ code }) => code === countryCode));
+  if (!country || !known) return { refused: "unknownCountry" as const };
   if (
     !regionLabels.some((labels) => {
       const label = labels.of(countryCode);

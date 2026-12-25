@@ -22,6 +22,7 @@ import {
 } from "../lib/ingestion/recipes/import-event.ts";
 import { readSharedPlan } from "../lib/plan-share.ts";
 import { submissionFingerprint } from "../lib/submission-fingerprint.ts";
+import { reviewNewFestival } from "../lib/submission-new-festival.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -496,4 +497,73 @@ test("missing rights, a wrong edition and weak evidence leave nothing behind", a
     data: { status: "APPROVED" },
   });
   assert.equal((await f.onboard()).status, "completed");
+});
+
+test("the first festival of a country needs a confirmation of the reviewer", async () => {
+  const f = festival("first-of-country");
+  const identity = {
+    ...f.command.festival,
+    countryCode: "TV",
+    excerpt: `${f.name} ${year} in Sample Town, Tuvalu`,
+  };
+  const confirmed = { ...identity, firstOfCountry: true as const };
+  for (const [reason, change] of [
+    ["unknownCountry", identity],
+    ["unknownCountry", { ...confirmed, countryCode: "XX" }],
+    // A code with a name that is not a country.
+    [
+      "unknownCountry",
+      { ...confirmed, countryCode: "EU", excerpt: `${confirmed.excerpt}, European Union` },
+    ],
+    ["evidenceCountry", { ...confirmed, excerpt: `${f.name} ${year} in Sample Town` }],
+  ] as const)
+    assert.equal((await refusal(f.onboard({ festival: change }))).reason, reason);
+  assert.deepEqual(await submissions(f), []);
+
+  const first = await f.onboard({ festival: confirmed });
+  assert.equal(first.status, "completed", JSON.stringify(first));
+  const stored = await submissions(f);
+  const staged = stored[0].audit.find(({ action }) => action === "NEW_FESTIVAL_STAGED");
+  assert.deepEqual(staged?.detail, confirmed);
+  const { country } = await db.festival.findUniqueOrThrow({ where: { slug: f.slug } });
+  assert.equal(country, "Tuvalu");
+  assert.deepEqual(await f.onboard({ festival: confirmed }), { ...first, status: "unchanged" });
+  assert.deepEqual(await submissions(f), stored);
+});
+
+test("the submission review adds the first festival of a country once", async () => {
+  const { command, name, slug, url } = festival("first-by-review");
+  const { aliases: _aliases, city: _city, ...identity } = command.festival;
+  const { id, publicReference } = await db.festivalSubmission.create({
+    data: {
+      publicReference: randomUUID(),
+      fingerprint: submissionFingerprint(name, year, url),
+      name,
+      editionYear: year,
+      officialUrl: url,
+      submitterHash: run,
+      status: "APPROVED",
+    },
+  });
+  const review = (input: Parameters<typeof reviewNewFestival>[2]) =>
+    reviewNewFestival(db, publicReference, input, admin.id);
+  const unconfirmed = {
+    ...identity,
+    action: "stage" as const,
+    countryCode: "NR",
+    excerpt: `${name} ${year}, Науру`,
+  };
+  const stage = { ...unconfirmed, firstOfCountry: true as const };
+  assert.equal(await review(unconfirmed), null);
+  const staged = await review(stage);
+  assert(staged?.state === "staged");
+  assert.equal(staged.draft.firstOfCountry, true);
+  assert.deepEqual(await review(stage), staged);
+  const publish = { action: "publish" as const, draftId: staged.draft.id };
+  const linked = await review(publish);
+  assert.equal(linked?.state, "linked");
+  assert.deepEqual(await review(publish), linked);
+  assert.equal(await db.festivalSubmissionAudit.count({ where: { submissionId: id } }), 2);
+  const { country } = await db.festival.findUniqueOrThrow({ where: { slug } });
+  assert.equal(country, "Nauru");
 });
