@@ -62,6 +62,12 @@ test("creation state rejects unsafe binding requests and propagates lease loss",
     spotifyCreationState(unavailable, lease, "bind", "", "bad"),
     /Invalid creation state request/,
   );
+  // Other answers do not prove that no playlist exists.
+  for (const status of [undefined, "200", "408", "409", "500"])
+    await assert.rejects(
+      spotifyCreationState(unavailable, lease, "create-rejected", "", status),
+      /Invalid creation state request/,
+    );
   await assert.rejects(
     spotifyCreationState(
       unavailable,
