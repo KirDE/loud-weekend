@@ -1,4 +1,5 @@
 // test-suite: integration
+import { recordChange } from "../../lib/notifications.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -136,7 +137,6 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   const anonymous = new Client();
   assert.equal((await anonymous.json("/api/notifications/preferences")).status, 401);
   assert.equal((await anonymous.json("/api/notifications/subscriptions")).status, 401);
-  assert.equal((await anonymous.json("/api/notifications/events", "POST", {})).status, 401);
   assert.equal((await anonymous.json("/api/notifications/dispatch", "POST", {})).status, 401);
 
   const client = new Client();
@@ -321,10 +321,10 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     type: "ARTIST_ADDED",
     title: "Artist added",
     message: "Artist One",
-    occurredAt: new Date().toISOString(),
+    occurredAt: new Date(),
   };
-  assert.equal((await internal("/api/notifications/events", event)).status, 202);
-  assert.equal((await internal("/api/notifications/events", event)).status, 202);
+  await recordChange(event, db);
+  await recordChange(event, db);
   assert.equal(await db.notificationEvent.count({ where: { dedupeKey: event.dedupeKey } }), 1);
   assert.equal(
     await db.notificationDelivery.count({ where: { event: { dedupeKey: event.dedupeKey } } }),
@@ -346,16 +346,8 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     enabled: true,
   });
   const before = Date.now();
-  await internal("/api/notifications/events", {
-    ...event,
-    dedupeKey: "daily",
-    festivalId: "festival-b:2027",
-  });
-  await internal("/api/notifications/events", {
-    ...event,
-    dedupeKey: "weekly",
-    festivalId: "festival-c:2027",
-  });
+  await recordChange({ ...event, dedupeKey: "daily", festivalId: "festival-b:2027" }, db);
+  await recordChange({ ...event, dedupeKey: "weekly", festivalId: "festival-c:2027" }, db);
   const daily = await db.notificationDelivery.findFirstOrThrow({
     where: { event: { dedupeKey: "daily" }, frequency: "DAILY" },
   });
@@ -417,11 +409,7 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     frequency: "IMMEDIATE",
     enabled: true,
   });
-  await internal("/api/notifications/events", {
-    ...event,
-    dedupeKey: "skip",
-    festivalId: "festival-d:2027",
-  });
+  await recordChange({ ...event, dedupeKey: "skip", festivalId: "festival-d:2027" }, db);
   const callsBeforeSkip = providerCalls.length;
   await internal("/api/notifications/dispatch", { frequency: "IMMEDIATE" });
   const skipped = await db.notificationDelivery.findFirstOrThrow({

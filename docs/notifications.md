@@ -1,6 +1,6 @@
 # Notifications runbook
 
-Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. No publication creates `TIMETABLE_PUBLISHED` yet, so the settings do not offer it. The API still accepts it, and saved alerts of this type stay. A changed start or end date produces one event with the resulting interval.
+Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. The [timetable import](timetables.md) creates `TIMETABLE_PUBLISHED` once, for the first timetable of a current edition. A changed start or end date produces one event with the resulting interval.
 Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT` once per edition: its key is the same with and without day tickets on sale.
 Keys contain the festival slug, edition year, event type and normalized changed value. Re-observing a change therefore returns the existing event and cannot create another delivery. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
@@ -201,29 +201,24 @@ reach return to `PENDING` without a counted attempt.
 
 The staging end-to-end test uses a disposable PostgreSQL database and local provider receiver to prove detected change → persisted event/delivery → claimed due delivery → one provider request. No production destination is contacted.
 
-### Opt-in DB due ingestion outbox (not scheduled)
+### Event outbox
 
-The `--db-due --publish` ingestion path stages each supported notification event in
-`IngestionNotificationOutbox` in the **same database transaction** as its catalog
-publication. It does not POST to `/api/notifications/events/`; manual ingestion
-continues to use that endpoint unchanged. The dedupe key and event snapshot are
+Every [catalogue writer](ingestion-persistence.md#effects-of-each-catalogue-writer) with a festival alert
+stages its events in `IngestionNotificationOutbox` in the **same database transaction** as its catalog
+publication. No HTTP route accepts events. The dedupe key and event snapshot are
 persisted at publication time. Subscriber eligibility uses that outbox publication
 timestamp, not the later drain/event-insertion time, so delayed processing cannot
 notify users who subscribed after publication. Observation and event-insertion
 timestamps remain distinct and are not rewritten. If multiple changes in one publication share a
-dedupe key, the first change wins, as with sequential endpoint upserts. A worker
-crash or unavailable API after the catalog commit cannot erase the notification
+dedupe key, the first change wins. A worker crash after the catalog commit cannot erase the notification
 effect or trigger re-publication.
 
-After deploying the migration, an operator may explicitly run
-`npm run notifications:drain-db-due` with `DATABASE_URL` set. The separate
-processor locks pending rows with `SKIP LOCKED` and commits event upsert,
+Each [scheduled ingestion tick](db-due-manual-operation.md) drains the outbox, even if its fetch
+failed or found nothing to do. An operator can run `npm run notifications:drain-db-due` with
+`DATABASE_URL` set. The processor locks pending rows with `SKIP LOCKED` and commits event upsert,
 subscriber-delivery creation and outbox acknowledgement in one transaction.
 Failures roll back all three; reruns and concurrent drainers do not create
 extra event/delivery rows. Each invocation processes at most 100 rows; repeat
-as required and monitor `deliveredAt IS NULL` counts. This slice intentionally
-adds no timer, workflow dispatch or production opt-in. Rollout still needs a
-reviewed independent schedule, monitoring/retry alerts, and a production gate
-for the opt-in DB due publisher. Existing provider dispatch retains its own
+as required and monitor `deliveredAt IS NULL` counts. Existing provider dispatch retains its own
 at-least-once network semantics (Telegram in particular has no end-to-end
 exactly-once guarantee after successful send but before acknowledgement).

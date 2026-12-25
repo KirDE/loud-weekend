@@ -11,6 +11,7 @@ const events = [
   "TICKETS_ON_SALE",
   "TICKETS_LOW",
   "TICKETS_SOLD_OUT",
+  "TIMETABLE_PUBLISHED",
 ];
 
 test.beforeAll(async () => {
