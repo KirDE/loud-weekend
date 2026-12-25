@@ -119,8 +119,19 @@ test("page views get a row for every real page and one shared row for all other 
     data: { slug, name: slug, identityState: "UNRESOLVED", recentSetlists: [], freshness: {} },
   });
   await db.analyticsDaily.deleteMany({ where: { day } });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalSlug: slug,
+      editionYear: 2093,
+      url: "https://festival.example.test/",
+      strategies: [],
+      refreshPolicy: "daily",
+      enabled: false,
+    },
+  });
   t.after(async () => {
     await db.analyticsDaily.deleteMany({ where: { day } });
+    await db.festivalSource.delete({ where: { id: source.id } });
     await db.festival.delete({ where: { id: festival.id } });
     await db.artist.delete({ where: { id: artist.id } });
   });
@@ -143,6 +154,7 @@ test("page views get a row for every real page and one shared row for all other 
     "/de/guides/germany/",
     "/countries/qx/",
     "/months/07/",
+    `/admin/sources/${source.id}/`,
   ];
   for (const path of pages) await view(path);
   for (const spelling of ["/de/about", "/de/about//"]) await view(spelling);
@@ -159,6 +171,8 @@ test("page views get a row for every real page and one shared row for all other 
     "/countries/QX/",
     "/countries/qy/",
     "/months/13/",
+    "/admin/sources/",
+    "/admin/sources/unknown/",
     "/de/festivals/\0/",
   ];
   await Promise.all(unknown.map(view));
@@ -191,6 +205,7 @@ test("the list of pages with their own row follows the routes of the application
   assert.deepEqual(
     unique.filter((route) => route.includes("[")),
     [
+      "admin/sources/[id]",
       "artists/[slug]",
       "countries/[code]",
       "editions/[year]",

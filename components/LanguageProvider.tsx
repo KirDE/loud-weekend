@@ -18,7 +18,6 @@ export const adminTranslations = {
   en: {
     pending: "pending",
     deprecated: "Source deprecated",
-    retry: "Retry scheduled",
     healthy: "Successful",
     warning: "Completed with warnings",
     failed: "Failed",
@@ -169,7 +168,6 @@ export const adminTranslations = {
   de: {
     pending: "offen",
     deprecated: "Quelle veraltet",
-    retry: "Erneute Prüfung geplant",
     healthy: "Erfolgreich",
     warning: "Mit Warnungen abgeschlossen",
     failed: "Fehlgeschlagen",
@@ -326,7 +324,6 @@ export const adminTranslations = {
   ru: {
     pending: "ожидает проверки",
     deprecated: "Источник устарел",
-    retry: "Назначена повторная проверка",
     healthy: "Успешно",
     warning: "Завершено с предупреждениями",
     failed: "Ошибка",

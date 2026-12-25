@@ -28,6 +28,8 @@ async function isPage(database: PrismaClient, page: string[]) {
   const [section, key, edition] = page;
   if (!key || page.length > 3) return false;
   if (edition) {
+    if (section === "admin" && key === "sources")
+      return (await database.festivalSource.count({ where: { id: edition } })) > 0;
     const year = parseSeasonYear(edition);
     if (section !== "festivals" || !year) return false;
     return (await database.festivalEdition.count({ where: { festival: { slug: key }, year } })) > 0;

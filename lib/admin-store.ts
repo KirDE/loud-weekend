@@ -46,6 +46,7 @@ import { claimRefreshRecipeLease } from "@/lib/ingestion/lease";
 import { executeDueRecipe } from "@/lib/ingestion/recipes/due-worker";
 import { readEarlyObservationPause } from "@/lib/ingestion/recipes/early-observation-receipt";
 import { lockRecipeReviewAdministrator } from "@/lib/ingestion/recipes/review-preflight";
+import { listSourceHealth } from "@/lib/ingestion/source-detail";
 import type { Festival } from "@/lib/domain/festival";
 import { db } from "@/lib/db";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
@@ -171,19 +172,7 @@ export async function adminSnapshot(query?: AdminQueueQuery) {
     db.adminParserRun.findMany({ orderBy: { startedAt: "desc" }, take: 100 }),
     db.adminAuditEntry.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
     readSubmissions(query?.submissions ?? 0),
-    db.festivalSource.findMany({
-      where: { enabled: true },
-      select: {
-        id: true,
-        festivalSlug: true,
-        consecutiveFailures: true,
-        failureStartedAt: true,
-        deprecatedAt: true,
-        nextRunAt: true,
-      },
-      orderBy: { festivalSlug: "asc" },
-      take: 1000,
-    }),
+    listSourceHealth(db),
   ]);
   return {
     drafts,

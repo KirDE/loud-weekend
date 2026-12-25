@@ -23,7 +23,8 @@ export default async function AdminPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   if (!(await currentAdmin())) redirect("/?admin=forbidden");
-  const queueQuery = parseAdminQueue(await searchParams);
+  const params = await searchParams;
+  const queueQuery = parseAdminQueue(params);
   const [snapshot, catalog, ticketOfferEditions, lineupPages] = await Promise.all([
     adminSnapshot(queueQuery),
     getCatalog(),
@@ -39,6 +40,7 @@ export default async function AdminPage({
   });
   return (
     <AdminConsole
+      initialSection={params.section === "diagnostics" ? "diagnostics" : "review"}
       queueQuery={queueQuery}
       queues={snapshot.queues}
       lifecycleTargets={lifecycleTargets}
@@ -50,12 +52,7 @@ export default async function AdminPage({
         current: recordState === "current",
       }))}
       playlistGaps={playlistGaps}
-      sourceHealth={snapshot.sourceHealth.map((s) => ({
-        ...s,
-        failureStartedAt: s.failureStartedAt?.toISOString() ?? null,
-        deprecatedAt: s.deprecatedAt?.toISOString() ?? null,
-        nextRunAt: s.nextRunAt?.toISOString() ?? null,
-      }))}
+      sourceHealth={snapshot.sourceHealth}
       lineupPages={lineupPages}
       missingFacts={missingFacts}
       submissions={snapshot.submissions.map((item) => ({

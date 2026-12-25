@@ -10,6 +10,7 @@ import { AdminLineupPages } from "./AdminLineupPages";
 import { AdminMissingFacts } from "./AdminMissingFacts";
 import { AdminPlaylistGaps } from "./AdminPlaylistGaps";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
+import { AdminSourceList } from "./AdminSourceList";
 import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
 import type { AuditEntry, ParserRun, ReviewChange } from "@/lib/admin";
@@ -23,6 +24,7 @@ import {
 import { holdDecisionFocus } from "@/lib/decision-focus";
 import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
 import type { MissingFactDiagnostics } from "@/lib/ingestion/missing-facts";
+import type { SourceHealth } from "@/lib/ingestion/source-detail";
 import { AdminFestivalLink, AdminFestivalPlace } from "./AdminFestivalFields";
 import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
@@ -67,6 +69,7 @@ type EditableArtist = {
 type Operator = { email: string; role: "USER" | "EDITOR" | "ADMIN" };
 
 export function AdminConsole({
+  initialSection = "review",
   festivals,
   artists,
   initialChanges,
@@ -83,6 +86,7 @@ export function AdminConsole({
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
+  initialSection?: Section;
   lifecycleTargets?: {
     id: string;
     year: number;
@@ -98,19 +102,12 @@ export function AdminConsole({
   queueQuery: AdminQueueQuery;
   queues: { changes: AdminQueuePage; submissions: AdminQueuePage };
   editionOptions?: { slug: string; name: string; year: number; current: boolean }[];
-  sourceHealth?: {
-    id: string;
-    festivalSlug: string;
-    consecutiveFailures: number;
-    failureStartedAt: string | null;
-    deprecatedAt: string | null;
-    nextRunAt: string | null;
-  }[];
+  sourceHealth?: SourceHealth[];
   lineupPages?: LineupPageDiagnostics;
   playlistGaps?: PlaylistGap[];
   missingFacts?: MissingFactDiagnostics;
 }) {
-  const [section, setSection] = useState<Section>("review");
+  const [section, setSection] = useState<Section>(initialSection);
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
   const selected = festivals.find((item) => item.slug === selectedSlug) ?? festivals[0];
   const router = useRouter();
@@ -297,9 +294,6 @@ export function AdminConsole({
     initialSubmissions.filter(waiting).length - submissions.filter(waiting).length;
   const pending = queues.changes.pending - decidedChanges;
   const pendingSubmissions = queues.submissions.pending - decidedSubmissions;
-  const unhealthySources = sourceHealth.filter(
-    (source) => source.consecutiveFailures > 0 || source.deprecatedAt,
-  );
   return (
     <div className="adminShell">
       <nav className="adminNav" aria-label={ta("navigation")}>
@@ -868,22 +862,13 @@ export function AdminConsole({
 
         {section === "diagnostics" && (
           <div className="diagnosticGrid">
-            {!playlistGaps.length && !unhealthySources.length && !parserRuns.length && (
+            {!playlistGaps.length && !sourceHealth.length && !parserRuns.length && (
               <p>{ta("noDiagnostics")}</p>
             )}
+            {sourceHealth.length > 0 && <AdminSourceList sources={sourceHealth} />}
             <AdminMissingFacts editions={missingFacts} />
             {lineupPages && <AdminLineupPages {...lineupPages} />}
             <AdminPlaylistGaps gaps={playlistGaps} />
-            {unhealthySources.map((source) => (
-              <article className="adminPanel" key={source.id}>
-                <span className="risk">{ta(source.deprecatedAt ? "deprecated" : "retry")}</span>
-                <h3>{source.festivalSlug}</h3>
-                <p>
-                  {ta("failures")}: {source.consecutiveFailures} · {ta("since")}:{" "}
-                  {source.failureStartedAt ?? "—"} · {ta("nextCheck")}: {source.nextRunAt ?? "—"}
-                </p>
-              </article>
-            ))}
             {parserRuns.map((run) => {
               const logId = `parser-log-${run.id}`;
               return (
