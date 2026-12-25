@@ -10,7 +10,7 @@ import type { Festival } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { RelatedFestival } from "@/lib/planning";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
-import { LineupByDay } from "./LineupByDay";
+import { CancelledMark, LineupByDay } from "./LineupByDay";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import { FestivalOverview } from "./FestivalOverview";
 import { OfflineTripDownload } from "./OfflineTrip";
@@ -31,6 +31,7 @@ import { festivalSetlistHistoryUrl } from "@/lib/setlist-history";
 import { festivalDateInterval } from "@/lib/festival-dates";
 import {
   announcedArtists,
+  cancelledNames,
   hasAnnouncedLineup,
   lineupPresentation,
   sortFestivalLineup,
@@ -90,7 +91,8 @@ export function FestivalDetail({
   const setlistUrl = festivalSetlistHistoryUrl(item.slug);
   const hiatus = editionOnHiatus(item);
   const tickets = ticketPresentation(item);
-  const artistCount = announcedArtists(item).length;
+  const cancelled = cancelledNames(item.lineupDays);
+  const artistCount = announcedArtists(item).filter((name) => !cancelled.has(name)).length;
   const hasArtists = hasAnnouncedLineup(item);
   const lineupStatus = lineupPresentation(item);
   const dates = festivalDateInterval(item);
@@ -251,6 +253,7 @@ export function FestivalDetail({
                 {item.headliners.map((artist) => (
                   <Link href={`/artists/${artistSlugs[artist]}/`} key={artist}>
                     {artist}
+                    {cancelled.has(artist) && <CancelledMark />}
                     <span>{t("viewArtist")}</span>
                   </Link>
                 ))}
@@ -282,6 +285,7 @@ export function FestivalDetail({
                 {sortedLineup.map((artist) => (
                   <Link href={`/artists/${artistSlugs[artist]}/`} key={artist}>
                     {artist}
+                    {cancelled.has(artist) && <CancelledMark />}
                   </Link>
                 ))}
               </div>

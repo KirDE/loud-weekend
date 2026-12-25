@@ -269,6 +269,69 @@ test("an act of finished editions keeps its page, but not its place in search an
   }
 });
 
+test("a cancelled act keeps its appearance with a mark and leaves the preview image", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-06-12T22:00:00Z") });
+  const slug = "synthetic-fest";
+  const edition = await db.festivalEdition.findFirstOrThrow({
+    where: { year: 2027, festival: { slug } },
+  });
+  const act = await db.artist.findUniqueOrThrow({ where: { slug: "sample-artist" } });
+  const review = { url: festival.officialUrl, note: "", checkedAt: new Date() };
+  const provenance = await db.editionProvenance.create({
+    data: { ...review, editionId: edition.id, field: "headliners" },
+  });
+  const namesake = await db.artist.create({
+    data: {
+      slug: "playing-namesake",
+      name: act.name,
+      identityState: "UNRESOLVED",
+      recentSetlists: [],
+      freshness: {},
+      appearances: { create: { editionId: edition.id, billing: "HEADLINER", position: 1 } },
+    },
+  });
+  const headliners = async () =>
+    (await readSocialPreview("festivals", slug, "en", 2027))?.headliners;
+  const key = { editionId: edition.id, artistId: act.id };
+  try {
+    assert.deepEqual(await headliners(), [act.name, act.name]);
+    await db.editionLineupDayAllocation.create({
+      data: {
+        ...key,
+        dates: [],
+        status: "CANCELLED",
+        startDate: edition.startDate!,
+        endDate: edition.endDate!,
+        sourceUrl: festival.officialUrl,
+        observedAt: new Date(),
+      },
+    });
+    assert.deepEqual(await headliners(), [act.name]);
+    const { appearances } = (await readArtistPage(act.slug))!;
+    assert.deepEqual(
+      appearances.map(({ cancelled }) => cancelled),
+      [true],
+    );
+    assert.ok(!("lineupDays" in appearances[0]));
+    assert.equal((await readArtistPage(namesake.slug))!.appearances[0].cancelled, false);
+    t.mock.timers.setTime(Date.parse("2027-06-13T00:00:00Z"));
+    assert.equal((await readArtistPage(act.slug))!.pastAppearances[0].cancelled, true);
+
+    // A review for other edition dates no longer applies.
+    await db.editionLineupDayAllocation.update({
+      where: { editionId_artistId: key },
+      data: { endDate: new Date("2027-06-13T00:00:00Z") },
+    });
+    assert.deepEqual(await headliners(), [act.name, act.name]);
+    assert.equal((await readArtistPage(act.slug))!.pastAppearances[0].cancelled, false);
+  } finally {
+    await db.editionLineupDayAllocation.deleteMany({ where: key });
+    await db.editionProvenance.delete({ where: { id: provenance.id } });
+    await db.lineupEntry.deleteMany({ where: { artistId: namesake.id } });
+    await db.artist.delete({ where: { id: namesake.id } });
+  }
+});
+
 test("the announcements feed lists only changes of public festival editions", async () => {
   const festivalSlug = "synthetic-fest";
   const { id: festivalId } = await db.festival.findUniqueOrThrow({ where: { slug: festivalSlug } });

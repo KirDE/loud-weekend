@@ -5,6 +5,12 @@ import Link from "next/link";
 import type { LineupDayAppearance } from "@/lib/domain/festival";
 import { useLanguage } from "./LanguageProvider";
 
+/** Follows the name of an act that will not play. */
+export function CancelledMark() {
+  const { t } = useLanguage();
+  return <> — {t("lineupDayCancelled")}</>;
+}
+
 export function LineupByDay({
   appearances,
   publicArtistSlugs,
@@ -57,7 +63,7 @@ export function LineupByDay({
                   ) : (
                     artist
                   )}
-                  {cancelled && <> — {t("lineupDayCancelled")}</>}
+                  {cancelled && <CancelledMark />}
                   {sourceUrl && (
                     <>
                       {" "}

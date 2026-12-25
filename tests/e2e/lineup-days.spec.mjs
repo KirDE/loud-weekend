@@ -94,6 +94,10 @@ for (const [language, labels] of Object.entries({
   }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await page.goto(`/${language}/festivals/synthetic-fest/`);
+    const mark = ` — ${labels[3]}`;
+    await expect(page.locator(".headlinerGrid a")).toContainText(`Sample Artist${mark}`);
+    await expect(page.locator(".lineupGrid a")).toHaveText(["Second Artist"]);
+    await expect(page.locator(".lineupSection .sectionHeading > span")).toHaveText(/^1 /);
     const panel = page.getByRole("region", { name: labels[0] });
     const filter = panel.getByRole("combobox", { name: labels[1] });
     await expect(panel.getByRole("heading", { name: labels[2] })).toBeVisible();
@@ -144,6 +148,10 @@ for (const [language, labels] of Object.entries({
       .context()
       .addCookies([{ name: "festival-radar-language", value: language, url: baseURL }]);
     await page.goto("/festivals/synthetic-fest/2027/");
+    await expect(page.locator(".lineupGrid a")).toHaveText([
+      `Sample Artist${mark}`,
+      "Second Artist",
+    ]);
     await expect(panel.getByRole("heading", { name: announcedDate })).toBeVisible();
     await expect(panel.getByText(labels[3], { exact: false })).toHaveCount(2);
     await expect(panel.locator(`a[href="${sourceUrl}"]`)).toHaveCount(2);
@@ -165,5 +173,11 @@ for (const [language, labels] of Object.entries({
       page.getByRole("heading", { level: 1, name: /Synthetic Fest 2026/ }),
     ).toBeVisible();
     await expect(panel).toHaveCount(0);
+
+    await page.goto(`/${language}/artists/sample-artist/`);
+    await expect(page.locator('.appearances a[href*="/synthetic-fest/"] strong')).toHaveText(
+      `Synthetic Fest 2027${mark}`,
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 }

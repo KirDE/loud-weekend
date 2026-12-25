@@ -7,6 +7,7 @@ import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
 import { festivalEnded } from "./festival-dates";
+import { isCancelledAct } from "./festival-lineup";
 import type { Festival } from "./domain/festival";
 import type { Language } from "./language-preference";
 
@@ -36,18 +37,24 @@ export const readArtistPage = cache(async (slug: string) => {
       discoveryLineups.artistSlugsByFestival[festival.slug]?.includes(artist.slug),
   );
   const today = new Date().toISOString().slice(0, 10);
-  const appearances = current.filter((festival) => !festivalEnded(festival, today));
+  const appearances = current
+    .filter((festival) => !festivalEnded(festival, today))
+    .map(({ lineupDays, ...festival }) => ({
+      ...festival,
+      cancelled: isCancelledAct(lineupDays, artist.slug),
+    }));
   // Only what the page shows: a whole edition would also send its lineup to the browser.
   const pastAppearances = [
     ...current.filter((festival) => festivalEnded(festival, today)),
     ...(catalog.pastAppearances[slug] ?? []),
-  ].map(({ slug, name, editionYear, countryCode, city, startDate }) => ({
+  ].map(({ slug, name, editionYear, countryCode, city, startDate, lineupDays }) => ({
     slug,
     name,
     editionYear,
     countryCode,
     city,
     startDate,
+    cancelled: isCancelledAct(lineupDays, artist.slug),
   }));
   const legacySlugs = Object.fromEntries(
     Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => slug === artist.slug),
@@ -58,7 +65,7 @@ export const readArtistPage = cache(async (slug: string) => {
 
 export function artistMetadata(
   artist: { slug: string; name: string },
-  appearances: readonly Festival[],
+  appearances: readonly (Pick<Festival, "name" | "editionYear"> & { cancelled?: boolean })[],
   language?: Language,
 ): Metadata {
   const locale = language ?? "en";
@@ -67,10 +74,7 @@ export function artistMetadata(
   const names = [
     ...new Set(
       appearances
-        .filter(
-          ({ lineupDays }) =>
-            !lineupDays?.some((day) => day.cancelled && day.artistSlug === artist.slug),
-        )
+        .filter(({ cancelled }) => !cancelled)
         .map(({ name, editionYear }) => (editionYear ? `${name} ${editionYear}` : name)),
     ),
   ].sort((a, b) => a.localeCompare(b, locale));

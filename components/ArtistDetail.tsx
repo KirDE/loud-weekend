@@ -8,6 +8,7 @@ import { CorrectionReportForm } from "./CorrectionReportForm";
 import type { Festival } from "@/lib/domain/festival";
 import { type ArtistProfile, profileCheckDays } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
+import { CancelledMark } from "./LineupByDay";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 import { linkNetwork, officialSiteLabel } from "@/lib/artist-links";
 import { countedNoun } from "@/lib/festival-count";
@@ -17,7 +18,7 @@ import { ArtistFavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
 type Appearance = Pick<
   Festival,
   "slug" | "name" | "editionYear" | "countryCode" | "city" | "startDate"
->;
+> & { cancelled?: boolean };
 
 function AppearanceList({ title, items }: { title: string; items: readonly Appearance[] }) {
   return (
@@ -32,6 +33,7 @@ function AppearanceList({ title, items }: { title: string; items: readonly Appea
           <strong>
             {festival.name}
             {festival.editionYear && ` ${festival.editionYear}`}
+            {festival.cancelled && <CancelledMark />}
           </strong>
           <em>{festival.city}</em>
           <b>→</b>
@@ -49,16 +51,17 @@ export function ArtistDetail({
 }: {
   artist: ArtistProfile;
   legacySlugs: Readonly<Record<string, string>>;
-  appearances: Festival[];
+  appearances: (Festival & { cancelled?: boolean })[];
   pastAppearances?: readonly Appearance[];
 }) {
   const { language, locale, t } = useLanguage();
   // Also protect direct consumers, not just the server route projection.
   appearances = appearances.filter((festival) => !editionOnHiatus(festival));
-  const festivalWord = countedNoun(language, appearances.length, "europeanFestival");
+  const count = appearances.filter(({ cancelled }) => !cancelled).length;
+  const festivalWord = countedNoun(language, count, "europeanFestival");
   const year = sharedSeasonYear(appearances);
   const announcement = year ? t("announcedForYear", { year }) : t("artistAnnounced");
-  const countLabel = `${appearances.length} ${festivalWord}`;
+  const countLabel = `${count} ${festivalWord}`;
   const sentence =
     language === "ru" ? `${announcement}: ${countLabel}` : `${countLabel} ${announcement}`;
   const hasSources =

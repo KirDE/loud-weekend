@@ -215,6 +215,10 @@ export async function readSocialPreview(
             orderBy: { position: "asc" },
             select: { artist: { select: { id: true, name: true } } },
           },
+          lineupDays: {
+            where: { status: "CANCELLED" },
+            select: { artistId: true, startDate: true, endDate: true },
+          },
         },
       });
       if (!edition) return null;
@@ -230,21 +234,26 @@ export async function readSocialPreview(
         }
       }
       const date = (value: Date | null) => value?.toISOString().slice(0, 10);
+      const startDate = date(edition.startDate);
+      const endDate = date(edition.endDate);
+      // As on the pages, a review by day applies only to the edition dates it was made for.
+      const cancelled = new Set(
+        edition.lineupDays
+          .filter((day) => date(day.startDate) === startDate && date(day.endDate) === endDate)
+          .map(({ artistId }) => artistId),
+      );
       const headliners = await publishedHeadliners(
         tx,
         slug,
         edition,
-        edition.lineup.map(({ artist }) => artist),
+        edition.lineup.map(({ artist }) => artist).filter(({ id }) => !cancelled.has(id)),
         edition.provenance.length > 0,
       );
       return {
         kind,
         language,
         name: (edition.archivedFestival ?? edition.festival).name,
-        detail: festivalPreviewDate(edition.year, language, {
-          startDate: date(edition.startDate),
-          endDate: date(edition.endDate),
-        }),
+        detail: festivalPreviewDate(edition.year, language, { startDate, endDate }),
         headliners: headliners.length ? headliners : undefined,
       };
     },
