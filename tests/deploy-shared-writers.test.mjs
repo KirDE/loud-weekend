@@ -13,8 +13,11 @@ test("host workers and settings write only below the directories the installer g
   );
   const found = [];
   for (const file of files.trim().split("\n")) {
-    // systemd only reads an environment file, and it does so as root.
-    const source = (await readFile(file, "utf8")).replaceAll(/^EnvironmentFile=.*$/gm, "");
+    // systemd only reads an environment file or a credential, and it does so as root.
+    const source = (await readFile(file, "utf8")).replaceAll(
+      /^(?:EnvironmentFile|LoadCredential)=.*$/gm,
+      "",
+    );
     for (const [, entry] of source.matchAll(/\/opt\/festival-radar\/shared\/([^/"'`\s}]+)/g))
       found.push([file, entry]);
   }
