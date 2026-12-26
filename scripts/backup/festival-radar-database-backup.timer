@@ -1,5 +1,5 @@
 [Unit]
-Description=Back up the Loud Weekend database every day
+Description=Back up the Loud Weekend database and application files every day
 
 [Timer]
 OnCalendar=*-*-* 02:47:00 UTC

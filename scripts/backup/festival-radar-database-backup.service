@@ -1,5 +1,5 @@
 [Unit]
-Description=Loud Weekend daily encrypted database backup
+Description=Loud Weekend daily encrypted backup of the database and the application files
 After=network-online.target postgresql.service
 Wants=network-online.target
 # Off until the operator has configured the storage and the key.
@@ -13,6 +13,8 @@ EnvironmentFile=/opt/festival-radar/shared/production.env
 EnvironmentFile=/etc/festival-radar/database-backup/settings.env
 LoadCredential=storage.curl:/etc/festival-radar/database-backup/storage.curl
 LoadCredential=public-key.asc:/etc/festival-radar/database-backup/public-key.asc
+# The service account cannot read this file of root.
+LoadCredential=production.env:/opt/festival-radar/shared/production.env
 Environment=NODE_BINARY=/opt/festival-radar/current/.runtime/node
 # systemd removes this private directory with the unencrypted dump after every run, also after a killed one.
 Environment=TMPDIR=/var/tmp

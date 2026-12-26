@@ -138,16 +138,21 @@ festival-radar-notifications.service` and verify the health endpoint returns 200
 
 ## Daily database backup
 
+The job backs up the database and the application files: everything in `/opt/festival-radar/shared`, including
+`production.env` and the provider credentials. Both belong to one run.
+
 Deployments install `festival-radar-database-backup.timer`. Its job is due every day at 02:47 UTC, with up to five
 minutes of random delay. It does nothing until the operator has configured the storage and the key on the host.
 
 ### Switch it on
 
 The host needs `curl`, `gnupg`, a PostgreSQL client that is not older than the server, and free space in `/var/tmp`
-for about twice the size of a dump. The storage must offer FTP with TLS and a login for one directory.
+for about twice the size of a dump, or of the application files if they are larger. The storage must offer FTP with
+TLS and a login for one directory.
 
-1. The backups contain accounts and private documents. State the storage provider and the retention in the
-   [privacy notice](privacy-data-inventory.md). A deleted account stays in older backups until they expire.
+1. The backups contain accounts, private documents and the secrets of the application. State the storage provider and
+   the retention in the [privacy notice](privacy-data-inventory.md). A deleted account stays in older backups until
+   they expire.
 2. Create the key pair on your own computer. The server gets only the public key and cannot read its own backups.
    Keep the private key in the password manager. The backups would stop with an expired key, so this one has no end.
 
@@ -177,13 +182,21 @@ for about twice the size of a dump. The storage must offer FTP with TLS and a lo
 The job writes the dump and its [restore manifest](disposable-restore-verification.md) from one database snapshot,
 encrypts both and stores them as `loud-weekend-pg-20270131T024812Z.tar.gpg` with the UTC time of the run. Then it
 downloads the stored file and compares every byte. If they differ, it deletes this file and fails. The journal names
-the size and SHA-256 of a verified file. A run that is killed during the upload can leave an incomplete file with a
-normal name. The journal does not list it, and decrypting it fails.
+the size and SHA-256 of a verified file.
+
+The application files follow in the same way as `loud-weekend-files-20270131T024812Z.tar.gpg`. They are a second
+file, so a problem with them never costs the database backup, and a restore rehearsal of the database does not unpack
+secrets. Other jobs keep running, so a file can change or disappear while the job reads it. That does not stop the
+backup. A file that the service account cannot read does: the journal names it, and the run fails. Only the
+short-lived work directories of the ingestion are left out.
+
+A run that is killed during the upload can leave an incomplete file with a normal name. The journal does not list it,
+and decrypting it fails.
 
 If a deployment changes a table during a dump, the migration and later queries on this table wait until the dump
 has finished.
 
-After a verified upload the job deletes its own files that are older than 30 days, or than
+After both verified uploads the job deletes its own files that are older than 30 days, or than
 `DATABASE_BACKUP_RETENTION_DAYS`. A failed run deletes no older backup, and files with other names always stay. The
 storage login can delete backups, so also use snapshots or a second copy if the storage offers them.
 
@@ -211,7 +224,8 @@ bash /path/to/checkout/scripts/backup/verify-disposable-restore.sh "$PWD/databas
 
 Compare the SHA-256 with the journal. The last command restores into a disposable database and compares all tables.
 
-For a real recovery, pass this check first. Then restore into a new, empty database and point `DATABASE_URL` to it:
+For a real recovery of the database, pass this check first. Then restore into a new, empty database and point
+`DATABASE_URL` to it:
 
 ```bash
 pg_restore --no-owner --no-acl --file=restore.sql database.dump
@@ -221,6 +235,21 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction --file=restore.sql --dbname=…
 
 `pg_restore` 17 and newer always writes the setting that `sed` removes. A server before version 17 does not know it
 and would refuse the restore. Delete the directory when you have finished.
+
+The application files are only needed if the host has lost them. Download and decrypt the `loud-weekend-files-…` file
+of the same run in the same way. It contains the directory `shared` and next to it `production.env`. Before the first
+deployment on a new host, copy them as root from the directory with the decrypted files:
+
+```bash
+install -d -o root -g root -m 0755 /opt/festival-radar/shared
+cp -a shared/. /opt/festival-radar/shared/
+chown -R www-data:www-data /opt/festival-radar/shared
+chown root:root /opt/festival-radar/shared
+install -o root -g root -m 0600 production.env /opt/festival-radar/shared/production.env
+```
+
+The next deployment writes `production.env` again from the GitHub environment. The copy in the backup helps if these
+settings are lost too.
 
 ## Node.js runtime
 
