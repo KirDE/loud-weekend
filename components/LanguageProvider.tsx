@@ -322,7 +322,7 @@ export const adminTranslations = {
     ticketsUrl: "Ticket-URL",
     setlistUrl: "Seite bei setlist.fm",
     invalidSetlistLink:
-      "Die Seite des Festivals bei setlist.fm eingeben, zum Beispiel https://www.setlist.fm/festivals/name-1a2b3c.html.",
+      "Festivalseite bei setlist.fm eingeben, zum Beispiel https://www.setlist.fm/festivals/name-1a2b3c.html.",
     invalidLink:
       "Vollständige Adresse mit https:// oder http:// eingeben, ohne Benutzernamen und Passwort. " +
       "Höchstens 2048 Zeichen sind möglich.",
