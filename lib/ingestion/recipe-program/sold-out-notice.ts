@@ -472,7 +472,7 @@ function soldOutSentence(
         const words = plain(sentence);
         const start = wrapped.indexOf(sentence);
         const end = start + sentence.length;
-        // The lines before it and the ones that go on in lower case can hold the condition: "If<br>all ... are sold out".
+        // The lines before it and the ones that go on in lower case can hold its condition: "If<br>all are sold out".
         const [goesOn] = /^(?:\n\s*\p{Ll}[^\n]*)*/u.exec(wrapped.slice(end))!;
         const whole = plain(wrapped.slice(0, end) + goesOn);
         const found = rules.some(
