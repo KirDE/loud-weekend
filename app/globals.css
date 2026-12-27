@@ -772,6 +772,8 @@ nav {
   font-weight: 700;
 }
 
+.artistPicture a,
+.artistTextSource a,
 nav a:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
@@ -1966,13 +1968,25 @@ main {
   transform: rotate(-3deg);
 }
 
-.artistPortrait {
-  width: 190px;
-  height: 190px;
+.artistPicture {
   flex: 0 0 auto;
+  inline-size: min(100%, 320px);
+  margin: 0;
+}
+
+.artistPicture img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
   border: 1px solid var(--ink);
-  object-fit: cover;
   background: var(--soft);
+}
+
+.artistPicture figcaption {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .artistSetlists {

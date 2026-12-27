@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type ArtistNetwork, linkNetwork } from "../artist-links.ts";
+import type { Language } from "../language-preference.ts";
 import { publicOrigin } from "../ingestion/public-page-route.mjs";
 
 export type ArtistLinkKind = ArtistNetwork | "Website";
@@ -106,7 +107,14 @@ const wikidataAnswer = z.object({
   entities: z.record(
     z.string(),
     // An item without statements has an empty list here.
-    z.object({ claims: z.record(z.string(), z.array(statement)).or(z.tuple([])).optional() }),
+    z.object({
+      modified: z.string().optional(),
+      claims: z.record(z.string(), z.array(statement)).or(z.tuple([])).optional(),
+      sitelinks: z
+        .record(z.string(), z.object({ title: z.string().max(255) }))
+        .or(z.tuple([]))
+        .optional(),
+    }),
   ),
 });
 const identifier = { musicBrainzArtist: "P434", musicBrainz: "Q14005", endTime: "P582" };
@@ -133,8 +141,13 @@ function copiesMusicBrainz({ references = [] }: Statement) {
   );
 }
 
-/** The addresses of a Wikidata item, if the item states exactly this MusicBrainz artist. */
-export function wikidataLinks(answer: unknown, musicBrainzId: string): ArtistLinkAddress[] {
+const values = (statements: Statement[]) =>
+  statements
+    .map(({ mainsnak }) => mainsnak.datavalue?.value)
+    .filter((value) => typeof value === "string");
+
+/** The current statements and the articles of a Wikidata item, or null unless it states exactly this artist. */
+function wikidataArtist(answer: unknown, musicBrainzId: string) {
   const [entity] = Object.values(wikidataAnswer.parse(answer).entities);
   const claims = (entity?.claims ?? {}) as Record<string, Statement[]>;
   const current = (property: string) => {
@@ -144,17 +157,32 @@ export function wikidataLinks(answer: unknown, musicBrainzId: string): ArtistLin
     const preferred = valid.filter(({ rank }) => rank === "preferred");
     return preferred.length ? preferred : valid;
   };
-  const values = (statements: Statement[]) =>
-    statements
-      .map(({ mainsnak }) => mainsnak.datavalue?.value)
-      .filter((value) => typeof value === "string");
   const identities = values(current(identifier.musicBrainzArtist));
-  if (identities.length !== 1 || identities[0] !== musicBrainzId) return [];
+  if (identities.length !== 1 || identities[0] !== musicBrainzId) return null;
+  const articles = (entity?.sitelinks ?? {}) as Record<string, { title: string }>;
+  return { current, articles, modified: entity.modified };
+}
+
+/** The addresses of a Wikidata item, if the item states exactly this MusicBrainz artist. */
+export function wikidataLinks(answer: unknown, musicBrainzId: string): ArtistLinkAddress[] {
+  const current = wikidataArtist(answer, musicBrainzId)?.current;
+  if (!current) return [];
   return addresses(
     Object.entries(addressStatements).flatMap(([property, address]) =>
       values(current(property).filter((item) => !copiesMusicBrainz(item))).map(address),
     ),
   );
+}
+
+/** The Commons file and the Wikipedia articles of a Wikidata item, or null under the same condition. */
+export function wikidataMedia(answer: unknown, musicBrainzId: string) {
+  const artist = wikidataArtist(answer, musicBrainzId);
+  if (!artist) return null;
+  return {
+    modifiedAt: new Date(z.iso.datetime().parse(artist.modified)),
+    picture: values(artist.current("P18"))[0] ?? null,
+    article: (language: Language) => artist.articles[`${language}wiki`]?.title ?? null,
+  };
 }
 
 /** The rule: both sources name the address, and they agree on no other address of this kind. */

@@ -11,6 +11,8 @@ import {
 } from "../lib/catalog/artist-enrichment-state.ts";
 import { artistBatch } from "../lib/catalog/artist-batch.ts";
 import { runArtistLinks } from "../lib/catalog/artist-link-job.ts";
+import { runArtistMedia } from "../lib/catalog/artist-media-job.ts";
+import { wikimediaRequests } from "../lib/catalog/wikimedia-requests.ts";
 import { jobFailureReason } from "../lib/catalog/job-failure.ts";
 import { verifiedSpotifyArtistId } from "../lib/artist-spotify-identity.ts";
 import { profileCheckDays } from "../lib/domain/artist.ts";
@@ -85,12 +87,14 @@ function chooseExact(name, artists) {
   return { match: exact[0], reason: null };
 }
 
-async function request(url, pause, attempts = 4) {
+const request = async (url, pause) => (await send(url, pause)).json();
+
+async function send(url, pause, attempts = 4) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let response;
     try {
       response = await fetch(url, {
-        headers: { accept: "application/json", "user-agent": userAgent },
+        headers: { "user-agent": userAgent },
         signal: AbortSignal.timeout(30_000),
       });
     } catch {
@@ -98,7 +102,7 @@ async function request(url, pause, attempts = 4) {
       await pause(2 ** attempt * 1000);
       continue;
     }
-    if (response.ok) return response.json();
+    if (response.ok) return response;
     const requestedWait = retryAfterMs(response.headers.get("retry-after"), Date.now());
     if (
       attempt === attempts ||
@@ -317,6 +321,17 @@ const linkSources = {
     ),
 };
 
+const mediaSources = {
+  ...linkSources,
+  ...wikimediaRequests((url) => send(url, sleep)),
+  fetchWikidata: (item) =>
+    request(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${item}` +
+        "&props=claims|sitelinks|info&sitefilter=enwiki|dewiki|ruwiki&format=json",
+      sleep,
+    ),
+};
+
 async function main() {
   const { db } = await import("../lib/db.ts");
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
@@ -325,15 +340,11 @@ async function main() {
     store = await claimOperationalState(db, "artist-enrichment");
     const deadline = Date.now() + maxRunMs;
     const enrichment = await runEnrichment({ db, store });
-    const links = await runArtistLinks({
-      db,
-      store,
-      ...linkSources,
-      pause: () => sleep(requestIntervalMs),
-      deadline,
-      longestWaitMs,
-    });
-    process.stdout.write(`${JSON.stringify({ ...enrichment, links })}\n`);
+    const pause = () => sleep(requestIntervalMs);
+    const limits = { db, store, pause, deadline, longestWaitMs };
+    const links = await runArtistLinks({ ...limits, ...linkSources });
+    const media = await runArtistMedia({ ...limits, sources: mediaSources });
+    process.stdout.write(`${JSON.stringify({ ...enrichment, links, media })}\n`);
   } finally {
     await store?.release();
     await db.$disconnect();
