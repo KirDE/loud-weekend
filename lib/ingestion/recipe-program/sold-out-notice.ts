@@ -401,8 +401,8 @@ function belongsToOtherOffer(
   editionYear: number,
 ) {
   // A notice in a heading belongs under the headings above its own level, not under its neighbour.
-  const [own] = html(node).closest(headings).toArray();
-  let level = own ? Number(own.name.slice(1)) : 7;
+  const own = html(node).closest(headings).prop("tagName");
+  let level = own ? Number(own.slice(1)) : 7;
   let years: string[] | null = null;
   const otherYear = (part: AnyNode) => {
     years ??= yearsIn(html, part);
@@ -471,10 +471,14 @@ function soldOutSentence(
         if (sentence.length > 500 || sentence.trim().endsWith("?")) continue;
         const words = plain(sentence);
         const start = wrapped.indexOf(sentence);
+        const end = start + sentence.length;
+        // The lines before it and the ones that go on in lower case can hold the condition: "If<br>all ... are sold out".
+        const [goesOn] = /^(?:\n\s*\p{Ll}[^\n]*)*/u.exec(wrapped.slice(end))!;
+        const whole = plain(wrapped.slice(0, end) + goesOn);
         const found = rules.some(
           (rule) =>
             rule.sold.test(words) &&
-            !rule.condition.test(words) &&
+            !rule.condition.test(whole) &&
             statements(sentence, read).some((statement) => rule.notice.test(statement)) &&
             // An exception can stand on the next line.
             !leavesPass(plain(wrapped.slice(start, start + 1000)), rule),
