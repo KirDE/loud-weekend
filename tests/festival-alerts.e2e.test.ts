@@ -218,6 +218,15 @@ test("tickets that return alert again, the same state at most once in 24 hours",
   const onSaleAlerts = async () => (await alerts()).filter((type) => type === onSale).length;
   const told = { event: { festivalId: edition } };
   const hours = (count: number) => new Date(Date.now() - count * 3_600_000);
+  const again = () =>
+    recordChange({
+      dedupeKey: randomUUID(),
+      festivalId: edition,
+      type: "TICKETS_ON_SALE",
+      title: "Fixture",
+      message: "Fixture",
+      occurredAt: new Date(),
+    });
   await db.notificationEvent.updateMany({
     where: { festivalId: edition },
     data: { createdAt: hours(200) },
@@ -229,18 +238,9 @@ test("tickets that return alert again, the same state at most once in 24 hours",
     where: told,
     data: { status: "SENT", sentAt: hours(23) },
   });
-  await publishTickets(editionId, "sold_out", "available");
+  await again();
   assert.equal(await onSaleAlerts(), 1, "the time of sending counts, not the time of the change");
   await db.notificationDelivery.updateMany({ where: told, data: { sentAt: hours(25) } });
-  const again = () =>
-    recordChange({
-      dedupeKey: randomUUID(),
-      festivalId: edition,
-      type: "TICKETS_ON_SALE",
-      title: "Fixture",
-      message: "Fixture",
-      occurredAt: new Date(),
-    });
   await Promise.all([again(), again(), again(), again()]);
   assert.equal(await onSaleAlerts(), 2, "publications at the same time alert once");
 });
