@@ -29,6 +29,12 @@ export type TicketOfferProposalBatch = {
   resale?: PublicResaleLink & { officeHash: string; pageHash: string };
 };
 
+/**
+ * How long approved categories stay on the page after their observation. The source is read daily, so one
+ * missed check does not remove them.
+ */
+export const TICKET_OFFER_MAX_AGE_MS = 48 * 3_600_000;
+
 /** Public approved projection: no review IDs, actor, hash or internal excerpts. */
 export type PublicTicketOffers = {
   editionYear: number;

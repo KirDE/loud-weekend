@@ -2,7 +2,7 @@ import { z } from "zod";
 import { isCurrency } from "./currency.ts";
 const sourceUrl = z.url({ protocol: /^https$/ });
 const iso = z.string().datetime({ precision: 3 });
-const offer = z
+export const ticketOfferFields = z
   .object({
     key: z.string().max(200),
     kind: z.enum(["full_pass", "day_pass", "standard_pass", "camping", "vip"]),
@@ -24,7 +24,8 @@ const offer = z
     days: z.number().int().min(1).max(60).optional(),
     stockText: z.string().min(1).max(120).optional(),
   })
-  .strict();
+  .strict().shape;
+const offer = z.strictObject(ticketOfferFields);
 export const ticketOfferProposalSchema = z
   .object({
     festivalSlug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),

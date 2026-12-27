@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { AdminRequestError } from "../admin-request-error.ts";
+import { TICKET_OFFER_MAX_AGE_MS } from "../domain/ticket-offer-proposal.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
 
-const digest = (value: z.infer<typeof schema>) =>
+export const ticketOffersDigest = (value: z.infer<typeof schema>) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** Current editions that hold stored ticket-offer observations. */
@@ -59,7 +60,7 @@ function validateSnapshot(
     row.edition.recordState !== "CURRENT" ||
     row.edition.year !== value.editionYear ||
     row.observedAt.toISOString() !== value.observedAt ||
-    digest(value) !== row.contentHash
+    ticketOffersDigest(value) !== row.contentHash
   ) {
     throw new Error("Persisted tier proposal proof mismatch");
   }
@@ -144,6 +145,19 @@ export async function decideTicketOffers(
   });
 }
 
+/** The last approval of an edition at any age. A renewal compares with it, a page must not show it. */
+export async function approvedTicketOffers(tx: Prisma.TransactionClient, editionId: string) {
+  const row = await tx.ticketOfferProposalSnapshot.findFirst({
+    where: { editionId, decision: { is: { decision: "approve" } } },
+    orderBy: { observedAt: "desc" },
+    include: { decision: true, edition: { include: { festival: true } } },
+  });
+  if (!row?.decision) return null;
+  const { actorId, createdAt, contentHash } = row.decision;
+  if (contentHash !== row.contentHash) throw new Error("Persisted tier decision proof mismatch");
+  return { proposal: validateSnapshot(row), approval: { actorId, createdAt } };
+}
+
 export type ApprovedTicketOffersReader = Pick<PrismaClient, "ticketOfferProposalSnapshot">;
 
 /** Load the latest approved proposal only for the requested current editions.
@@ -158,6 +172,7 @@ export async function readApprovedTicketOffers(
     where: {
       editionId: { in: editionIds },
       edition: { recordState: "CURRENT" },
+      observedAt: { gte: new Date(Date.now() - TICKET_OFFER_MAX_AGE_MS) },
       decision: { is: { decision: "approve" } },
     },
     distinct: ["editionId"],
@@ -179,6 +194,6 @@ function projectApprovedOffer(
   if (!row.decision || row.decision.contentHash !== row.contentHash)
     throw new Error("Persisted tier decision proof mismatch");
   const age = Date.now() - row.observedAt.getTime();
-  if (age < -60_000 || age > 86_400_000) return null;
+  if (age < -60_000 || age > TICKET_OFFER_MAX_AGE_MS) return null;
   return { id: row.id, approvedAt: row.decision.createdAt.toISOString(), proposal };
 }

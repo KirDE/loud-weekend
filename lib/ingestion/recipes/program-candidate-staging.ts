@@ -131,9 +131,15 @@ export async function stageProgramCandidate(
     : null;
   // The plan accepts only facts that are approved already, so this moves nothing but their check date.
   const facts = editionFactsIn(result.candidate);
+  const { fetchedAt: observedAt } = result.candidate;
   if (
     facts &&
-    (await publishAgentEditionFacts(tx, { ...facts, sourceId: candidate.id, evidence: {} }))
+    (await publishAgentEditionFacts(tx, {
+      ...facts,
+      sourceId: candidate.id,
+      observedAt,
+      evidence: {},
+    }))
   )
     throw new Error("A renewal cannot change approved facts");
   const completion = {

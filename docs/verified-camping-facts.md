@@ -1,4 +1,4 @@
-# Reviewed facts of an edition: camping, arrival, venue, overview and sale start
+# Reviewed facts of an edition: camping, arrival, venue, overview and tickets
 
 The site reads reviewed camping and arrival guidance, the venue point, the overview and the announced
 ticket sale start from the matching festival edition in PostgreSQL. It does not ship them with the application or reuse them across years.
@@ -17,7 +17,8 @@ waits for a decision again. An older check cannot replace a newer one.
 For an existing direct manual source, approve the exact parser and a separate
 verifier with the stored source authority. Use `directEntry`, one field and
 exactly `manualReview` and `publication` as effects. The field is `camping`,
-`arrival`, `venue`, `overview` or `saleStart`. Select `profile: "candidate"`, the same field as the only entry of
+`arrival`, `venue`, `overview`, `saleStart` or
+`ticketCategories`. Select `profile: "candidate"`, the same field as the only entry of
 `allowedFields` and `evidenceAuthority.<field>` containing the verifier `sha256`,
 `editionId`, `city`, `countryCode` and `organizerHost`. Use the version 5
 catalogue baseline. The source must match the current edition and the approved
@@ -61,6 +62,27 @@ The field `saleStart` supplies the announced start of the general ticket sale: e
 zone. The page must name day, month and year. A presale, a waiting list or the sale of a single category is no
 general sale. The pages show the date only while the ticket state is `not_on_sale` and the day has not passed.
 The fact never changes the ticket state.
+
+## Ticket categories
+
+The field `ticketCategories` supplies 1 to 20 categories from the organizer's own ticket page. Read such a
+source daily, because the page shows approved categories for 48 hours after the last check. Each fact has:
+
+- `key`: a short stable name within the kind, for example `friday`. It must not depend on the order or the price.
+- `kind`: `full_pass`, `standard_pass`, `day_pass`, `camping` or `vip`. Leave out parking, lockers, merchandise
+  and other extras.
+- `label`: the source's own name of the category.
+- `status`: `sold_out` or `not_on_sale` only when the page says so for this category. `available` needs
+  `stockText`, the words in the excerpt that put it on ordinary sale. A price or a purchase link proves no
+  stock, so the status is `unknown` otherwise.
+- `price` (optional): `amountMinor` in the smallest unit and `currency` as the page states it. Without a clear
+  price, leave it out. A crossed-out or later price is not the current one.
+- `days` (optional): the length of a pass that the page states. A day pass has none.
+- `saleDateText` (optional) and `excerpt`: the words of the page. Keep the excerpt short and free of text that
+  changes with each visit, because every difference needs a new decision.
+
+[Ticket states](ticket-states.md#reviewed-ticket-categories) describes how the site shows the categories. They
+never change the ticket status of the edition.
 
 ## Directions from the saved discovery origin
 

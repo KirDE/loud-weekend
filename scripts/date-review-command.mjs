@@ -346,6 +346,21 @@ const validFact = {
     matches(opensOn, date) &&
     opensOn <= editionYear + "-12-31" &&
     (opensAt === undefined || matches(opensAt, /^(?:[01]\d|2[0-3]):[0-5]\d$/)),
+  ticketCategories: ({ key, kind, label, status, price, saleDateText, excerpt, days, stockText }) =>
+    matches(key, /^[a-z0-9]+(?:-[a-z0-9]+)*$/) &&
+    ["full_pass", "day_pass", "standard_pass", "camping", "vip"].includes(kind) &&
+    ["available", "sold_out", "not_on_sale", "unknown"].includes(status) &&
+    matches(label, /^[^\p{Cc}]{1,80}$/u) &&
+    matches(excerpt, /^[^\p{Cc}]{1,500}$/u) &&
+    (price === undefined ||
+      (Number.isSafeInteger(price?.amountMinor) &&
+        price.amountMinor >= 0 &&
+        matches(price.currency, /^[A-Z]{3}$/))) &&
+    (days === undefined || (Number.isInteger(days) && days > 0 && kind !== "day_pass")) &&
+    (saleDateText === undefined || matches(saleDateText, /^[^\p{Cc}]{1,120}$/u)) &&
+    (status === "available") === (stockText !== undefined) &&
+    (stockText === undefined ||
+      (matches(stockText, /^[^\p{Cc}]{1,120}$/u) && excerpt.includes(stockText))),
 };
 
 function editionFactsInspection(body, event) {
@@ -379,8 +394,8 @@ function editionFactsInspection(body, event) {
     evidence.adapter !== factKind + "-guidance-v1" ||
     !Array.isArray(observation.facts) ||
     !observation.facts.length ||
-    observation.facts.length > 16 ||
-    new Set(observation.facts.map(({ field, kind }) => field ?? kind)).size !==
+    observation.facts.length > 20 ||
+    new Set(observation.facts.map(({ key, field, kind }) => key ?? field ?? kind)).size !==
       observation.facts.length ||
     !observation.facts.every((fact) => validFact[factKind](fact, editionYear))
   )

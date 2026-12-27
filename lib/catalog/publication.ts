@@ -9,6 +9,10 @@ import { openHiddenEdition } from "./new-edition.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { publishOverviewObservation, type OverviewObservation } from "./overview-import.ts";
 import { publishSaleStartObservation, type SaleStartObservation } from "./sale-start-import.ts";
+import {
+  publishTicketCategories,
+  type TicketCategoriesObservation,
+} from "./ticket-categories-import.ts";
 import { publishVenueObservation, type VenueObservation } from "./venue-import.ts";
 import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
@@ -1653,15 +1657,16 @@ export async function publishReviewedDateInterval(
   return { status: "published" as const, publicationId: publication.id };
 }
 
-/** Store the reviewed facts of one kind. Unchanged facts create no publication. */
+/** Store the reviewed facts of one kind. Unchanged facts create no publication and need no reviewer. */
 export async function publishAgentEditionFacts(
   db: Prisma.TransactionClient,
-  input: { sourceId: string; evidence: unknown } & (
+  input: { sourceId: string; evidence: unknown; observedAt: string; actorId?: string } & (
     | { kind: "camping"; value: CampingObservation }
     | { kind: "arrival"; value: ArrivalObservation }
     | { kind: "venue"; value: VenueObservation }
     | { kind: "overview"; value: OverviewObservation }
     | { kind: "saleStart"; value: SaleStartObservation }
+    | { kind: "ticketCategories"; value: TicketCategoriesObservation }
   ),
 ) {
   const { kind, value } = input;
@@ -1674,7 +1679,9 @@ export async function publishAgentEditionFacts(
           ? await publishVenueObservation(db, value)
           : kind === "overview"
             ? await publishOverviewObservation(db, value)
-            : await publishSaleStartObservation(db, value);
+            : kind === "saleStart"
+              ? await publishSaleStartObservation(db, value)
+              : await publishTicketCategories(db, value, input);
   if (!changed) return null;
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,

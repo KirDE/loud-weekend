@@ -28,6 +28,7 @@ const sourceFields = z.enum([
   "arrival",
   "overview",
   "saleStart",
+  "ticketCategories",
   "diagnostic",
   "other",
 ]);

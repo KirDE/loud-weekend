@@ -58,13 +58,15 @@ a guarded, disposable local database. No production provider calls are required.
 
 An edition can have up to 20 ticket categories (full, standard and day passes, camping, VIP) with their own
 state and price. They are stored as immutable snapshots bound to the edition, source, observation time and a
-digest. No collector creates new snapshots. Stored ones stay readable and can still be decided in the admin
-console (`/api/admin/ticket-offers/`):
+digest. A recipe supplies them as the
+[reviewed edition fact `ticketCategories`](verified-camping-facts.md#ticket-categories). Its approval stores the
+approved snapshot. A snapshot without a decision comes from an earlier collector and can still be decided in the
+admin console (`/api/admin/ticket-offers/`):
 
-- A signed-in editor or administrator decides. The decision names the exact snapshot and digest, and only the latest
+- There, a signed-in editor or administrator decides. The decision names the exact snapshot and digest, and only the latest
   snapshot of the current edition from the last 24 hours can receive a first decision.
 - The festival page shows the last approved snapshot with its source and observation time. It disappears
-  24 hours after its observation, at the latest five minutes later because pages
+  48 hours after its observation, so one missed daily check does not remove it, at the latest five minutes later because pages
   [reuse the catalogue read](performance/catalogue-mobile.md#reuse-between-requests). A damaged record is an
   error, not an empty list.
 - An unknown price or fee stays unknown. An observed price does not prove stock, and the categories never
