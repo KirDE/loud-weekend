@@ -121,20 +121,23 @@ for (const language of ["en", "de", "ru"] as const) {
     }
   });
 
-  test(`a new festival without a verified history page has no invented setlist.fm URL in ${language}`, () => {
-    const html = renderToStaticMarkup(
-      <LanguageProvider initialLanguage={language}>
-        <LocalPlannerProvider>
-          <FestivalDetail item={festival} festivals={[festival]} artistSlugs={{}} />
-        </LocalPlannerProvider>
-      </LanguageProvider>,
-    );
-    assert.ok(
-      html.includes(
-        `<small>${translate(language, "liveHistory")}</small><strong>${translate(language, "unavailable")}</strong>`,
-      ),
-    );
-    assert.doesNotMatch(html, /href="https:\/\/www\.setlist\.fm\//);
+  test(`only a stored set list page has a tile in ${language}`, () => {
+    const render = (setlistUrl?: string) =>
+      renderToStaticMarkup(
+        <LanguageProvider initialLanguage={language}>
+          <LocalPlannerProvider>
+            <FestivalDetail
+              item={{ ...festival, setlistUrl }}
+              festivals={[festival]}
+              artistSlugs={{}}
+            />
+          </LocalPlannerProvider>
+        </LanguageProvider>,
+      );
+    const page = "https://www.setlist.fm/festivals/example-fest-1a2b3c4d.html";
+    const label = `<small>${translate(language, "liveHistory")}</small>`;
+    assert.match(render(page), new RegExp(`<a href="${page}"[^>]*>${label}`));
+    assert.doesNotMatch(render(), new RegExp(`${label}|setlist\\.fm`));
   });
 }
 

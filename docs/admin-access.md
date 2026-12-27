@@ -38,6 +38,10 @@ Drafts that were saved without this record also end as `CONFLICT` on approval an
 Official and ticket links must be complete `http` or `https` addresses without a user name or password, at
 most 2,048 characters long. Saving and approval both refuse any other value. An empty ticket link removes the link.
 
+The setlist.fm link belongs to the festival, not to one edition, so the pages of all years show it. It must be the page
+of the festival on setlist.fm, `https://www.setlist.fm/festivals/<name>-<id>.html`. A page of one year or a search is
+refused. An empty value removes the link, and the festival page then shows no setlist.fm tile.
+
 The console offers a list of countries and sends the ISO code. The review queue shows the English name, and
 the approval writes the name and the code together.
 

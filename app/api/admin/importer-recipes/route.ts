@@ -28,6 +28,8 @@ import {
 import {
   earlyObservationInput,
   observeRecipeEarly,
+  recheckRecipeSource,
+  recheckSourceInput,
   scheduleFirstCheck,
   scheduleFirstCheckInput,
 } from "@/lib/ingestion/recipes/early-observation";
@@ -158,6 +160,7 @@ const input = z.discriminatedUnion("operation", [
     captures: previewCaptures,
   }),
   earlyObservationInput,
+  recheckSourceInput,
   scheduleFirstCheckInput,
   moveSourceInput,
   retireSourceInput,
@@ -379,6 +382,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
           command.captures,
         ),
       );
+    case "recheckSource":
+      return reply(await recheckRecipeSource(db, command, actorId));
     case "scheduleFirstCheck":
       return reply(await scheduleFirstCheck(db, command, actorId));
     case "moveSource":
