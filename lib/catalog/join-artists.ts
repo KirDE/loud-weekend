@@ -121,26 +121,36 @@ async function moveAppearances(
   }
 }
 
-/** Reviewed song rules are stored under the address of the artist. */
+/** Reviewed song rules are stored under the address of the artist. A rule for one edition outlives the bill. */
 async function moveSongRules(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
-  const scopes = from.appearances.map(({ edition }) => ({
-    festivalSlug: edition.festival.slug,
-    editionYear: edition.year,
-  }));
-  for (const scope of [undefined, ...scopes])
-    for (const keyOf of [repertoireBindingKey, trackPolicyKey]) {
-      const rule = await tx.operationalState.findUnique({
-        where: { key: keyOf(from.slug, scope) },
-      });
-      if (!rule) continue;
-      const key = keyOf(into.slug, scope);
-      const other = await tx.operationalState.findUnique({ where: { key } });
-      if (!other) await tx.operationalState.update({ where: { key: rule.key }, data: { key } });
-      else if (!isDeepStrictEqual(other.payload, rule.payload))
-        throw new Error(`Both artists have a different reviewed song rule: ${key}`);
-    }
-  // A reviewed profile names its artists. It refuses a binding of any other artist.
-  for (const scope of [undefined, ...scopes]) await spotifyRepertoiresForArtists(tx, [into], scope);
+  const editions = await tx.festivalEdition.findMany({
+    select: { year: true, festival: { select: { slug: true } } },
+  });
+  const scopes = [
+    undefined,
+    ...editions.map(({ year, festival }) => ({ festivalSlug: festival.slug, editionYear: year })),
+  ];
+  const targets = new Map(
+    scopes.flatMap((scope) =>
+      [repertoireBindingKey, trackPolicyKey].map((keyOf) => [
+        keyOf(from.slug, scope),
+        { key: keyOf(into.slug, scope), scope },
+      ]),
+    ),
+  );
+  const rules = await tx.operationalState.findMany({
+    where: { key: { in: [...targets.keys()] } },
+    orderBy: { key: "asc" },
+  });
+  for (const rule of rules) {
+    const { key, scope } = targets.get(rule.key)!;
+    const other = await tx.operationalState.findUnique({ where: { key } });
+    if (!other) await tx.operationalState.update({ where: { key: rule.key }, data: { key } });
+    else if (!isDeepStrictEqual(other.payload, rule.payload))
+      throw new Error(`Both artists have a different reviewed song rule: ${key}`);
+    // A reviewed profile names its artists. It refuses a binding of any other artist.
+    await spotifyRepertoiresForArtists(tx, [into], scope);
+  }
 }
 
 async function moveFollows(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
@@ -209,12 +219,17 @@ async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, int
       where: { id },
       data: { ...data, position: nextPosition(into.identities) + index },
     });
-  const urls = new Set(into.links.map(({ url }) => url));
+  const urls = keyed(into.links, ({ url }) => url);
   const kinds = new Set(into.links.filter(({ verified }) => verified).map(linkKind));
   const links = from.links.filter((link) => {
     const kind = linkKind(link);
-    return !urls.has(link.url) && !(link.verified && kind && kinds.has(kind));
+    if (link.verified && kind && kinds.has(kind)) return false;
+    // The public page shows only verified links, so the verified one of two equal addresses stays.
+    const other = urls.get(link.url);
+    return !other || (link.verified && !other.verified);
   });
+  const replaced = links.flatMap(({ url }) => urls.get(url)?.id ?? []);
+  await tx.artistLink.deleteMany({ where: { id: { in: replaced } } });
   for (const [index, { id }] of links.entries())
     await tx.artistLink.update({
       where: { id },
@@ -232,11 +247,15 @@ async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, int
       where: { id },
       data: { ...data, position: nextPosition(into.provenance) + index },
     });
-  const lists = into.repertoires.map(({ provider }) => provider);
-  await tx.artistRepertoire.updateMany({
-    where: { artistId: from.id, provider: { notIn: lists } },
-    data,
-  });
+  const lists = keyed(into.repertoires, ({ provider }) => provider);
+  for (const { provider, checkedAt } of from.repertoires) {
+    // The last check wins, as in every publication of a song list.
+    const other = lists.get(provider);
+    if (other && other.checkedAt >= checkedAt) continue;
+    const at = (artistId: string) => ({ artistId_provider: { artistId, provider } });
+    if (other) await tx.artistRepertoire.delete({ where: at(into.id) });
+    await tx.artistRepertoire.update({ where: at(from.id), data });
+  }
   await tx.timetablePerformance.updateMany({ where: { artistId: from.id }, data });
   await tx.notificationEvent.updateMany({ where: { artistId: from.id }, data });
   await tx.correctionReport.updateMany({ where: { artistId: from.id }, data });

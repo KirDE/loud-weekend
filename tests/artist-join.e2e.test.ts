@@ -102,18 +102,27 @@ test("two records of one act become one, and nothing that names the old one is l
         { field: "genres", ...proof },
       ],
     },
-    repertoires: { create: { provider: "spotify", songs: [], checkedAt } },
+    repertoires: {
+      create: [
+        { provider: "spotify", songs: ["new"], checkedAt },
+        { provider: "youtube_music", songs: ["old"], checkedAt: new Date(0) },
+      ],
+    },
   });
   const into = await createArtist("new", {
     genres: ["doom metal"],
     identities: { create: { provider: "musicbrainz", externalId: randomUUID() } },
     links: {
-      create: {
-        label: "Official site",
-        source: "official",
-        url: "https://new.example/",
-        verified: true,
-      },
+      create: [
+        { label: "Official site", source: "official", url: "https://new.example/", verified: true },
+        { label: "Spotify", source: "musicbrainz", url: spotifyUrl, position: 1 },
+      ],
+    },
+    repertoires: {
+      create: [
+        { provider: "spotify", songs: [], checkedAt: new Date(0) },
+        { provider: "youtube_music", songs: ["new"], checkedAt },
+      ],
     },
   });
   // Both spellings are on the bill of 2027, only the old one on that of 2026.
@@ -177,6 +186,15 @@ test("two records of one act become one, and nothing that names the old one is l
   const policy = { schemaVersion: 1, excluded: true, reviewedOriginal: false };
   const rule = { ...policy, blockedPrimaryNames: [], blockedVersionHints: [] };
   await db.operationalState.create({ data: { key: trackPolicyKey(from.slug), payload: rule } });
+  // The rule of an edition stays when the act leaves its bill.
+  const { festival: elsewhere, year: editionYear } = await db.festivalEdition.findFirstOrThrow({
+    where: { festival: { slug: { not: festivalSlug } } },
+    include: { festival: true },
+  });
+  const scope = { festivalSlug: elsewhere.slug, editionYear };
+  await db.operationalState.create({
+    data: { key: trackPolicyKey(from.slug, scope), payload: rule },
+  });
   const publication = {
     source: "INGESTION" as const,
     affectedArtistIds: [from.id, into.id],
@@ -241,8 +259,11 @@ test("two records of one act become one, and nothing that names the old one is l
     "spotify",
   ]);
   assert.deepEqual(
-    artist.links.map(({ url }) => url),
-    ["https://new.example/", spotifyUrl],
+    artist.links.map(({ url, verified }) => [url, verified]),
+    [
+      ["https://new.example/", true],
+      [spotifyUrl, true],
+    ],
   );
   assert.deepEqual(artist.provenance.map(({ field }) => field).sort(), [
     "origin",
@@ -255,7 +276,11 @@ test("two records of one act become one, and nothing that names the old one is l
       ["LINEUP", 903],
     ],
   );
-  assert.deepEqual([artist.timetable.length, artist.repertoires.length], [1, 1]);
+  assert.equal(artist.timetable.length, 1);
+  assert.deepEqual(artist.repertoires.map(({ provider, songs }) => [provider, songs]).sort(), [
+    ["spotify", ["new"]],
+    ["youtube_music", ["new"]],
+  ]);
   assert.deepEqual(
     artist.artistWatches.map(({ userId, enabled }) => [userId, enabled]),
     users.map((id) => [id, true]),
@@ -271,7 +296,11 @@ test("two records of one act become one, and nothing that names the old one is l
   });
   assert.deepEqual([moved.payload, moved.updatedAt], [setlists.payload, checkedAt]);
   const key = trackPolicyKey(into.slug);
-  assert.deepEqual((await db.operationalState.findUniqueOrThrow({ where: { key } })).payload, rule);
+  for (const at of [key, trackPolicyKey(into.slug, scope)])
+    assert.deepEqual(
+      (await db.operationalState.findUniqueOrThrow({ where: { key: at } })).payload,
+      rule,
+    );
 
   const catalog = await readCatalog({ database: db });
   const edition = catalog.editions.filter(({ slug }) => slug === festivalSlug);
