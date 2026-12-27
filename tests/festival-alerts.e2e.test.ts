@@ -215,9 +215,32 @@ test("tickets that return alert again, the same state at most once in 24 hours",
 
   await publishTickets(editionId, "available", "sold_out");
   assert.deepEqual(await alerts(), [soldOut, onSale], "sold out was reported a moment ago");
-  await db.$executeRaw`UPDATE "NotificationEvent" SET "createdAt" = "createdAt" - INTERVAL '25 hours'
-    WHERE "festivalId" = ${edition}`;
+  const onSaleAlerts = async () => (await alerts()).filter((type) => type === onSale).length;
+  const told = { event: { festivalId: edition } };
+  const hours = (count: number) => new Date(Date.now() - count * 3_600_000);
+  await db.notificationEvent.updateMany({
+    where: { festivalId: edition },
+    data: { createdAt: hours(200) },
+  });
   await publishTickets(editionId, "sold_out", "available");
-  assert.equal((await alerts()).filter((type) => type === onSale).length, 2);
-  assert.equal(await db.notificationEvent.count({ where: { festivalId: edition } }), 4);
+  assert.equal(await onSaleAlerts(), 1, "an old alert that still waits is enough");
+
+  await db.notificationDelivery.updateMany({
+    where: told,
+    data: { status: "SENT", sentAt: hours(23) },
+  });
+  await publishTickets(editionId, "sold_out", "available");
+  assert.equal(await onSaleAlerts(), 1, "the time of sending counts, not the time of the change");
+  await db.notificationDelivery.updateMany({ where: told, data: { sentAt: hours(25) } });
+  const again = () =>
+    recordChange({
+      dedupeKey: randomUUID(),
+      festivalId: edition,
+      type: "TICKETS_ON_SALE",
+      title: "Fixture",
+      message: "Fixture",
+      occurredAt: new Date(),
+    });
+  await Promise.all([again(), again(), again(), again()]);
+  assert.equal(await onSaleAlerts(), 2, "publications at the same time alert once");
 });

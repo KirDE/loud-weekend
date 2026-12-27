@@ -72,17 +72,20 @@ const ticketStates = new Set<NotificationEventType>([
   "TICKETS_LOW",
   "TICKETS_SOLD_OUT",
 ]);
-/** A source can change its state often: the same ticket state reaches a user at most once in 24 hours. */
+/**
+ * A source can change its state often: the same ticket state reaches a user at most once in 24 hours.
+ * A message that still waits, for example for a weekly digest, holds back another one as well.
+ */
 const notToldRecently = (event: NotificationEvent) =>
   ticketStates.has(event.type)
     ? Prisma.sql`AND NOT EXISTS (
         SELECT 1 FROM "NotificationDelivery" d
         JOIN "NotificationEvent" earlier ON earlier.id = d."eventId"
         JOIN "NotificationEvent" latest ON latest.id = ${event.id}
-        WHERE d."userId" = p."userId" AND d.status NOT IN ('SKIPPED', 'FAILED')
+        WHERE d."userId" = p."userId" AND earlier.id <> latest.id
           AND earlier."festivalId" = latest."festivalId" AND earlier.type = latest.type
-          AND earlier.id <> latest.id
-          AND earlier."createdAt" > latest."createdAt" - INTERVAL '24 hours')`
+          AND (d.status IN ('PENDING', 'CLAIMED')
+            OR d.status = 'SENT' AND d."sentAt" > latest."createdAt" - INTERVAL '24 hours'))`
     : Prisma.empty;
 
 export async function recordChange(
@@ -91,6 +94,10 @@ export async function recordChange(
   subscriptionCutoff?: { outboxId: string },
 ): Promise<NotificationEvent> {
   if (client === db) return db.$transaction((tx) => recordChange(change, tx, subscriptionCutoff));
+  // Two publications of one ticket state must see the deliveries of each other.
+  if (ticketStates.has(change.type))
+    await client.$executeRaw`SELECT pg_advisory_xact_lock(
+      hashtextextended(${`ticket-alert:${change.festivalId}:${change.type}`}, 0))`;
   const created = await client.notificationEvent.createMany({
     data: [change],
     skipDuplicates: true,

@@ -75,7 +75,7 @@ async function waitForApp() {
   throw new Error("Next.js integration server did not start");
 }
 
-const followedFestivals = ["festival-a", "festival-b", "festival-c"];
+const followedFestivals = ["a", "b", "c", "d"].map((name) => `festival-${name}`);
 
 async function clearRows() {
   await db.notificationDelivery.deleteMany();
