@@ -1,7 +1,7 @@
 import type { AdminChange, Prisma } from "@prisma/client";
 import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
 import sharp from "sharp";
-import { validateLogo, type LogoMimeType } from "./logo-assets";
+import { lockFestivalLogo, validateLogo, type LogoMimeType } from "./logo-assets";
 
 function hashValue(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
@@ -48,6 +48,7 @@ export async function publishAdminLogoChange(tx: Prisma.TransactionClient, chang
   const evidence = change.sourceEvidence as { kind?: string; festivalId?: string } | null;
   if (change.field !== "logoAssetHash" || evidence?.kind !== "logo-draft" || !evidence.festivalId)
     throw catalogueConflict("Resubmit this logo edit with the hash of a reviewed stored asset");
+  await lockFestivalLogo(tx, change.resourceKey);
   const festival = await readFestival(tx, change.resourceKey);
   if (festival?.id !== evidence.festivalId)
     throw new CanonicalReviewConflict("The reviewed festival identity has changed");
