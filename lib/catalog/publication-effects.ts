@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { CatalogPublication, CatalogPublicationSource, Prisma } from "@prisma/client";
 import {
+  eventOfPublication,
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
@@ -135,10 +136,13 @@ export async function stageFestivalAlert(
   if (events.some(({ festivalId }) => festivalId !== edition))
     throw new Error("Notification edition mismatch");
   await db.ingestionNotificationOutbox.createMany({
-    data: uniqueNotificationEvents(events).map((event) => ({
-      publicationId: publication.id,
-      dedupeKey: event.dedupeKey,
-      event: event as Prisma.InputJsonValue,
-    })),
+    data: uniqueNotificationEvents(events).map((change) => {
+      const event = eventOfPublication(change, publication.id);
+      return {
+        publicationId: publication.id,
+        dedupeKey: event.dedupeKey,
+        event: event as Prisma.InputJsonValue,
+      };
+    }),
   });
 }

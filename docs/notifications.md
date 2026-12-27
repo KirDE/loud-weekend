@@ -1,15 +1,16 @@
 # Notifications runbook
 
 Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. The [timetable import](timetables.md) creates `TIMETABLE_PUBLISHED` once, for the first timetable of a current edition. A changed start or end date produces one event with the resulting interval.
-Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT` once per edition: its key is the same with and without day tickets on sale.
-Keys contain the festival slug, edition year, event type and normalized changed value. Re-observing a change therefore returns the existing event and cannot create another delivery. Newly created
+Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT`, also when day tickets are on sale; a change between these two states is not a second sellout. A change from low to available is not a new sale.
+Keys contain the festival slug, edition year, event type and normalized changed value. A date or a ticket state can return, so its key also contains the publication. A repeated check publishes nothing and creates no event.
+Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits, for example for a weekly digest, also holds back another one; a skipped or failed delivery does not, and a different state is never held back. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
 Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email or web-push endpoints at `/api/notifications/subscriptions`. A Telegram chat [connects itself](#connect-telegram). Preferences support immediate, daily, and weekly delivery. An account keeps at most ten subscriptions per channel, disabled ones included; a further enrollment removes the one that was updated longest ago. Subscription metadata is limited to 4096 characters. Each message goes to the most recently updated enabled subscription of its channel, read right before sending. The channel test (`POST /api/notifications/status`) requires a configured provider and is accepted once a minute per account and channel.
 
 A festival preference stores the festival slug and covers every edition; published events carry `slug:year`.
-A preference stored with an exact `slug:year` applies to that edition only. When several enabled preferences
+A preference stored with an exact `slug:year` applies to that edition only. An enabled preference for a festival or edition that does not exist is refused. When several enabled preferences
 of one user match an event on the same channel, the narrowest scope (edition, festival, all festivals) sets the
 delivery frequency and only one delivery is queued. A disabled preference does not mute a wider enabled one.
 

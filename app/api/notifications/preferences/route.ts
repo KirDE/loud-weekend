@@ -74,6 +74,17 @@ export async function PUT(request: Request) {
     });
     return Response.json({ preference: { ...watch, festivalId: null, eventType: "ARTIST_ADDED" } });
   }
+  // Old alerts for a festival that is gone can still be turned off.
+  const [slug, year] = festivalId?.split(/:(?=\d{4}$)/) ?? [];
+  if (
+    slug !== undefined &&
+    parsed.data.enabled &&
+    !(await db.festival.findFirst({
+      where: { slug, ...(year && { editions: { some: { year: Number(year) } } }) },
+      select: { id: true },
+    }))
+  )
+    return error("Choose an existing festival.");
   const saved = await db.$transaction(async (tx) => {
     const lockKey = [
       user.id,

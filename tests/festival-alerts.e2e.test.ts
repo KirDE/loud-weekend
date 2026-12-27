@@ -4,7 +4,10 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { NotificationFrequency } from "@prisma/client";
 import { db } from "../lib/db.ts";
-import { publishReviewedDateInterval } from "../lib/catalog/publication.ts";
+import {
+  publishAdminFestivalChange,
+  publishReviewedDateInterval,
+} from "../lib/catalog/publication.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -51,6 +54,22 @@ test.after(async () => {
   // Publications are append-only; the whole disposable DB is removed by its owner.
   await db.$disconnect();
 });
+
+const publishTickets = (before: string, after: string) =>
+  db.$transaction((tx) =>
+    publishAdminFestivalChange(tx, {
+      change: {
+        id: randomUUID(),
+        resourceKey: slug,
+        field: "ticketStatus",
+        beforeValue: before,
+        afterValue: after,
+        parserRunId: null,
+        sourceEvidence: { url: "https://official.example.test/" },
+      },
+      actorLabel: "fixture-editor",
+    }),
+  );
 
 test("a published change reaches the followers of its festival once, by their closest scope", async () => {
   const festival = await db.festival.create({
@@ -175,4 +194,69 @@ test("a queued alert is sent only while a matching preference is still enabled",
       user: { email: address(name) },
     })),
   );
+});
+
+test("tickets that return alert again, the same state at most once in 24 hours", async () => {
+  await publishTickets("unknown", "available");
+  await drainIngestionNotificationOutbox(db);
+  await db.notificationEvent.deleteMany({ where: { festivalId: edition } });
+  await db.user.create({
+    data: {
+      email: address("returning"),
+      emailVerifiedAt: new Date(),
+      notificationPreferences: {
+        create: (["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"] as const).map((eventType) => ({
+          festivalId: slug,
+          eventType,
+          channel: "EMAIL",
+        })),
+      },
+    },
+  });
+  const alerts = async () => {
+    await drainIngestionNotificationOutbox(db);
+    const deliveries = await db.notificationDelivery.findMany({
+      where: { event: { festivalId: edition } },
+      select: { event: { select: { type: true } } },
+      orderBy: { event: { createdAt: "asc" } },
+    });
+    return deliveries.map(({ event }) => event.type);
+  };
+  const [onSale, soldOut] = ["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"];
+  await publishTickets("available", "sold_out");
+  await publishTickets("sold_out", "available");
+  assert.deepEqual(await alerts(), [soldOut, onSale]);
+  await drainIngestionNotificationOutbox(db);
+  assert.deepEqual(await alerts(), [soldOut, onSale], "a repeated run adds nothing");
+
+  await publishTickets("available", "sold_out");
+  assert.deepEqual(await alerts(), [soldOut, onSale], "sold out was reported a moment ago");
+  const onSaleAlerts = async () => (await alerts()).filter((type) => type === onSale).length;
+  const told = { event: { festivalId: edition } };
+  const hours = (count: number) => new Date(Date.now() - count * 3_600_000);
+  const again = () =>
+    recordChange({
+      dedupeKey: randomUUID(),
+      festivalId: edition,
+      type: "TICKETS_ON_SALE",
+      title: "Fixture",
+      message: "Fixture",
+      occurredAt: new Date(),
+    });
+  await db.notificationEvent.updateMany({
+    where: { festivalId: edition },
+    data: { createdAt: hours(200) },
+  });
+  await publishTickets("sold_out", "available");
+  assert.equal(await onSaleAlerts(), 1, "an old alert that still waits is enough");
+
+  await db.notificationDelivery.updateMany({
+    where: told,
+    data: { status: "SENT", sentAt: hours(23) },
+  });
+  await again();
+  assert.equal(await onSaleAlerts(), 1, "the time of sending counts, not the time of the change");
+  await db.notificationDelivery.updateMany({ where: told, data: { sentAt: hours(25) } });
+  await Promise.all([again(), again(), again(), again()]);
+  assert.equal(await onSaleAlerts(), 2, "publications at the same time alert once");
 });
