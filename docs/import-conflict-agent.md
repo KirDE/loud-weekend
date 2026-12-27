@@ -61,21 +61,9 @@ never launches a model. Do not add standing Gateway jobs.
 
 An acknowledgement of the receiver means accepted by the Gateway, not that the review is complete.
 
-### Direct organizer recipes
-
-The bounded organizer interval worker adds a `recipe` outbox row as part of the
-same transaction that completes its fenced lease. A completed pending candidate
-gets a [scoped organizer review](openclaw-organizer-review.md) where provisioned,
-or an administrator handoff. The scoped review sends one final result to the
-configured topic for a fresh approval, including an unchanged organizer.
-A failed acquisition or replay gets a
-typed failure notice, with a separate code for an observed edition date mismatch.
-The source's native backoff still schedules the next attempt. An identical
-failure code within the same selection and failure episode shares one delivery ID.
-
 ### Recipe collection failures
 
-Every other selected recipe, including stored programs, uses the same typed notice
+A recipe sends a typed notice
 when its pages cannot be collected: a moved or missing page, a refused request or a
 link that no longer matches the binding. The first two failures stay with the native
 hourly and six-hour retries. The third consecutive failure queues one notice for the
@@ -83,12 +71,12 @@ episode. Each failed attempt records its step and reason in the
 `ingestion.recipe.collection-failed` audit entry, because no capture exists to inspect.
 An executed parser that fails on captured pages still uses its repair event.
 
-### Dated additive lineup recipes
+### Line-up programs
 
-The scoped additive lineup worker emits the `lineup` review profile when it
+A program with a line-up scope emits the `lineup` review profile when it
 completes a pending candidate. A [separate protected lineup command](openclaw-lineup-review.md)
 lets the agent review the exact proof and submit its digest for approval. The
-same profile also carries typed acquisition or date failures. The importer
+same profile also carries a typed failure when the page dates differ from the edition. The importer
 retains its native retry and failure-episode deduplication.
 
 ### Executable edition dates
@@ -103,37 +91,12 @@ review event. Parser repair has its own existing native failure event.
 
 ### Homepage archive observations
 
-An ambiguous successful archive check queues an `archive` review event when
-its candidate and native worker lease complete. The restricted receiver verifies
-that exact attempt and candidate against the current sealed evidence. The
-message in the configured topic gives a stable case ID and source ID. Further
-checks with the same sealed evidence keep that case ID and use the latest
-completed candidate. Each attempt keeps its own outbox record so a failed or
-obsolete send can be recovered from the current attempt. The
-[scoped archive tool](openclaw-archive-review.md) can inspect and leave one
-audited hold for the project lead, where provisioned. Known older archives
-and transport failures produce no archive review event.
-
-An administrator sends `{"operation":"archiveCase","sourceId":"…","eventId":"…"}`
-to the protected importer recipe route to inspect the current bounded proof.
-The response carries the current `candidateId`, `captureId` and
-`manifestSha256` when the case is ready, along with any `operatorHoldAuditId`.
-Submit the candidate, capture and manifest to the existing
-`reject` operation with the applicable rejection reason. Reload the case if a
-native observation has started or replaced the candidate. A terminal receipt
-remains readable after capture body cleanup. An exact repeated decision returns
-the original receipt. An identical later observation reuses the recorded
-rejection. Changed evidence or a new ambiguous observation after a confirmed
-quiet archive starts a fresh case. Archive observations cannot publish.
+An uncertain archive check sends the `candidate` review event of a warning when its candidate and native worker
+lease complete. The restricted [candidate command](openclaw-lineup-review.md) inspects the sealed evidence and can
+leave one audited hold for the project lead. The same warning in the same episode sends no second message. Known
+older archives and transport failures produce no archive review event. Archive observations cannot publish.
 
 ### Shared recipe dispatch
-
-The [linked admission review](openclaw-admission-review.md) emits an
-`admission` event after successful native staging. It carries the exact
-capture, manifest and edition for the current candidate. A separate bounded
-operator command verifies the plan and returns the terminal receipt used for
-the configured Telegram topic. Native collection failures stay on the
-source's retry schedule.
 
 The receiver rechecks the exact stored attempt, current binding and edition,
 active generation and pending candidate or latest recorded failure. Superseded
@@ -143,9 +106,9 @@ failure episode receipt. The import-agent bearer only checks readiness for these
 events. The scoped command uses the separate protected administrator workflow
 for review and decisions.
 
-An administrator can request a [bounded early organizer observation](ingestion-persistence.md#administrator-recipe-api)
+An administrator can request a [bounded early archive observation](ingestion-persistence.md#administrator-recipe-api)
 through the recipe API. Its candidate uses the same durable wake-up and the
-existing receiver. A successful early observation keeps the weekly slot.
+existing receiver. A successful early observation keeps the regular slot.
 
 Deploy the matching receiver and its imported `lib/ingestion/import-event-transport.mjs`
 on the OpenClaw host before selecting a pilot source. Verify both installed file
