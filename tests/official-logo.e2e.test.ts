@@ -51,7 +51,8 @@ test.before(async () => {
       name: "Official logo test",
       country: "DE",
       countryCode: "DE",
-      officialUrl: "https://festival.example.test/",
+      // The catalogue accepts an official address without HTTPS. The page of the logo needs it.
+      officialUrl: "http://festival.example.test/",
       genres: [],
     },
   });

@@ -123,7 +123,7 @@ export async function publishOfficialLogo(
     select: { officialUrl: true },
   });
   if (!festival) throw new AdminRequestError("not_found", "The catalogue has no such festival");
-  if (!isOnOfficialSite(pageUrl, festival.officialUrl))
+  if (!isOnOfficialSite(pageUrl, festival.officialUrl, { httpOfficial: true }))
     throw invalidValues("The page is not on the official site of the festival");
   const prepared = await prepareOfficialLogo(Buffer.from(image, "base64"), ground).catch(
     (cause) => {
