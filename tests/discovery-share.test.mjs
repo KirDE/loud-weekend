@@ -45,6 +45,23 @@ test("shared snapshots round-trip public filters and canonical artist choices", 
   assert.equal(discoveryShareQuery(shared.filters, artists.toReversed()), query);
 });
 
+test("a shared link and a favourite with the address of a joined record find the present artist", () => {
+  const joined = {
+    ...lineups,
+    legacyFavoriteSlugs: { ...lineups.legacyFavoriteSlugs, "artist:old-artist": "sample-artist" },
+  };
+  assert.deepEqual(shareableFavoriteSlugs(["artist:old-artist", "artist:sample-artist"], joined), [
+    "sample-artist",
+  ]);
+  const query = new URLSearchParams(
+    "filters=1&sort=favorites&artist=old-artist&matchArtist=old-artist&matchArtist=missing",
+  );
+  const { filters, favorites, missingArtists } = discoveryFromQuery(query, joined);
+  assert.deepEqual(filters.artistSelection, ["sample-artist"]);
+  assert.deepEqual(favorites, ["artist:sample-artist"]);
+  assert.deepEqual(missingArtists, ["missing"]);
+});
+
 test("invalid, oversized or unrelated query values never replace saved preferences", () => {
   assert.equal(
     discoveryFromQuery(new URLSearchParams("dateFrom=2027-06-12&other=yes"), lineups),

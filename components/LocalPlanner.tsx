@@ -36,7 +36,6 @@ const Context = createContext<
         attendance?: Attendance,
       ) => void;
       setPlaylistExclusions: (value: string[]) => void;
-      togglePlaylistArtist: (slug: string) => void;
       togglePlaylistFestival: (v: string) => void;
       setSavedFilters: (value: DiscoveryPreferences) => void;
       updateSavedFilters: (patch: Partial<DiscoveryPreferences>) => void;
@@ -154,17 +153,6 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
         return next ? { ...s, playlistExcludedArtists: next } : s;
       });
     },
-    togglePlaylistArtist: (slug: string) =>
-      void update((s) => {
-        const exclusions = readPlaylistExclusions(
-          setSelected(
-            s.playlistExcludedArtists ?? [],
-            slug,
-            !state.playlistExcludedArtists?.includes(slug),
-          ),
-        );
-        return exclusions ? { ...s, playlistExcludedArtists: exclusions } : s;
-      }),
     togglePlaylistFestival: (v: string) =>
       void update((s) => ({
         ...s,

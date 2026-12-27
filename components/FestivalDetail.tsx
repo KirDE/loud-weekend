@@ -27,7 +27,6 @@ import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
 import { formatFreshnessDate } from "@/lib/freshness-date";
 import { ticketPresentation } from "@/lib/tickets";
-import { festivalSetlistHistoryUrl } from "@/lib/setlist-history";
 import { festivalDateInterval } from "@/lib/festival-dates";
 import {
   announcedArtists,
@@ -88,7 +87,6 @@ export function FestivalDetail({
       year: "numeric",
       timeZone: "UTC",
     }).format(new Date(`${value}T12:00:00Z`));
-  const setlistUrl = item.setlistUrl ?? festivalSetlistHistoryUrl(item.slug);
   const hiatus = editionOnHiatus(item);
   const tickets = ticketPresentation(item);
   const cancelled = cancelledNames(item.lineupDays);
@@ -203,8 +201,8 @@ export function FestivalDetail({
           playlistRefreshFailures={playlistRefreshFailures}
           showPlaceholder
         />
-        {setlistUrl && (
-          <a href={setlistUrl} target="_blank" rel="noreferrer">
+        {item.setlistUrl && (
+          <a href={item.setlistUrl} target="_blank" rel="noreferrer">
             <small>{t("liveHistory")}</small>
             <strong>setlist.fm ↗</strong>
           </a>

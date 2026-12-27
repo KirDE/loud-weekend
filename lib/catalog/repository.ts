@@ -8,6 +8,7 @@ import { cache } from "react";
 import { YOUTUBE_URL } from "./youtube-playlist-queue.ts";
 import { playlistCoverage } from "../playlist-coverage.ts";
 import { uniqueFavoriteSlugs, type DiscoveryLineups } from "../discovery-sort.ts";
+import { favoriteArtistKey } from "../favorite-artists.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { artistSetlists } from "./artist-json.ts";
@@ -124,6 +125,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         identities: { orderBy: { position: "asc" } },
         links: { orderBy: { position: "asc" } },
         provenance: { orderBy: { position: "asc" } },
+        formerArtists: { select: { slug: true } },
       },
       orderBy: { slug: "asc" },
     });
@@ -488,7 +490,16 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           .filter((artist) => visibleSlugs.has(artist.slug))
           .map(({ slug, name }) => [slug, name]),
       ),
-      legacyFavoriteSlugs: uniqueFavoriteSlugs(artistRows, visibleSlugs),
+      legacyFavoriteSlugs: {
+        ...uniqueFavoriteSlugs(artistRows, visibleSlugs),
+        ...Object.fromEntries(
+          artistRows
+            .filter((artist) => visibleSlugs.has(artist.slug))
+            .flatMap(({ slug, formerArtists }) =>
+              formerArtists.map((former) => [favoriteArtistKey(former.slug), slug]),
+            ),
+        ),
+      },
     };
     return Object.freeze({
       festivals: festivalsFromDatabase,

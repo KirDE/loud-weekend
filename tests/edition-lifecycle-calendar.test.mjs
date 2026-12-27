@@ -126,6 +126,7 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "@/lib/planning": planning,
     "@/lib/catalog/public-history-copy": require("../lib/catalog/public-history-copy.ts"),
     "@/lib/product-events": { sendProductEvent: () => undefined },
+    "@/lib/discovery-sort": require("../lib/discovery-sort.ts"),
     "@/lib/favorite-artists": require("../lib/favorite-artists.ts"),
     "./PersonalCalendar": { PersonalCalendar: () => null },
     "@/lib/playlist-depth": require("../lib/playlist-depth.ts"),

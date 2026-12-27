@@ -56,10 +56,14 @@ const catalogue = {
     },
     artistNamesBySlug: Object.fromEntries(artists.map(({ slug, name }) => [slug, name])),
     // The repository also compares artists that no current edition announces.
-    legacyFavoriteSlugs: uniqueFavoriteSlugs(
-      [...artists, { slug: "retired", name: "Retired", aliases: ["Shared Alias"] }],
-      new Set(artists.map(({ slug }) => slug)),
-    ),
+    legacyFavoriteSlugs: {
+      ...uniqueFavoriteSlugs(
+        [...artists, { slug: "retired", name: "Retired", aliases: ["Shared Alias"] }],
+        new Set(artists.map(({ slug }) => slug)),
+      ),
+      // This record was joined into "Alpha Act".
+      "artist:alfa": "alpha",
+    },
   },
 };
 const announcedArtists = [artists[0], artists[2], artists[3]];

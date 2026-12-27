@@ -4,6 +4,7 @@ import { socialPreviewMetadata } from "./social-preview";
 import { readArtistRepertoire } from "./catalog/artist-repertoire";
 import { readArtistSetlists } from "./catalog/artist-setlists";
 import { getCatalog } from "./catalog/repository";
+import { favoriteArtistKey } from "./favorite-artists";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
 import { festivalEnded } from "./festival-dates";
@@ -56,12 +57,15 @@ export const readArtistPage = cache(async (slug: string) => {
     startDate,
     cancelled: isCancelledAct(lineupDays, artist.slug),
   }));
-  const legacySlugs = Object.fromEntries(
-    Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => slug === artist.slug),
-  );
-  const [repertoire, liveSets] = await Promise.all([
+  const [repertoire, liveSets, former] = await Promise.all([
     readArtistRepertoire(slug),
     readArtistSetlists(slug),
+    formerSlugs(slug),
+  ]);
+  // Discovery knows only acts of current editions. A favourite of a past act also keeps its old address.
+  const legacySlugs = Object.fromEntries([
+    ...Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, owner]) => owner === slug),
+    ...former.map((address) => [favoriteArtistKey(address), slug]),
   ]);
   return {
     artist: { ...artist, repertoire, liveSets },
@@ -70,6 +74,28 @@ export const readArtistPage = cache(async (slug: string) => {
     legacySlugs,
   };
 });
+
+/** The addresses of the records that were joined into this artist. */
+async function formerSlugs(slug: string) {
+  const { db } = await import("./db");
+  const rows = await db.formerArtist.findMany({
+    where: { artist: { slug } },
+    select: { slug: true },
+  });
+  return rows.map((former) => former.slug);
+}
+
+/** The present address of a record that was joined into another artist. */
+export async function joinedArtistPath(slug: string) {
+  const { db } = await import("./db");
+  const former = await db.formerArtist.findUnique({
+    where: { slug },
+    select: { artist: { select: { slug: true } } },
+  });
+  return former && (await readArtistPage(former.artist.slug))
+    ? `/artists/${former.artist.slug}/`
+    : null;
+}
 
 export function artistMetadata(
   artist: { slug: string; name: string },

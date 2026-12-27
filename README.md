@@ -328,7 +328,8 @@ List such names that are already in the catalogue. This only reads:
 npm run artists:near-names
 ```
 
-The next steps are for a new name that waits. They do not join two stored records.
+The next steps are for a new name that waits. To join two stored records, see
+[Two records for one act](#two-records-for-one-act).
 If both names mean one act, add the new spelling as an alias. If official evidence
 shows two acts, give the new name its own artist record. Repeat `--separate-from`
 for every slug that the command asks for:
@@ -342,6 +343,28 @@ ends with a number. The next check of the source finds the exact name and handle
 the whole bill as usual. The operation `recheckSource` makes that check at once. For two new names on one bill, add both, the first one
 without `--separate-from`. An act with and without its guest is not a near match.
 Compare such names by hand.
+
+#### Two records for one act
+
+Join two stored records only after a reviewer has confirmed from official evidence
+that they are one act. `--from` is the record that goes, `--into` the one that stays:
+
+```sh
+npm run artists:join -- --from=ash-and-ember --into=ash-ember --actor=operator --evidence=https://official.example/artist
+```
+
+This only shows what would change. Add `--apply` to do it. One transaction then
+
+- moves the line-ups, days, timetable rows, follows, identities and links. If both records
+  are on one bill, the act stays there once, with the better billing;
+- adds the old names as aliases, so later imports find the artist;
+- keeps origin, genres, biography and picture of the record that stays, and fills the empty ones;
+- redirects the old address and keeps saved favourites and past announcements working;
+- writes the audit entry `artist.join` with everything both records had before.
+
+It creates no alert and no playlist job. The command refuses two records with different
+IDs at one provider, a name that a third artist owns, different days at one festival, different
+reviewed song rules for the same scope, and open changes in the admin console. Settle these first.
 
 A line-up that is reviewed by [official act paths](docs/openclaw-lineup-review.md#openclaw-host)
 needs a second step. It stays blocked with `rosterIdentityNotEstablished` until the

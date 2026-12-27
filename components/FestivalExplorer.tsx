@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CatalogFreshness } from "@/lib/domain/freshness";
+import { presentArtistSlugs } from "@/lib/favorite-artists";
 import { formatFreshnessDate } from "@/lib/freshness-date";
 import type { Festival } from "@/lib/domain/festival";
 import { FestivalLocationMap } from "./FestivalLocationMap";
@@ -72,8 +73,6 @@ import {
 
 const RESULT_BATCH_SIZE = 48;
 
-const emptyArtistSelection: string[] = [];
-
 export function FestivalExplorer({
   festivals,
   freshness,
@@ -123,9 +122,17 @@ export function FestivalExplorer({
     maxDistance,
     sort,
   } = activeFilters;
-  const artistSelection = matchingArtists
-    ? (activeFilters.artistSelection ?? emptyArtistSelection)
-    : emptyArtistSelection;
+  // A saved filter can still name a record that was joined into another artist.
+  const artistSelection = useMemo(
+    () =>
+      matchingArtists
+        ? presentArtistSlugs(
+            activeFilters.artistSelection ?? [],
+            discoveryLineups?.legacyFavoriteSlugs ?? {},
+          )
+        : [],
+    [matchingArtists, activeFilters.artistSelection, discoveryLineups],
+  );
   const artistMatch = activeFilters.artistMatch ?? "all";
   // Filled after hydration: screen readers announce changes to a live region, not its first content.
   const missingArtists =
