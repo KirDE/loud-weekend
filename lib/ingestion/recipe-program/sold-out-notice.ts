@@ -4,6 +4,7 @@ import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { loadPage } from "../recipes/page-branches.ts";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
+import { storedVerificationDiagnostic } from "./withheld-candidate.ts";
 
 /** Words of one language, written as plain() returns them. Each entry is a part of a regular expression. */
 type Words = {
@@ -287,7 +288,7 @@ function visibleBlocks(html: ReturnType<typeof loadPage>) {
       const element = html(node);
       if (element.is(hidden) || !admissionVisible(html, element)) continue;
       if (element.is("br")) text += "\n";
-      else if (element.is(blockElements)) {
+      else if (element.is(`${blockElements},summary`)) {
         close(block);
         read(node, node);
         close(node);
@@ -390,8 +391,14 @@ function headingsBefore(html: ReturnType<typeof loadPage>, branch: AnyNode) {
   return titles;
 }
 
+/** Whether a title names tickets, but not the ordinary pass, as in "VIP and camping". */
+function namesOtherTickets(title: string, read: (text: string) => string) {
+  const products = title.split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/u);
+  return products.every((product) => otherTicket.test(read(product)));
+}
+
 /**
- * Whether the text is about another year, another festival or only other tickets, as in "VIP and camping".
+ * Whether the text is about another year, another festival or only other tickets.
  * The closest text or heading with a year decides, not the whole page: an old notice stands beside its year.
  */
 function belongsToOtherOffer(
@@ -418,8 +425,7 @@ function belongsToOtherOffer(
       if (title.level >= level) continue;
       level = title.level;
       if (otherYear(title.node) || namesOtherFestival(read(title.text))) return true;
-      const products = title.text.split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/u);
-      if (products.every((product) => otherTicket.test(read(product)))) return true;
+      if (namesOtherTickets(title.text, read)) return true;
     }
   }
   return false;
@@ -445,6 +451,15 @@ function statements(sentence: string, read: (text: string) => string) {
       .map((_line, index) => lines.slice(index).join(" "))
       .filter((_rest, index) => isOpening("", index, lines)),
   ].map(read);
+}
+
+/** Whether the line before the notice is its title: "Reseller:<br>All tickets are sold out". */
+function underOtherTitle(before: string, read: (text: string) => string) {
+  const title = before.split("\n").findLast((line) => line.trim());
+  return (
+    title !== undefined &&
+    (namesOtherTickets(title, read) || (/:\s*$/u.test(title) && !opening.test(read(title))))
+  );
 }
 
 /** Whether the ordinary pass is left: "sold out, except festival passes", but not "sold out, except VIP". */
@@ -483,7 +498,8 @@ function soldOutSentence(
             // An exception can stand on the next line.
             !leavesPass(plain(wrapped.slice(start, start + 1000)), rule),
         );
-        if (found && !belongsToOtherOffer(html, node, read, editionYear))
+        if (!found || underOtherTitle(wrapped.slice(0, start), read)) continue;
+        if (!belongsToOtherOffer(html, node, read, editionYear))
           return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
       }
     }
@@ -512,11 +528,13 @@ const withoutTickets = <T extends object>(facts: T) =>
 
 /**
  * An offer on sale does not count while a page of the same check says that the festival is sold out.
- * The other facts stay as they are. The policy asks for a review of the contradiction.
+ * The other facts stay as they are, and the policy asks for a review of the contradiction. Without other facts
+ * the check itself reports it.
  */
 export function withoutContradictedTickets<
   Field extends string,
   Proof extends {
+    status: "verified";
     candidate: FestivalCandidate;
     fields: Field[];
     verifiedEvidence: FieldEvidence[];
@@ -525,11 +543,17 @@ export function withoutContradictedTickets<
   proof: Proof,
   documents: readonly RecipeProgramDocument[],
   edition: { festivalSlug: string; editionYear: number },
-): Proof {
+): Proof | ReturnType<typeof storedVerificationDiagnostic> {
   const { candidate } = proof;
   const soldOutNotice = contradictingNotice(candidate, documents, edition);
   if (!soldOutNotice) return proof;
   const kept = ({ field }: { field: string }) => !ticketFields.has(field);
+  const fields = proof.fields.filter((field) => !ticketFields.has(field));
+  if (!fields.length)
+    return storedVerificationDiagnostic({
+      ...candidate,
+      warnings: [...candidate.warnings, soldOutReview(soldOutNotice)],
+    });
   return {
     ...proof,
     candidate: {
@@ -540,7 +564,7 @@ export function withoutContradictedTickets<
       }),
       soldOutNotice,
     },
-    fields: proof.fields.filter((field) => !ticketFields.has(field)),
+    fields,
     verifiedEvidence: proof.verifiedEvidence.filter(kept),
   };
 }

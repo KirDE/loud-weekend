@@ -26,12 +26,13 @@ const candidate: FestivalCandidate = {
   evidence,
   warnings: [],
 };
-const check = (markup: string, ticketStatus = candidate.ticketStatus) =>
+const run = (markup: string, ticketStatus = candidate.ticketStatus, read = evidence) =>
   withoutContradictedTickets(
     {
+      status: "verified" as const,
       candidate: { ...candidate, ticketStatus },
-      fields: evidence.map(({ field }) => field),
-      verifiedEvidence: evidence,
+      fields: read.map(({ field }) => field),
+      verifiedEvidence: read,
     },
     [
       { stepId: "entry", format: "html", url, observedAt, body: `<body>${offer}</body>` },
@@ -45,6 +46,11 @@ const check = (markup: string, ticketStatus = candidate.ticketStatus) =>
     ],
     edition,
   );
+function check(...options: Parameters<typeof run>) {
+  const result = run(...options);
+  assert.ok(result.status === "verified");
+  return result;
+}
 const long = "The band played on and on. ".repeat(80);
 const notice = (markup: string) => check(markup).candidate.soldOutNotice?.excerpt;
 
@@ -168,6 +174,10 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<p>If<br>all tickets are sold out,<br>please join the waiting list.</p>",
     "<p>All tickets are sold out<br>as soon as the last pass is gone.</p>",
     "<p>Early bird<br>Sample 2027<br>sold out</p>",
+    "<p>VIP tickets:<br>All tickets are sold out.</p>",
+    "<p>VIP &amp; Camping<br><br>All tickets are sold out.</p>",
+    "<p>At our reseller:<br>All tickets are sold out.</p>",
+    "<section><h2>VIP tickets</h2><details><summary>All tickets are sold out.</summary></details></section>",
     "<script>const text = 'All tickets are sold out.';</script>",
     "<p>All tickets</p><p>are sold out</p>",
   ])
@@ -192,6 +202,25 @@ test("the ticket fields are left out and every other fact stays", () => {
   assert.ok(check("<p>All tickets are sold out.</p>", "low").candidate.soldOutNotice);
   for (const status of ["sold_out", "day_tickets_only", "not_on_sale"] as const)
     assert.equal(check("<p>All tickets are sold out.</p>", status).candidate.ticketStatus, status);
+});
+
+test("a check that reads nothing but the offer reports the contradiction itself", () => {
+  const { schemaVersion, festivalSlug, sourceUrl, fetchedAt } = candidate;
+  assert.deepEqual(run("<p>All tickets are sold out.</p>", "available", evidence.slice(1)), {
+    status: "diagnostic",
+    candidate: {
+      schemaVersion,
+      festivalSlug,
+      sourceUrl,
+      fetchedAt,
+      evidence: [],
+      observedEditionYears: [],
+      warnings: [
+        'A page says that the festival is sold out: "All tickets are sold out."',
+        "Reviewed source verification withheld facts",
+      ],
+    },
+  });
 });
 
 test("other changes are published before the contradiction asks for a review", () => {

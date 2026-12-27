@@ -43,7 +43,7 @@ stored program reports `available` or `low` against such a sentence, the ticket 
 and other facts are published as usual. When none of them changes any more, the check asks for a review that
 quotes the sentence, unless the catalogue already shows the pass as sold out. The way out is a program that
 reads the new state. A [linked announcement](ingestion-persistence.md) is one decision, so there the whole result
-is withheld with this reason.
+is withheld with this reason. The same applies to a program that reads nothing but the offer.
 
 The words of 13 languages are in `lib/ingestion/recipe-program/sold-out-notice.ts`. A sentence counts only as
 a whole statement. Questions, conditions, hidden text and sentences about VIP, camping, parking, day tickets,

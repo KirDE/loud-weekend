@@ -128,6 +128,16 @@ test("the complete retained candidate is unchanged and each bounded proof is vis
   assert.deepEqual(verify(moved, candidate), evidenceRejected);
 });
 
+test("a sold-out notice outside the reviewed ticket card withholds the offer", () => {
+  const notice = "Všechny vstupenky jsou vyprodány.";
+  const { status, candidate, fields } = verify(
+    rewrite((html) => html("body").append(`<section><p>${notice}</p></section>`)),
+  );
+  assert.equal(status, "verified");
+  assert.deepEqual(candidate.soldOutNotice, { sourceUrl: url, excerpt: notice });
+  assert.deepEqual(new Set(fields), new Set(allowedFields.slice(0, 4)));
+});
+
 test("durable evidence comes from visible captured witnesses regardless of guest metadata", () => {
   const candidate = proposed();
   const mutated = {

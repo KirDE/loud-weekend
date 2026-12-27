@@ -74,6 +74,7 @@ import {
   soldOutReview,
   withoutContradictedTickets,
 } from "./sold-out-notice.ts";
+import { storedVerificationDiagnostic } from "./withheld-candidate.ts";
 
 const requiredSubset = z
   .array(programCandidateField)
@@ -619,24 +620,6 @@ function storedRoleFacts(raw: Record<string, unknown>, editionYear: number) {
     );
   }
   return { facts, ticketSupplement };
-}
-
-function storedVerificationDiagnostic(candidate: FestivalCandidate) {
-  const { festivalSlug, sourceUrl, fetchedAt, schemaVersion } = candidate;
-  return {
-    status: "diagnostic" as const,
-    candidate: {
-      schemaVersion,
-      festivalSlug,
-      sourceUrl,
-      fetchedAt,
-      evidence: [],
-      observedEditionYears: [],
-      warnings: [
-        ...new Set([...candidate.warnings, "Reviewed source verification withheld facts"]),
-      ],
-    },
-  };
 }
 
 function captureRoles(documents: readonly RecipeProgramDocument[]) {
