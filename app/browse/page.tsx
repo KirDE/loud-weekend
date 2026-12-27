@@ -25,6 +25,6 @@ export async function generateMetadata() {
 }
 
 export default async function BrowsePage() {
-  const { festivals, editions, artists } = await getCatalog();
-  return <CatalogueBrowse data={catalogueBrowse(festivals, editions, artists)} />;
+  const { festivals, editions } = await getCatalog();
+  return <CatalogueBrowse data={catalogueBrowse(festivals, editions)} />;
 }

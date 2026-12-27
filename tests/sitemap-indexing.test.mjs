@@ -76,6 +76,9 @@ test("the HTTP smoke check validates crawl access and indexing directives", asyn
     "/guides/multi-day/",
     "/archive/",
     "/browse/",
+    "/artists/",
+    "/countries/",
+    "/months/",
     "/announcements/",
     "/about/",
     "/faq/",
@@ -83,7 +86,7 @@ test("the HTTP smoke check validates crawl access and indexing directives", asyn
     "/months/07/",
   ];
   // Every path but one of the two festivals and one of the pages about and faq.
-  const complete = { entries: 16, sampled: 14 };
+  const complete = { entries: 19, sampled: 17 };
   const xml = sitemap(urls(...paths));
   const openRobots = `User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`;
   let sitemapBody = xml;
