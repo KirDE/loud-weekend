@@ -706,3 +706,37 @@ test("stored subscriptions and channel tests of one account stay bounded", async
   assert.equal((await channelTest("EMAIL")).status, 202);
   assert.equal(await db.notificationDelivery.count(queued), 2);
 });
+
+test("a browser that two accounts enable at the same time belongs to one of them", async () => {
+  const accounts = await Promise.all(
+    ["first", "second"].map(async (name) => {
+      const client = new Client();
+      const email = `${name}-browser-owner@example.test`;
+      const password = "correct horse battery staple";
+      await client.json("/api/auth/register", "POST", { email, password });
+      return client;
+    }),
+  );
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
+  const endpoints = Array.from(
+    { length: 10 },
+    (_, index) => `https://fcm.googleapis.com/wp/shared-${index}`,
+  );
+  for (const endpoint of endpoints) {
+    const answers = await Promise.all(
+      accounts.map((client) =>
+        client.json("/api/notifications/subscriptions", "PUT", {
+          channel: "WEB_PUSH",
+          endpoint,
+          metadata,
+        }),
+      ),
+    );
+    assert.deepEqual(
+      answers.map(({ status }) => status),
+      [200, 200],
+    );
+    assert.equal(await db.notificationSubscription.count({ where: { endpoint } }), 1, endpoint);
+  }
+});

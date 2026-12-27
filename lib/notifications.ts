@@ -216,6 +216,9 @@ async function send(
   });
 }
 
+const latest = (dates: readonly (Date | undefined)[]) =>
+  dates.reduce((last, date) => (!last || (date && date > last) ? date : last), undefined);
+
 async function dispatchChannel(
   channel: NotificationChannel,
   frequency: NotificationFrequency | undefined,
@@ -391,15 +394,16 @@ async function dispatchChannel(
     );
     const reached = outcomes.includes("sent");
     const attempts = followed[0].attempts + 1;
-    // A browser with a temporary problem decides how long the message is tried again.
+    // A browser with a temporary problem decides how long the message is tried again. The next attempt is for all
+    // browsers without the message, so it waits for the service that asked for the longest time.
     const plans = failures.map((failure) => ({ failure, ...retryPlan(failure, attempts) }));
     const plan = plans.find((item) => !item.exhausted) ?? plans[0];
-    pauseUntil = plans.find((item) => item.pauseUntil)?.pauseUntil;
+    pauseUntil = latest(plans.map((item) => item.pauseUntil));
     if (plan && !(reached && plan.exhausted))
       await finish(ids, plan.exhausted ? "failed" : "retry", {
         attempts,
         status: plan.exhausted ? NotificationStatus.FAILED : NotificationStatus.PENDING,
-        nextAttemptAt: plan.nextAttemptAt,
+        nextAttemptAt: latest(plans.map((item) => item.nextAttemptAt)),
         lastError: plan.failure.message,
       });
     else if (reached)
