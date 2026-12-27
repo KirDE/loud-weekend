@@ -331,7 +331,7 @@ npm run artists:near-names -- --name="Ash and Ember" --separate-from=ash-ember -
 
 This writes one artist and one audit entry. If its address is taken, the new one
 ends with a number. The next check of the source finds the exact name and handles
-the whole bill as usual. For two new names on one bill, add both, the first one
+the whole bill as usual. The operation `recheckSource` makes that check at once. For two new names on one bill, add both, the first one
 without `--separate-from`. An act with and without its guest is not a near match.
 Compare such names by hand.
 

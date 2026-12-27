@@ -244,10 +244,9 @@ A refused roster decision names its cause in `reason`:
 A name conflict also prevents the offer of this decision. The
 `candidate-complete-inspect` reply for that observation then has the same
 `nameConflicts`. The list shows eight names at most, and `nameConflictCount`
-gives the total. Report the names to the operator. An
-[audited artist alias](../README.md#verified-artist-aliases), a
-[confirmed separate act](../README.md#names-that-nearly-match) or a corrected parser
-resolves the conflict for the next observation. Install the matching
+gives the total. The agent [removes the cause](import-conflict-agent.md#remove-the-cause-of-a-case):
+an alias, a confirmed separate act or a corrected parser. `recheckSource` then makes the
+observation that offers the decision. Install the matching
 `date-review-command.mjs` on both hosts. An older copy drops the names.
 
 #### Recover a retained complete-candidate hold

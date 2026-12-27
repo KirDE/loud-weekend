@@ -407,7 +407,7 @@ test("lineup admission checks readiness, suppresses replays and separates failur
   assert.match(sent[0].message, /proofSha256/);
   assert.match(sent[0].message, /Reply NO_REPLY for an obsolete attempt or administrator receipt/);
   assert.doesNotMatch(sent[0].message, /organizer-review-client/);
-  assert.match(sent[1].message, /unavailable scoped lineup review tool/);
+  assert.match(sent[1].message, /scoped lineup review tool is unavailable/);
   assert.match(sent[2].message, /recipeEditionDatesMismatch/);
   assert.doesNotMatch(sent[2].message, /lineup-review-client/);
 });
