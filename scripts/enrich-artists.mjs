@@ -90,10 +90,16 @@ function chooseExact(name, artists) {
 
 const request = async (url, pause) => (await send(url, pause)).json();
 
+const maxFailures = 4;
+// MusicBrainz is busy with the requests of all its users and names the time of the next attempt, mostly 1 second.
+const maxBusyAnswers = 10;
+const longestBusyWaitMs = 5000;
+
 /** Requests an address again after a temporary failure. */
 export async function send(url, pause) {
-  let attempts = 4;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  let failures = 0;
+  let busyAnswers = 0;
+  while (true) {
     let response;
     try {
       response = await fetch(url, {
@@ -101,22 +107,23 @@ export async function send(url, pause) {
         signal: AbortSignal.timeout(30_000),
       });
     } catch {
-      if (attempt === attempts) throw new Error("source_unavailable");
-      await pause(2 ** attempt * 1000);
+      if (++failures === maxFailures) throw new Error("source_unavailable");
+      await pause(2 ** failures * 1000);
       continue;
     }
     if (response.ok) return response;
     const requestedWait = retryAfterMs(response.headers.get("retry-after"), Date.now());
-    // MusicBrainz is busy with the requests of all its users and names the time of the next attempt, mostly 1 second.
-    const busy = response.status === 503 && requestedWait > 0;
-    if (busy) attempts = 10;
+    const busy = response.status === 503 && requestedWait > 0 && requestedWait <= longestBusyWaitMs;
+    if (busy) busyAnswers += 1;
+    else failures += 1;
     if (
-      attempt === attempts ||
+      failures === maxFailures ||
+      busyAnswers === maxBusyAnswers ||
       requestedWait > longestWaitMs ||
       ![429, 500, 502, 503, 504].includes(response.status)
     )
       throw new Error(`musicbrainz_http_${response.status}`, { cause: { requestedWait } });
-    await pause(Math.max(busy ? requestIntervalMs : 2 ** attempt * 1000, requestedWait));
+    await pause(Math.max(busy ? requestIntervalMs : 2 ** failures * 1000, requestedWait));
   }
 }
 

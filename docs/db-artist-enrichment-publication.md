@@ -27,7 +27,8 @@ names the interval and the date only for a resolved artist.
 
 Requests keep a distance of 1.1 seconds. A run waits up to 60 seconds if `Retry-After` asks for it.
 A longer wait ends the run, and later runs send no request before that time. MusicBrainz refuses requests with
-503 and a wait of a second while all its users together send too many. The job then asks up to 10 times.
+503 and a wait of a second while all its users together send too many. After such a wait of up to 5 seconds the
+job asks again, up to 10 times. Other temporary failures end after 4 attempts.
 
 A run ends after 15 minutes. The profiles, the [links](#official-links) and the
 [media](#pictures-and-biographies) get 5 minutes each, and a step also gets the time that the steps before

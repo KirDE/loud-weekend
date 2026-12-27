@@ -37,6 +37,12 @@ test("a busy provider gets more attempts at the distance that it names", async (
     status: "musicbrainz_http_503",
     waits: [2000, 4000, 8000],
   });
+  // A busy answer gives other failures no more attempts.
+  const failures = Array.from({ length: 5 }, () => new Response(null, { status: 500 }));
+  assert.deepEqual(await request([...busy(1), ...failures]), {
+    status: "musicbrainz_http_500",
+    waits: [1100, 2000, 4000, 8000],
+  });
   // A wait of more than a minute belongs to a later run.
   assert.deepEqual((await request([refused({ "retry-after": "61" })])).waits, []);
 });
