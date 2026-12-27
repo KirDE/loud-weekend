@@ -186,6 +186,12 @@ recipe with a line-up sets `reviewLineupChanges`. The approval of added artists 
 hidden festival has none. The review event of its first observation can then only record a hold. Stop the source
 with `select` and `target: null`. Then select the corrected recipe with a scope without `reviewLineupChanges`.
 
+## Logo
+
+Send the logo as soon as the festival is stored, also while it is hidden: see
+[Publish a logo](db-logo-serving.md#publish-a-logo). Without one the pages show the initials, and the playlists
+keep the cover of the provider.
+
 ## Refusals
 
 A refusal has `status: "refused"`, a `reason` and often a `detail`. The table follows the order of the checks,
