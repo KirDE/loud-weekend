@@ -73,8 +73,7 @@ export async function scheduleFirstCheck(
         if (
           active?.generation !== generation ||
           active.revision !== revision ||
-          active.editionId !== editionId ||
-          active.kind !== "program"
+          active.editionId !== editionId
         )
           throw conflict;
         const previous = await readFirstCheck(tx, sourceId, generation);
@@ -205,8 +204,7 @@ export async function observeRecipeEarly(
           generation,
           owner: randomUUID(),
           now,
-          ttlMs: 120_000,
-          programTtlMs: PROGRAM_LEASE_MS,
+          ttlMs: PROGRAM_LEASE_MS,
         });
         if (!claim)
           return {

@@ -2,9 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { FestivalCandidate } from "../types.ts";
 import { captureIdentity, programPage, captureTimestamp } from "../recipes/capture.ts";
-import { readProgramEntryWitness, RecipeReplayError } from "../recipes/replay.ts";
-import { MAX_FIELD_VALUES, type ImporterRecipe, type RecipeBinding } from "../recipes/schema.ts";
-import { programEvidenceLocator } from "./evidence.ts";
+import { RecipeReplayError } from "../recipes/replay.ts";
+import { MAX_FIELD_VALUES } from "../recipes/schema.ts";
+import {
+  cardLocatorOverrides,
+  readProgramCardLineup,
+  type ProgramCardPair,
+} from "./card-witness.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 
 const isoDate = z.iso.date();
@@ -42,23 +46,12 @@ const cardLineupCandidate = z.strictObject({
   lineupScope: z.literal("announcement"),
 }) satisfies z.ZodType<FestivalCandidate>;
 
-const locators = z
-  .strictObject({
-    section: programEvidenceLocator.optional(),
-    editionSelector: programEvidenceLocator.optional(),
-    groupSelector: programEvidenceLocator.optional(),
-    slotSelector: programEvidenceLocator.optional(),
-    labelSelector: programEvidenceLocator.optional(),
-    dateSelector: programEvidenceLocator.optional(),
-  })
-  .refine((value) => Object.keys(value).length > 0);
-
 const proposal = z.strictObject({
   candidate: cardLineupCandidate,
   sourceProof: z.strictObject({
     document: z.literal("entry"),
     interval: z.strictObject({ startDate: isoDate, endDate: isoDate }),
-    locators: locators.optional(),
+    locators: cardLocatorOverrides.optional(),
   }),
 });
 
@@ -67,7 +60,6 @@ export const programCardWitnessRef = z.strictObject({
   pairSha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type ProgramCardWitnessRef = z.infer<typeof programCardWitnessRef>;
-export type ProgramCardPair = { binding: RecipeBinding; recipe: ImporterRecipe };
 export type ProgramCardLineupAuthority = {
   sourceUrl: string;
   festivalSlug: string;
@@ -94,7 +86,6 @@ export function verifyProgramCardLineupEvidence(
   if (!parsed) return blocked("programCandidateOutOfScope");
   const { candidate, sourceProof } = parsed;
   const { sourceUrl, festivalSlug, editionYear, cardPair } = authority;
-  const { binding, recipe } = cardPair;
   const { observedAt, url, format } = capture;
   if (
     !programPage.safeParse(capture).success ||
@@ -112,49 +103,22 @@ export function verifyProgramCardLineupEvidence(
     )
   )
     return blocked("programCaptureMismatch");
-  const [step] = recipe.steps;
-  const {
-    lineupCardInterval,
-    edition,
-    fields: { lineup },
-  } = step;
-  if (!lineupCardInterval || edition.kind !== "html" || lineup?.kind !== "html")
-    return blocked("programLineupUnproven");
-  const supplied = sourceProof.locators;
-  const stepWithWitness = supplied && {
-    ...step,
-    section: supplied.section ?? step.section,
-    edition: { ...edition, selector: supplied.editionSelector ?? edition.selector },
-    fields: { lineup: { ...lineup, selector: supplied.slotSelector ?? lineup.selector } },
-    lineupCardInterval: {
-      ...lineupCardInterval,
-      groupSelector: supplied.groupSelector ?? lineupCardInterval.groupSelector,
-      labelSelector: supplied.labelSelector ?? lineupCardInterval.labelSelector,
-      dateSelector: supplied.dateSelector ?? lineupCardInterval.dateSelector,
-    },
-  };
-  let replay;
+  const { locators } = sourceProof;
+  let observation;
   try {
-    replay = readProgramEntryWitness(
-      binding,
-      stepWithWitness ? { ...recipe, steps: [stepWithWitness] } : recipe,
-      [capture],
-      { kind: "cards", approvedStep: supplied ? step : undefined },
-    );
+    observation = readProgramCardLineup(cardPair, capture, locators);
   } catch (error) {
     if (!(error instanceof RecipeReplayError)) throw error;
     return blocked("programLineupUnproven");
   }
-  const observation = replay.observations.lineup;
   const { startDate, endDate } = sourceProof.interval;
   if (
-    !observation?.interval ||
-    observation.interval.startDate !== startDate ||
+    observation.interval?.startDate !== startDate ||
     observation.interval.endDate !== endDate ||
     candidate.startDate !== startDate ||
     candidate.endDate !== endDate ||
     !isDeepStrictEqual(observation.value, candidate.lineup)
   )
     return blocked("programLineupUnproven");
-  return { status: "verified" as const, observation, locatorOverride: supplied?.dateSelector };
+  return { status: "verified" as const, observation, locatorOverride: locators?.dateSelector };
 }

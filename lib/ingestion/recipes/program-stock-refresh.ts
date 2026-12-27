@@ -59,7 +59,6 @@ export async function preservesInactiveStockAuthority(
   if (!selected.success) return false;
   const { revision, generation } = selected.data;
   const prior = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-  if (prior.kind !== "program") return false;
   const approved = await readProgramSelectionProof(tx, sourceId, prior, generation);
   return (
     !!approved &&

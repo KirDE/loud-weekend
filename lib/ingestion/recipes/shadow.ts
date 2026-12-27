@@ -1,11 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { programAcquirerFor, createRecipeAcquirer } from "./acquisition.ts";
+import { programAcquirerFor } from "./acquisition.ts";
 import { isOnOfficialSite } from "../../official-site.ts";
 import { pageLogo } from "../public-page-route.mjs";
 import { sha256Text, supportsCaptureFormat, supportsPageFormat } from "./capture.ts";
 import {
-  loadApplicableRecipeDraft,
   loadApplicableStoredRecipeDraft,
   previewRecipeDraft,
   requireRecipeAdministrator,
@@ -20,36 +19,6 @@ import {
   readProgramSelectionSource,
 } from "./program-selection.ts";
 import { recipeEntryFetchUrl } from "./schema.ts";
-import { recipeCollectionOutcome } from "./replay.ts";
-
-/** Administrator-only diagnostics. The transport limiter is the only mutable dependency. */
-export async function inspectRecipeShadow(
-  db: PrismaClient,
-  { actorId, sourceId, revision }: { actorId: string; sourceId: string; revision: number },
-  requestForBinding = createNativeRecipeRequest,
-) {
-  const { binding, recipe } = await db.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(tx, actorId);
-      return loadApplicableRecipeDraft(tx, { sourceId, revision });
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
-
-  const acquire = createRecipeAcquirer(
-    requestForBinding(binding),
-    Date.now,
-    createPostgresRecipeOriginBudget(db),
-  );
-  const { replay, failures } = await acquire(binding, recipe);
-  return {
-    mode: "shadow" as const,
-    collection: recipeCollectionOutcome(replay.steps),
-    replay,
-    failures,
-  };
-}
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const revision = z.int().positive().max(2147483647);
@@ -84,7 +53,6 @@ function readProgramShadow(
       });
       const { binding } = draft;
       if (
-        draft.kind !== "program" ||
         draft.editionId !== editionId ||
         draft.programSha256 !== pins.programSha256 ||
         binding.entryMaxBytes ||
@@ -173,7 +141,7 @@ export async function inspectProgramShadow(
   const before = await readProgramShadow(db, actorId, pins);
   const acquire = programAcquirerFor(
     before.binding,
-    createPostgresRecipeOriginBudget(db, "program"),
+    createPostgresRecipeOriginBudget(db),
     requestForBinding,
   );
   const { captures, acquisition, failures } = await acquire(before.binding);

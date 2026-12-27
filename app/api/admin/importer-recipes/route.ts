@@ -16,16 +16,7 @@ import {
   RecipeSelectionConflictError,
   RecipeSelectionInputError,
 } from "@/lib/ingestion/recipes/activation";
-import { admissionSelectionEvidence } from "@/lib/ingestion/recipes/admission-selection";
-import { archiveEpisodeId } from "@/lib/ingestion/recipes/archive-review-episode";
-import { archiveEventCase } from "@/lib/ingestion/recipes/archive-event-hold";
-import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-selection";
-import {
-  captureInput,
-  captureInputFor,
-  pageSequenceCaptures,
-  programCaptureInputSchema,
-} from "@/lib/ingestion/recipes/capture";
+import { pageSequenceCaptures, programCaptureInputSchema } from "@/lib/ingestion/recipes/capture";
 import {
   RecipeAdministratorRequiredError,
   RecipeNotApplicableError,
@@ -41,11 +32,9 @@ import {
   scheduleFirstCheckInput,
 } from "@/lib/ingestion/recipes/early-observation";
 import {
-  admissionReviewEvent,
   candidateWarningDecision,
   dateReviewEvent,
   lineupReviewEvent,
-  organizerReviewEvent,
   programCandidateReviewEvent,
   programRepairEvent,
 } from "@/lib/ingestion/recipes/import-event";
@@ -63,7 +52,6 @@ import { compareRecipeDrafts } from "@/lib/ingestion/recipes/program-comparison"
 import { reviewProgramFactsEvent } from "@/lib/ingestion/recipes/program-facts-review";
 import { programSelectionTarget } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
-import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
 import {
   approveDateIntervalReview,
   inspectDateIntervalReview,
@@ -75,37 +63,20 @@ import {
   reviewRecipeLineupEvent,
 } from "@/lib/ingestion/recipes/review-lineup";
 import { lineupEventProofSha256 } from "@/lib/ingestion/recipes/review-lineup-event";
-import {
-  approveLinkedAdmissionReview,
-  inspectLinkedAdmissionReview,
-  linkedAdmissionKey,
-  reviewLinkedAdmissionEvent,
-} from "@/lib/ingestion/recipes/review-linked-admission";
-import { linkedAdmissionIntent } from "@/lib/ingestion/recipes/review-linked-admission-plan";
-import {
-  approveRecipeOrganizer,
-  inspectRecipeOrganizerEvent,
-} from "@/lib/ingestion/recipes/review-organizer";
-import {
-  inspectArchiveCase,
-  inspectStagedRecipeReview,
-} from "@/lib/ingestion/recipes/review-preflight";
+import { inspectStagedRecipeReview } from "@/lib/ingestion/recipes/review-preflight";
 import {
   lineupDecisionIntent,
   lineupIdentitySelection,
-  organizerApprovalIntent,
   recipeRejectionReason,
   recipeSupersessionIntent,
 } from "@/lib/ingestion/recipes/review-receipt";
 import { rejectRecipeReview } from "@/lib/ingestion/recipes/review-rejection";
 import { supersedeRecipeReview } from "@/lib/ingestion/recipes/review-supersession";
 import {
-  MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
   recipeRevision as revision,
   RecipeTargetError,
 } from "@/lib/ingestion/recipes/schema";
-import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
 import {
   enableRecipeSource,
@@ -130,7 +101,6 @@ import {
 } from "@/lib/ingestion/source-maintenance";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
 const previewCaptures = z.union([
   z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
   pageSequenceCaptures,
@@ -141,21 +111,7 @@ const selection = {
   replacesSelectionAuditId: id.optional(),
   reviewedPageRepairCaseId: id.optional(),
   reason: z.string().max(300),
-  target: z
-    .union([
-      z.strictObject({
-        revision,
-        captures,
-        admissionEvidence: admissionSelectionEvidence.optional(),
-      }),
-      z.strictObject({
-        revision,
-        captures: z.array(captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)).length(1),
-        archiveEvidence: archiveSelectionEvidence,
-      }),
-      programSelectionTarget,
-    ])
-    .nullable(),
+  target: programSelectionTarget.nullable(),
 };
 const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revision.optional() };
 const revisionEvent = z.union([programCandidateReviewEvent, programRepairEvent]);
@@ -201,7 +157,6 @@ const input = z.discriminatedUnion("operation", [
     revision,
     captures: previewCaptures,
   }),
-  z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,
   scheduleFirstCheckInput,
   moveSourceInput,
@@ -229,25 +184,7 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("selectionReceipt"), ...selection }),
   z.strictObject({ operation: z.literal("pending"), sourceId: id }),
   z.strictObject({ operation: z.literal("candidate"), candidateId: id }),
-  z.strictObject({ operation: z.literal("archiveCase"), sourceId: id, eventId: archiveEpisodeId }),
-  z.strictObject({ operation: z.literal("inspectArchiveEvent"), case: archiveEventCase }),
-  z.strictObject({
-    operation: z.literal("holdArchiveEvent"),
-    case: archiveEventCase,
-    proofSha256: archiveEpisodeId,
-  }),
   z.strictObject({ operation: z.literal("identities"), artistIds: lineupIdentitySelection }),
-  z.strictObject({
-    operation: z.literal("inspectLinkedAdmission"),
-    candidateId: id,
-    ...linkedAdmissionKey.shape,
-  }),
-  z.strictObject({
-    operation: z.literal("approveLinkedAdmission"),
-    candidateId: id,
-    intent: linkedAdmissionIntent,
-    confirmDateCorrection: z.boolean(),
-  }),
   z.strictObject({
     operation: z.literal("inspectDateInterval"),
     candidateId: id,
@@ -315,17 +252,6 @@ const input = z.discriminatedUnion("operation", [
     confirmDateCorrection: z.boolean(),
   }),
   z.strictObject({
-    operation: z.literal("approveOrganizer"),
-    candidateId: id,
-    intent: organizerApprovalIntent,
-  }),
-  z.strictObject({ operation: z.literal("inspectOrganizerEvent"), event: organizerReviewEvent }),
-  z.strictObject({
-    operation: z.literal("approveOrganizerEvent"),
-    event: organizerReviewEvent,
-    intent: organizerApprovalIntent,
-  }),
-  z.strictObject({
     operation: z.literal("approveLineup"),
     candidateId: id,
     intent: lineupDecisionIntent,
@@ -355,22 +281,11 @@ const input = z.discriminatedUnion("operation", [
     source: z.string().refine(isRecipeProgramSource),
     verification: z.string().refine(isRecipeProgramSource).optional(),
   }),
-  z.strictObject({ operation: z.literal("inspectAdmissionEvent"), event: admissionReviewEvent }),
-  z.strictObject({
-    operation: z.literal("approveAdmissionEvent"),
-    event: admissionReviewEvent,
-    decisionSha256: linkedAdmissionIntent.shape.decisionSha256,
-  }),
-  z.strictObject({
-    operation: z.literal("holdAdmissionEvent"),
-    event: admissionReviewEvent,
-    decisionSha256: linkedAdmissionIntent.shape.decisionSha256,
-  }),
   z.strictObject({
     operation: z.literal("reject"),
     candidateId: id,
     captureId: id,
-    manifestSha256: organizerApprovalIntent.shape.manifestSha256,
+    manifestSha256: dateReviewKey.shape.manifestSha256,
     reason: recipeRejectionReason,
   }),
   z.strictObject({
@@ -464,8 +379,6 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
           command.captures,
         ),
       );
-    case "shadow":
-      return reply(await inspectRecipeShadow(db, { ...command, actorId }));
     case "scheduleFirstCheck":
       return reply(await scheduleFirstCheck(db, command, actorId));
     case "moveSource":
@@ -518,19 +431,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const result = await inspectStagedRecipeReview(db, { ...command, actorId });
       return reply(result, result.status === "notFound" ? 404 : 200);
     }
-    case "archiveCase": {
-      const result = await inspectArchiveCase(db, { ...command, actorId });
-      return reply(result, result.status === "notFound" ? 404 : 200);
-    }
-    case "inspectArchiveEvent":
-    case "holdArchiveEvent":
-      return decision(await reviewArchiveEvent(db, { ...command, actorId }));
     case "identities":
       return reply(await inspectRecipeLineupIdentities(db, actorId, command.artistIds));
-    case "inspectLinkedAdmission":
-      return decision(await inspectLinkedAdmissionReview(db, { ...command, actorId }));
-    case "approveLinkedAdmission":
-      return decision(await approveLinkedAdmissionReview(db, { ...command, actorId }));
     case "inspectDateInterval":
       return decision(await inspectDateIntervalReview(db, { ...command, actorId }));
     case "approveDateInterval":
@@ -607,24 +509,6 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
         }),
       );
     }
-    case "approveOrganizer":
-      return decision(
-        await approveRecipeOrganizer(db, {
-          ...command.intent,
-          candidateId: command.candidateId,
-          actorId,
-        }),
-      );
-    case "inspectOrganizerEvent":
-      return decision(await inspectRecipeOrganizerEvent(db, { event: command.event, actorId }));
-    case "approveOrganizerEvent":
-      return decision(
-        await approveRecipeOrganizer(
-          db,
-          { ...command.intent, candidateId: command.event.candidateId, actorId },
-          command.event,
-        ),
-      );
     case "approveLineup":
       return decision(
         await approveRecipeLineup(db, {
@@ -651,10 +535,6 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await reviewProgramRevision(db, { ...command, actorId }));
     case "applyProgramRepairEvent":
       return decision(await reviewProgramRepairEvent(db, { ...command, actorId }));
-    case "inspectAdmissionEvent":
-    case "approveAdmissionEvent":
-    case "holdAdmissionEvent":
-      return decision(await reviewLinkedAdmissionEvent(db, { ...command, actorId }));
     case "reject":
       return decision(await rejectRecipeReview(db, { ...command, actorId }));
     case "supersede":

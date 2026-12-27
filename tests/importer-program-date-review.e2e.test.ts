@@ -16,7 +16,6 @@ import {
   type CaptureAcquisition,
 } from "../lib/ingestion/recipes/capture.ts";
 import {
-  purgeExpiredRecipeCaptureBodies,
   readProgramCaptureEvidence,
   RECIPE_WORKER_LABEL,
 } from "../lib/ingestion/recipes/capture-store.ts";
@@ -41,7 +40,6 @@ import {
   approveDateIntervalReview,
   inspectDateIntervalReview,
 } from "../lib/ingestion/recipes/review-date-interval.ts";
-import { inspectLinkedAdmissionReview } from "../lib/ingestion/recipes/review-linked-admission.ts";
 import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
 import type { RecipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
@@ -53,6 +51,7 @@ import {
   recipeSourceAuthorityKey,
   type RecipeSourceAuthorityReview,
 } from "../lib/ingestion/recipes/source-authority.ts";
+import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { sourceCheckedAt } from "./support/source-check.ts";
 
@@ -377,7 +376,6 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   assert.equal(staged.plan.observation.primaryStatement, changed);
   assert.deepEqual(await f.baseline(), before);
   assert.equal((await inspectStagedRecipeReview(db, staged.key)).status, "pendingMatch");
-  assert.equal((await inspectLinkedAdmissionReview(db, staged.key)).status, "blocked");
   assert.deepEqual(
     await approveDateIntervalReview(db, { ...staged.command, confirmDateCorrection: false }),
     { status: "blocked", reason: "dateCorrectionConfirmationRequired" },
@@ -443,14 +441,7 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 4);
   assert.deepEqual(await f.state(), staged.state);
 
-  assert.deepEqual(
-    await purgeExpiredRecipeCaptureBodies(
-      db,
-      { id: staged.run.id, actorId: staged.key.actorId },
-      staged.run.expiresAt.toISOString(),
-    ),
-    { count: 2 },
-  );
+  assert.deepEqual(await dropCaptureBodies(db, staged.run.id), { count: 2 });
   await f.approveScope(["startDate", "endDate", "lineup"]);
   assert.deepEqual(await approveDateIntervalReview(db, staged.command), terminal);
   assert.equal((await inspectDateIntervalReview(db, staged.key)).status, "approved");
@@ -633,11 +624,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   assert.equal(publication.playlistRefresh, null);
   assert.equal(publication.notificationOutbox.length, 1);
   assert.deepEqual(await f.state(), staged.state);
-  await purgeExpiredRecipeCaptureBodies(
-    db,
-    { id: staged.run.id, actorId: key.actorId },
-    staged.run.expiresAt.toISOString(),
-  );
+  await dropCaptureBodies(db, staged.run.id);
   await changeRecipeActivation(db, {
     ...f.scope,
     expectedGeneration: event.generation,
@@ -780,7 +767,7 @@ test("retrying the same source scope preserves the active program; new scope sti
   assert.equal(await auditCount(), 1);
   const readActive = () =>
     db.$transaction((tx) => readActiveStoredRecipe(tx, f.source.id, "preview"));
-  assert.equal((await readActive())?.kind, "program");
+  assert(await readActive());
   const duplicate = await f.observe(f.html(dates));
   assert.deepEqual(duplicate.result, { status: "unchanged" });
 

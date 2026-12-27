@@ -11,7 +11,6 @@ import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs"
 import { runDateReviewClient, runLineupClient } from "../scripts/lineup-review-client.mjs";
 import { readLineupRequest } from "../scripts/lineup-review-command.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
-import { validOrganizerRequest } from "../scripts/organizer-review-command.mjs";
 
 const event = {
   kind: "recipe",
@@ -266,7 +265,7 @@ test("the separate lineup key and command carry exact IDs and the inspected proo
   assert.throws(() =>
     runLineupClient(
       ["inspect", ...eventArgs],
-      { ...config, target: "festival-radar-organizer@example.test" },
+      { ...config, target: "festival-radar-other@example.test" },
       launch,
     ),
   );
@@ -274,10 +273,10 @@ test("the separate lineup key and command carry exact IDs and the inspected proo
 });
 
 test("the lineup relay rejects cross-lane and arbitrary requests and projects trusted receipts", async () => {
-  assert.equal(validOrganizerRequest({ operation: "inspectOrganizerEvent", event }), false);
   assert.deepEqual(await readLineupRequest(input(approve)), approve);
   for (const payload of [
     { ...inspect, event: { ...event, profile: "organizer" } },
+    { operation: "inspectOrganizerEvent", event },
     { ...inspect, operation: "approveLineup" },
     { ...approve, proofSha256: "stale" },
     { ...approve, intent: { name: "Unexpected content" } },
@@ -360,7 +359,6 @@ test("lineup admission checks readiness, suppresses replays and separates failur
     threadId: "17",
     accountId: "default",
     lineupReviewTool: true,
-    organizerReviewTool: true,
   };
   await writeFile(
     receiver.apiConfig,
@@ -378,8 +376,6 @@ test("lineup admission checks readiness, suppresses replays and separates failur
         checks++;
         return available;
       },
-      organizerToolAvailable: () =>
-        assert.fail("Lineup event must not check the organizer command"),
       submit: async (params) => {
         sent.push(params);
         return { runId: "fixture", status: "accepted" };
@@ -406,7 +402,6 @@ test("lineup admission checks readiness, suppresses replays and separates failur
   assert.ok(sent[0].message.includes("lineup-review-client.mjs inspect " + eventArgs.join(" ")));
   assert.match(sent[0].message, /proofSha256/);
   assert.match(sent[0].message, /Reply NO_REPLY for an obsolete attempt or administrator receipt/);
-  assert.doesNotMatch(sent[0].message, /organizer-review-client/);
   assert.match(sent[1].message, /unavailable scoped lineup review tool/);
   assert.match(sent[2].message, /recipeEditionDatesMismatch/);
   assert.doesNotMatch(sent[2].message, /lineup-review-client/);

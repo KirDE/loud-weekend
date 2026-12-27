@@ -186,7 +186,6 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
   const registered = await registerReplacement(db, sourceId, draft, source, verification);
   const { revision } = registered;
   const replacement = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
-  if (replacement.kind !== "program") return repairBlocked("invalidReplacement");
   const scope = revisedAuthority(current, replacement);
   const checked = verifyRepairResult(replacement, { ...capture, baseline }, result, scope, proof);
   if (checked.status !== "verified")

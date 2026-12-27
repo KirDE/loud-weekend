@@ -9,23 +9,23 @@ import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs"
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
-import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   lineupReviewEvent,
   queueRecipeImportEvent,
   readLineupReviewEvent,
-  readOrganizerReviewEvent,
   readRecipeImportEvent,
   prepareRecipeImportEvent,
   type RecipeDispatchEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { selectProgram, storeRetiredCardDraft } from "./support/program-selection.ts";
 import {
   datedLineupFixtureBinding,
   datedLineupFixtureHtml,
   datedLineupFixtureRecipe,
+  datedLineupProgram,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
 
@@ -102,46 +102,15 @@ async function lineupEventFixture(t: TestContext) {
     }),
   );
   const scope = { sourceId: source.id, editionId: edition.id, actorId: actor.id };
-  let generation = 0;
-  const [step] = datedLineupFixtureRecipe.steps;
-  const select = async (additive: boolean) => {
-    const revision = generation + 1;
-    await registerRecipeDraft(
+  const cardWitness = await storeRetiredCardDraft(db, scope, binding, datedLineupFixtureRecipe);
+  const select = () =>
+    selectProgram(
       db,
       scope,
-      { ...binding, revision },
-      {
-        ...datedLineupFixtureRecipe,
-        revision,
-        steps: [
-          additive
-            ? {
-                ...step,
-                lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" },
-              }
-            : step,
-        ],
-      },
+      { binding, recipe: datedLineupProgram(festival.slug) },
+      fixtureBody(datedLineupFixtureHtml()),
+      { cardWitness },
     );
-    const selected = await changeRecipeActivation(db, {
-      ...scope,
-      expectedGeneration: generation,
-      reason: "Exercise the exact fixture wake-up profile",
-      target: {
-        revision,
-        captures: [
-          {
-            format: "html",
-            url: source.url,
-            body: fixtureBody(datedLineupFixtureHtml()),
-            observedAt: new Date().toISOString(),
-          },
-        ],
-      },
-    });
-    generation = selected.generation;
-    return selected;
-  };
   const run = async (body: string, status = 200) => {
     // Make the next observation due on the disposable source without waiting a week.
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
@@ -197,28 +166,23 @@ async function lineupEventFixture(t: TestContext) {
     rollback: () =>
       changeRecipeActivation(db, {
         ...scope,
-        expectedGeneration: generation,
+        expectedGeneration: 1,
         reason: "Rollback the exact fixture wake-up generation",
         target: null,
       }),
   };
 }
 
-test("dated additive lineup handoff is exact and durable without changing organizer wire", async (t) => {
+test("the line-up handoff of a program is exact and durable", async (t) => {
   const fixture = await lineupEventFixture(t);
-  await fixture.select(false);
-  const older = await fixture.run(datedLineupFixtureHtml());
-  assert.deepEqual(older.result, { status: "reviewPending" });
-  assert.equal(older.event, null, "unchanged-only drafts keep their existing manual review lane");
-
-  const selected = await fixture.select(true);
+  const selected = await fixture.select();
   const staged = await fixture.run(datedLineupFixtureHtml());
   assert.deepEqual(staged.result, { status: "reviewPending" });
   assert(staged.event?.notice === "review");
   assert.equal(staged.event.profile, "lineup");
   const { event } = await prepareRecipeImportEvent(db, staged.event);
   const ready = lineupReviewEvent.parse(event);
-  const { profile, ...organizerShaped } = ready;
+  const { profile, ...withoutProfile } = ready;
   const { candidateId, sourceId, kind, notice, eventId } = ready;
   assert.equal(
     eventId,
@@ -231,33 +195,15 @@ test("dated additive lineup handoff is exact and durable without changing organi
       profile,
     }),
   );
-  assert.notEqual(
-    eventId,
-    fingerprint({ kind, sourceId, generation: selected.generation, notice, episode: candidateId }),
-  );
   assert.equal(validDispatchEvent(ready), true);
-  assert.equal(
-    validDispatchEvent(organizerShaped),
-    true,
-    "existing organizer review wire is still valid",
-  );
+  assert.equal(validDispatchEvent(withoutProfile), false, "a review names its profile");
   assert.equal(validDispatchEvent({ ...ready, profile: "organizer" }), false);
   assert.equal(validDispatchEvent({ ...ready, unrelatedCapture: "text" }), false);
   assert.deepEqual(await verifyDispatchEvent(db, ready), { ready: true, obsolete: false });
-  assert.deepEqual(await verifyDispatchEvent(db, organizerShaped), {
-    ready: false,
-    obsolete: true,
-  });
   assert.deepEqual(await verifyDispatchEvent(db, { ...ready, candidateId: "wrong-candidate" }), {
     ready: false,
     obsolete: true,
   });
-  assert.equal(
-    await db.$transaction((tx) =>
-      readOrganizerReviewEvent(tx, organizerShaped, selected.generation),
-    ),
-    null,
-  );
   const sent: unknown[] = [];
   const send = async (value: unknown) => {
     sent.push(value);
@@ -289,81 +235,65 @@ test("dated additive lineup handoff is exact and durable without changing organi
   );
 });
 
-test("dated additive failures carry exact profile, preserve native backoff and deduplicate by episode", async (t) => {
+test("a second drain does not send a wake-up that is still being delivered", async (t) => {
   const fixture = await lineupEventFixture(t);
-  await fixture.select(true);
-  const sent: unknown[] = [];
-  const send = async (value: unknown) => {
-    sent.push(value);
-  };
-  const fetchFailure = await fixture.run("temporarily unavailable", 503);
-  assert.deepEqual(fetchFailure.result, { status: "failed", reason: "fetch_error" });
-  assert(fetchFailure.event?.notice === "fetch_error");
-  assert.equal(fetchFailure.event.profile, "lineup");
-  const afterFailure = await db.festivalSource.findUniqueOrThrow({
-    where: { id: fixture.source.id },
+  await fixture.select();
+  const { attemptId } = await fixture.run(datedLineupFixtureHtml());
+  const sent: string[] = [];
+  const admitted = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const first = fixture.drain(attemptId, async ({ eventId }) => {
+    sent.push(eventId);
+    admitted.resolve();
+    await finish.promise;
   });
-  assert.equal(afterFailure.lastError, "fetch_error");
-  assert.equal(afterFailure.consecutiveFailures, 1);
-  assert(
-    afterFailure.lastAttemptAt &&
-      afterFailure.nextRunAt &&
-      afterFailure.nextRunAt > afterFailure.lastAttemptAt,
-  );
-  const first = await prepareRecipeImportEvent(db, fetchFailure.event);
-  assert(first.event?.kind === "recipe" && first.event.notice === "fetch_error");
-  assert.equal(validDispatchEvent(first.event), true);
-  assert.deepEqual(await fixture.drain(fetchFailure.attemptId, send), { delivered: 1, failed: 0 });
-  assert.deepEqual(
-    await db.festivalSource.findUniqueOrThrow({ where: { id: fixture.source.id } }),
-    afterFailure,
-  );
-
-  const repeated = await fixture.run("temporarily unavailable", 503);
-  assert(repeated.event?.notice === "fetch_error");
-  const newer = await prepareRecipeImportEvent(db, repeated.event);
-  assert.equal(newer.event?.eventId, first.event.eventId);
-  assert.deepEqual(await verifyDispatchEvent(db, first.event), { ready: false, obsolete: true });
-  assert.deepEqual(await fixture.drain(repeated.attemptId, send), {
-    delivered: 0,
-    failed: 0,
-    settled: { already_sent: 1 },
-  });
+  try {
+    await Promise.race([admitted.promise, first]);
+    await fixture.drain(attemptId, async ({ eventId }) => {
+      sent.push(eventId);
+    });
+  } finally {
+    finish.resolve();
+  }
+  assert.deepEqual(await first, { delivered: 1, failed: 0 });
   assert.equal(sent.length, 1);
+  const key = "import-dispatch-" + sent[0];
+  assert.equal(await db.operationalState.count({ where: { key } }), 1);
+});
 
-  const malformed = await fixture.run(
-    datedLineupFixtureHtml([{ name: "Antelope", date: "20 ● 22 August" }]),
-  );
-  assert.deepEqual(malformed.result, { status: "failed", reason: "parser_error" });
-  assert(malformed.event?.notice === "parser_error");
-  assert.equal(malformed.event.profile, "lineup");
+test("contradicted dates wake the line-up review until the catalogue changes", async (t) => {
+  const fixture = await lineupEventFixture(t);
+  await fixture.select();
   const contradicted = await fixture.run(
     datedLineupFixtureHtml([{ name: "Antelope", date: "13 ● 14 ● 15 August" }]),
   );
   assert.deepEqual(contradicted.result, { status: "failed", reason: "parser_error" });
   assert(contradicted.event?.notice === "recipeEditionDatesMismatch");
   assert.equal(contradicted.event.profile, "lineup");
-  const dates = await prepareRecipeImportEvent(db, contradicted.event);
-  assert(dates.event?.kind === "recipe" && dates.event.notice === "recipeEditionDatesMismatch");
-  assert.equal(validDispatchEvent(dates.event), true);
-  assert.equal(validDispatchEvent({ ...dates.event, candidateId: "no-candidate" }), false);
-  assert.deepEqual(await verifyDispatchEvent(db, dates.event), { ready: true, obsolete: false });
+  const failed = await db.festivalSource.findUniqueOrThrow({ where: { id: fixture.source.id } });
+  assert.equal(failed.consecutiveFailures, 1);
+  assert(failed.lastAttemptAt && failed.nextRunAt && failed.nextRunAt > failed.lastAttemptAt);
+  const { event } = await prepareRecipeImportEvent(db, contradicted.event);
+  assert(event?.kind === "recipe" && event.notice === "recipeEditionDatesMismatch");
+  assert.equal(validDispatchEvent(event), true);
+  assert.equal(validDispatchEvent({ ...event, candidateId: "no-candidate" }), false);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
   await db.festivalEdition.update({
     where: { id: fixture.edition.id },
     data: { endDate: new Date("2027-08-23") },
   });
-  assert.deepEqual(await verifyDispatchEvent(db, dates.event), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  const send = async () => assert.fail("A closed failure must not be sent");
   assert.deepEqual(await fixture.drain(contradicted.attemptId, send), {
     delivered: 0,
     failed: 0,
     settled: { catalogue_changed: 1 },
   });
-  assert.equal(sent.length, 1);
 });
 
 test("a review survives a release that cannot read it and a superseded one keeps its reason", async (t) => {
   const fixture = await lineupEventFixture(t);
-  await fixture.select(true);
+  await fixture.select();
   const { attemptId, event } = await fixture.run(datedLineupFixtureHtml());
   assert(event?.notice === "review");
   const where = { key: "import-event-recipe-" + attemptId };
@@ -435,7 +365,7 @@ test("a full bill keeps canonical owners across apostrophe and trailing-dot spel
   await db.lineupEntry.create({
     data: { editionId: fixture.edition.id, artistId: retained.id, billing: "LINEUP", position: 0 },
   });
-  await fixture.select(true);
+  await fixture.select();
   const billingText = `Fixture O\u2019Act ${suffix}`;
   const staged = await fixture.run(
     datedLineupFixtureHtml([{ name: `Retained ${suffix}` }, { name: billingText }]),

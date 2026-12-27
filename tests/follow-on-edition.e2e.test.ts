@@ -12,27 +12,25 @@ import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts
 import { db } from "../lib/db.ts";
 import { prepareFollowOnEdition } from "../lib/ingestion/follow-on-preparation.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
-import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
-import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { recordChange } from "../lib/notifications.ts";
 import { linkSubmissionEdition } from "../lib/submission-edition-link.ts";
 import { readFollowOnDraft, reviewFollowOnEdition } from "../lib/submission-follow-on-edition.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import {
-  organizerFixtureBinding,
-  organizerFixtureRecipe,
-  organizerTermsHtml,
-  organizerTermsUrl,
-} from "./support/recipe-organizer.ts";
+import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
+import { selectProgram } from "./support/program-selection.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 process.env.SUBMISSION_HASH_SALT = "synthetic-submission-salt";
 test.after(() => db.$disconnect());
 
 const announcement = "Sample Festival returns on 6–9 July 2028.";
-const page = (statement: string) =>
-  organizerTermsHtml().replace("</main>", `<p>${statement}</p></main>`);
+const pageUrl = "https://www.sample-festival.example.test/line-up";
+const continuationText = "More artists will be announced.";
+const page = (statement = "") =>
+  `<head><link rel="canonical" href="${pageUrl}"></head><body><p class="dates">1 - 4 July 2027</p>
+  <main><h1>Line-up 2027</h1><a href="/acts/opening">Opening Act</a>
+  <p class="more">${continuationText}</p><p>${statement}</p></main></body>`;
 
 /** A current 2027 edition with a line-up, a playlist and an official page that a recipe follows. */
 async function fixture(t: TestContext) {
@@ -46,7 +44,7 @@ async function fixture(t: TestContext) {
       city: "Fixture city",
       country: "Belgium",
       countryCode: "BE",
-      officialUrl: new URL("/", organizerTermsUrl).href,
+      officialUrl: new URL("/", pageUrl).href,
       genres: ["rock"],
       editions: {
         create: {
@@ -78,7 +76,7 @@ async function fixture(t: TestContext) {
       festivalSlug: slug,
       editionId,
       editionYear: 2027,
-      url: organizerTermsUrl,
+      url: pageUrl,
       strategies: ["manual_review"],
       parserKey: "manual_review",
       refreshPolicy: "daily",
@@ -90,19 +88,31 @@ async function fixture(t: TestContext) {
   // Registered drafts and submission audits are permanent, so the fixture stays in the disposable database.
   t.after(() => db.festivalSource.update({ where: { id: sourceId }, data: { enabled: false } }));
   const scope = { sourceId, editionId, actorId: admin.id };
-  await registerRecipeDraft(db, scope, organizerFixtureBinding, organizerFixtureRecipe);
-  const capture = { format: "html" as const, url: organizerTermsUrl, body: organizerTermsHtml() };
-  await changeRecipeActivation(db, {
-    ...scope,
-    expectedGeneration: 0,
-    reason: "Follow the synthetic festival",
-    target: { revision: 1, captures: [{ ...capture, observedAt: new Date().toISOString() }] },
+  const { origin, pathname } = new URL(pageUrl);
+  const binding = {
+    version: 1,
+    bindingId: "follow-on-fixture",
+    revision: 1,
+    editionYear: 2027,
+    origin,
+    entryPath: pathname,
+    documentPaths: [pathname],
+  };
+  const recipe = linkedLineupProgram(slug, {
+    scope: "main",
+    heading: "h1",
+    date: ".dates",
+    continuation: ".more",
+  });
+  await selectProgram(db, scope, { binding, recipe }, page(), {
+    artistPathPrefix: "/acts/",
+    continuationText,
   });
   const observe = (statement: string, day: string) =>
     prepareFollowOnEdition(
       db,
       { sourceId, editionYear: 2027 },
-      { ...capture, body: page(statement), observedAt: `${day}T10:00:00.000Z` },
+      { format: "html", url: pageUrl, body: page(statement), observedAt: `${day}T10:00:00.000Z` },
     );
   /** The reviews of this festival, oldest first. The importer writes the slug into its evidence only. */
   const reviews = async () => {
@@ -133,11 +143,23 @@ async function fixture(t: TestContext) {
     });
   const states = async () =>
     (await editions()).map(({ year, recordState }) => `${year} ${recordState}`);
-  return { slug, admin, sourceId, editionId, observe, reviews, decide, editions, states };
+  return {
+    slug,
+    admin,
+    sourceId,
+    editionId,
+    binding,
+    recipe,
+    observe,
+    reviews,
+    decide,
+    editions,
+    states,
+  };
 }
 
 test("a festival changes from 2027 to 2028 after the organizer announced the next edition", async (t) => {
-  const { slug, sourceId, editionId, observe, reviews, decide, editions, states } =
+  const { slug, sourceId, editionId, binding, recipe, observe, reviews, decide, editions, states } =
     await fixture(t);
   const where = { id: sourceId };
 
@@ -167,7 +189,7 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
     {
       name: "Sample Festival",
       editionYear: 2028,
-      officialUrl: organizerTermsUrl,
+      officialUrl: pageUrl,
       notes: announcement,
       status: "PENDING",
     },
@@ -263,14 +285,14 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
       {
         revision: 1,
         editionId,
-        binding: organizerFixtureBinding,
-        recipe: organizerFixtureRecipe,
+        binding,
+        recipe,
       },
       {
         revision: 2,
         editionId: current.id,
-        binding: { ...organizerFixtureBinding, revision: 2, editionYear: 2028 },
-        recipe: organizerFixtureRecipe,
+        binding: { ...binding, revision: 2, editionYear: 2028 },
+        recipe,
       },
     ],
   );
@@ -340,7 +362,7 @@ test("a person opens a tracked edition by hand if the importer cannot read the p
   const at = (day: string) => new Date(`${day}T10:00:00.000Z`);
   const headers = { "x-real-ip": `2001:db8::${randomInt(1, 0xffff).toString(16)}` };
   const submit = async (name: string) => {
-    const body = JSON.stringify({ name, year: 2028, officialUrl: organizerTermsUrl });
+    const body = JSON.stringify({ name, year: 2028, officialUrl: pageUrl });
     const form = new Request("https://app.example.test/", { method: "POST", headers, body });
     const { reference, duplicate } = await (await sendForm(form)).json();
     if (!duplicate) await decideSubmission(reference, "approve", "", admin);
@@ -350,7 +372,7 @@ test("a person opens a tracked edition by hand if the importer cannot read the p
     const review = (action: Parameters<typeof reviewFollowOnEdition>[2]) =>
       reviewFollowOnEdition(db, reference, action, admin.id, at(day));
     const excerpt = "Sample Festival: Do 6. – So 9. Juli 2028";
-    const staged = await review({ action: "stage", slug, evidenceUrl: organizerTermsUrl, excerpt });
+    const staged = await review({ action: "stage", slug, evidenceUrl: pageUrl, excerpt });
     return staged?.state === "staged"
       ? review({ action: "publish", draftId: staged.draft.id })
       : staged;
@@ -397,7 +419,7 @@ test("the review agent accepts only fresh evidence of the importer", async (t) =
   const staged = await review({
     action: "stage",
     slug: edited.slug,
-    evidenceUrl: organizerTermsUrl,
+    evidenceUrl: pageUrl,
     excerpt: "Sample Festival 2028 is announced",
   });
   assert(staged?.state === "staged");

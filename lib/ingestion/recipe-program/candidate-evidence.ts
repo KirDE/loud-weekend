@@ -4,7 +4,12 @@ import { z } from "zod";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { editionFactsIn, matchesEditionFactScope } from "../edition-facts.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
-import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
+import {
+  admissionEnabled,
+  admissionVisible,
+  htmlChildren,
+  readVisibleLineupText,
+} from "../recipes/admission-evidence.ts";
 import { programCaptureInputFor, sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
@@ -17,7 +22,6 @@ import {
   withCompactText,
   withFoldedText,
 } from "../recipes/page-branches.ts";
-import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { RecipeBinding } from "../recipes/schema.ts";
 import {
   copyVisibleDescendants,

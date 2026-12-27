@@ -9,7 +9,6 @@ import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import {
   claimNextDueSource,
@@ -33,7 +32,6 @@ import {
 } from "../lib/ingestion/recipes/activation.ts";
 import { readActiveStoredRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
-import { purgeExpiredRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -60,10 +58,15 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
-  prepareRecipeCaptureSet,
   readSealedRecipeManifest,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import {
+  selectProgram,
+  storeFirstLineupSelection,
+  storeRetiredCardDraft,
+} from "./support/program-selection.ts";
 import {
   datedLineupFixtureBinding,
   datedLineupFixtureHtml,
@@ -180,8 +183,13 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       }
     `,
   };
-  const registered = await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
-  assert("auditId" in registered);
+  const register = async (draftRevision: number) => {
+    const draft = { ...recipe, revision: draftRevision };
+    const registered = await registerRecipeDraft(db, { ...scope, draftRevision }, binding, draft);
+    assert("auditId" in registered);
+    return registered.auditId;
+  };
+  const registrations = new Map([[2, await register(2)]]);
   const body = `<head><link rel="canonical" href="${sourceUrl}"></head><body>
     <p class="range">7 - 10 July 2027</p><p class="edition-year">2027</p>
     <main><h1>Festival 2027</h1><p class="note">${continuationText}</p>
@@ -190,7 +198,9 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
     <a href="/artists/second">Second Artist</a></div></main>
     </body>`;
   const baseline = await readRecipeCatalogueContext(db, edition.id, 3);
-  const target = async (archive = body) => {
+  const target = async (archive = body, revision = 2) => {
+    const registrationAuditId = registrations.get(revision);
+    assert(registrationAuditId);
     const observedAt = new Date(Date.now() - 1000).toISOString();
     const expiresAt = new Date(Date.now() + 3600000).toISOString();
     const captures = [{ body: archive, url: sourceUrl, format: "html" as const, observedAt }];
@@ -203,7 +213,8 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
         contentType: "text/html",
       },
     ];
-    const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+    const draft = { ...recipe, revision };
+    const sealed = prepareProgramCaptureSet(binding, draft, captures, expiresAt, acquisition);
     const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
     assert(result.status === "parsed");
     const programEvidence: ProgramSelectionEvidence = {
@@ -213,62 +224,21 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       programSha256: sealed.manifest.programSha256,
       baselineSha256: jsonDigest(baseline),
       manifestSha256: sealed.sha256,
-      registrationAuditId: registered.auditId,
+      registrationAuditId,
       outputSha256: jsonDigest(result.value),
       allowedFields: ["lineup"],
       artistPathPrefix,
       continuationText,
     };
-    return { revision: 2, captures, programEvidence };
+    return { revision, captures, programEvidence };
   };
-  const selectPredecessor = async (
-    profile: "lineup" | "smallerLineup" | "organizer" = "lineup",
-  ) => {
-    const predecessor = {
-      version: 1,
-      recipeId: "program-predecessor",
-      revision: 1,
-      steps: [
-        {
-          id: "entry",
-          access: { kind: "entry" },
-          format: "html",
-          ...(profile === "organizer"
-            ? {
-                edition: { kind: "html", selector: ".edition-year" },
-                fields: { organizerName: { kind: "html", selector: ".organizer" } },
-              }
-            : {
-                section: "main",
-                edition: {
-                  kind: "html",
-                  selector: "h1",
-                  yearAffixes: { before: "Festival ", after: "" },
-                },
-                fields: { lineup: { kind: "html", selector: "a" } },
-                lineupLinkInterval: {
-                  dateSelector: ".range",
-                  dateLabel: {
-                    daySeparator: " - ",
-                    monthPrefix: " ",
-                    monthName: "July",
-                    monthNumber: 7,
-                  },
-                  linkContainer: profile === "lineup" ? ".acts" : ".only-first",
-                  artistPathPrefix,
-                  continuationSelector: ".note",
-                  continuationText,
-                },
-              }),
-        },
-      ],
-    };
-    await registerRecipeDraft(db, scope, { ...binding, revision: 1 }, predecessor);
-    return changeRecipeActivation(db, {
+  const selectPredecessor = async () => {
+    registrations.set(1, await register(1));
+    return storeFirstLineupSelection(db, {
       ...scope,
       expectedGeneration: 0,
       reason: "Select the fixture predecessor",
-      target: { revision: 1, captures: (await target()).captures },
+      target: await target(body, 1),
     });
   };
   return {
@@ -311,7 +281,7 @@ test("the verified direct program selects and claims V3 without mutating schedul
   const selected = await db.$transaction((tx) =>
     readActiveStoredRecipe(tx, f.source.id, "preview"),
   );
-  assert(selected?.kind === "program");
+  assert(selected);
   assert.deepEqual(selected.programAuthority, {
     sourceUrl: f.source.url,
     festivalSlug: f.festival.slug,
@@ -344,12 +314,12 @@ test("the verified direct program selects and claims V3 without mutating schedul
   assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: f.edition.id } }), f.edition);
   const rollback = { ...f.scope, expectedGeneration: 2, reason: "Exercise generation rollback" };
   await assert.rejects(
-    changeRecipeActivation(db, { ...rollback, target: { revision: 1, captures: target.captures } }),
-    /Invalid captured document/,
+    changeRecipeActivation(db, { ...rollback, target: { ...target, revision: 1 } }),
+    /registration or source did not match/,
   );
   const restored = await changeRecipeActivation(db, {
     ...rollback,
-    target: { revision: 1, captures: (await f.target()).captures },
+    target: await f.target(f.body, 1),
   });
   assert.equal(restored.generation, 3);
   assert.deepEqual(await findRecipeActivationReceipt(db, command), receipt);
@@ -363,38 +333,6 @@ test("the verified direct program selects and claims V3 without mutating schedul
     }),
     null,
   );
-});
-
-test("health counts the engine of the selected recipe and of the recipe it replaced", async (t) => {
-  const f = await fixture(t);
-  const counts = async () => {
-    const health = await dueWorkerHealth(db);
-    return [
-      health.programSelections,
-      health.declarativeSelections,
-      health.programRollbackTargets,
-      health.declarativeRollbackTargets,
-    ];
-  };
-  const before = await counts();
-  const added = async () => (await counts()).map((count, index) => count - before[index]);
-  const select = (
-    expectedGeneration: number,
-    target: Parameters<typeof changeRecipeActivation>[1]["target"],
-  ) =>
-    changeRecipeActivation(db, { ...f.scope, expectedGeneration, target, reason: "Count engines" });
-
-  await f.selectPredecessor();
-  assert.deepEqual(await added(), [0, 1, 0, 0]);
-  const program = await f.target();
-  await select(1, program);
-  assert.deepEqual(await added(), [1, 0, 0, 1]);
-  await select(2, { revision: 1, captures: program.captures });
-  assert.deepEqual(await added(), [0, 1, 1, 0]);
-  await select(3, null);
-  assert.deepEqual(await added(), [0, 0, 0, 0]);
-  await select(4, { revision: 1, captures: program.captures });
-  assert.deepEqual(await added(), [0, 1, 0, 0]);
 });
 
 test("admin refresh checks the selected program and queues a fenced review without publishing", async (t) => {
@@ -750,8 +688,11 @@ test("selection requires exact code, review, source evidence and the current V3 
     /administrator/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, target: { revision: 2, captures: target.captures } }),
-    /exact reviewed direct evidence/,
+    changeRecipeActivation(db, {
+      ...command,
+      target: { ...target, programEvidence: undefined } as never,
+    }),
+    /Invalid executable recipe selection evidence/,
   );
   for (const [changes, error] of [
     [{ registrationAuditId: "different-audit" }, /registration or source did not match/],
@@ -820,30 +761,27 @@ test("selection requires exact code, review, source evidence and the current V3 
   );
 });
 
-test("an executable lineup cannot replace other fields or change reviewed ordered coverage", async (t) => {
-  for (const [profile, reason] of [
-    ["organizer", /must preserve the current lineup authority/],
-    ["smallerLineup", /changed the reviewed lineup observation/],
-  ] as const) {
-    const f = await fixture(t);
-    await f.selectPredecessor(profile);
-    await assert.rejects(
-      changeRecipeActivation(db, {
-        ...f.scope,
-        expectedGeneration: 1,
-        target: await f.target(f.body.padEnd(524_289)),
-        reason: "Verify executable recipe scope and parity",
-      }),
-      reason,
-    );
-    assert.deepEqual(
-      await db.importerRecipeActivation.findUnique({
-        where: { sourceId: f.source.id },
-        select: { revision: true, generation: true },
-      }),
-      { revision: 1, generation: 1 },
-    );
-  }
+test("a line-up program needs a selected program with the same authority", async (t) => {
+  const f = await fixture(t);
+  const select = (expectedGeneration: number, target: Awaited<ReturnType<typeof f.target>>) =>
+    changeRecipeActivation(db, {
+      ...f.scope,
+      expectedGeneration,
+      target,
+      reason: "Verify executable recipe scope and parity",
+    });
+  await assert.rejects(select(0, await f.target()), /must preserve the current lineup authority/);
+  await f.selectPredecessor();
+  const wider = await f.target(f.body.replaceAll(continuationText, "Other notice."));
+  wider.programEvidence = { ...wider.programEvidence, continuationText: "Other notice." };
+  await assert.rejects(select(1, wider), /must preserve the current lineup authority/);
+  assert.deepEqual(
+    await db.importerRecipeActivation.findUnique({
+      where: { sourceId: f.source.id },
+      select: { revision: true, generation: true },
+    }),
+    { revision: 1, generation: 1 },
+  );
 });
 
 test("out-of-scope output and a stored pointer without an approval cannot gain native authority", async (t) => {
@@ -1069,17 +1007,7 @@ test("the prepared target works through protected selection and a removed body c
   const expired = await programRepairFixture(t);
   const expireCase = await openProgramRepairCase(db, expired.key);
   assert.equal(expireCase.status, "opened");
-  assert.deepEqual(
-    await purgeExpiredRecipeCaptureBodies(
-      db,
-      {
-        id: expireCase.healthy.captureId,
-        actorId: expired.scope.actorId,
-      },
-      expireCase.healthy.expiresAt,
-    ),
-    { count: 2 },
-  );
+  assert.deepEqual(await dropCaptureBodies(db, expireCase.healthy.captureId), { count: 2 });
   assert.deepEqual(
     await readProgramRepairCase(db, { ...expired.scope, caseId: expireCase.caseId }),
     { status: "blocked", reason: "healthyCaptureUnavailable" },
@@ -1146,14 +1074,7 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
   const unavailable = await programRepairFixture(t, false);
   const selectedControl = await openProgramRepairCase(db, unavailable.key);
   assert(selectedControl.status === "opened" && selectedControl.healthy.attemptPinId === null);
-  assert.deepEqual(
-    await purgeExpiredRecipeCaptureBodies(
-      db,
-      { id: selectedControl.healthy.captureId, actorId: unavailable.scope.actorId },
-      selectedControl.healthy.expiresAt,
-    ),
-    { count: 1 },
-  );
+  assert.deepEqual(await dropCaptureBodies(db, selectedControl.healthy.captureId), { count: 1 });
   assert.deepEqual(await openProgramRepairCase(db, unavailable.key), {
     status: "blocked",
     reason: "healthyCaptureUnavailable",
@@ -1208,7 +1129,7 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
   );
 });
 
-test("stored dated cards keep full review, repair selectors and roll back to the same V1 binding", async (t) => {
+test("stored dated cards keep full review, repair selectors and roll back to the first program", async (t) => {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const origin = "https://cards-" + key + ".example.test";
@@ -1306,48 +1227,11 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   const historical = html(retained.name);
   const announced = html(added.name, retained.name);
   const newerMarkup = announced.replaceAll("<h5>", "<h6>").replaceAll("</h5>", "</h6>");
-  const acquisition: [CaptureAcquisition] = [
-    {
-      requestedUrl: url,
-      finalUrl: url,
-      redirects: [],
-      status: 200,
-      contentType: "text/html",
-    },
-  ];
-  const capture = (body: string) => ({
-    url,
-    body,
-    format: "html" as const,
-    observedAt: new Date(Date.now() - 1500).toISOString(),
-  });
-  const [step] = datedLineupFixtureRecipe.steps;
-  const predecessor = {
-    ...datedLineupFixtureRecipe,
-    steps: [
-      { ...step, lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" } },
-    ],
-  };
-  await registerRecipeDraft(db, scope, binding, predecessor);
-  const captured = capture(historical);
-  const expiresAt = new Date(Date.now() + 3600000).toISOString();
-  const sealedV1 = prepareRecipeCaptureSet(
-    binding,
-    predecessor,
-    [captured],
-    expiresAt,
-    acquisition,
-  );
-  await changeRecipeActivation(db, {
-    ...scope,
-    expectedGeneration: 0,
-    reason: "Select the reviewed dated card profile",
-    target: { revision: 1, captures: [captured] },
-  });
+  const cardWitness = await storeRetiredCardDraft(db, scope, binding, datedLineupFixtureRecipe);
   const recipe = {
     version: 2,
     recipeId: "dated-card-program",
-    revision: 1,
+    revision: 2,
     engine: RECIPE_PROGRAM_ENGINE,
     source: [
       "function parse(input) {",
@@ -1369,44 +1253,15 @@ test("stored dated cards keep full review, repair selectors and roll back to the
       "}",
     ].join("\n"),
   };
-  const registered = await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
   const baseline = () => readRecipeCatalogueContext(db, edition.id, 3);
   const before = await baseline();
-  const sealed = prepareProgramCaptureSet(binding, recipe, [captured], expiresAt, acquisition);
-  const parsed = await runRecipeProgram(recipe.source, programCaptureInput(binding, [captured]));
-  assert(parsed.status === "parsed" && "auditId" in registered);
-  const programEvidence: ProgramSelectionEvidence = {
-    version: 1,
-    expiresAt,
-    acquisition,
-    allowedFields: ["lineup"],
-    registrationAuditId: registered.auditId,
-    programSha256: sealed.manifest.programSha256,
-    manifestSha256: sealed.sha256,
-    baselineSha256: jsonDigest(before),
-    outputSha256: jsonDigest(parsed.value),
-    cardWitness: { revision: 1, pairSha256: sealedV1.manifest.pairSha256 },
-  };
-  const select = {
-    ...scope,
-    expectedGeneration: 1,
-    reason: "Use the same dated card authority with the stored program",
-    target: { revision: 2, captures: [captured], programEvidence },
-  };
+  const select = (reference: typeof cardWitness) =>
+    selectProgram(db, scope, { binding, recipe }, historical, { cardWitness: reference });
   await assert.rejects(
-    changeRecipeActivation(db, {
-      ...select,
-      target: {
-        ...select.target,
-        programEvidence: {
-          ...programEvidence,
-          cardWitness: { revision: 1, pairSha256: "0".repeat(64) },
-        },
-      },
-    }),
+    select({ revision: 1, pairSha256: "0".repeat(64) }),
     /card witness is unavailable/,
   );
-  assert.equal((await changeRecipeActivation(db, select)).generation, 2);
+  assert.equal((await select(cardWitness)).generation, 1);
 
   const run = async (body: string) => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
@@ -1517,7 +1372,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     source: repaired,
   });
   assert(repair.status === "applied", JSON.stringify(repair));
-  assert.equal(repair.generation, 3);
+  assert.equal(repair.generation, 2);
   const recovered = await run(newerMarkup);
   const manifest = readSealedRecipeManifest(
     recovered.captured.manifest,
@@ -1532,17 +1387,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   assert(quietRetry.receipt.status === "approved" && !quietRetry.receipt.publicationId);
   assert.deepEqual(await baseline(), preserved);
 
-  assert.deepEqual(
-    await purgeExpiredRecipeCaptureBodies(
-      db,
-      {
-        id: recovered.captured.id,
-        actorId: admin.id,
-      },
-      recovered.captured.expiresAt.toISOString(),
-    ),
-    { count: 2 },
-  );
+  assert.deepEqual(await dropCaptureBodies(db, recovered.captured.id), { count: 2 });
   assert.deepEqual(await reviewRecipeLineupEvent(db, quietRetry.command), quietRetry.receipt);
   const competingDates = announced
     .replaceAll("20 ● 21 ● 22 August", "21 ● 22 ● 23 August")
@@ -1559,17 +1404,10 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     );
     assert.deepEqual(await baseline(), preserved);
   }
-  assert.equal(
-    (
-      await changeRecipeActivation(db, {
-        ...scope,
-        expectedGeneration: 3,
-        reason: "Restore the prior reviewed card recipe",
-        target: { revision: 1, captures: [capture(announced)] },
-      })
-    ).revision,
-    1,
-  );
+  const { revision, generation } = await selectProgram(db, scope, { binding, recipe }, announced, {
+    cardWitness,
+  });
+  assert.deepEqual({ revision, generation }, { revision: 2, generation: 3 });
   const final = await publish(await run(announced), 0);
   assert(final.receipt.status === "approved" && !final.receipt.publicationId);
   assert.deepEqual(await baseline(), preserved);

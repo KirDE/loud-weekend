@@ -129,9 +129,7 @@ export async function completeEarlyObservation(
     outcome === "deferred"
       ? "deferred"
       : candidateId
-        ? outcome === "success"
-          ? "reviewPending"
-          : "partialReview"
+        ? "reviewPending"
         : outcome === "success"
           ? "unchanged"
           : "failed";

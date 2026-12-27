@@ -8,8 +8,6 @@ import {
   readRecipeCatalogueContext,
   RecipeCatalogueContextError,
 } from "./recipes/catalogue-context.ts";
-import type { z } from "zod";
-import type { ImporterRecipe, recipeProgram } from "./recipes/schema.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 import { DEPRECATED_AFTER_MS, FAILURE_INTERVALS_SECONDS } from "./failure-policy.ts";
 
@@ -37,7 +35,9 @@ type RecipeSelectionPin = { sourceId: string; revision: number; generation: numb
 export type AdminRecipeRefresh = { nextRunAt: Date | null };
 export type RecipeAttemptPin = RecipeSelectionPin & {
   attemptId: string;
-  program?: { programSha256: string; authority: ProgramAuthority };
+};
+type ProgramAttemptPin = RecipeAttemptPin & {
+  program: { programSha256: string; authority: ProgramAuthority };
 };
 type LeaseWriteClient = Pick<PrismaClient, "$queryRaw">;
 
@@ -105,17 +105,13 @@ async function claimInSnapshot<T>(
 async function recordRecipeAttempt(
   tx: Prisma.TransactionClient,
   lease: LeaseIdentity,
-  pin: RecipeAttemptPin,
+  pin: ProgramAttemptPin,
   editionId: string,
-  recipe: ImporterRecipe | z.infer<typeof recipeProgram>,
 ) {
-  const hasTicketEvidence =
-    recipe.version === 1 &&
-    recipe.steps.some(({ fields }) => fields.ordinaryAdmission !== undefined);
   const catalogueContext = await readRecipeCatalogueContext(
     tx,
     editionId,
-    pin.program ? programCatalogueVersion(pin.program.authority) : hasTicketEvidence ? 4 : 3,
+    programCatalogueVersion(pin.program.authority),
   );
   await tx.recipeAttemptPin.create({
     data: {
@@ -132,16 +128,14 @@ async function recordRecipeAttempt(
 
 function attemptPin(
   selection: NonNullable<Awaited<ReturnType<typeof readActiveStoredRecipe>>>,
-): RecipeAttemptPin {
+): ProgramAttemptPin {
   const { sourceId, revision, generation } = selection;
   return {
     sourceId,
     revision,
     generation,
     attemptId: randomUUID(),
-    ...(selection.kind === "program" && {
-      program: { programSha256: selection.programSha256, authority: selection.programAuthority },
-    }),
+    program: { programSha256: selection.programSha256, authority: selection.programAuthority },
   };
 }
 
@@ -153,16 +147,13 @@ export async function claimRecipeSourceLease(
   return claimInSnapshot(db, async (tx) => {
     const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
     if (!selection || selection.editionId !== editionId) return null;
-    const pin =
-      selection.kind === "program"
-        ? attemptPin(selection)
-        : { ...selection, attemptId: randomUUID() };
+    const pin = attemptPin(selection);
     const options = { owner, ttlMs, now: new Date() };
     validateClaimOptions(options);
     const [lease] = await claimSources(tx, options, { ...pin, editionId });
     if (!lease) return null;
     const { id, updatedAt } = lease;
-    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId, selection.recipe);
+    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId);
   });
 }
 
@@ -184,9 +175,9 @@ export async function claimRefreshRecipeLease(
 /** Admin admission and its request receipt must commit with this exact attempt. */
 export async function claimEarlyRecipeLease(
   tx: Prisma.TransactionClient,
-  request: ManualRecipeRequest & { programTtlMs: number },
+  request: ManualRecipeRequest,
 ) {
-  const claimed = await claimManualRecipeLease(tx, request, "early", request.programTtlMs);
+  const claimed = await claimManualRecipeLease(tx, request, "early");
   return claimed?.nextRunAt ? { ...claimed, nextRunAt: claimed.nextRunAt } : null;
 }
 
@@ -194,7 +185,6 @@ async function claimManualRecipeLease(
   tx: Prisma.TransactionClient,
   request: ManualRecipeRequest,
   mode: "early" | "refresh",
-  programTtlMs = request.ttlMs,
 ) {
   const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
   const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
@@ -204,30 +194,22 @@ async function claimManualRecipeLease(
     selection.revision !== revision ||
     selection.generation !== generation ||
     (mode === "early" &&
-      (selection.kind === "program"
-        ? !(
-            "profile" in selection.programAuthority &&
-            selection.programAuthority.evidenceAuthority.archiveOnly
-          )
-        : !selection.recipe.steps[0].organizerInterval))
+      !(
+        "profile" in selection.programAuthority &&
+        selection.programAuthority.evidenceAuthority.archiveOnly
+      ))
   ) {
     if (mode === "refresh") return null;
-    throw new RecipeNotApplicableError(
-      "An exact active organizer or archive-only recipe is required",
-    );
+    throw new RecipeNotApplicableError("An exact active archive-only recipe is required");
   }
   const pin = attemptPin(selection);
-  const options = {
-    owner,
-    ttlMs: selection.kind === "program" ? programTtlMs : ttlMs,
-    now,
-  };
+  const options = { owner, ttlMs, now };
   validateClaimOptions(options);
   const [claimed] = await claimSources(tx, options, { ...pin, editionId, manual: mode });
   if (!claimed) return null;
   const lease = { id: claimed.id, updatedAt: claimed.updatedAt, owner };
   return {
-    ...(await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe)),
+    ...(await recordRecipeAttempt(tx, lease, pin, editionId)),
     nextRunAt: claimed.nextRunAt,
   };
 }
@@ -254,7 +236,7 @@ export async function claimNextDueSource(db: PrismaClient, { owner, now, ttlMs }
         if (selection?.editionId !== editionId)
           throw new RecipeNotApplicableError("Recipe does not match claimed source");
         const pin = attemptPin(selection);
-        return await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe);
+        return await recordRecipeAttempt(tx, lease, pin, editionId);
       } catch (error) {
         const reason =
           error instanceof RecipeNotApplicableError

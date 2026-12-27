@@ -92,18 +92,15 @@ async function dispatchDueRecipe(
             failures: [{ reason: "unprocessablePage" }],
           } as const;
         if (!(error instanceof CaptureQuotaError)) throw error;
-        const retryAt = Math.max(Date.now() + CAPTURE_QUOTA_RETRY_MS, error.originRetryAt ?? 0);
+        const retryAt = Date.now() + CAPTURE_QUOTA_RETRY_MS;
         return { status: "deferred", denial: { reason: "captureQuota", retryAt } } as const;
       },
     );
-    if (result.status === "archiveAcknowledged" || result.status === "datesAcknowledged")
-      return { status: "unchanged" as const };
-    if (result.status === "archiveReviewSettled") return { status: "reviewSettled" as const };
+    if (result.status === "datesAcknowledged") return { status: "unchanged" as const };
     if (result.status === "candidateAcknowledged")
       return result.publicationId
         ? { status: "published" as const, publicationId: result.publicationId }
         : { status: "unchanged" as const };
-    const [cause] = ("failures" in result && result.failures) || [];
     if (result.status === "staged") {
       const completed = await completeStagedRecipeReview(db, {
         captureId: result.captureId,
@@ -112,13 +109,11 @@ async function dispatchDueRecipe(
         earlyRequestId,
         adminRefresh,
       });
-      if (completed.status === "completed") {
-        if (completed.outcome !== "success") meter.reason = cause?.reason;
-        const pending = adminRefresh ? { candidateId: result.candidateId } : {};
-        return completed.outcome === "success"
-          ? { status: "reviewPending" as const, ...pending }
-          : { status: "partialReview" as const, reason: completed.outcome, ...pending };
-      }
+      if (completed.status === "completed")
+        return {
+          status: "reviewPending" as const,
+          ...(adminRefresh && { candidateId: result.candidateId }),
+        };
       throw new StaleRecipeInputError("Recipe review handoff is no longer current");
     }
 
@@ -159,15 +154,15 @@ async function dispatchDueRecipe(
             )
           : undefined;
     if (!outcome) throw new StaleRecipeInputError("Recipe review staging is no longer applicable");
+    const [cause] = ("failures" in result && result.failures) || [];
     meter.reason = cause?.reason ?? (result.status === "blocked" ? result.reason : undefined);
-    const notice =
-      result.status === "blocked" && result.reason === "recipeEditionDatesMismatch"
-        ? result.reason
-        : outcome;
+    const dateMismatch =
+      result.status === "blocked" && result.reason === "recipeEditionDatesMismatch";
+    const reason = dateMismatch ? result.reason : outcome;
     const acknowledgeFailure = async (tx: Prisma.TransactionClient) => {
       const completion: SourceLeaseCompletion = { ...lease, now, outcome };
       const acknowledged = earlyRequestId
-        ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { reason: notice })
+        ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { reason })
         : await completeRecipeSourceLease(tx, completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
@@ -225,7 +220,7 @@ async function dispatchDueRecipe(
           now,
         );
       });
-    } else if ("importEventProfile" in result && result.importEventProfile) {
+    } else if (dateMismatch) {
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
         await queueRecipeImportEvent(
@@ -233,8 +228,8 @@ async function dispatchDueRecipe(
           {
             sourceId: pin.sourceId,
             attemptId: pin.attemptId,
-            notice,
-            ...(result.importEventProfile === "lineup" && { profile: "lineup" as const }),
+            notice: "recipeEditionDatesMismatch",
+            profile: "lineup",
           },
           now,
         );
