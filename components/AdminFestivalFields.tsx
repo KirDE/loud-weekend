@@ -5,6 +5,7 @@ import type { Festival } from "@/lib/domain/festival";
 import { countryList } from "@/lib/country-names";
 import {
   isFestivalLink,
+  type FestivalLinkField,
   isRemovalNotice,
   parseCoordinates,
   removedActs,
@@ -54,7 +55,7 @@ export function AdminFestivalLink({
   value,
   onChange,
 }: {
-  field: "officialUrl" | "ticketsUrl";
+  field: FestivalLinkField;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -67,7 +68,7 @@ export function AdminFestivalLink({
       placeholder="https://…"
       value={value}
       invalid={invalid}
-      note={invalid && ta("invalidLink")}
+      note={invalid && ta(field === "setlistUrl" ? "invalidSetlistLink" : "invalidLink")}
       onChange={onChange}
     />
   );

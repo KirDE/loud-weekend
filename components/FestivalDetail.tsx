@@ -88,7 +88,7 @@ export function FestivalDetail({
       year: "numeric",
       timeZone: "UTC",
     }).format(new Date(`${value}T12:00:00Z`));
-  const setlistUrl = festivalSetlistHistoryUrl(item.slug);
+  const setlistUrl = item.setlistUrl ?? festivalSetlistHistoryUrl(item.slug);
   const hiatus = editionOnHiatus(item);
   const tickets = ticketPresentation(item);
   const cancelled = cancelledNames(item.lineupDays);
@@ -206,16 +206,11 @@ export function FestivalDetail({
           playlistRefreshFailures={playlistRefreshFailures}
           showPlaceholder
         />
-        {setlistUrl ? (
+        {setlistUrl && (
           <a href={setlistUrl} target="_blank" rel="noreferrer">
             <small>{t("liveHistory")}</small>
             <strong>setlist.fm ↗</strong>
           </a>
-        ) : (
-          <div className="disabled">
-            <small>{t("liveHistory")}</small>
-            <strong>{t("unavailable")}</strong>
-          </div>
         )}
       </div>
       {!hiatus && item.ticketOffers && (
