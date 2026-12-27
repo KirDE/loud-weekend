@@ -148,7 +148,8 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
       status === "ANNOUNCED" && dates.length > 0 && slugs.has(artist.slug),
   );
   // A redesigned page must not take the days away from the whole line-up.
-  if (days.size < earlier.length / 2) return held("the page names days for far fewer acts");
+  const kept = earlier.filter(({ artist }) => days.has(artist.slug)).length;
+  if (kept < earlier.length / 2) return held("the page names days for far fewer acts");
   for (const { artist } of earlier) if (!days.has(artist.slug)) days.set(artist.slug, new Set());
   return {
     status: "ready" as const,
@@ -167,12 +168,15 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
   };
 }
 
-/** Reads the days from one capture and compares or stores them. */
+/**
+ * Reads the days from one capture. With the revision of the stored code it publishes them, without one it only
+ * compares them.
+ */
 async function checkDays(
   db: PrismaClient,
   key: { sourceId: string; captureId: string },
   code: Code,
-  checkOnly: boolean,
+  revision: number | null,
 ) {
   const captured = await db.$transaction(
     (tx) =>
@@ -185,13 +189,21 @@ async function checkDays(
   );
   if (captured.status !== "verified")
     return { status: "failed" as const, reason: "the captured pages are not available" };
-  const { revision } = captured.attempt;
-  const { binding } = await loadStoredRecipeDraft(db, { sourceId: key.sourceId, revision });
+  const { binding } = await loadStoredRecipeDraft(db, {
+    sourceId: key.sourceId,
+    revision: captured.attempt.revision,
+  });
   const input = programCaptureInput(binding, captured.captures, captured.chainProof);
   const reading = await readDays(code, binding, input);
   if ("status" in reading) return reading;
   return db.$transaction(
     async (tx) => {
+      if (revision !== null) {
+        // It has to be the first statement: only LOCK TABLE waits before the transaction gets its view of the data.
+        await tx.$executeRaw`LOCK TABLE "LineupDayRecipe" IN SHARE MODE`;
+        if ((await newest(tx, key.sourceId))?.revision !== revision)
+          return { status: "held" as const, reason: "another revision is stored now" };
+      }
       const edition = await lockLineupDayEdition(tx, { id: captured.attempt.editionId });
       const plan = planDays(edition, reading, binding.origin + binding.entryPath);
       if (plan.status !== "ready") return plan;
@@ -213,7 +225,7 @@ async function checkDays(
             verificationSha256: sha256Text(code.verification),
           },
         },
-        checkOnly,
+        revision === null,
       );
       const byDay: Record<string, number> = {};
       for (const date of entries.flatMap(({ dates }) => dates).sort())
@@ -268,7 +280,7 @@ export async function refreshLineupDays(
     db,
     { sourceId, captureId: capture.id },
     { program, verification },
-    false,
+    revision,
   ).catch((error: unknown): Unread => {
     console.error("lineup_days_failed", error instanceof Error ? error.name : "unknown");
     return { status: "failed", reason: "the check ended with an error" };
@@ -318,7 +330,7 @@ export async function previewLineupDays(
 ) {
   await requireRecipeAdministrator(db, actorId);
   const captureId = await newestCapture(db, sourceId);
-  return checkDays(db, { sourceId, captureId }, { program, verification }, true);
+  return checkDays(db, { sourceId, captureId }, { program, verification }, null);
 }
 
 /** Stores new code after it has read the newest captured pages, and publishes what it found. */
@@ -331,7 +343,7 @@ export async function storeLineupDays(
   const captureId = code && (await newestCapture(db, sourceId));
   const key = captureId ? { sourceId, captureId } : null;
   if (code && key) {
-    const preview = await checkDays(db, key, code, true);
+    const preview = await checkDays(db, key, code, null);
     if (preview.status === "failed" || preview.status === "held") return preview;
   }
   const revision = expectedRevision + 1;
@@ -363,7 +375,7 @@ export async function storeLineupDays(
     });
   });
   if (!code || !key) return { status: "off" as const, revision };
-  const check = await checkDays(db, key, code, false);
+  const check = await checkDays(db, key, code, revision);
   await recordCheck(db, { sourceId, revision }, key.captureId, check);
   return { ...check, revision };
 }

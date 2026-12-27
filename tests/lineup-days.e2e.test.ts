@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { db } from "../lib/db.ts";
@@ -9,6 +10,7 @@ import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import {
   inspectLineupDays,
   previewLineupDays,
+  refreshLineupDays,
   storeLineupDays,
 } from "../lib/ingestion/lineup-days.ts";
 import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";
@@ -318,7 +320,8 @@ test("a doubtful reading keeps the published days and does not fail the check", 
   const days = await published();
 
   for (const [page, reason] of [
-    [{ [thursday]: ["Quiet Act"] }, "the page names days for far fewer acts"],
+    // An act that gets its first day does not make up for a lost one.
+    [{ [thursday]: ["Quiet Act", "Opening Act"] }, "the page names days for far fewer acts"],
     [{}, "the page names days for far fewer acts"],
     [{ ...firstDays, "2027-07-04": ["Quiet Act"] }, "a day is outside the edition"],
   ] as const) {
@@ -328,4 +331,47 @@ test("a doubtful reading keeps the published days and does not fail the check", 
     assert.deepEqual(await published(), days);
   }
   assert.partialDeepStrictEqual((await state()).detail, { act: own("Quiet Act") });
+});
+
+test("a check does not publish with a reading that is switched off meanwhile", async (t) => {
+  const { admin, sourceId, check, published, store } = await fixture(t);
+  await check(firstDays);
+  await store(0);
+  await store(1, null);
+  const days = await published();
+  // The pages of this check name other days, and nothing has read them yet.
+  await check({ [friday]: names });
+  const { pinId } = await db.importerRecipeCaptureRun.findFirstOrThrow({
+    where: { sourceId },
+    orderBy: { recordedAt: "desc" },
+  });
+  const add = (revision: number, code = {}) => ({
+    data: { sourceId, revision, ...code, reason: "The page has changed", createdById: admin.id },
+  });
+  await db.lineupDayRecipe.create(add(3, { program, verification }));
+  const waiting = async () => {
+    const [{ count }] = await db.$queryRaw<{ count: bigint }[]>`
+      SELECT count(*) FROM pg_locks
+      WHERE relation = '"LineupDayRecipe"'::regclass AND NOT granted`;
+    return count > 0n;
+  };
+  let running: Promise<void> | undefined;
+  await db.$transaction(
+    async (tx) => {
+      await tx.lineupDayRecipe.create(add(4));
+      running = refreshLineupDays(db, { sourceId, attemptId: pinId });
+      const end = Date.now() + 20_000;
+      while (!(await waiting())) {
+        assert(Date.now() < end, "the check did not wait for the new revision");
+        await setTimeout(50);
+      }
+    },
+    { timeout: 30_000 },
+  );
+  await running;
+  assert.deepEqual(await published(), days);
+  const { outcome, detail } = await db.lineupDayRecipe.findUniqueOrThrow({
+    where: { sourceId_revision: { sourceId, revision: 3 } },
+  });
+  assert.deepEqual([outcome, detail], ["held", { reason: "another revision is stored now" }]);
 });
