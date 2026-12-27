@@ -54,6 +54,8 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "Attention: Sample Open Air 2027 is SOLD OUT!",
     "Thank you. We are now completely sold out.",
     "All tickets are sold out, but day tickets remain.",
+    "All tickets are sold out, except VIP upgrades and camping.",
+    "Alle Tickets sind ausverkauft, außer Tagestickets.",
     "Sample 2027 – sold out",
     "Update: the festival is sold out!",
     "Alle Festivaltickets sind restlos ausverkauft!",
@@ -117,6 +119,12 @@ test("years and headings beside the notice do not hide it", () => {
 test("other sentences about sold-out tickets do not stop the offer", () => {
   for (const markup of [
     "<p>Is the festival sold out?</p>",
+    "<p>All tickets are sold out, except festival passes.</p>",
+    "<p>All tickets are sold out,<br>except for the weekend pass.</p>",
+    "<p>All tickets are sold out, except VIP and festival passes.</p>",
+    "<p>All tickets are sold out, but festival passes remain.</p>",
+    "<p>Alle Tickets sind ausverkauft, außer den Festivaltickets.</p>",
+    "<p>Tous les billets sont vendus, sauf les pass festival.</p>",
     "<p>The festival is sold out? Ask us.</p>",
     "<p>If all tickets are sold out, a waiting list opens.</p>",
     "<p>Once more, all tickets are sold out only when we say so.</p>",

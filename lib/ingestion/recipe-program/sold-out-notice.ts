@@ -19,6 +19,9 @@ type Words = {
   sold: string;
   we: string;
   condition: string;
+  /** What follows leaves some tickets out: "sold out, except VIP". */
+  except: string;
+  but: string;
 };
 
 const languages: Words[] = [
@@ -35,6 +38,8 @@ const languages: Words[] = [
     sold: "sold out",
     we: "we are|we re",
     condition: "if|when|once|until|unless|before|should|as soon as|in case",
+    except: "except|excluding|excepting|apart from|aside from|other than|with the exception",
+    but: "but|however",
   },
   // German
   {
@@ -49,6 +54,8 @@ const languages: Words[] = [
     sold: "ausverkauft|vergriffen|sold out",
     we: "wir sind",
     condition: "wenn|falls|sobald|sollten?|bis|bevor|solange",
+    except: "ausser|ausgenommen|mit ausnahme|abgesehen von",
+    but: "aber|jedoch|doch",
   },
   // French
   {
@@ -63,6 +70,8 @@ const languages: Words[] = [
     sold: "complete?s?|epuisee?s?|vendue?s|sold out|(?:a )?guichets fermes",
     we: "nous sommes",
     condition: "si|quand|lorsque|des que|une fois|jusqu|avant",
+    except: "sauf|excepte|a l exception|hormis|hors|a part",
+    but: "mais",
   },
   // Spanish
   {
@@ -77,6 +86,8 @@ const languages: Words[] = [
     sold: "agotad[oa]s?|vendid[oa]s?|sold out",
     we: "estamos|hemos",
     condition: "si|cuando|hasta|antes|una vez|en cuanto",
+    except: "salvo|excepto|a excepcion|menos",
+    but: "pero",
   },
   // Italian
   {
@@ -91,6 +102,8 @@ const languages: Words[] = [
     sold: "sold out|esaurit[aeio]|tutto esaurito",
     we: "siamo",
     condition: "se|quando|fino|prima|una volta|appena",
+    except: "tranne|eccetto|ad eccezione|salvo|esclusi",
+    but: "ma|pero",
   },
   // Dutch
   {
@@ -105,6 +118,8 @@ const languages: Words[] = [
     sold: "uitverkocht|sold out",
     we: "we zijn|wij zijn",
     condition: "als|wanneer|zodra|indien|tot|voordat",
+    except: "behalve|uitgezonderd|met uitzondering",
+    but: "maar",
   },
   // Polish
   {
@@ -119,6 +134,8 @@ const languages: Words[] = [
     sold: "wyprzedan[aey]|sold out",
     we: "jestesmy",
     condition: "jesli|jezeli|gdy|kiedy|dopoki|zanim|po",
+    except: "oprocz|poza|z wyjatkiem",
+    but: "ale|lecz",
   },
   // Finnish. The event stands before the ticket: "festivaalin liput".
   {
@@ -133,6 +150,8 @@ const languages: Words[] = [
     sold: "loppuunmyyty|loppuunmyydyt|loppuunmyyt|myyty loppuun|loppu|sold out",
     we: "olemme",
     condition: "jos|kun|kunnes|ennen|mikali",
+    except: "paitsi|lukuun ottamatta",
+    but: "mutta",
   },
   // Swedish
   {
@@ -147,6 +166,8 @@ const languages: Words[] = [
     sold: "slutsal[dt]a?|utsal[dt]a?|salt slut|sold out",
     we: "vi ar",
     condition: "om|nar|tills|innan|sa snart",
+    except: "forutom|utom|med undantag",
+    but: "men",
   },
   // Danish and Norwegian
   {
@@ -161,6 +182,8 @@ const languages: Words[] = [
     sold: "utsolgte?|udsolgte?|sold out",
     we: "vi er|vi har",
     condition: "hvis|nar|dersom|inntil|indtil",
+    except: "undtagen|bortset fra|unntatt|med unntak|bortsett fra",
+    but: "men",
   },
   // Czech
   {
@@ -175,6 +198,8 @@ const languages: Words[] = [
     sold: "vyprodan[aeoy]?|sold out",
     we: "mame",
     condition: "pokud|kdyz|az|jakmile|dokud|nez",
+    except: "krome|s vyjimkou|mimo",
+    but: "ale",
   },
   // Portuguese
   {
@@ -189,6 +214,8 @@ const languages: Words[] = [
     sold: "esgotad[oa]s?|sold out",
     we: "estamos",
     condition: "se|quando|ate|antes|assim que",
+    except: "exceto|excepto|com excecao|salvo|menos",
+    but: "mas",
   },
 ];
 
@@ -208,7 +235,7 @@ const NAME = "NAME";
 const YEAR = "YEAR";
 
 const rules = languages.map(
-  ({ all, pass, ticket, of, article, event, be, adverb, sold, we, condition }) => {
+  ({ all, pass, ticket, of, article, event, be, adverb, sold, we, condition, except, but }) => {
     const which = `(?:(?:${article}) )?`;
     const adverbs = `(?:(?:${adverb}) )*`;
     const named = `${which}${NAME}(?: (?:${event}))?(?: ${YEAR})?`;
@@ -219,6 +246,9 @@ const rules = languages.map(
     return {
       sold: new RegExp(`\\b(?:${sold})\\b`),
       condition: new RegExp(`\\b(?:${condition})\\b`),
+      pass: new RegExp(`\\b(?:${pass})\\b`),
+      except: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${except})\\b(.*)`),
+      but: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${but})\\b.*\\b(?:${pass})\\b`),
       notice: new RegExp(
         `^${adverbs}(?:(?:${every}|${usual}|${whole}) (?:${be}) ${adverbs}|` +
           `(?:${every}|${named}) ${adverbs}|(?:${we}) ${adverbs})(?:${sold})(?: (?:${adverb}))*$`,
@@ -415,6 +445,14 @@ function statements(sentence: string, read: (text: string) => string) {
   ].map(read);
 }
 
+/** Whether the ordinary pass is left: "sold out, except festival passes", but not "sold out, except VIP". */
+function leavesPass(words: string, { pass, except, but }: (typeof rules)[number]) {
+  const others = except.exec(words)?.[1];
+  return (
+    but.test(words) || (others !== undefined && (pass.test(others) || !otherTicket.test(others)))
+  );
+}
+
 /** A visible sentence which says that the whole festival or its ordinary pass is sold out. */
 function soldOutSentence(
   document: RecipeProgramDocument,
@@ -425,21 +463,23 @@ function soldOutSentence(
   const year = new RegExp(`\\b${editionYear}\\b`, "g");
   const read = (text: string) => plain(text).replace(year, YEAR).replace(name, NAME);
   for (const { node, text } of visibleBlocks(html)) {
-    // A line break can end a notice, or only wrap it.
-    const sentences = [/(?<=[.!?…])\s+|[\n|•·]/u, /(?<=[.!?…])\s+|[|•·]/u].flatMap((end) =>
-      text.split(end),
-    );
-    for (const sentence of new Set(sentences)) {
-      if (sentence.length > 500 || sentence.trim().endsWith("?")) continue;
-      const words = plain(sentence);
-      const found = rules.some(
-        ({ sold, condition, notice }) =>
-          sold.test(words) &&
-          !condition.test(words) &&
-          statements(sentence, read).some((statement) => notice.test(statement)),
-      );
-      if (found && !belongsToOtherOffer(html, node, read, editionYear))
-        return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
+    for (const wrapped of text.split(/(?<=[.!?…])\s+|[|•·]/u)) {
+      // A line break can end a notice, or only wrap it.
+      for (const sentence of new Set([...wrapped.split("\n"), wrapped])) {
+        if (sentence.length > 500 || sentence.trim().endsWith("?")) continue;
+        const words = plain(sentence);
+        const start = wrapped.indexOf(sentence);
+        const found = rules.some(
+          (rule) =>
+            rule.sold.test(words) &&
+            !rule.condition.test(words) &&
+            statements(sentence, read).some((statement) => rule.notice.test(statement)) &&
+            // An exception can stand on the next line.
+            !leavesPass(plain(wrapped.slice(start, start + 1000)), rule),
+        );
+        if (found && !belongsToOtherOffer(html, node, read, editionYear))
+          return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
+      }
     }
   }
 }
