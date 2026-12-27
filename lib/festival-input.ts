@@ -4,11 +4,17 @@ import { isOnOfficialSite } from "./official-site.ts";
 
 // Checks for festival facts that an editor types. The form, the draft and the approval share them.
 
-/** Without `https://` a browser looks for the page on our own site. Only the ticket link may be empty. */
-export function isFestivalLink(field: "officialUrl" | "ticketsUrl", value: unknown) {
+export type FestivalLinkField = "officialUrl" | "ticketsUrl" | "setlistUrl";
+
+/** The page of a festival series on setlist.fm, not of one edition, a concert or a search. */
+const setlistPage = /^https:\/\/www\.setlist\.fm\/festivals\/[a-z0-9-]+-[0-9a-f]+\.html$/;
+
+/** Without `https://` a browser looks for the page on our own site. Only the official link is required. */
+export function isFestivalLink(field: FestivalLinkField, value: unknown) {
   if (value !== null && typeof value !== "string") return false;
   const link = value?.trim();
-  if (!link) return field === "ticketsUrl";
+  if (!link) return field !== "officialUrl";
+  if (field === "setlistUrl") return setlistPage.test(link);
   if (link.length > 2048 || !/^https?:\/\/\S+$/i.test(link) || !URL.canParse(link)) return false;
   const { username, password } = new URL(link);
   return !username && !password;

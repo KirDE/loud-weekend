@@ -154,6 +154,9 @@ export const adminTranslations = {
     edit: "Edit",
     officialUrl: "Official URL",
     ticketsUrl: "Tickets URL",
+    setlistUrl: "setlist.fm page",
+    invalidSetlistLink:
+      "Enter the page of the festival on setlist.fm, for example https://www.setlist.fm/festivals/name-1a2b3c.html.",
     invalidLink:
       "Enter a complete address that starts with https:// or http://, without a user name or password. " +
       "It can have at most 2,048 characters.",
@@ -317,6 +320,9 @@ export const adminTranslations = {
     edit: "Bearbeiten",
     officialUrl: "Offizielle URL",
     ticketsUrl: "Ticket-URL",
+    setlistUrl: "Seite bei setlist.fm",
+    invalidSetlistLink:
+      "Die Seite des Festivals bei setlist.fm eingeben, zum Beispiel https://www.setlist.fm/festivals/name-1a2b3c.html.",
     invalidLink:
       "Vollständige Adresse mit https:// oder http:// eingeben, ohne Benutzernamen und Passwort. " +
       "Höchstens 2048 Zeichen sind möglich.",
@@ -477,6 +483,9 @@ export const adminTranslations = {
     edit: "Изменить",
     officialUrl: "Официальный URL",
     ticketsUrl: "URL билетов",
+    setlistUrl: "Страница на setlist.fm",
+    invalidSetlistLink:
+      "Укажите страницу фестиваля на setlist.fm, например https://www.setlist.fm/festivals/name-1a2b3c.html.",
     invalidLink:
       "Введите полный адрес, начиная с https:// или http://, без имени пользователя и пароля. " +
       "Допускается не более 2048 символов.",

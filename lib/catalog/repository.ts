@@ -264,6 +264,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         officialUrl: festival.officialUrl,
         ...(row.festival.logo ? { hasLogo: true as const } : {}),
         ticketsUrl: row.ticketsUrl ?? undefined,
+        setlistUrl: row.festival.setlistUrl ?? undefined,
         status: lower(row.status),
         editionYear: row.year,
         sourceDeprecated:
