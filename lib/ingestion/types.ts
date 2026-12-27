@@ -1,6 +1,7 @@
 import type { ArrivalObservation } from "../catalog/arrival-import.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
 import type { LifecycleProposal } from "../domain/edition-lifecycle-review.ts";
+import type { OverviewObservation } from "../catalog/overview-import.ts";
 import type { VenueObservation } from "../catalog/venue-import.ts";
 import type { Festival } from "../domain/festival.ts";
 
@@ -27,6 +28,7 @@ export type FieldEvidence = {
     | "camping"
     | "arrival"
     | "venue"
+    | "overview"
     | keyof Pick<
         Festival,
         | "startDate"
@@ -64,6 +66,7 @@ export type FestivalCandidate = Partial<
   camping?: CampingObservation;
   arrival?: ArrivalObservation;
   venue?: VenueObservation;
+  overview?: OverviewObservation;
   /** A pause announced for the edition. Only the lifecycle review can publish it. */
   lifecycle?: LifecycleProposal;
   /** Announcement feeds add artists; absence is not a removal. */

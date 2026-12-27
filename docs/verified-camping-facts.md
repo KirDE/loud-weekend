@@ -1,7 +1,7 @@
-# Organizer camping and arrival guidance
+# Reviewed facts of an edition: camping, arrival, venue and overview
 
-The site reads reviewed camping and arrival guidance and the venue point from the matching festival edition
-in PostgreSQL. It does not ship them with the application or reuse them across years.
+The site reads reviewed camping and arrival guidance, the venue point and the overview from the matching
+festival edition in PostgreSQL. It does not ship them with the application or reuse them across years.
 
 A selected recipe stages a review-only observation. Publication needs the signed decision described in
 [Camping and arrival guidance](openclaw-lineup-review.md#camping-guidance). It checks the current edition,
@@ -14,7 +14,7 @@ unchanged facts moves their check date only, and an older check cannot replace a
 For an existing direct manual source, approve the exact parser and a separate
 verifier with the stored source authority. Use `directEntry`, one field and
 exactly `manualReview` and `publication` as effects. The field is `camping`,
-`arrival` or `venue`. Select `profile: "candidate"`, the same field as the only entry of
+`arrival`, `venue` or `overview`. Select `profile: "candidate"`, the same field as the only entry of
 `allowedFields` and `evidenceAuthority.<field>` containing the verifier `sha256`,
 `editionId`, `city`, `countryCode` and `organizerHost`. Use the version 5
 catalogue baseline. The source must match the current edition and the approved
@@ -46,6 +46,12 @@ The field `venue` supplies the venue point: exactly one fact with the `name`, `l
 Convert degrees, minutes and seconds in both programs. Do not geocode an address and do not use the
 city coordinates of the catalogue. Withhold the result if the page states no coordinates. The approved
 point replaces the approximate city point on the map and adds coordinates to the MusicEvent data.
+
+The field `overview` supplies the text of "About this festival": exactly one fact with a `summary` in all
+three locales. Say in two to four plain sentences what the visitor can expect: the kind of music, the site,
+the stages, the length or what sets the festival apart. Each statement needs its own evidence on the page, and
+the verifier checks each one. Leave out advertising, comparisons with other festivals and anything that only
+applies to an earlier year. Do not repeat the dates, the city or the line-up, which the page already shows.
 
 ## Directions from the saved discovery origin
 

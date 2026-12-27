@@ -79,6 +79,7 @@ import {
 import { reviewProgramRosterEvent } from "../lib/ingestion/recipes/program-roster-review.ts";
 import { reviewProgramFactsEvent } from "../lib/ingestion/recipes/program-facts-review.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
+import { readFestivalOverview } from "../lib/catalog/festival-overviews.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
 import { publicFestivalVenue } from "../lib/catalog/festival-venues.ts";
 import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
@@ -286,6 +287,21 @@ function parse({documents:[doc],editionYear}) {
  const venue=doc.body.match(/data-venue="([^;"]+);([\\d.]+);([\\d.]+)"/);
  if(!venue || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
  return {status:"parsed",editionYear,facts:[{name:venue[1],latitude:+venue[2],longitude:+venue[3]}]};
+}`,
+  },
+  overview: {
+    source: `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ const day=html("time").text();
+ if(!day) return {status:"withheld"};
+ return {candidate:{status:"parsed",facts:[{summary:{en:"Opens on "+day,de:"Beginn: "+day,ru:"Начало: "+day}}]}};
+}`,
+    verification: `
+function parse({documents:[doc],editionYear}) {
+ const day=doc.body.match(/>(\\d+ July)</)?.[1];
+ if(!day || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
+ return {status:"parsed",editionYear,facts:[{summary:{en:"Opens on "+day,de:"Beginn: "+day,ru:"Начало: "+day}}]};
 }`,
   },
 };
@@ -1369,7 +1385,13 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const where = { editionId: f.edition.id };
   const readVenue = async () =>
     [publicFestivalVenue(await db.editionVenue.findUnique({ where }), edition)].filter(Boolean);
-  const readers = { camping: readCampingFacts, arrival: readArrivalFacts, venue: readVenue };
+  const readOverview = async () => [await readFestivalOverview(db, edition)].filter(Boolean);
+  const readers = {
+    camping: readCampingFacts,
+    arrival: readArrivalFacts,
+    venue: readVenue,
+    overview: readOverview,
+  };
   const read = () => readers[kind](db, edition);
   const before = await f.lineup();
   const first = await f.observe();
@@ -1469,11 +1491,20 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
       },
     },
     venue: { name: "Fixture Fortress", latitude: 50.25, longitude: 15.75 },
+    overview: {
+      summary: { en: "Opens on 6 July", de: "Beginn: 6 July", ru: "Начало: 6 July" },
+    },
+  };
+  const shownSource = {
+    camping: { sourceUrl: f.url },
+    arrival: { sourceUrl: f.url },
+    venue: { source: f.url },
+    overview: { sources: [f.url] },
   };
   assert.deepEqual(await read(), [
     {
       ...published[kind],
-      [kind === "venue" ? "source" : "sourceUrl"]: f.url,
+      ...shownSource[kind],
       checkedOn: observation.checkedOn,
     },
   ]);
@@ -1509,10 +1540,18 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
               checkedOn: guidance.checkedOn,
             },
           })
-        : db.editionVenue.updateMany({
-            where,
-            data: { latitude: 44.25 + guidance.day, checkedOn: guidance.checkedOn },
-          });
+        : kind === "venue"
+          ? db.editionVenue.updateMany({
+              where,
+              data: { latitude: 44.25 + guidance.day, checkedOn: guidance.checkedOn },
+            })
+          : db.editionOverview.updateMany({
+              where,
+              data: {
+                summaryEn: `Opens on ${guidance.day} July`,
+                checkedOn: guidance.checkedOn,
+              },
+            });
   for (const [guidance, reason] of [
     [{ day: 5, checkedOn }, "intentMismatch"],
     [
