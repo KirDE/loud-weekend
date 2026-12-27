@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { boundedEnrichmentEvidence, readEnrichmentState } from "./artist-enrichment-state.ts";
+import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { spotifyIdentityField } from "./spotify-identity-publication.ts";
 
 type Proof = { field: string; source: string; url: string; checkedAt: string };
@@ -66,8 +67,11 @@ function parseProfile(raw: unknown): Profile {
   }
   return p as unknown as Profile;
 }
-function parseSearch(raw: unknown): { count?: number; artists: ProviderArtist[] } {
+/** `resource` is the address that MusicBrainz was asked for. A search by name has none. */
+type ProviderSearch = { resource?: string; count?: number; artists: ProviderArtist[] };
+function parseSearch(raw: unknown): ProviderSearch {
   const search = object(raw);
+  if (search.resource !== undefined) string(search.resource, 2048);
   if (
     search.count !== undefined &&
     (!Number.isSafeInteger(search.count) || (search.count as number) < 0)
@@ -94,7 +98,7 @@ function parseSearch(raw: unknown): { count?: number; artists: ProviderArtist[] 
         if (r.url !== undefined) string(object(r.url).resource, 2048);
       }
   }
-  return search as unknown as { count?: number; artists: ProviderArtist[] };
+  return search as unknown as ProviderSearch;
 }
 function parseResult(raw: unknown) {
   const result = object(raw);
@@ -132,6 +136,7 @@ export function validateEnrichmentProfile(name: string, rawProfile: unknown, raw
   if (search.count === undefined) throw new Error("unbounded_provider_search");
   if (search.count < search.artists.length) throw new Error("invalid_provider_count");
   if (search.count > search.artists.length) throw new Error("truncated_provider_search");
+  if (search.resource && search.count !== 1) throw new Error("multiple_spotify_address_artists");
   const matches = search.artists.filter((artist) =>
     [artist.name, ...(artist.aliases ?? []).map((a) => a.name)].some(
       (n) => exactArtistName(n) === exactArtistName(name),
@@ -187,7 +192,7 @@ export function validateEnrichmentProfile(name: string, rawProfile: unknown, raw
     )
       throw new Error("link_evidence_mismatch");
   }
-  return { profile, url, identityProof, proof };
+  return { profile, url, identityProof, proof, resource: search.resource };
 }
 
 // Publication owns no files and accepts no caller-supplied result. The lease row
@@ -240,7 +245,7 @@ export async function publishArtistEnrichment(
       });
       let changed = 0;
       const resolved = new Set<string>();
-      const applied: Array<{ slug: string; fields: string[] }> = [];
+      const applied: Array<{ slug: string; fields: string[]; spotifyAddress?: string }> = [];
       for (const [slug, rawProfile] of Object.entries(result.profiles)) {
         const review = (reason: string, field?: string) =>
           reviews.push({ slug, reason, ...(field ? { field } : {}) });
@@ -278,7 +283,12 @@ export async function publishArtistEnrichment(
           review((error as Error).message);
           continue;
         }
-        const { profile, proof, url, identityProof } = verified;
+        const { profile, proof, url, identityProof, resource } = verified;
+        const spotifyId = verifiedSpotifyArtistId(artist);
+        if (resource && resource !== `https://open.spotify.com/artist/${spotifyId}`) {
+          review("spotify_identity_changed");
+          continue;
+        }
         if (
           profile.provenance.some(
             (p) =>
@@ -329,7 +339,8 @@ export async function publishArtistEnrichment(
           fields.push(field);
         };
         if (!identity) {
-          // The Spotify identity job links an artist through one MusicBrainz artist.
+          // MusicBrainz must name the Spotify artist of a linked artist. The Spotify identity job
+          // links through such a MusicBrainz artist, or the address was looked up here.
           const linkedThroughMatch = artist.provenance.some(
             (p) => p.field === spotifyIdentityField && p.source === "musicbrainz" && p.url === url,
           );
@@ -337,7 +348,7 @@ export async function publishArtistEnrichment(
             protectedField("identity") ||
             protectedFields.has("identities") ||
             protectedField("identityState") ||
-            (artist.identityState === "LINKED" && !linkedThroughMatch)
+            (artist.identityState === "LINKED" && !linkedThroughMatch && !resource)
           ) {
             review("protected_field", "identity");
             continue;
@@ -386,7 +397,7 @@ export async function publishArtistEnrichment(
         }
         if (fields.length) {
           changed += fields.length;
-          applied.push({ slug, fields });
+          applied.push({ slug, fields, ...(resource && { spotifyAddress: resource }) });
         }
       }
       // These artists were checked: the next batch continues with the others.
