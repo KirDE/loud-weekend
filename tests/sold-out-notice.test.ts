@@ -128,6 +128,7 @@ test("years and headings beside the notice do not hide it", () => {
     "<style>.tab{display:none}.tab.on{display:block}</style><p class='tab on'>All tickets are sold out.</p>",
     "<style>p.on{display:block} .tab{display:none}</style><p class='tab on'>All tickets are sold out.</p>",
     "<style>.a{display:block!important} #a{display:none}</style><p id=a class=a>All tickets are sold out.</p>",
+    "<style>#a{display:none}</style><p id=a style='display:block'>All tickets are sold out.</p>",
     "<style>@media print{p{display:none}}</style><p>All tickets are sold out.</p>",
     "<style media=print>p{display:none}</style><p>All tickets are sold out.</p>",
   ])
@@ -188,6 +189,7 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<style>.off{visibility:hidden}.off{display:block}</style><p class=off>All tickets are sold out.</p>",
     "<style>.off{display:none} p{display:block}</style><p class=off>All tickets are sold out.</p>",
     "<style>p{display:none!important} #a{display:block}</style><p id=a>All tickets are sold out.</p>",
+    "<style>p{display:none!important}</style><p style='display:block'>All tickets are sold out.</p>",
     "<style>a,p:not(.on){display:none} p{display:block}</style><p>All tickets are sold out.</p>",
     "<style>/* a */ @import 'x.css'; a:hover,b::after{display:none} .x p{color:red;visibility:hidden}</style>" +
       "<div class=x><p>All tickets are sold out.</p></div>",

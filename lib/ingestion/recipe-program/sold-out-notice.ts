@@ -299,20 +299,23 @@ function selectorWeight(selector: string) {
   );
 }
 
-/** The parts that a property hides, by the precedence of a browser: !important, selector, order. */
+/** The parts that a property hides, by the precedence of a browser: !important, style attribute, selector, order. */
 function partsHiddenBy(
   html: ReturnType<typeof loadPage>,
   rules: ReturnType<typeof styleRules>,
   property: "display" | "visibility",
 ) {
   const pattern = `(?:^|[;\\s])${property}\\s*:\\s*([a-z-]+)[^;]*?(!\\s*important)?\\s*(?=;|$)`;
+  const declared = (body: string) =>
+    [...body.matchAll(new RegExp(pattern, "giu"))].map(([, value, important]) => ({
+      hides: /^(?:none|hidden|collapse)$/iu.test(value),
+      weight: important ? 1e9 : 0,
+    }));
   const declarations = rules.flatMap(({ selector, body }) =>
-    [...body.matchAll(new RegExp(pattern, "giu"))].flatMap(([, value, important]) =>
-      selector.split(/,(?![^([]*[)\]])/u).map((one) => ({
-        selector: one.trim(),
-        hides: /^(?:none|hidden|collapse)$/iu.test(value),
-        weight: selectorWeight(one) + (important ? 1e9 : 0),
-      })),
+    declared(body).flatMap(({ hides, weight }) =>
+      selector
+        .split(/,(?![^([]*[)\]])/u)
+        .map((one) => ({ selector: one.trim(), hides, weight: weight + selectorWeight(one) })),
     ),
   );
   const matches = (selector: string, among?: AnyNode[]) => {
@@ -325,11 +328,16 @@ function partsHiddenBy(
   };
   const hiding = declarations.filter(({ hides }) => hides);
   const candidates = [...new Set(hiding.flatMap(({ selector }) => matches(selector)))];
-  const winners = new Map<AnyNode, (typeof declarations)[number]>();
+  const winners = new Map<AnyNode, { hides: boolean; weight: number }>();
+  const apply = (part: AnyNode, declaration: { hides: boolean; weight: number }) => {
+    if (declaration.weight >= (winners.get(part)?.weight ?? 0)) winners.set(part, declaration);
+  };
   if (candidates.length)
     for (const declaration of declarations)
-      for (const part of matches(declaration.selector, candidates))
-        if (declaration.weight >= (winners.get(part)?.weight ?? 0)) winners.set(part, declaration);
+      for (const part of matches(declaration.selector, candidates)) apply(part, declaration);
+  for (const part of candidates)
+    for (const { hides, weight } of declared(html(part).attr("style") ?? ""))
+      apply(part, { hides, weight: weight + 1e8 });
   return candidates.filter((part) => winners.get(part)?.hides);
 }
 
