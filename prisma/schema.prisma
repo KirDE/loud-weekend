@@ -762,6 +762,7 @@ model FestivalSource {
   @@index([enabled, nextRunAt])
   @@index([leaseExpiresAt])
   @@index([editionId])
+  lineupDayRecipes LineupDayRecipe[]
 }
 
 // Immutable revision pairs; no scheduled source reads from this table yet.
@@ -868,6 +869,25 @@ model ImporterRecipeCaptureBody {
   run      ImporterRecipeCaptureRun @relation(fields: [runId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([runId, position])
+}
+
+// The program that reads the days of the acts from the pages of a source. The newest revision counts, and one
+// without code switches the reading off. lib/ingestion/lineup-days.ts owns the check columns.
+model LineupDayRecipe {
+  sourceId     String
+  revision     Int
+  program      String?
+  verification String?
+  reason       String
+  createdById  String
+  createdAt    DateTime  @default(now())
+  checkedAt    DateTime?
+  captureId    String?
+  outcome      String?
+  detail       Json?
+  source FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@id([sourceId, revision])
 }
 
 model AdminDraft {

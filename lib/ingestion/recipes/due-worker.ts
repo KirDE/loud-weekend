@@ -5,6 +5,7 @@ import {
   type SourceLeaseCompletion,
 } from "../lease.ts";
 import { FAILURE_NOTICE_AFTER } from "../failure-policy.ts";
+import { refreshLineupDays } from "../lineup-days.ts";
 import type { RecipeTransport } from "./acquisition.ts";
 import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
 import { type AttemptMeter, meterAttempt, recordAttemptCost } from "./attempt-cost.ts";
@@ -66,6 +67,9 @@ export async function executeDueRecipe(
     const result = await dispatchDueRecipe(db, claim, input, meter);
     meter.outcome = result.status;
     if ("reason" in result) meter.reason ??= result.reason;
+    if (result.status !== "failed" && result.status !== "deferred")
+      // The check is complete by now. A problem with the days must not turn it into a failed one.
+      await refreshLineupDays(db, claim.pin).catch(() => console.error("lineup_days_not_recorded"));
     return result;
   } finally {
     await recordAttemptCost(db, claim.pin.attemptId, meter);

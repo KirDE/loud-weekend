@@ -176,7 +176,7 @@ table.
 | Operator request for a [missing provider](#playlists-after-a-published-line-up) | no | no | no | that provider only |
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
 | Camping, arrival or venue decision | no | no | no | no |
-| Import of line-up days | no | no | no | no |
+| Line-up days, imported or read from a source | no | no | no | no |
 | Import of a stage timetable | no | no | first timetable of a current edition | no |
 
 The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
@@ -1003,6 +1003,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
 - `onboardFestival` takes a festival that the catalogue does not have from its official address to a
   selected recipe. It runs the steps above in one resumable call. See
   [Bring a new festival online](festival-onboarding.md).
+- `inspectLineupDays`, `previewLineupDays` and `storeLineupDays` manage the programs that read the
+  [days of the acts](timetables.md#from-the-pages-of-a-source).
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a reviewed archive-only recipe with a future
