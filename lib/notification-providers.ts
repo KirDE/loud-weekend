@@ -1,4 +1,5 @@
 import { NotificationChannel } from "@prisma/client";
+import { webPushKeys } from "./web-push.ts";
 
 export type NotificationProviderState = Record<NotificationChannel, boolean>;
 
@@ -23,9 +24,7 @@ export function notificationProviderState(): NotificationProviderState {
   return {
     EMAIL: Boolean(webhookUrl(process.env.EMAIL_WEBHOOK_URL)),
     TELEGRAM: Boolean(telegramBot()),
-    WEB_PUSH: Boolean(
-      webhookUrl(process.env.WEB_PUSH_WEBHOOK_URL) && process.env.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY,
-    ),
+    WEB_PUSH: Boolean(webPushKeys()),
   };
 }
 

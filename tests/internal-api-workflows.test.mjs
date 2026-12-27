@@ -36,8 +36,6 @@ test("deployment installs only configured protected notification providers", asy
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_BOT_NAME",
     "TELEGRAM_WEBHOOK_SECRET",
-    "WEB_PUSH_WEBHOOK_URL",
-    "NEXT_PUBLIC_WEB_PUSH_VAPID_KEY",
   ]) {
     assert.match(workflow, new RegExp(`${name}: \\$\\{\\{ secrets\\.${name} \\}\\}`));
     assert.match(
@@ -45,10 +43,7 @@ test("deployment installs only configured protected notification providers", asy
       new RegExp(`test -z "\\$${name}" \\|\\| printf '${name}=%q\\\\n' "\\$${name}"`),
     );
   }
-  assert.doesNotMatch(
-    workflow,
-    /echo.*(?:EMAIL_WEBHOOK_URL|TELEGRAM_\w+|WEB_PUSH_WEBHOOK_URL|NEXT_PUBLIC_WEB_PUSH_VAPID_KEY)/,
-  );
+  assert.doesNotMatch(workflow, /echo.*(?:EMAIL_WEBHOOK_URL|TELEGRAM_\w+)/);
 });
 
 test("deployment builds and installs the privacy analytics contract", async () => {

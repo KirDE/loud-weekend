@@ -43,8 +43,6 @@ export default defineConfig({
       TELEGRAM_BOT_TOKEN: "browser-test-token",
       TELEGRAM_BOT_NAME: "BrowserFixtureBot",
       TELEGRAM_WEBHOOK_SECRET: "browser-test-webhook-secret",
-      WEB_PUSH_WEBHOOK_URL: "http://provider.example.test/web-push",
-      NEXT_PUBLIC_WEB_PUSH_VAPID_KEY: "browser-test-vapid-key",
     },
   },
 });

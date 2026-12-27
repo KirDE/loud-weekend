@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-async function loadWorker({ fetchImpl, cachesImpl } = {}) {
+async function loadWorker({ fetchImpl, cachesImpl, clientsImpl, showNotification } = {}) {
   const listeners = {};
   const context = {
     module: { exports: {} },
@@ -20,7 +20,8 @@ async function loadWorker({ fetchImpl, cachesImpl } = {}) {
     self: {
       location: { origin: "https://festivals.test" },
       skipWaiting: async () => {},
-      clients: { claim: async () => {} },
+      clients: clientsImpl || { claim: async () => {} },
+      registration: { scope: "https://festivals.test/", showNotification },
       addEventListener: (name, fn) => {
         listeners[name] = fn;
       },
@@ -732,4 +733,39 @@ test("public catalogue accepts a new season with a matching data version", async
   });
   assert.deepEqual(await (await dispatch(listeners)).json(), body);
   assert.deepEqual(await (await cache.match(CATALOG_URL)).json(), body);
+});
+
+test("a push always shows a notification, and a click opens only a page of this site", async () => {
+  const shown = [];
+  const opened = [];
+  const windows = [];
+  const { listeners } = await loadWorker({
+    showNotification: async (title, options) => shown.push([title, options.body, options.tag]),
+    clientsImpl: {
+      matchAll: async () => windows,
+      openWindow: async (url) => opened.push(url),
+    },
+  });
+  const run = async (name, event) => {
+    let done;
+    listeners[name]({ ...event, waitUntil: (promise) => (done = promise) });
+    await done;
+  };
+  await run("push", { data: { json: () => ({ id: "m1", title: "Festival", body: "Text" }) } });
+  await run("push", { data: null });
+  assert.deepEqual(shown, [
+    ["Festival", "Text", "m1"],
+    ["Loud Weekend", undefined, undefined],
+  ]);
+
+  const click = (url) => run("notificationclick", { notification: { close() {}, data: { url } } });
+  const festival = "https://festivals.test/festivals/a/2027/";
+  await click(festival);
+  await click("https://elsewhere.test/");
+  await click(undefined);
+  const announcements = "https://festivals.test/announcements/";
+  assert.deepEqual(opened, [festival, announcements, announcements]);
+  windows.push({ url: festival, focus: async () => opened.push("focus") });
+  await click(festival);
+  assert.equal(opened.at(-1), "focus");
 });
