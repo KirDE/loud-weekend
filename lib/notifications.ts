@@ -14,6 +14,7 @@ import { composeMessage } from "./notification-message.ts";
 import { telegramBot, webhookUrl } from "./notification-providers.ts";
 import { ProviderError, retryPlan } from "./notification-retry.ts";
 import { nextDigest } from "./notification-schedule.ts";
+import { webPushKeys, webPushRequest } from "./web-push.ts";
 
 export const eventTypes = Object.values(NotificationEventType);
 export const channels = Object.values(NotificationChannel);
@@ -32,6 +33,8 @@ export const deliveryReason = (error: string | null): DeliveryReason | null =>
     : ((Object.keys(skipReasons) as (keyof typeof skipReasons)[]).find(
         (reason) => skipReasons[reason] === error,
       ) ?? "provider");
+/** Browsers of one account. A further one replaces the one that was refreshed longest ago. */
+export const maxSubscriptions = 10;
 export type DetectedChange = {
   dedupeKey: string;
   festivalId: string;
@@ -154,10 +157,12 @@ const messageKey = (deliveryIds: string[]) =>
     ? deliveryIds[0]
     : createHash("sha256").update(deliveryIds.join()).digest("hex");
 
+type Recipient = { id?: string; endpoint: string; metadata?: unknown };
+
 async function send(
   deliveryId: string,
   channel: NotificationChannel,
-  endpoint: string,
+  { endpoint, metadata }: Recipient,
   title: string,
   message: string,
   url?: string,
@@ -192,13 +197,22 @@ async function send(
       }),
     });
   }
-  const provider = webhookUrl(process.env.WEB_PUSH_WEBHOOK_URL);
-  if (!provider) throw new ProviderError("Web push provider is not configured");
-  return fetch(provider, {
+  const keys = webPushKeys();
+  if (!keys) throw new ProviderError("Web push is not configured");
+  const push = webPushRequest(
+    keys,
+    { endpoint, metadata },
+    { id: deliveryId, title, body: message, url },
+  );
+  // An address outside the known push services is as final as a subscription that the browser ended.
+  if (!push) return new Response(null, { status: 410 });
+  // A push service does not redirect, and no other host may receive the message.
+  return fetch(push.endpoint, {
     method: "POST",
-    headers,
+    headers: push.headers,
     signal,
-    body: JSON.stringify({ deliveryId, endpoint, title, body: message, url }),
+    redirect: "manual",
+    body: push.body,
   });
 }
 
@@ -308,10 +322,10 @@ async function dispatchChannel(
     if (!followed.length) continue;
     const ids = followed.map((delivery) => delivery.id);
     // Loaded with the deliveries, every change would carry its own copy of all rows of its user.
-    const subscription =
+    const recipients: Recipient[] =
       channel === NotificationChannel.EMAIL
-        ? { id: undefined, endpoint: user.email }
-        : await db.notificationSubscription.findFirst({
+        ? [{ endpoint: user.email }]
+        : await db.notificationSubscription.findMany({
             where: {
               userId,
               channel,
@@ -321,56 +335,81 @@ async function dispatchChannel(
               }),
             },
             orderBy: { updatedAt: "desc" },
-            select: { id: true, endpoint: true },
+            // Every browser gets the message, but an account has only one chat.
+            take: channel === NotificationChannel.WEB_PUSH ? maxSubscriptions : 1,
+            select: { id: true, endpoint: true, metadata: true },
           });
-    const endpoint = subscription?.endpoint;
-    if (!endpoint) {
+    if (!recipients.length) {
       await skip(ids, "noChannel");
       continue;
     }
-    try {
-      const messageId = messageKey(ids);
+    const messageId = messageKey(ids);
+    const { title, message, url } = composeMessage(
+      channel,
+      followed.map((delivery) => delivery.event),
+    );
+    const deliver = async (recipient: Recipient) => {
+      // After a partial failure, a browser that has the message does not get it again.
+      if (recipient.id && followed.every(({ deliveredTo }) => deliveredTo.includes(recipient.id!)))
+        return "sent";
       // A claim or a chat can disappear between loading the message and reaching its recipient.
       const current = await db.notificationDelivery.updateMany({
         where: {
           id: { in: ids },
           claimToken,
           status: NotificationStatus.CLAIMED,
-          user:
-            subscription?.id === undefined
-              ? undefined
-              : {
-                  notificationSubscriptions: { some: { id: subscription.id, enabled: true } },
-                },
+          user: recipient.id
+            ? { notificationSubscriptions: { some: { id: recipient.id, enabled: true } } }
+            : undefined,
         },
         data: { messageId },
       });
-      if (current.count !== ids.length) continue;
-      const { title, message, url } = composeMessage(
-        channel,
-        followed.map((delivery) => delivery.event),
-      );
-      const response = await send(messageId, channel, endpoint, title, message, url);
+      if (current.count !== ids.length) return "lost";
+      const response = await send(messageId, channel, recipient, title, message, url);
+      if (channel === NotificationChannel.WEB_PUSH && [404, 410].includes(response.status)) {
+        // The browser ended this subscription. It never becomes valid again.
+        await db.notificationSubscription.deleteMany({ where: { id: recipient.id } });
+        return "gone";
+      }
       if (!response.ok) throw new ProviderError(`Provider returned ${response.status}`, response);
-      await finish(ids, "sent", {
-        status: NotificationStatus.SENT,
-        sentAt: new Date(),
-        attempts: { increment: 1 },
-        lastError: null,
-      });
-    } catch (cause) {
-      const failure =
-        cause instanceof ProviderError ? cause : new ProviderError("Provider request failed");
-      const attempts = followed[0].attempts + 1;
-      const plan = retryPlan(failure, attempts);
-      pauseUntil = plan.pauseUntil;
+      if (recipient.id)
+        await db.notificationDelivery.updateMany({
+          where: { id: { in: ids }, claimToken },
+          data: { deliveredTo: { push: recipient.id } },
+        });
+      return "sent";
+    };
+    const failures: ProviderError[] = [];
+    const outcomes = await Promise.all(
+      recipients.map((recipient) =>
+        deliver(recipient).catch((cause) => {
+          failures.push(
+            cause instanceof ProviderError ? cause : new ProviderError("Provider request failed"),
+          );
+        }),
+      ),
+    );
+    const reached = outcomes.includes("sent");
+    const attempts = followed[0].attempts + 1;
+    // A browser with a temporary problem decides how long the message is tried again.
+    const plans = failures.map((failure) => ({ failure, ...retryPlan(failure, attempts) }));
+    const plan = plans.find((item) => !item.exhausted) ?? plans[0];
+    pauseUntil = plans.find((item) => item.pauseUntil)?.pauseUntil;
+    if (plan && !(reached && plan.exhausted))
       await finish(ids, plan.exhausted ? "failed" : "retry", {
         attempts,
         status: plan.exhausted ? NotificationStatus.FAILED : NotificationStatus.PENDING,
         nextAttemptAt: plan.nextAttemptAt,
-        lastError: failure.message,
+        lastError: plan.failure.message,
       });
-    }
+    else if (reached)
+      await finish(ids, "sent", {
+        status: NotificationStatus.SENT,
+        sentAt: new Date(),
+        attempts,
+        lastError: null,
+      });
+    else if (outcomes.includes("gone")) await skip(ids, "noChannel");
   }
   // Deliveries this run did not reach go back to the queue without a counted attempt.
   await db.notificationDelivery.updateMany({

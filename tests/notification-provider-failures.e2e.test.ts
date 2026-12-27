@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -144,16 +145,19 @@ test("a silent provider cannot hold a run or another channel", { timeout: 20_000
     elapsed += delay;
     return originalTimeout.call(AbortSignal, 5);
   });
-  process.env.WEB_PUSH_WEBHOOK_URL = "https://push.example.test/";
+  process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
+  const endpoint = "https://fcm.googleapis.com/wp/fixture";
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
   const request = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) =>
-    url === process.env.WEB_PUSH_WEBHOOK_URL ? new Response() : request(url, init),
+    url === endpoint ? new Response() : request(url, init),
   );
   await queue(25);
   const { id: userId } = await db.user.update({
     where: { email: "provider-failure@example.test" },
     data: {
-      notificationSubscriptions: { create: { channel: "WEB_PUSH", endpoint: "fixture" } },
+      notificationSubscriptions: { create: { channel: "WEB_PUSH", endpoint, metadata } },
       notificationPreferences: {
         create: { eventType: "ARTIST_ADDED", channel: "WEB_PUSH", activatedAt: new Date(0) },
       },

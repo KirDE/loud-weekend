@@ -88,7 +88,10 @@ type Copy = {
   tooSoon: string;
   pushUnsupported: string;
   pushUnavailable: string;
-  permission: string;
+  pushHomeScreen: string;
+  pushDenied: string;
+  pushEnabled: string;
+  pushHelp: string;
   providerReady: string;
   providerUnavailable: string;
   attempts: string;
@@ -145,7 +148,15 @@ const copy: Record<string, Copy> = {
     tooSoon: "Please wait a minute, then try again.",
     pushUnsupported: "Web push is not supported by this browser.",
     pushUnavailable: "Web push is not configured on the server.",
-    permission: "Browser notification permission",
+    pushHomeScreen:
+      "On an iPhone or iPad, first add Loud Weekend to the home screen. " +
+      "Then open it from there and enable browser push.",
+    pushDenied:
+      "The browser blocks notifications from this site. Allow them in the browser's site settings and try again.",
+    pushEnabled: "Browser push is enabled in this browser.",
+    pushHelp:
+      "The message appears on this device, also when the site is closed. Enable every browser on its own. " +
+      "The push service of your browser delivers the encrypted message.",
     providerReady: "Provider ready",
     providerUnavailable: "Provider unavailable",
     attempts: "attempt(s)",
@@ -223,7 +234,16 @@ const copy: Record<string, Copy> = {
     tooSoon: "Bitte warte eine Minute und versuche es dann erneut.",
     pushUnsupported: "Browser-Push wird von diesem Browser nicht unterstützt.",
     pushUnavailable: "Browser-Push ist auf dem Server nicht konfiguriert.",
-    permission: "Browser-Berechtigung für Benachrichtigungen",
+    pushHomeScreen:
+      "Füge Loud Weekend auf dem iPhone oder iPad zuerst zum Home-Bildschirm hinzu. " +
+      "Öffne es dann von dort und aktiviere Browser-Push.",
+    pushDenied:
+      "Der Browser blockiert Benachrichtigungen dieser Website. Erlaube sie in den Website-Einstellungen " +
+      "des Browsers und versuche es erneut.",
+    pushEnabled: "Browser-Push ist in diesem Browser aktiv.",
+    pushHelp:
+      "Die Nachricht erscheint auf diesem Gerät, auch wenn die Website geschlossen ist. Aktiviere jeden Browser " +
+      "einzeln. Der Push-Dienst deines Browsers stellt die verschlüsselte Nachricht zu.",
     providerReady: "Anbieter bereit",
     providerUnavailable: "Anbieter nicht verfügbar",
     attempts: "Versuch(e)",
@@ -300,7 +320,16 @@ const copy: Record<string, Copy> = {
     tooSoon: "Подождите минуту и попробуйте ещё раз.",
     pushUnsupported: "Этот браузер не поддерживает push-уведомления.",
     pushUnavailable: "Push-уведомления не настроены на сервере.",
-    permission: "Разрешение браузера на уведомления",
+    pushHomeScreen:
+      "На iPhone или iPad сначала добавьте Loud Weekend на экран «Домой». " +
+      "Затем откройте сайт оттуда и включите push.",
+    pushDenied:
+      "Браузер блокирует уведомления этого сайта. Разрешите их в настройках сайта в браузере " +
+      "и попробуйте ещё раз.",
+    pushEnabled: "Push-уведомления включены в этом браузере.",
+    pushHelp:
+      "Сообщение появится на этом устройстве, даже если сайт закрыт. Каждый браузер включается отдельно. " +
+      "Зашифрованное сообщение доставляет push-служба вашего браузера.",
     providerReady: "Провайдер готов",
     providerUnavailable: "Провайдер недоступен",
     attempts: "попыток",
@@ -488,29 +517,48 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
   }
   async function enrollPush() {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-      setMessage(t.pushUnsupported);
+      // Safari on iOS offers push only to a site that was opened from the home screen. An iPad calls itself a Mac.
+      const isAppleMobile =
+        /iPhone|iPad/.test(navigator.userAgent) ||
+        (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+      setMessage(isAppleMobile ? t.pushHomeScreen : t.pushUnsupported);
       return;
     }
     if (!vapid) {
       setMessage(t.pushUnavailable);
       return;
     }
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      setMessage(`${t.permission}: ${permission}.`);
+    let push: PushSubscription;
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setMessage(t.pushDenied);
+        return;
+      }
+      const { pushManager } = await navigator.serviceWorker.ready;
+      const applicationServerKey = publicKey(vapid);
+      const existing = await pushManager.getSubscription();
+      const usedKey = new Uint8Array(existing?.options.applicationServerKey ?? []);
+      // The browser refuses a new subscription while it holds one for an earlier key of this site.
+      if (existing && usedKey.join() !== applicationServerKey.join()) await existing.unsubscribe();
+      push = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+    } catch {
+      setMessage(t.failed);
       return;
     }
-    const registration = await navigator.serviceWorker.ready;
-    const push = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: publicKey(vapid),
-    });
-    await call("/api/notifications/subscriptions", "PUT", {
-      channel: "WEB_PUSH",
-      endpoint: push.endpoint,
-      metadata: push.toJSON(),
-      enabled: true,
-    });
+    await call(
+      "/api/notifications/subscriptions",
+      "PUT",
+      {
+        channel: "WEB_PUSH",
+        endpoint: push.endpoint,
+        metadata: push.toJSON(),
+        enabled: true,
+      },
+      t.pushEnabled,
+      false,
+      { 422: t.pushUnsupported },
+    );
   }
   if (authenticated === null)
     return (
@@ -735,8 +783,10 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
               </a>
             </p>
           )}
+          <p id="push-help">{t.pushHelp}</p>
           <button
             disabled={busy || !providers.WEB_PUSH || !vapid}
+            aria-describedby="push-help"
             onClick={() => void enrollPush()}
           >
             {t.webpush}

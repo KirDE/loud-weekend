@@ -1018,6 +1018,8 @@ model NotificationDelivery {
   claimedAt     DateTime?
   claimToken    String?
   messageId     String?
+  /// Subscriptions that have received the message. A retry leaves them out.
+  deliveredTo   String[]              @default([])
   sentAt        DateTime?
   lastError     String?
   createdAt     DateTime              @default(now())

@@ -427,6 +427,39 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data.json();
+  } catch {
+    // Browsers require a visible notification for every push, even for an unreadable one.
+  }
+  event.waitUntil(
+    self.registration.showNotification(message.title || "Loud Weekend", {
+      body: message.body,
+      icon: `${BASE}/icons/icon-192.png`,
+      // A repeated message replaces the first one.
+      tag: message.id,
+      data: { url: message.url },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const fallback = new URL(`${BASE}/announcements/`, self.location.origin);
+  const requested = URL.canParse(event.notification.data?.url)
+    ? new URL(event.notification.data.url)
+    : fallback;
+  const target = sameOrigin(requested) ? requested.href : fallback.href;
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window" })
+      .then((windows) => windows.find((client) => client.url === target))
+      .then((open) => (open ? open.focus() : self.clients.openWindow(target))),
+  );
+});
+
 // Intentionally available only for deterministic VM tests; ignored by browsers.
 if (typeof module !== "undefined")
   module.exports = { sameOrigin, isPrivatePath, isPublicAsset, cacheable };
