@@ -54,6 +54,10 @@ export type PublicArrivalFact = TripFactSource & {
   description: TripFactDescription;
 };
 
+/** The pass for the whole festival is gone, also when day tickets remain. */
+export const passSoldOut = (status?: string) =>
+  status === "sold_out" || status === "day_tickets_only";
+
 export type Festival = {
   slug: string;
   name: string;

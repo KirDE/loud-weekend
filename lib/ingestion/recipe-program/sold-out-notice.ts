@@ -1,0 +1,350 @@
+import type { AnyNode } from "domhandler";
+import { blockElements } from "../rendered-ticket-text.ts";
+import { admissionVisible } from "../recipes/admission-evidence.ts";
+import { loadPage } from "../recipes/page-branches.ts";
+import type { FestivalCandidate, FieldEvidence } from "../types.ts";
+import type { RecipeProgramDocument } from "./protocol.ts";
+
+/** Words of one language, written as plain() returns them. Each entry is a part of a regular expression. */
+type Words = {
+  all: string;
+  /** A ticket for the whole festival, and any ticket. */
+  pass: string;
+  ticket: string;
+  of: string;
+  article: string;
+  event: string;
+  be: string;
+  adverb: string;
+  sold: string;
+  we: string;
+  condition: string;
+};
+
+const languages: Words[] = [
+  // English
+  {
+    all: "all(?: the| our| available| remaining)*",
+    pass: "festival (?:tickets?|pass(?:es)?)",
+    ticket: "tickets|passes",
+    of: "for|to|of",
+    article: "the|this|our|this year s",
+    event: "festival|event|edition",
+    be: "is|are|was|were|has been|have been",
+    adverb: "unfortunately|sadly|now|already|officially|completely|totally|fully|again",
+    sold: "sold out",
+    we: "we are|we re",
+    condition: "if|when|once|until|unless|before|should|as soon as|in case",
+  },
+  // German
+  {
+    all: "alle(?: unsere| verfugbaren| zur verfugung stehenden)*",
+    pass: "festival ?(?:tickets?|passe?|karten)",
+    ticket: "tickets|karten|eintrittskarten",
+    of: "fur|zum|zu",
+    article: "das|die|der|dem|unser|dieses|das diesjahrige",
+    event: "festival|ausgabe|veranstaltung|open air",
+    be: "ist|sind|war|waren",
+    adverb: "leider|bereits|schon|jetzt|nun|restlos|komplett|vollstandig|offiziell|wieder",
+    sold: "ausverkauft|vergriffen|sold out",
+    we: "wir sind",
+    condition: "wenn|falls|sobald|sollten?|bis|bevor|solange",
+  },
+  // French
+  {
+    all: "(?:tous|toutes)(?: les| nos)?",
+    pass: "(?:billets|pass|forfaits) (?:du )?festival",
+    ticket: "billets|places|pass|tickets",
+    of: "pour|du|de|au",
+    article: "le|la|l|les|notre|cette|ce",
+    event: "festival|edition|evenement",
+    be: "est|sont|a ete|ont ete|affiche(?:nt)?",
+    adverb: "malheureusement|deja|desormais|totalement|completement|officiellement",
+    sold: "complete?s?|epuisee?s?|vendue?s|sold out|(?:a )?guichets fermes",
+    we: "nous sommes",
+    condition: "si|quand|lorsque|des que|une fois|jusqu|avant",
+  },
+  // Spanish
+  {
+    all: "tod[oa]s(?: l[oa]s| nuestr[oa]s)?",
+    pass: "abonos|entradas (?:del|de) festival",
+    ticket: "entradas|tickets|boletos|localidades",
+    of: "para|del?|al",
+    article: "el|la|los|las|nuestro|este|esta",
+    event: "festival|edicion|evento",
+    be: "esta|estan|ha sido|han sido|(?:se )?han?",
+    adverb: "lamentablemente|desgraciadamente|ya|completamente|totalmente|oficialmente",
+    sold: "agotad[oa]s?|vendid[oa]s?|sold out",
+    we: "estamos|hemos",
+    condition: "si|cuando|hasta|antes|una vez|en cuanto",
+  },
+  // Italian
+  {
+    all: "tutt[ie](?: i| gli| le| i nostri)?",
+    pass: "abbonamenti|biglietti del festival",
+    ticket: "biglietti|tickets?",
+    of: "per|del|di|al|dell",
+    article: "il|la|i|gli|le|l|questo|questa|il nostro",
+    event: "festival|edizione|evento",
+    be: "e|sono|e stato|sono stati",
+    adverb: "purtroppo|gia|ormai|completamente|ufficialmente",
+    sold: "sold out|esaurit[aeio]|tutto esaurito",
+    we: "siamo",
+    condition: "se|quando|fino|prima|una volta|appena",
+  },
+  // Dutch
+  {
+    all: "alle(?: beschikbare)?",
+    pass: "festival ?(?:tickets|kaarten)|combitickets",
+    ticket: "tickets|kaarten|kaartjes",
+    of: "voor|van",
+    article: "het|de|ons|onze|dit|deze",
+    event: "festival|editie|evenement",
+    be: "is|zijn|was|waren",
+    adverb: "helaas|al|nu|reeds|inmiddels|volledig|compleet|officieel|weer",
+    sold: "uitverkocht|sold out",
+    we: "we zijn|wij zijn",
+    condition: "als|wanneer|zodra|indien|tot|voordat",
+  },
+  // Polish
+  {
+    all: "wszystkie(?: dostepne)?",
+    pass: "karnety(?: festiwalowe)?|bilety festiwalowe",
+    ticket: "bilety|karnety|wejsciowki",
+    of: "na|do",
+    article: "nasz|tegoroczny|tegoroczna",
+    event: "festiwal|edycja|wydarzenie",
+    be: "jest|sa|zostal|zostala|zostaly",
+    adverb: "niestety|juz|calkowicie|oficjalnie",
+    sold: "wyprzedan[aey]|sold out",
+    we: "jestesmy",
+    condition: "jesli|jezeli|gdy|kiedy|dopoki|zanim|po",
+  },
+  // Finnish. The event stands before the ticket: "festivaalin liput".
+  {
+    all: "kaikki(?: festivaalin| tapahtuman)?",
+    pass: "festivaaliliput|festariliput|festivaalipassit|festivaalin liput",
+    ticket: "liput|lippumme",
+    of: "vuoden",
+    article: "koko|taman vuoden",
+    event: "festivaali|festari|tapahtuma",
+    be: "on|ovat",
+    adverb: "valitettavasti|jo|nyt|kokonaan|taysin|virallisesti",
+    sold: "loppuunmyyty|loppuunmyydyt|loppuunmyyt|myyty loppuun|loppu|sold out",
+    we: "olemme",
+    condition: "jos|kun|kunnes|ennen|mikali",
+  },
+  // Swedish
+  {
+    all: "alla(?: tillgangliga)?",
+    pass: "festival(?:biljetter(?:na)?|pass(?:en)?)",
+    ticket: "biljetter|biljetterna",
+    of: "till|for",
+    article: "arets|var",
+    event: "festivalen|festival|evenemanget",
+    be: "ar|har",
+    adverb: "tyvarr|nu|redan|helt|officiellt",
+    sold: "slutsal[dt]a?|utsal[dt]a?|salt slut|sold out",
+    we: "vi ar",
+    condition: "om|nar|tills|innan|sa snart",
+  },
+  // Danish and Norwegian
+  {
+    all: "alle(?: tilgjengelige| tilgaengelige)?",
+    pass: "festival(?:billett?er(?:ne|e)?|billettene|pass)|partout ?billett?er(?:ne)?",
+    ticket: "billett?er|billettene|billetterne",
+    of: "til|for",
+    article: "arets|var|vores",
+    event: "festivalen|festival|arrangementet",
+    be: "er|har",
+    adverb: "dessverre|desvaerre|na|nu|allerede|helt|offisielt|officielt",
+    sold: "utsolgte?|udsolgte?|sold out",
+    we: "vi er|vi har",
+    condition: "hvis|nar|dersom|inntil|indtil",
+  },
+  // Czech
+  {
+    all: "vsechny|veskere",
+    pass: "permanentky|festivalove vstupenky",
+    ticket: "vstupenky|listky",
+    of: "na",
+    article: "letosni|nas",
+    event: "festival|rocnik",
+    be: "je|jsou|byl|byly",
+    adverb: "bohuzel|jiz|uz|zcela|oficialne",
+    sold: "vyprodan[aeoy]?|sold out",
+    we: "mame",
+    condition: "pokud|kdyz|az|jakmile|dokud|nez",
+  },
+  // Portuguese
+  {
+    all: "todos(?: os)?",
+    pass: "passes(?: gerais)?",
+    ticket: "bilhetes|ingressos",
+    of: "para|do|da",
+    article: "o|a|os|este|esta",
+    event: "festival|edicao|evento",
+    be: "esta|estao|foi|foram",
+    adverb: "infelizmente|ja|completamente|totalmente|oficialmente",
+    sold: "esgotad[oa]s?|sold out",
+    we: "estamos",
+    condition: "se|quando|ate|antes|assim que",
+  },
+];
+
+const letters: Record<string, string> = { ł: "l", ø: "o", æ: "ae", œ: "oe", ß: "ss", đ: "d" };
+/** Lower case, without accents and punctuation, so that a rule holds one spelling of each word. */
+const plain = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[łøæœßđ]/gu, (letter) => letters[letter])
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+// The page names the festival and its year. Both are replaced before the comparison.
+const NAME = "NAME";
+const YEAR = "YEAR";
+
+const rules = languages.map(
+  ({ all, pass, ticket, of, article, event, be, adverb, sold, we, condition }) => {
+    const which = `(?:(?:${article}) )?`;
+    const adverbs = `(?:(?:${adverb}) )*`;
+    const named = `${which}${NAME}(?: (?:${event}))?(?: ${YEAR})?`;
+    const whole = `(?:${named}|${which}(?:${YEAR} )?(?:${event})(?: ${YEAR})?|${which}${YEAR})`;
+    const scope = `(?: (?:${of}) ${whole}| ${YEAR})`;
+    const every = `(?:${all}) (?:${pass}|${ticket})${scope}?`;
+    const usual = `${which}(?:(?:${pass})${scope}?|(?:${ticket})${scope})`;
+    return {
+      sold: new RegExp(`\\b(?:${sold})\\b`),
+      condition: new RegExp(`\\b(?:${condition})\\b`),
+      notice: new RegExp(
+        `^${adverbs}(?:(?:${every}|${usual}|${whole}) (?:${be}) ${adverbs}|` +
+          `(?:${every}|${named}) ${adverbs}|(?:${we}) ${adverbs})(?:${sold})(?: (?:${adverb}))*$`,
+      ),
+    };
+  },
+);
+
+/** The name as the address of the festival writes it, also without a general last word. */
+function festivalName(slug: string) {
+  const words = plain(slug);
+  const short = words.replace(/ (?:open air|(?:metal |rock )?fest(?:ival)?)$/, "");
+  return new RegExp(`\\b(?:${words}|${short})\\b(?: (?:open air|festival|fest)\\b)?`, "g");
+}
+
+const hidden = "details:not([open]),dialog:not([open]),select,textarea";
+
+/** The visible text of each block, read once and in the order of the page. */
+function visibleBlocks(html: ReturnType<typeof loadPage>) {
+  const blocks: { node: AnyNode; text: string }[] = [];
+  let text = "";
+  const close = (node: AnyNode) => {
+    if (text.trim()) blocks.push({ node, text });
+    text = "";
+  };
+  const read = (parent: AnyNode, block: AnyNode) => {
+    for (const node of "children" in parent ? parent.children : []) {
+      if (node.type === "text") text += node.data.replace(/\s+/gu, " ");
+      if (!("children" in node)) continue;
+      const element = html(node);
+      if (element.is(hidden) || !admissionVisible(html, element)) continue;
+      if (element.is("br")) text += "\n";
+      else if (element.is(blockElements)) {
+        close(block);
+        read(node, node);
+        close(node);
+      } else read(node, block);
+    }
+  };
+  const [body] = html("body").toArray();
+  if (body) {
+    read(body, body);
+    close(body);
+  }
+  return blocks;
+}
+
+const MAX_NEARBY_TEXT = 1500;
+
+/** An old notice stands beside its own year. The closest text with a year decides, not the whole page. */
+function tellsOfAnotherYear(html: ReturnType<typeof loadPage>, node: AnyNode, editionYear: number) {
+  for (let branch = node; branch.type !== "root" && branch.parent; branch = branch.parent) {
+    const text = html(branch).text().replace(/\s+/gu, " ");
+    if (text.length > MAX_NEARBY_TEXT) return false;
+    const years = text.match(/(?<!\d)20\d{2}(?!\d)/gu);
+    if (years) return !years.includes(String(editionYear));
+  }
+  return false;
+}
+
+/** A visible sentence which says that the whole festival or its ordinary pass is sold out. */
+function soldOutSentence(
+  document: RecipeProgramDocument,
+  { festivalSlug, editionYear }: { festivalSlug: string; editionYear: number },
+) {
+  const html = loadPage(document.body);
+  const name = festivalName(festivalSlug);
+  const year = new RegExp(`\\b${editionYear}\\b`, "g");
+  const says = (clause: string, notice: RegExp) =>
+    notice.test(plain(clause).replace(year, YEAR).replace(name, NAME));
+  for (const { node, text } of visibleBlocks(html)) {
+    for (const sentence of text.split(/(?<=[.!?…])\s+|[\n|•·]/u)) {
+      if (sentence.length > 500 || sentence.trim().endsWith("?")) continue;
+      const words = plain(sentence);
+      const clauses = [sentence, ...sentence.split(/[,;:]\s|\s[-–—]\s/u)];
+      const found = rules.some(
+        ({ sold, condition, notice }) =>
+          sold.test(words) &&
+          !condition.test(words) &&
+          clauses.some((clause) => says(clause, notice)),
+      );
+      if (found && !tellsOfAnotherYear(html, node, editionYear))
+        return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
+    }
+  }
+}
+
+const ticketFields = new Set<string>(["ticketStatus", "ticketsUrl", "ticketSupplement"]);
+const withoutTickets = <T extends object>(facts: T) =>
+  Object.fromEntries(Object.entries(facts).filter(([field]) => !ticketFields.has(field))) as T;
+
+/**
+ * An offer on sale does not count while a page of the same check says that the festival is sold out.
+ * The other facts stay as they are. The policy asks for a review of the contradiction.
+ */
+export function withoutContradictedTickets<
+  Field extends string,
+  Proof extends {
+    candidate: FestivalCandidate;
+    fields: Field[];
+    verifiedEvidence: FieldEvidence[];
+  },
+>(
+  proof: Proof,
+  documents: readonly RecipeProgramDocument[],
+  edition: { festivalSlug: string; editionYear: number },
+): Proof {
+  const { candidate } = proof;
+  if (candidate.ticketStatus !== "available" && candidate.ticketStatus !== "low") return proof;
+  for (const document of documents) {
+    const excerpt = document.format === "html" && soldOutSentence(document, edition);
+    if (!excerpt) continue;
+    const kept = ({ field }: { field: string }) => !ticketFields.has(field);
+    return {
+      ...proof,
+      candidate: {
+        ...withoutTickets(candidate),
+        evidence: candidate.evidence.filter(kept),
+        ...(candidate.fieldEditionYears && {
+          fieldEditionYears: withoutTickets(candidate.fieldEditionYears),
+        }),
+        soldOutNotice: { sourceUrl: document.url, excerpt },
+      },
+      fields: proof.fields.filter((field) => !ticketFields.has(field)),
+      verifiedEvidence: proof.verifiedEvidence.filter(kept),
+    };
+  }
+  return proof;
+}

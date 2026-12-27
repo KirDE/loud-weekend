@@ -1,6 +1,6 @@
 import type { NotificationEventType } from "@prisma/client";
 import { parseSeasonYear } from "../catalog/seasons.ts";
-import type { Festival } from "../domain/festival.ts";
+import { passSoldOut, type Festival } from "../domain/festival.ts";
 import type { FestivalChange } from "./types.ts";
 
 export type PublishedNotificationEvent = {
@@ -13,8 +13,6 @@ export type PublishedNotificationEvent = {
   occurredAt: string;
   payload: { editionYear: number; change: FestivalChange; dateChanges?: FestivalChange[] };
 };
-
-const passSoldOut = (status?: string) => status === "sold_out" || status === "day_tickets_only";
 
 const eventType = (change: FestivalChange): NotificationEventType | undefined => {
   if (change.kind === "artist_added" || change.kind === "headliner_added") return "ARTIST_ADDED";

@@ -35,6 +35,20 @@ therefore stays until the last observation is four days old. The rule is in
 Do not keep a second ticket source for the edition that reports only the pass sellout. The two sources
 would replace each other's state, and every replacement adds an entry to the published history.
 
+## Sold-out notice against an offer
+
+A ticket page can keep its price and its buy button after the last ticket. Therefore the importer reads every
+page of a check for a visible sentence that says that the whole festival or its ordinary pass is sold out. If a
+stored program reports `available` or `low` against such a sentence, the ticket fields are left out. Dates, acts
+and other facts are published as usual. When none of them changes any more, the check asks for a review that
+quotes the sentence, unless the catalogue already shows the pass as sold out. The way out is a program that
+reads the new state.
+
+The words of 13 languages are in `lib/ingestion/recipe-program/sold-out-notice.ts`. A sentence counts only as
+a whole statement. Questions, conditions, hidden text and sentences about VIP, camping, parking, day tickets,
+one price phase, one seller, another festival or another year do not match. The name of the festival comes
+from its address. Text in pictures and unusual wording are not found, so a program must still check its offer.
+
 ## Changing states
 
 Legacy UNAVAILABLE database rows are **not** migrated to SOLD_OUT. In particular,

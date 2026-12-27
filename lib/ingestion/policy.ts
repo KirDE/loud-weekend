@@ -5,7 +5,7 @@ import {
   type AliasArtist,
 } from "../catalog/artist-aliases.ts";
 import { artistOrthographyKey } from "../catalog/artist-orthography.ts";
-import type { Festival } from "../domain/festival.ts";
+import { passSoldOut, type Festival } from "../domain/festival.ts";
 import type { FestivalCandidate, IngestionResult } from "./types.ts";
 import { INGESTION_SCHEMA_VERSION } from "./types.ts";
 import { diffFestival } from "./diff.ts";
@@ -106,6 +106,11 @@ export function evaluateCandidate(
     reviewReasons.add("Lineup edition could not be verified against the catalogue year");
   if (candidate.lineup && candidate.lineup.length === 0 && current.lineup.length > 0)
     reviewReasons.add("A non-empty lineup cannot be replaced by an empty lineup");
+  // Other changes are published first. The next check finds none of them and asks for the review.
+  if (candidate.soldOutNotice && !changes.length && !passSoldOut(current.ticketStatus))
+    reviewReasons.add(
+      `A page says that the festival is sold out: "${candidate.soldOutNotice.excerpt}"`,
+    );
   changes
     .filter((change) => change.reviewRequired)
     .forEach((change) => reviewReasons.add(change.reason || `${change.kind} requires review`));

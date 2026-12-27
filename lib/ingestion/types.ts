@@ -68,6 +68,8 @@ export type FestivalCandidate = Partial<
   lifecycle?: LifecycleProposal;
   /** Announcement feeds add artists; absence is not a removal. */
   artistListMode?: "additive";
+  /** A sentence of an official page against the offer that a program read. The ticket fields are left out. */
+  soldOutNotice?: { sourceUrl: string; excerpt: string };
   /** Explicit producer provenance; persisted with normalized candidate evidence. */
   ticketSupplement?: {
     sourceUrl: string;

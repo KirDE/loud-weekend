@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { evaluateCandidate } from "../lib/ingestion/policy.ts";
+import { withoutContradictedTickets } from "../lib/ingestion/recipe-program/sold-out-notice.ts";
+import type { FestivalCandidate, FieldEvidence } from "../lib/ingestion/types.ts";
+import { festival } from "./support/catalog.ts";
+
+const edition = { festivalSlug: "sample-open-air", editionYear: 2027 };
+const url = "https://sample.example.test/";
+const observedAt = "2026-12-27T00:00:00.000Z";
+const offer = '<section><h2>Sample 2027</h2><a href="/shop">Festival ticket 199 €</a></section>';
+const evidence = (["startDate", "ticketStatus", "ticketsUrl"] as const).map(
+  (field): FieldEvidence => ({ field, sourceUrl: url, observedAt }),
+);
+const candidate: FestivalCandidate = {
+  schemaVersion: 1,
+  festivalSlug: edition.festivalSlug,
+  sourceUrl: url,
+  fetchedAt: observedAt,
+  startDate: "2027-07-01",
+  ticketStatus: "available",
+  ticketsUrl: url + "shop",
+  ticketSupplement: { sourceUrl: url, ticketUrl: url + "shop", editionYear: 2027 },
+  fieldEditionYears: { startDate: [2027], ticketStatus: [2027] },
+  observedEditionYears: [2027],
+  evidence,
+  warnings: [],
+};
+const check = (markup: string, ticketStatus = candidate.ticketStatus) =>
+  withoutContradictedTickets(
+    {
+      candidate: { ...candidate, ticketStatus },
+      fields: evidence.map(({ field }) => field),
+      verifiedEvidence: evidence,
+    },
+    [
+      { stepId: "entry", format: "html", url, observedAt, body: `<body>${offer}</body>` },
+      {
+        stepId: "page-1",
+        format: "html",
+        url: url + "news",
+        observedAt,
+        body: `<body><main>${markup}</main></body>`,
+      },
+    ],
+    edition,
+  );
+const notice = (markup: string) => check(markup).candidate.soldOutNotice?.excerpt;
+
+test("a notice in any supported language stops an offer that is on sale", () => {
+  for (const text of [
+    "All festival tickets are sold out",
+    "Attention: Sample Open Air 2027 is SOLD OUT!",
+    "Thank you. We are now completely sold out.",
+    "All tickets are sold out, but day tickets remain.",
+    "Sample 2027 – sold out",
+    "Alle Festivaltickets sind restlos ausverkauft!",
+    "Alle zur Verfügung stehenden Festivaltickets für das Sample 2027 sind vergriffen!",
+    "Das Festival ist ausverkauft.",
+    "Tous les billets sont vendus.",
+    "Le festival affiche complet !",
+    "Todas las entradas están agotadas.",
+    "Los abonos están agotados.",
+    "Tutti i biglietti sono esauriti.",
+    "Il festival è sold out!",
+    "Alle tickets zijn uitverkocht.",
+    "Wszystkie karnety zostały wyprzedane!",
+    "Kaikki liput on loppuunmyyty.",
+    "Alla biljetter är slutsålda.",
+    "Alle billetter er udsolgt.",
+    "Festivalen er utsolgt!",
+    "Všechny vstupenky jsou vyprodány.",
+    "Todos os bilhetes estão esgotados.",
+  ])
+    assert.ok(notice(`<p>${text}</p>`), text);
+  assert.equal(
+    notice("<div>News<br><strong>All tickets</strong> are\n sold out.</div>"),
+    "All tickets are sold out.",
+  );
+});
+
+test("other sentences about sold-out tickets do not stop the offer", () => {
+  for (const markup of [
+    "<p>Is the festival sold out?</p>",
+    "<p>The festival is sold out? Ask us.</p>",
+    "<p>If all tickets are sold out, a waiting list opens.</p>",
+    "<p>Once more, all tickets are sold out only when we say so.</p>",
+    "<p>Wenn alle Tickets ausverkauft sind, hilft die Tauschbörse.</p>",
+    "<p>The festival is not sold out.</p>",
+    "<p>The festival is almost sold out.</p>",
+    "<p>All VIP tickets are sold out.</p>",
+    "<p>Camping 2027 is sold out.</p>",
+    "<p>Alle Parktickets sind ausverkauft.</p>",
+    "<p>All day tickets are sold out.</p>",
+    "<p>Early bird tickets are sold out.</p>",
+    "<p>Festival ticket, phase 1: sold out</p>",
+    "<p>All tickets at the box office of Example City are sold out.</p>",
+    "<p>Another Fest 2027 is sold out.</p>",
+    "<p>All tickets for Another Fest are sold out.</p>",
+    "<p>Sample 2026 is sold out.</p>",
+    "<article><h3>12 May 2025</h3><p>All tickets are sold out.</p></article>",
+    "<p hidden>All tickets are sold out.</p>",
+    '<div style="display:none"><p>All tickets are sold out.</p></div>',
+    "<details><p>All tickets are sold out.</p></details>",
+    "<script>const text = 'All tickets are sold out.';</script>",
+    "<p>All tickets</p><p>are sold out</p>",
+  ])
+    assert.equal(notice(markup), undefined, markup);
+});
+
+test("the ticket fields are left out and every other fact stays", () => {
+  const { candidate: rest, fields, verifiedEvidence } = check("<p>All tickets are sold out.</p>");
+  const {
+    ticketStatus: _status,
+    ticketsUrl: _url,
+    ticketSupplement: _supplement,
+    ...facts
+  } = candidate;
+  assert.deepEqual(rest, {
+    ...facts,
+    evidence: [evidence[0]],
+    fieldEditionYears: { startDate: [2027] },
+    soldOutNotice: { sourceUrl: url + "news", excerpt: "All tickets are sold out." },
+  });
+  assert.deepEqual([fields, verifiedEvidence], [["startDate"], [evidence[0]]]);
+  assert.ok(check("<p>All tickets are sold out.</p>", "low").candidate.soldOutNotice);
+  for (const status of ["sold_out", "day_tickets_only", "not_on_sale"] as const)
+    assert.equal(check("<p>All tickets are sold out.</p>", status).candidate.ticketStatus, status);
+});
+
+test("other changes are published before the contradiction asks for a review", () => {
+  const { candidate: rest } = check("<p>All tickets are sold out.</p>");
+  const current = {
+    ...festival,
+    slug: edition.festivalSlug,
+    editionYear: 2027,
+    startDate: undefined,
+    endDate: undefined,
+    ticketStatus: "available" as const,
+  };
+  const first = evaluateCandidate(current, rest);
+  assert.deepEqual([first.publishable, first.reviewReasons], [true, []]);
+  assert.deepEqual(
+    first.changes.map(({ field }) => field),
+    ["startDate"],
+  );
+
+  const known = { ...current, startDate: rest.startDate };
+  const second = evaluateCandidate(known, rest);
+  assert.deepEqual(
+    [second.publishable, second.changes, second.reviewReasons],
+    [false, [], ['A page says that the festival is sold out: "All tickets are sold out."']],
+  );
+  // The catalogue agrees with the notice already.
+  for (const ticketStatus of ["sold_out", "day_tickets_only"] as const)
+    assert.deepEqual(evaluateCandidate({ ...known, ticketStatus }, rest).reviewReasons, []);
+});

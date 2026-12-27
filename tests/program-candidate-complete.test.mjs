@@ -581,10 +581,10 @@ test("repeated sequence claims bind both the entry and an actual child with dist
       },
     },
   };
-  const verify = (value, proposed = candidate, permission = scope) =>
+  const verify = (value, proposed = candidate, permission = scope, news = child) =>
     verifyProgramCandidateEvidence(
       { candidate: proposed },
-      [entry, child].filter(Boolean),
+      [entry, news].filter(Boolean),
       permission,
       { version: 4 },
       sequence,
@@ -628,6 +628,18 @@ test("repeated sequence claims bind both the entry and an actual child with dist
     verify({ ...sale, ordinaryAdmission: true }, withStock, withScope).status,
     "verified",
   );
+  // The same page contradicts its offer. Only the ticket state is left out.
+  const notice = "<p>All festival tickets are sold out!</p>";
+  const contradicted = verify({ ...sale, ordinaryAdmission: true }, withStock, withScope, {
+    ...child,
+    body: notice + child.body,
+  });
+  assert.equal(contradicted.status, "verified");
+  assert.deepEqual(contradicted.fields, ["lineup"]);
+  assert.deepEqual(contradicted.candidate, {
+    ...candidate,
+    soldOutNotice: { sourceUrl: child.url, excerpt: "All festival tickets are sold out!" },
+  });
   const invalid = { ...withStock, ticketStatus: "unavailable" };
   assert.equal(
     verify(

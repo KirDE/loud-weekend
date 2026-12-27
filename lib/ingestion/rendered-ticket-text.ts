@@ -1,7 +1,7 @@
 import { load, type Cheerio } from "cheerio";
 import type { AnyNode } from "domhandler";
 
-const blocks =
+export const blockElements =
   "address, article, aside, blockquote, div, dl, dt, dd, fieldset, figure, " +
   "figcaption, h1, h2, h3, h4, h5, h6, hr, li, main, ol, p, pre, section, " +
   "table, td, th, tr, ul";
@@ -11,8 +11,8 @@ const space = load(" ", null, false).root().contents();
 /** Read visible stock prose without joining adjacent blocks or splitting inline words. */
 export function renderedTicketText(scope: Cheerio<AnyNode>): string {
   const copy = scope.clone();
-  const boxes = copy.find(blocks + ", br, [style]");
-  const usualBlocks = new Set(boxes.filter(blocks).toArray());
+  const boxes = copy.find(blockElements + ", br, [style]");
+  const usualBlocks = new Set(boxes.filter(blockElements).toArray());
   boxes.each((index, element) => {
     const box = boxes.eq(index);
     const display = box
