@@ -10,10 +10,13 @@ export type PublicSaleStart = {
   checkedOn: string;
 };
 
-/** The calendar day at the festival. In a country with several time zones, the last one to end the day counts. */
+/**
+ * The calendar day at the festival. In a country with several time zones, the last one to end the day counts.
+ * Node lists no zone for Kosovo.
+ */
 function localDay(countryCode: string, now: Date) {
-  const zones = new Intl.Locale("und", { region: countryCode }).getTimeZones() ?? ["UTC"];
-  const [day] = zones
+  const zones = new Intl.Locale("und", { region: countryCode }).getTimeZones() ?? [];
+  const [day] = (zones.length ? zones : ["UTC"])
     .map((timeZone) => new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now))
     .toSorted();
   return day;
