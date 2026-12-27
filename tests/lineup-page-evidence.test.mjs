@@ -7,7 +7,6 @@ import { AdminLineupPages } from "../components/AdminLineupPages.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { programReviewPreview } from "../lib/ingestion/recipes/program-review-preview.ts";
-import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 
 const origin = "https://festival.example.test";
@@ -91,26 +90,10 @@ test("a binding states a full page or an excerpt, and no statement stays unknown
     assert.equal(recipeBinding.safeParse(bindingWith({ lineupPage })).success, false);
 });
 
-test("the review evidence of both recipe kinds repeats the statement", () => {
-  const reader = (selector) => ({ kind: "html", selector });
-  const declarative = {
-    version: 1,
-    recipeId: "festival",
-    revision: 1,
-    steps: [
-      {
-        id: "home",
-        access: { kind: "entry" },
-        format: "html",
-        edition: reader("b"),
-        fields: { lineup: reader("p") },
-      },
-    ],
-  };
+test("the review evidence repeats the statement", () => {
   for (const statement of statements) {
     const binding = bindingWith(statement);
-    const replay = diagnoseRecipeReplay(binding, declarative, [capture]);
-    const program = programReviewPreview(
+    const review = programReviewPreview(
       { binding, recipe: { recipeId: "festival", revision: 1 } },
       [capture],
       { status: "parsed", value: { candidate: candidateWith(additive) } },
@@ -118,12 +101,10 @@ test("the review evidence of both recipe kinds repeats the statement", () => {
       baseline,
       { status: "parsed", value: reportWith(additive) },
     );
-    assert.equal(program.status, "projected");
-    for (const preview of [replay, program.preview]) {
-      assert.equal(preview.requiredCollectionComplete, true);
-      assert.equal(preview.lineupPage, statement.lineupPage);
-      assert.equal("lineupPage" in preview, "lineupPage" in statement);
-    }
+    assert.equal(review.status, "projected");
+    assert.equal(review.preview.requiredCollectionComplete, true);
+    assert.equal(review.preview.lineupPage, statement.lineupPage);
+    assert.equal("lineupPage" in review.preview, "lineupPage" in statement);
   }
 });
 

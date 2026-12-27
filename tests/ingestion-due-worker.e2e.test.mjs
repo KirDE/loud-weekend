@@ -11,10 +11,9 @@ import { readCatalog } from "../lib/catalog/repository.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
-import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { selectArchiveProgram } from "./support/archive-program.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
-import { archiveFixtureBinding, archiveFixtureRecipe } from "./support/recipe-archive-watch.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
@@ -124,34 +123,7 @@ test("a due source without a selected recipe is never claimed or fetched", async
 test("a failed collection reports its stage, writes the summary and backs off", async () => {
   const { editionId } = await read();
   const actor = await db.user.create({ data: { email: slug + "-a@example.test", role: "ADMIN" } });
-  await registerRecipeDraft(
-    db,
-    { sourceId, editionId, actorId: actor.id },
-    {
-      version: 1,
-      bindingId: "fixture",
-      revision: 1,
-      editionYear: 2027,
-      origin,
-      entryPath: "/edition",
-      documentPaths: ["/edition"],
-    },
-    {
-      version: 1,
-      recipeId: "fixture",
-      revision: 1,
-      steps: [
-        {
-          id: "page",
-          access: { kind: "entry" },
-          format: "html",
-          edition: { kind: "html", selector: "#year" },
-          fields: { lineup: { kind: "html", selector: ".act" } },
-        },
-      ],
-    },
-  );
-  await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  await selectArchiveProgram(db, { sourceId, editionId, actorId: actor.id });
   const failed = run("--max-fetch-errors=0");
   assert.equal(failed.status, 2, failed.stderr);
   assert.deepEqual(failed.stderr.match(/db_due_failure_stage=\w+/g), [
@@ -223,24 +195,6 @@ function runScheduledTick() {
 }
 
 test("a scheduler tick is recorded as SCHEDULE and a direct call as MANUAL", async () => {
-  const { editionId } = await read();
-  const actor = await db.user.create({ data: { email: slug + "-t@example.test", role: "ADMIN" } });
-  // An archive watch stores an ingestion run even when the page cannot be fetched.
-  await registerRecipeDraft(
-    db,
-    { sourceId, editionId, actorId: actor.id },
-    {
-      ...archiveFixtureBinding(origin),
-      revision: 2,
-      entryPath: "/edition",
-      documentPaths: ["/edition"],
-    },
-    { ...archiveFixtureRecipe, revision: 2 },
-  );
-  await db.importerRecipeActivation.update({
-    where: { sourceId },
-    data: { revision: 2, generation: 2 },
-  });
   const triggers = async () => {
     const runs = await db.ingestionRun.findMany({
       where: { attempts: { some: { festivalSlug: slug } } },
@@ -255,10 +209,10 @@ test("a scheduler tick is recorded as SCHEDULE and a direct call as MANUAL", asy
     /^DB_DUE_TICK .*fetch_error=1 drain_ok=1 .*stage=fetch import_failed=0$/m,
     tick.stderr,
   );
-  assert.deepEqual(await triggers(), ["SCHEDULE"]);
+  assert.deepEqual(await triggers(), ["MANUAL", "SCHEDULE"]);
   await makeDue();
   assert.equal(run("--max-fetch-errors=0").status, 2);
-  assert.deepEqual(await triggers(), ["SCHEDULE", "MANUAL"]);
+  assert.deepEqual(await triggers(), ["MANUAL", "SCHEDULE", "MANUAL"]);
 });
 
 test("a published event waits in the outbox and the independent drain records it once", async () => {

@@ -9,13 +9,8 @@ import {
   type AcquisitionFailure as Failure,
   type Capture,
   type CaptureAcquisition,
-  type CaptureFailure,
 } from "./capture.ts";
-import {
-  RECIPE_ACQUISITION_MS,
-  createLocalRecipeOriginBudget,
-  type RecipeOriginBudget,
-} from "./origin-budget.ts";
+import type { RecipeOriginBudget } from "./origin-budget.ts";
 import {
   programDocumentRoutes,
   provesLinkedTextRoute,
@@ -26,19 +21,11 @@ import {
   discoverLiveProgramHtmlChildren,
   provesProgramHtmlChainLink,
 } from "./program-html-links.ts";
-import { diagnoseRecipeReplay } from "./replay.ts";
 import { collectSequence, isJsonDocument } from "./program-page-sequence.ts";
 import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
 import { acquireInventory, readInventoryOperation } from "./inventory-acquisition.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
-import {
-  type RecipeBinding,
-  recipeBinding,
-  recipeEntryFetchUrl,
-  recipeStepByteLimit,
-  recipeStepPath,
-  validateRecipePair,
-} from "./schema.ts";
+import { type RecipeBinding, recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
 
 export type RecipeDocumentRequestOptions = {
   redirect: "manual";
@@ -232,47 +219,6 @@ function createBoundedRecipeRequest(
     return owned && !signal.aborted && performance.now() < deadline
       ? result
       : { reason: "deadline" };
-  };
-}
-
-/** Native callers must supply the shared database budget; the default is for offline fixtures. */
-export function createRecipeAcquirer(
-  request: RequestDocument,
-  now: () => number = Date.now,
-  claimOrigin: RecipeOriginBudget = createLocalRecipeOriginBudget(now),
-) {
-  const acquireOne = createBoundedRecipeRequest(request, now, claimOrigin);
-  return async (bindingInput: unknown, recipeInput: unknown) => {
-    const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
-    const deadline = performance.now() + RECIPE_ACQUISITION_MS;
-    const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
-    const captures: Capture[] = [];
-    const acquisition: CaptureAcquisition[] = [];
-    const failures: CaptureFailure[] = [];
-    let replay = diagnoseRecipeReplay(binding, recipe, captures);
-    for (const [index, step] of recipe.steps.entries()) {
-      // Only a missing capture with valid discovery is eligible. A failed parent never opens a route.
-      const candidate = replay.steps[index];
-      if (candidate.outcome !== "failed" || candidate.reason !== "captureUnavailable") continue;
-      const url = binding.origin + recipeStepPath(binding, step);
-      const result = await acquireOne(
-        binding.origin,
-        step.access.kind === "entry" ? recipeEntryFetchUrl(binding) : url,
-        step.format,
-        recipeStepByteLimit(step),
-        signal,
-        deadline,
-      );
-      if ("reason" in result) {
-        failures.push({ ...result, stepId: step.id });
-        continue;
-      }
-      const { receipt, ...input } = result;
-      captures.push({ ...input, url });
-      acquisition.push(receipt);
-      replay = diagnoseRecipeReplay(binding, recipe, captures);
-    }
-    return { captures, acquisition, failures, replay };
   };
 }
 

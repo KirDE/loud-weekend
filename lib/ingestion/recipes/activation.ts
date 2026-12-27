@@ -10,21 +10,10 @@ import {
 import { checkPreparedProgramRevision } from "../recipe-program/revision-case.ts";
 import { importedEditionSql } from "../../catalog/new-edition.ts";
 import { jsonDigest } from "./json-digest.ts";
-import {
-  admissionSelectionEvidence,
-  verifyAdmissionSelection,
-  type AdmissionSelectionEvidence,
-} from "./admission-selection.ts";
-import {
-  archiveSelectionEvidence,
-  verifyArchiveSelection,
-  type ArchiveSelectionEvidence,
-} from "./archive-selection.ts";
 import { storeApprovedProgramControl } from "./capture-store.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { readEarlyObservationPause, restoreFirstCheck } from "./early-observation-receipt.ts";
 import {
-  loadApplicableRecipeDraft,
   loadApplicableStoredRecipeDraft,
   requireRecipeAdministrator,
   type Captures,
@@ -32,7 +21,6 @@ import {
 import {
   hasVerifiedFestivalProgram,
   hasVerifiedPageRoster,
-  isArchiveProgramScope,
   isChainedHtmlProgramScope,
   programSelectionTarget,
   matchesProgramSourceAuthority,
@@ -46,7 +34,6 @@ import {
   readProgramSelectionProof,
   readProgramSelectionSource,
   recipeSelectionAction,
-  type ProgramArchivePredecessor,
   type ProgramSelectionEvidence,
   type StoredProgramDraft,
 } from "./program-selection.ts";
@@ -58,17 +45,7 @@ import {
   type ProgramStockStylesheetRefresh,
 } from "./program-stock-refresh.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
-import { readProgramEntryWitness, replayRecipe } from "./replay.ts";
-import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
-import {
-  MAX_DECLARED_DOCUMENT_BYTES,
-  MAX_DOCUMENT_BYTES,
-  MAX_DOCUMENTS,
-  recipeEntryFetchUrl,
-  recipeRevision,
-  scopedLineupProfile,
-} from "./schema.ts";
-import { readSealedRecipePair, recipePairSha256 } from "./sealed-replay.ts";
+import { recipeRevision } from "./schema.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -76,9 +53,7 @@ export class RecipeSelectionInputError extends Error {}
 type ActivationTarget = {
   revision: number;
   captures: Captures;
-  admissionEvidence?: AdmissionSelectionEvidence;
-  archiveEvidence?: ArchiveSelectionEvidence;
-  programEvidence?: ProgramSelectionEvidence;
+  programEvidence: ProgramSelectionEvidence;
 } | null;
 
 type ActivationChange = {
@@ -113,16 +88,7 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!reason || reason.length > 300 || /\p{Cc}/u.test(reason)) {
     throw new RecipeSelectionInputError("Recipe activation requires a concise audit reason");
   }
-  const submitted = target?.captures ?? [];
-  const archive = target?.archiveEvidence !== undefined;
-  const program =
-    target?.programEvidence === undefined
-      ? undefined
-      : programSelectionTarget.safeParse({
-          revision,
-          captures: submitted,
-          programEvidence: target.programEvidence,
-        });
+  const program = target && programSelectionTarget.safeParse(target);
   if (program && !program.success) {
     if (program.error.issues.some((issue) => issue.path[0] === "programEvidence"))
       throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
@@ -149,30 +115,13 @@ function prepareActivationIntent(input: ActivationChange) {
     throw new RecipeSelectionInputError(
       "Reviewed page repair requires an explicit program selection",
     );
-  // Legacy receipts sort captures. Chains and complete programs bind each position to a role.
+  // Other receipts sort captures. Chains and complete programs bind each position to a role.
   const ordered =
     programEvidence &&
     "profile" in programEvidence &&
     (isChainedHtmlProgramScope(programEvidence) ||
       !!programEvidence.evidenceAuthority.storedVerification?.completeCandidate);
-  if (!program && submitted.length > (archive ? 1 : MAX_DOCUMENTS))
-    throw new RecipeSelectionInputError("Unexpected captured document count");
-  const captures =
-    program?.data.captures ??
-    submitted.map(({ url, format, observedAt, body }) => {
-      if (
-        typeof body !== "string" ||
-        Buffer.byteLength(body) > (archive ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES) ||
-        typeof url !== "string" ||
-        url.length > 2048 ||
-        !["html", "json"].includes(format) ||
-        typeof observedAt !== "string" ||
-        observedAt.length !== 24
-      ) {
-        throw new RecipeSelectionInputError("Invalid captured document");
-      }
-      return { url, format, observedAt, body };
-    });
+  const captures = program?.data.captures ?? [];
   const evidence = captures.map(({ url, format, observedAt, body }) =>
     JSON.stringify([
       url,
@@ -181,46 +130,16 @@ function prepareActivationIntent(input: ActivationChange) {
       createHash("sha256").update(body, "utf16le").digest("hex"),
     ]),
   );
-  const parsedAdmission = admissionSelectionEvidence
-    .optional()
-    .safeParse(target?.admissionEvidence);
-  if (!parsedAdmission.success)
-    throw new RecipeSelectionInputError("Invalid linked admission selection evidence");
-  const admissionEvidence = parsedAdmission.data;
-  const parsedArchive = archiveSelectionEvidence.optional().safeParse(target?.archiveEvidence);
-  if (!parsedArchive.success)
-    throw new RecipeSelectionInputError("Invalid archive selection evidence");
-  const archiveEvidence = parsedArchive.data;
   if ((programRepair || programRevision) && !programEvidence)
     throw new RecipeSelectionInputError("Program repair requires executable selection evidence");
-  if ([archiveEvidence, admissionEvidence, programEvidence].filter(Boolean).length > 1)
-    throw new RecipeSelectionInputError("Selection evidence must match one recipe profile");
-  const intentVersion = archiveEvidence
-    ? "recipe-selection-archive-v1"
-    : admissionEvidence
-      ? "recipe-selection-admission-v1"
-      : programEvidence
-        ? "recipe-selection-program-v1"
-        : "recipe-selection-v1";
   const intent = [
-    intentVersion,
+    programEvidence ? "recipe-selection-program-v1" : "recipe-selection-v1",
     sourceId,
     actorId,
     expectedGeneration,
     revision,
     reason,
     ordered ? evidence : evidence.sort(),
-    ...(admissionEvidence
-      ? [
-          {
-            ...admissionEvidence,
-            acquisition: admissionEvidence.acquisition
-              .map((receipt) => JSON.stringify(receipt))
-              .sort(),
-          },
-        ]
-      : []),
-    ...(archiveEvidence ? [archiveEvidence] : []),
     ...(programEvidence ? [programEvidence] : []),
     ...(programRepair ? [programRepair] : []),
     ...(programRevision ? [programRevision] : []),
@@ -233,8 +152,6 @@ function prepareActivationIntent(input: ActivationChange) {
     expectedGeneration,
     revision,
     captures,
-    admissionEvidence,
-    archiveEvidence,
     programEvidence,
     programRepair,
     programRevision,
@@ -242,13 +159,7 @@ function prepareActivationIntent(input: ActivationChange) {
     reviewedPageRepairCaseId: programRepair?.verificationSha256
       ? programRepair.caseId
       : reviewedPageRepairCaseId,
-    receiptKey: archiveEvidence
-      ? "selectionIntentArchiveV1"
-      : admissionEvidence
-        ? "selectionIntentAdmissionV1"
-        : programEvidence
-          ? programSelectionReceiptKey
-          : "selectionIntentV1",
+    receiptKey: programEvidence ? programSelectionReceiptKey : "selectionIntentV1",
     reason,
     digest: createHash("sha256").update(JSON.stringify(intent)).digest("hex"),
   };
@@ -282,8 +193,6 @@ async function readProgramSelectionReview(
       if ((active?.generation ?? 0) !== expectedGeneration || active?.revision === revision)
         throw new RecipeSelectionConflictError("Recipe activation has changed or is unchanged");
       const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-      if (draft.kind !== "program")
-        throw new RecipeSelectionInputError("Program evidence requires an executable revision");
       const source = await readProgramSelectionSource(tx, sourceId, draft);
       if (
         !source ||
@@ -313,9 +222,6 @@ async function readProgramSelectionReview(
         "cardWitness" in programEvidence
           ? await readProgramCardWitness(tx, sourceId, draft, programEvidence.cardWitness)
           : undefined;
-      const initialCardSelection =
-        "cardWitness" in programEvidence &&
-        active?.revision === programEvidence.cardWitness.revision;
       const reviewedPageRepair = reviewedPageRepairCaseId
         ? await readReviewedPageRepair(
             tx,
@@ -344,24 +250,22 @@ async function readProgramSelectionReview(
             sourceId,
             revision: active.revision,
           });
-          if (previous.kind === "program") {
-            const approved = await readProgramSelectionProof(
+          const approved = await readProgramSelectionProof(
+            tx,
+            sourceId,
+            previous,
+            active.generation,
+          );
+          if (approved)
+            stockStylesheetRefresh = await readProgramStockStylesheetRefresh(
               tx,
               sourceId,
-              previous,
               active.generation,
+              previous,
+              approved,
+              draft,
+              proposed,
             );
-            if (approved)
-              stockStylesheetRefresh = await readProgramStockStylesheetRefresh(
-                tx,
-                sourceId,
-                active.generation,
-                previous,
-                approved,
-                draft,
-                proposed,
-              );
-          }
         }
       }
       return {
@@ -370,7 +274,6 @@ async function readProgramSelectionReview(
         baseline,
         checkedAt: await selectionClock(tx),
         cardPair,
-        initialCardSelection,
         stockStylesheetRefresh,
         reviewedPageRepair,
       };
@@ -380,7 +283,7 @@ async function readProgramSelectionReview(
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );
-  const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
+  const { draft, source, baseline, checkedAt, cardPair } = context;
   // The event path already replayed both pairs and rechecks its sealed preparation under lock.
   if (context.reviewedPageRepair && !intent.programRepair) {
     const replay = await replayReviewedPageRepair(context.reviewedPageRepair);
@@ -394,7 +297,6 @@ async function readProgramSelectionReview(
     baseline,
     checkedAt,
     cardPair,
-    initialCardSelection,
   );
   if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
   if (context.reviewedPageRepair)
@@ -448,168 +350,95 @@ async function requireEquivalentProgramPredecessor(
     sourceId: intent.sourceId,
     revision: current.revision,
   });
-  if (replacesSelectionAuditId && previous.kind !== "program")
-    throw new RecipeSelectionConflictError(conflict);
-  if (previous.kind === "program") {
-    const approved = await readProgramSelectionProof(
-      tx,
-      intent.sourceId,
-      previous,
-      current.generation,
-    );
-    if (!approved) throw new RecipeSelectionConflictError(conflict);
-    const before = programAuthorityReceipt(approved.authority);
-    const after = proof.authority;
-    if (replacesSelectionAuditId) {
-      const source = await readProgramSelectionSource(tx, sourceId, previous);
-      if (
-        approved.selectionAuditId !== replacesSelectionAuditId ||
-        previous.editionId !== replacement.editionId ||
-        !("profile" in after) ||
-        !source ||
-        source.identity.festivalSlug !== before.festivalSlug ||
-        !("authorityAuditId" in approved) ||
-        !(await matchesProgramSourceAuthority(
-          tx,
-          source,
-          approved.authorityAuditId,
-          approved.authority,
-        ))
-      )
-        throw new RecipeSelectionConflictError(conflict);
-      const from = { ...previous, programAuthority: approved.authority };
-      const to = { ...replacement, programAuthority: after };
-      if (hasVerifiedPageRoster(from) && hasVerifiedFestivalProgram(to)) return;
-      if (hasVerifiedFestivalProgram(from) && hasVerifiedPageRoster(to)) {
-        // A rollback must restore the exact selection displaced by this expansion.
-        const prior = await readProgramSelectionProof(
-          tx,
-          sourceId,
-          replacement,
-          current.generation - 1,
-        );
-        if (
-          prior &&
-          isDeepStrictEqual(prior.authority, after) &&
-          (await tx.adminAuditEntry.findUnique({
-            where: {
-              id: replacesSelectionAuditId,
-              metadata: { path: ["replacesSelectionAuditId"], equals: prior.selectionAuditId },
-            },
-            select: { id: true },
-          }))
-        )
-          return;
-      }
-      throw new RecipeSelectionConflictError(conflict);
-    }
-    if (isDeepStrictEqual(before, after)) {
-      const archivePredecessor =
-        "archivePredecessor" in approved ? approved.archivePredecessor : undefined;
-      if (
-        archivePredecessor &&
-        recipeEntryFetchUrl(previous.binding) !== recipeEntryFetchUrl(replacement.binding)
-      )
-        throw new RecipeSelectionConflictError(
-          "Archive replacement must retain the approved declarative route",
-        );
-      return archivePredecessor;
-    }
+  const approved = await readProgramSelectionProof(
+    tx,
+    intent.sourceId,
+    previous,
+    current.generation,
+  );
+  if (!approved) throw new RecipeSelectionConflictError(conflict);
+  const before = programAuthorityReceipt(approved.authority);
+  const after = proof.authority;
+  if (replacesSelectionAuditId) {
+    const source = await readProgramSelectionSource(tx, sourceId, previous);
     if (
-      stockStylesheetRefresh &&
-      !intent.programRepair &&
-      "profile" in proof.authority &&
-      "authorityAuditId" in proof &&
-      isDeepStrictEqual(
-        stockStylesheetRefresh,
-        await readProgramStockStylesheetRefresh(
-          tx,
-          intent.sourceId,
-          current.generation,
-          previous,
-          approved,
-          replacement,
-          { authority: proof.authority, authorityAuditId: proof.authorityAuditId },
-        ),
-      )
-    )
-      return;
-    if (
-      !intent.programRepair &&
-      previous.binding.linkedText &&
-      replacement.binding.linkedText &&
-      previous.binding.linkedText.documentPath !== replacement.binding.linkedText.documentPath &&
-      "authorityAuditId" in proof &&
-      "profile" in before &&
-      "profile" in after &&
-      before.evidenceAuthority.linkedText &&
-      after.evidenceAuthority.linkedText &&
-      isDeepStrictEqual(
-        { ...before, evidenceAuthority: before.evidenceAuthority.linkedText.template },
-        { ...after, evidenceAuthority: after.evidenceAuthority.linkedText.template },
-      )
-    )
-      return; // A separately reviewed module can have different compiled presentation locators.
-    throw new RecipeSelectionConflictError(conflict);
-  }
-  if (isArchiveProgramScope(proof.authority)) {
-    if (
-      !previous.recipe.steps[0].archiveWatch ||
-      !intent.programEvidence ||
-      recipeEntryFetchUrl(previous.binding) !== recipeEntryFetchUrl(replacement.binding)
+      approved.selectionAuditId !== replacesSelectionAuditId ||
+      previous.editionId !== replacement.editionId ||
+      !("profile" in after) ||
+      !source ||
+      source.identity.festivalSlug !== before.festivalSlug ||
+      !("authorityAuditId" in approved) ||
+      !(await matchesProgramSourceAuthority(
+        tx,
+        source,
+        approved.authorityAuditId,
+        approved.authority,
+      ))
     )
       throw new RecipeSelectionConflictError(conflict);
-    // Preflight verified the V3 seal and direct acquisition. Only the reader comes from the predecessor.
-    const { pair, archiveWatch: prior } = readProgramEntryWitness(
-      previous.binding,
-      previous.recipe,
-      intent.captures,
-      { kind: "archive", programBinding: replacement.binding },
-    );
-    const diagnostic = "initialDiagnostic" in proof && proof.initialDiagnostic === true;
-    if (!prior || (prior.outcome === "review") !== diagnostic)
-      throw new RecipeSelectionConflictError(
-        "Executable recipe changed the reviewed archive outcome",
+    const from = { ...previous, programAuthority: approved.authority };
+    const to = { ...replacement, programAuthority: after };
+    if (hasVerifiedPageRoster(from) && hasVerifiedFestivalProgram(to)) return;
+    if (hasVerifiedFestivalProgram(from) && hasVerifiedPageRoster(to)) {
+      // A rollback must restore the exact selection displaced by this expansion.
+      const prior = await readProgramSelectionProof(
+        tx,
+        sourceId,
+        replacement,
+        current.generation - 1,
       );
-    return { revision: previous.revision, pairSha256: recipePairSha256(pair) };
-  }
-  if ("cardWitness" in proof.authority) {
-    const { cardWitness, sourceUrl } = proof.authority;
-    if (
-      current.revision !== cardWitness.revision ||
-      previous.recipe.steps[0].lineupCardInterval?.reviewPolicy !== "additive" ||
-      previous.binding.origin + previous.binding.entryPath !== sourceUrl ||
-      !readSealedRecipePair(previous.binding, previous.recipe, cardWitness.pairSha256)
-    )
-      throw new RecipeSelectionConflictError(conflict);
-    // Preflight already compared the program's order and interval against this exact witness.
-    return;
-  }
-  const links = previous.recipe.steps[0].lineupLinkInterval;
-  if (
-    !("artistPathPrefix" in proof.authority) ||
-    !("observation" in proof && "scopedLinks" in proof.observation) ||
-    !links ||
-    previous.binding.origin + previous.binding.entryPath !== proof.authority.sourceUrl ||
-    links.artistPathPrefix !== proof.authority.artistPathPrefix ||
-    links.continuationText !== proof.authority.continuationText
-  )
+      if (
+        prior &&
+        isDeepStrictEqual(prior.authority, after) &&
+        (await tx.adminAuditEntry.findUnique({
+          where: {
+            id: replacesSelectionAuditId,
+            metadata: { path: ["replacesSelectionAuditId"], equals: prior.selectionAuditId },
+          },
+          select: { id: true },
+        }))
+      )
+        return;
+    }
     throw new RecipeSelectionConflictError(conflict);
-  const before = readProgramEntryWitness(previous.binding, previous.recipe, intent.captures, {
-    kind: "links",
-  }).observations.lineup;
-  const { interval, scopedLinks } = proof.observation;
+  }
+  if (isDeepStrictEqual(before, after)) return;
   if (
-    !interval ||
-    !scopedLinks ||
-    !before?.interval ||
-    before.interval.startDate !== interval.startDate ||
-    before.interval.endDate !== interval.endDate ||
-    !isDeepStrictEqual(before.scopedLinks?.items, scopedLinks.items)
+    stockStylesheetRefresh &&
+    !intent.programRepair &&
+    "profile" in proof.authority &&
+    "authorityAuditId" in proof &&
+    isDeepStrictEqual(
+      stockStylesheetRefresh,
+      await readProgramStockStylesheetRefresh(
+        tx,
+        intent.sourceId,
+        current.generation,
+        previous,
+        approved,
+        replacement,
+        { authority: proof.authority, authorityAuditId: proof.authorityAuditId },
+      ),
+    )
   )
-    throw new RecipeSelectionConflictError(
-      "Executable recipe changed the reviewed lineup observation",
-    );
+    return;
+  if (
+    !intent.programRepair &&
+    previous.binding.linkedText &&
+    replacement.binding.linkedText &&
+    previous.binding.linkedText.documentPath !== replacement.binding.linkedText.documentPath &&
+    "authorityAuditId" in proof &&
+    "profile" in before &&
+    "profile" in after &&
+    before.evidenceAuthority.linkedText &&
+    after.evidenceAuthority.linkedText &&
+    isDeepStrictEqual(
+      { ...before, evidenceAuthority: before.evidenceAuthority.linkedText.template },
+      { ...after, evidenceAuthority: after.evidenceAuthority.linkedText.template },
+    )
+  )
+    return; // A separately reviewed module can have different compiled presentation locators.
+  throw new RecipeSelectionConflictError(conflict);
 }
 
 /** Internal control plane only; selecting a revision does not schedule an import. */
@@ -663,121 +492,42 @@ export async function changeRecipeActivation(
         throw new RecipeSelectionConflictError("Recipe activation is unchanged");
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
-      let linkedAdmission: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
-      let archiveWatch: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
       let programDraft: StoredProgramDraft | undefined;
-      let archivePredecessor: ProgramArchivePredecessor | undefined;
-      let scopedLineup:
-        | {
-            editionId: string;
-            year: number;
-            entryUrl: string;
-            observation: ReturnType<typeof replayRecipe>["observations"]["lineup"];
-          }
-        | undefined;
       if (revision !== null) {
         const pair = await loadApplicableStoredRecipeDraft(tx, {
           ...where,
           revision,
         });
         editionId = pair.editionId;
-        if (pair.kind === "program") {
+        if (!expectedProgram || expectedProgram.programProof.pairSha256 !== programPairSha256(pair))
+          throw new RecipeSelectionConflictError(
+            "Executable recipe requires exact reviewed direct evidence",
+          );
+        if (reviewedPageRepair && intent.programEvidence) {
+          const checked = await readReviewedPageRepair(
+            tx,
+            { ...intent, caseId: reviewedPageRepair.caseId },
+            pair,
+            { revision, captures: intent.captures, programEvidence: intent.programEvidence },
+          );
           if (
-            !expectedProgram ||
-            expectedProgram.programProof.pairSha256 !== programPairSha256(pair)
+            checked.status === "blocked" ||
+            !isDeepStrictEqual(checked.receipt, reviewedPageRepair)
           )
             throw new RecipeSelectionConflictError(
-              "Executable recipe requires exact reviewed direct evidence",
+              checked.status === "blocked" ? checked.reason : "Reviewed page repair case changed",
             );
-          if (reviewedPageRepair && intent.programEvidence) {
-            const checked = await readReviewedPageRepair(
-              tx,
-              { ...intent, caseId: reviewedPageRepair.caseId },
-              pair,
-              { revision, captures: intent.captures, programEvidence: intent.programEvidence },
-            );
-            if (
-              checked.status === "blocked" ||
-              !isDeepStrictEqual(checked.receipt, reviewedPageRepair)
-            )
-              throw new RecipeSelectionConflictError(
-                checked.status === "blocked" ? checked.reason : "Reviewed page repair case changed",
-              );
-          } else if (!programRevision) {
-            archivePredecessor = await requireEquivalentProgramPredecessor(
-              tx,
-              intent,
-              current,
-              expectedProgram.programProof,
-              pair,
-              stockStylesheetRefresh,
-            );
-          }
-          programDraft = pair;
-        } else {
-          if (pair.recipe.linkedAdmission && !intent.admissionEvidence)
-            throw new RecipeSelectionConflictError(
-              "Linked admission requires direct selection evidence",
-            );
-          if (!pair.recipe.linkedAdmission && intent.admissionEvidence)
-            throw new RecipeSelectionInputError(
-              "Admission evidence requires a linked admission revision",
-            );
-          const observesArchive = pair.recipe.steps[0].archiveWatch !== undefined;
-          if (observesArchive && !intent.archiveEvidence)
-            throw new RecipeSelectionConflictError(
-              "Archive observation requires direct selection evidence",
-            );
-          if (observesArchive && current?.revision) {
-            const previous = await loadApplicableStoredRecipeDraft(tx, {
-              ...where,
-              revision: current.revision,
-            });
-            if (previous.kind === "program") {
-              const approval = await readProgramSelectionProof(
-                tx,
-                intent.sourceId,
-                previous,
-                current.generation,
-              );
-              const predecessor =
-                approval && "archivePredecessor" in approval && approval.archivePredecessor;
-              if (
-                (previous.binding.entryMaxBytes && !approval) ||
-                (predecessor &&
-                  (predecessor.revision !== revision ||
-                    !readSealedRecipePair(pair.binding, pair.recipe, predecessor.pairSha256)))
-              )
-                throw new RecipeSelectionConflictError(
-                  "Archive rollback requires its approved declarative revision",
-                );
-            }
-          }
-          if (!observesArchive && intent.archiveEvidence)
-            throw new RecipeSelectionInputError(
-              "Archive evidence requires an archive observation revision",
-            );
-          if (pair.recipe.linkedAdmission) linkedAdmission = pair;
-          else if (observesArchive) archiveWatch = pair;
-          else {
-            const checkedAt = Date.now();
-            const replay = replayRecipe(pair.binding, pair.recipe, intent.captures);
-            if (replay.documents.some((document) => Date.parse(document.observedAt) > checkedAt)) {
-              throw new RecipeSelectionInputError(
-                "Recipe evidence cannot be observed after activation",
-              );
-            }
-            documents = replay.documents;
-            if (scopedLineupProfile(pair.recipe.steps[0])) {
-              scopedLineup = {
-                editionId: pair.editionId,
-                year: pair.binding.editionYear,
-                entryUrl: pair.binding.origin + pair.binding.entryPath,
-                observation: replay.observations.lineup,
-              };
-            }
-          }
+        } else if (!programRevision) {
+          await requireEquivalentProgramPredecessor(
+            tx,
+            intent,
+            current,
+            expectedProgram.programProof,
+            pair,
+            stockStylesheetRefresh,
+          );
         }
+        programDraft = pair;
       }
 
       const generation = intent.expectedGeneration + 1;
@@ -826,145 +576,67 @@ export async function changeRecipeActivation(
         !reviewedPageRepair &&
         current !== null &&
         (await restoreFirstCheck(tx, intent.sourceId, current.generation));
-      let lineupInterval: Prisma.InputJsonValue | undefined;
-      let admissionProof: Prisma.InputJsonValue | undefined;
-      let archiveProof: Prisma.InputJsonValue | undefined;
       let programProof: Prisma.InputJsonValue | undefined;
-      const sealedScope = linkedAdmission ?? archiveWatch ?? programDraft;
-      const currentScope =
-        scopedLineup ??
-        (sealedScope && {
-          editionId: sealedScope.editionId,
-          year: sealedScope.binding.editionYear,
-        });
-      if (currentScope) {
+      if (programDraft && expectedProgram && intent.programEvidence) {
         // Confirm the current edition after locking selection and source in the native claim order.
         // A failure here rolls back the pointer and the source version barrier.
         const [edition] = await tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM "FestivalEdition" edition
-          WHERE id = ${currentScope.editionId} AND ${importedEditionSql("edition")} AND year = ${currentScope.year}
+          WHERE id = ${programDraft.editionId} AND ${importedEditionSql("edition")}
+            AND year = ${programDraft.binding.editionYear}
           FOR SHARE
         `;
         if (!edition) throw new RecipeSelectionConflictError("Recipe edition is not current");
-        if (scopedLineup) {
-          const currentEdition = await readRecipeCatalogueContext(tx, edition.id, 3);
-          const interval = verifyScopedLineupInterval(
-            scopedLineup.observation,
-            scopedLineup.entryUrl,
-            currentEdition,
-          );
-          if (interval.status === "blocked")
-            throw new RecipeSelectionConflictError(interval.reason);
-          lineupInterval = interval.interval;
-        }
-        if (linkedAdmission && intent.admissionEvidence) {
-          const source = await tx.festivalSource.findUnique({
-            where: { id: intent.sourceId, enabled: true, configurationBackfilledAt: { not: null } },
-            select: { id: true },
-          });
-          if (!source)
-            throw new RecipeSelectionConflictError("Linked admission source is not active");
-          const baseline = await readRecipeCatalogueContext(tx, edition.id, 4);
-          const [clock] = await tx.$queryRaw<[{ now: Date }]>`
-            SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
-          `;
-          const proof = verifyAdmissionSelection(
-            linkedAdmission,
-            intent.captures,
-            intent.admissionEvidence,
-            baseline,
-            clock.now.toISOString(),
-          );
-          if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
-          documents = proof.documents;
-          const { version, manifestSha256, baselineSha256, expiresAt } = intent.admissionEvidence;
-          admissionProof = {
-            version,
-            manifestSha256,
-            baselineSha256,
-            expiresAt,
-            observation: proof.observation,
-          };
-        }
-        if (archiveWatch && intent.archiveEvidence) {
-          const source = await tx.festivalSource.findUnique({
-            where: {
-              id: intent.sourceId,
-              editionId: edition.id,
-              enabled: true,
-              configurationBackfilledAt: { not: null },
-            },
-            select: { id: true },
-          });
-          if (!source)
-            throw new RecipeSelectionConflictError("Archive observation source is not active");
-          const [clock] = await tx.$queryRaw<[{ now: Date }]>`
-            SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
-          `;
-          const proof = verifyArchiveSelection(
-            archiveWatch,
-            intent.captures,
-            intent.archiveEvidence,
-            clock.now.toISOString(),
-          );
-          if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
-          documents = proof.documents;
-          const { version, manifestSha256, expiresAt } = intent.archiveEvidence;
-          archiveProof = { version, manifestSha256, expiresAt, observation: proof.observation };
-        }
-        if (programDraft && expectedProgram && intent.programEvidence) {
-          const proof = expectedProgram.programProof;
-          const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
-          const { sourceUrl, festivalSlug, editionYear } = proof.authority;
-          const version = programCatalogueVersion(proof.authority);
-          const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
-          const now = await selectionClock(tx);
-          if (
-            (replacesSelectionAuditId &&
-              (await readEarlyObservationPause(tx, intent.sourceId, new Date(now)))) ||
-            !source ||
-            !isDeepStrictEqual(source.identity, { sourceUrl, festivalSlug, editionYear }) ||
-            ("authorityAuditId" in proof &&
-              !(
-                proof.authorityAuditId &&
-                (await matchesProgramSourceAuthority(
-                  tx,
-                  source,
-                  proof.authorityAuditId,
-                  proof.authority,
-                ))
-              )) ||
-            !(await matchesProgramRegistration(
-              tx,
-              intent.sourceId,
-              programDraft,
-              proof.registrationAuditId,
+        const proof = expectedProgram.programProof;
+        const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
+        const { sourceUrl, festivalSlug, editionYear } = proof.authority;
+        const version = programCatalogueVersion(proof.authority);
+        const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
+        const now = await selectionClock(tx);
+        if (
+          (replacesSelectionAuditId &&
+            (await readEarlyObservationPause(tx, intent.sourceId, new Date(now)))) ||
+          !source ||
+          !isDeepStrictEqual(source.identity, { sourceUrl, festivalSlug, editionYear }) ||
+          ("authorityAuditId" in proof &&
+            !(
+              proof.authorityAuditId &&
+              (await matchesProgramSourceAuthority(
+                tx,
+                source,
+                proof.authorityAuditId,
+                proof.authority,
+              ))
             )) ||
-            baseline.version !== version ||
-            jsonDigest(baseline) !== proof.baselineSha256 ||
-            proof.expiresAt <= now
-          )
-            throw new RecipeSelectionConflictError(
-              "Executable recipe selection evidence is no longer current",
-            );
-          documents = expectedProgram.documents;
-          const approval = { ...proof, ...(archivePredecessor && { archivePredecessor }) };
-          if ("initialDiagnostic" in proof && proof.initialDiagnostic) {
-            programProof = approval;
-          } else {
-            const control = await storeApprovedProgramControl(
-              tx,
-              { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
-              intent.captures,
-              intent.programEvidence.acquisition,
-              now,
-              "chainProof" in expectedProgram ? expectedProgram.chainProof : undefined,
-            );
-            programProof = {
-              ...approval,
-              controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
-            };
-          }
+          !(await matchesProgramRegistration(
+            tx,
+            intent.sourceId,
+            programDraft,
+            proof.registrationAuditId,
+          )) ||
+          baseline.version !== version ||
+          jsonDigest(baseline) !== proof.baselineSha256 ||
+          proof.expiresAt <= now
+        )
+          throw new RecipeSelectionConflictError(
+            "Executable recipe selection evidence is no longer current",
+          );
+        documents = expectedProgram.documents;
+        if ("initialDiagnostic" in proof && proof.initialDiagnostic) {
+          programProof = proof;
+        } else {
+          const control = await storeApprovedProgramControl(
+            tx,
+            { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
+            intent.captures,
+            intent.programEvidence.acquisition,
+            now,
+            "chainProof" in expectedProgram ? expectedProgram.chainProof : undefined,
+          );
+          programProof = {
+            ...proof,
+            controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
+          };
         }
       }
 
@@ -983,9 +655,6 @@ export async function changeRecipeActivation(
             generation,
             editionId,
             documents,
-            ...(lineupInterval && { lineupInterval }),
-            ...(admissionProof && { admissionProof }),
-            ...(archiveProof && { archiveProof }),
             ...(programProof && { programProof }),
           },
           metadata: {

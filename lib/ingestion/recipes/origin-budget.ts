@@ -1,4 +1,3 @@
-export const RECIPE_ACQUISITION_MS = 20_000;
 /** One wrong Retry-After header must not stop an official website for longer than this. */
 export const MAX_ORIGIN_PAUSE_MS = 7 * 86_400_000;
 

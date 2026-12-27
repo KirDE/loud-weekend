@@ -16,7 +16,7 @@ The report names sources by ID and festival slug. It contains no address, page t
 ## What counts as a live run
 
 A live run is a claim of the importer (`RecipeAttemptPin`): scheduled checks, admin refreshes and early
-observations. `preview`, `compare`, `shadow`, `shadow-program` and replays of stored captures have no claim, so they
+observations. `preview`, `compare`, `shadow-program` and replays of stored captures have no claim, so they
 are in no number of this report. Their requests are not measured. A due source whose selected recipe or catalogue data
 cannot be used is stopped before the claim, so it appears only in `drift`.
 
@@ -43,12 +43,10 @@ or `sufficient`. Median, 90th percentile (nearest rank) and rates are null unles
 | `maintenance` | Open maintenance items and hours since their recorded start |
 
 A run verifies a field under the rule of the [public source check](ingestion-health.md#public-source-checks), applied
-to each stored field: exact edition, and accepted if it needed a review. A run with a failed optional step is no
-public check, but the fields that it proved count here. Example: a run finds a new line-up, but its ticket page
-fails. After the review `lineup` is new and `ticketStatus` keeps its age. `ticketLink` and `ticketStatus` are
+to each stored field: exact edition, and accepted if it needed a review. A run of the declarative format with a failed
+optional step is no public check, but the fields that it proved count here. `ticketLink` and `ticketStatus` are
 separate groups, because a link proves no stock. `dates` has both dates, `lineup` also the headliners and `place` the
-city and venue. An accepted linked admission without a ticket change stores no ticket evidence, so it refreshes only
-`dates`.
+city and venue.
 
 `window.reviews` counts the reviews that were opened and decided in the window. `acceptanceRate` is accepted divided by
 accepted plus rejected. Superseded results and runs that needed no review are not in it.
@@ -59,9 +57,9 @@ One row covers the runs of one recipe revision of one source that were claimed i
 
 | Value | Unit and meaning |
 | --- | --- |
-| `outcomes` | Runs by result: `unchanged`, `published`, `reviewPending`, `partialReview` (an optional step failed), `reviewSettled`, `deferred`, `failed`, `error` (unexpected, or the input changed during the run), `unrecorded` (interrupted) |
+| `outcomes` | Runs by result: `unchanged`, `published`, `reviewPending`, `partialReview` and `reviewSettled` (only runs of the declarative format), `deferred`, `failed`, `error` (unexpected, or the input changed during the run), `unrecorded` (interrupted) |
 | `verified` | Runs with at least one verified field. HTTP 200 alone is no success, and `unchanged` is no failure |
-| `reasons` | Runs by the first cause of a failure, a failed optional step or a deferral |
+| `reasons` | Runs by the first cause of a failure or a deferral |
 | `limitReached` | Runs where this cause is a limit of the importer: origin budget, capture quota, time, size or program limit |
 | `cost.requests` | Started requests, also those without an answer. A run never repeats a request |
 | `cost.responseBytes` | Bytes of the bodies that were read, after decompression, also of rejected ones |

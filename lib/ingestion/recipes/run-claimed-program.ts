@@ -78,7 +78,7 @@ export async function runClaimedProgram(
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const draft = await readWorkerProgramDraft(db, scope, worker);
-  if (!pin.program || pin.program.programSha256 !== draft.programSha256)
+  if (pin.program.programSha256 !== draft.programSha256)
     throw new Error("Executable code differs from the native claim approval");
   const { authority } = pin.program;
   if (
@@ -95,7 +95,7 @@ export async function runClaimedProgram(
   if (!capture) {
     const acquire = programAcquirerFor(
       draft.binding,
-      createPostgresRecipeOriginBudget(db, "program"),
+      createPostgresRecipeOriginBudget(db),
       requestForBinding,
     );
     const collected = await acquire(draft.binding);
@@ -150,7 +150,6 @@ export async function runClaimedProgram(
       collected.captures,
       worker,
       collected.acquisition,
-      undefined,
       { ...execution, outcome },
       chainProof,
     );

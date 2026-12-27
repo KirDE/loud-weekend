@@ -1,7 +1,6 @@
 // test-suite: admin:integration, integration
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../../lib/ingestion/recipes/activation.ts";
-import { registerRecipeDraft } from "../../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
 import {
   lineupReviewEvent,
@@ -19,10 +18,17 @@ import {
 import { auditEntryView } from "../../lib/admin.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { linkedLineupProgram } from "../support/linked-lineup-program.ts";
+import {
+  programTarget,
+  selectProgram,
+  storeRetiredCardDraft,
+} from "../support/program-selection.ts";
 import {
   datedLineupFixtureBinding,
   datedLineupFixtureHtml,
   datedLineupFixtureRecipe,
+  datedLineupProgram,
   datedLineupFixtureUrl,
 } from "../support/recipe-lineup-cards.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
@@ -357,18 +363,19 @@ test("the on-host automation administrator can operate without a browser account
   assert.equal((await client.json("/api/auth/me")).status, 401);
   assert.equal((await client.json("/api/admin")).status, 200);
   const eventRequest = {
-    operation: "inspectOrganizerEvent",
+    operation: "inspectLineupEvent",
     event: {
       kind: "recipe",
       notice: "review",
+      profile: "lineup",
       eventId: "a".repeat(64),
       sourceId: "unknown-source",
       attemptId: randomUUID(),
       candidateId: "unknown-candidate",
     },
   };
-  const organizerEventPath = "/api/admin/importer-recipes";
-  const unknownEvent = await client.json(organizerEventPath, "POST", eventRequest);
+  const recipePath = "/api/admin/importer-recipes";
+  const unknownEvent = await client.json(recipePath, "POST", eventRequest);
   assert.equal(unknownEvent.status, 409);
   assert.deepEqual(await unknownEvent.json(), { status: "blocked", reason: "eventMismatch" });
   const dateEvent = {
@@ -385,20 +392,20 @@ test("the on-host automation administrator can operate without a browser account
     event: dateEvent,
     decisionSha256: "c".repeat(64),
   };
-  assert.equal((await anonymous.json(organizerEventPath, "POST", inspectDates)).status, 401);
-  assert.equal((await client.json(organizerEventPath, "POST", approveDates)).status, 400);
+  assert.equal((await anonymous.json(recipePath, "POST", inspectDates)).status, 401);
+  assert.equal((await client.json(recipePath, "POST", approveDates)).status, 400);
   for (const body of [inspectDates, { ...approveDates, confirmDateCorrection: true }]) {
-    const result = await client.json(organizerEventPath, "POST", body);
+    const result = await client.json(recipePath, "POST", body);
     assert.equal(result.status, 409);
     assert.deepEqual(await result.json(), { status: "blocked", reason: "eventMismatch" });
   }
   assert.equal(
-    (await client.json(organizerEventPath, "POST", { ...eventRequest, capture: {} })).status,
+    (await client.json(recipePath, "POST", { ...eventRequest, capture: {} })).status,
     400,
   );
   assert.equal(
     (
-      await client.json(organizerEventPath, "POST", {
+      await client.json(recipePath, "POST", {
         ...eventRequest,
         event: { ...eventRequest.event, notice: "parser_error" },
       })
@@ -407,7 +414,7 @@ test("the on-host automation administrator can operate without a browser account
   );
   assert.equal(
     (
-      await client.json(organizerEventPath, "POST", eventRequest, {
+      await client.json(recipePath, "POST", eventRequest, {
         origin: "https://foreign.test",
       })
     ).status,
@@ -1593,7 +1600,6 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   };
   assert.equal((await admin.json("/api/auth/register", "POST", credentials)).status, 201);
   const authUser = await db.user.findUniqueOrThrow({ where: { email: credentials.email } });
-  const shadow = { operation: "shadow", sourceId: "missing", revision: 1 };
   const early = {
     operation: "observeEarly",
     requestId: randomUUID(),
@@ -1606,16 +1612,17 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   const event = {
     kind: "recipe",
     notice: "review",
+    profile: "lineup",
     eventId: "a".repeat(64),
     sourceId: "unknown-source",
     attemptId: randomUUID(),
     candidateId: "unknown-candidate",
   };
-  const inspectEvent = { operation: "inspectOrganizerEvent", event };
+  const inspectEvent = { operation: "inspectLineupEvent", event };
   const approveEvent = {
-    operation: "approveOrganizerEvent",
+    operation: "approveLineupEvent",
     event,
-    intent: { captureId: "unknown-capture", manifestSha256: "b".repeat(64), name: "Organizer" },
+    proofSha256: "b".repeat(64),
   };
   const supersede = {
     operation: "supersede",
@@ -1632,7 +1639,6 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
       reason: "Historical selection was replaced",
     },
   };
-  assert.equal((await post(anonymous, shadow)).status, 401);
   assert.equal((await post(anonymous, early, { authorization: "Bearer fixture" })).status, 401);
   assert.equal(
     (await post(anonymous, inspectEvent, { authorization: "Bearer fixture" })).status,
@@ -1642,7 +1648,6 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal((await post(anonymous, supersede, { authorization: "Bearer fixture" })).status, 401);
   for (const role of ["USER", "EDITOR"]) {
     await db.user.update({ where: { id: authUser.id }, data: { role } });
-    assert.equal((await post(admin, shadow)).status, 403);
     assert.equal((await post(admin, early)).status, 403);
     assert.equal((await post(admin, inspectEvent)).status, 403);
     assert.equal((await post(admin, approveEvent)).status, 403);
@@ -1660,15 +1665,11 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     (await post(admin, { ...supersede, intent: { ...supersede.intent, reason: "" } })).status,
     400,
   );
-  assert.equal((await post(admin, shadow, { origin: "https://foreign.example.test" })).status, 403);
   assert.equal((await post(admin, early, { origin: "https://foreign.example.test" })).status, 403);
   assert.equal((await post(admin, { ...early, captures: [] })).status, 400);
   assert.equal((await post(admin, early)).status, 409);
-  assert.equal(
-    (await post(admin, { ...shadow, url: "https://unregistered.example.test" })).status,
-    400,
-  );
-  assert.equal((await post(admin, shadow)).status, 409);
+  for (const operation of ["shadow", "inspectOrganizerEvent", "holdArchiveEvent"])
+    assert.equal((await post(admin, { ...early, operation })).status, 400);
   const festival = await db.festival.create({
     data: {
       slug: `recipe-api-fixture-${randomUUID()}`,
@@ -1713,44 +1714,47 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     // Remove only this disposable fixture's payloads; leave immutable history in place.
     await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
   });
+  const enabled = await post(admin, {
+    operation: "enableSource",
+    sourceId: source.id,
+    editionId: edition.id,
+    expectedUrl: source.url,
+    refreshPolicy: "weekly",
+    reason: "The organizer uses this page again",
+  });
+  assert.equal(enabled.status, 200);
   const before = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
   const providerJobsBefore = await db.catalogPlaylistRefresh.count();
   const attemptsBefore = await db.ingestionAttempt.count({ where: { requestedUrl: source.url } });
-  const captures = [
-    {
-      url: source.url,
-      format: "html",
-      observedAt: "2026-01-01T00:00:00.000Z",
-      body: '<div id="year">2027</div><div id="old">First Crew</div><div id="new">Second Crew</div>',
+  const artist = await db.artist.create({
+    data: {
+      slug: `recipe-api-act-${randomUUID()}`,
+      // A hyphen-delimited UUID segment can look like an edition year in a billed name.
+      name: `First Crew ${randomUUID().replaceAll("-", "")}`,
+      identityState: "UNRESOLVED",
+      genres: [],
+      aliases: [],
+      recentSetlists: [],
+      freshness: {},
+      appearances: { create: { editionId: edition.id, billing: "LINEUP", position: 0 } },
     },
-  ];
-  for (const [revision, selector] of [
-    [1, "#old"],
-    [2, "#new"],
-  ]) {
-    const binding = {
-      version: 1,
-      bindingId: "fixture",
-      revision: 1,
-      editionYear: edition.year,
-      origin: new URL(source.url).origin,
-      entryPath: "/edition",
-      documentPaths: ["/edition"],
-    };
-    const recipe = {
-      version: 1,
-      recipeId: "fixture",
-      revision,
-      steps: [
-        {
-          id: "entry",
-          access: { kind: "entry" },
-          format: "html",
-          edition: { kind: "html", selector: "#year" },
-          fields: { organizerName: { kind: "html", selector } },
-        },
-      ],
-    };
+  });
+  const body = `<head><link rel="canonical" href="${source.url}"></head><body>
+    <p class="dates">28 - 31 July 2027</p><main><h1>Line-up 2027</h1>
+    <a href="/acts/first">${artist.name}</a><p class="more">More to come.</p></main></body>`;
+  const binding = {
+    version: 1,
+    bindingId: "fixture",
+    revision: 1,
+    editionYear: edition.year,
+    origin: new URL(source.url).origin,
+    entryPath: "/edition",
+    documentPaths: ["/edition"],
+  };
+  const locators = { scope: "main", heading: "h1", date: ".dates", continuation: ".more" };
+  const recipes = [1, 2].map((revision) => linkedLineupProgram(festival.slug, locators, revision));
+  for (const recipe of recipes) {
+    const { revision } = recipe;
     const pair = { binding, recipe, ...(revision === 2 ? { draftRevision: 2 } : {}) };
     if (revision === 2) {
       assert.equal((await post(admin, { operation: "validate", binding, recipe })).status, 422);
@@ -1771,7 +1775,20 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     assert.equal((await post(admin, { ...registration, actorId: "forged" })).status, 400);
     assert.equal((await post(admin, registration)).status, 201);
     assert.equal((await post(admin, registration)).status, 409);
+    const retired = { ...recipe, version: 1 };
+    assert.equal((await post(admin, { ...registration, recipe: retired })).status, 422);
   }
+  const scope = { sourceId: source.id, editionId: edition.id };
+  const authority = { artistPathPrefix: "/acts/", continuationText: "More to come." };
+  const targetOf = (revision) =>
+    programTarget(
+      db,
+      { ...scope, actorId: authUser.id },
+      { binding, recipe: recipes[revision - 1] },
+      body,
+      authority,
+    );
+  const { captures } = await targetOf(1);
   const program = {
     version: 2,
     recipeId: "fixture-program",
@@ -1786,15 +1803,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     sourceId: source.id,
     editionId: edition.id,
     draftRevision: 3,
-    binding: {
-      version: 1,
-      bindingId: "fixture",
-      revision: 1,
-      editionYear: edition.year,
-      origin: new URL(source.url).origin,
-      entryPath: "/edition",
-      documentPaths: ["/edition"],
-    },
+    binding,
     recipe: program,
   });
   assert.equal(savedProgram.status, 201);
@@ -1884,7 +1893,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     captures,
   });
   assert.equal(preview.status, 200);
-  assert.equal((await preview.json()).observations.organizerName.value, "First Crew");
+  assert.deepEqual((await preview.json()).value.candidate.lineup, [artist.name]);
   const comparison = await post(admin, {
     operation: "compare",
     sourceId: source.id,
@@ -1892,29 +1901,44 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     input: { mode: "shared", captures },
   });
   assert.equal(comparison.status, 200);
-  assert.deepEqual((await comparison.json()).changedFields, ["organizerName"]);
+  assert.equal((await comparison.json()).captureMode, "shared");
+  // A line-up program follows another one with its authority, so a fixture stores the first selection.
+  const selectFirst = () =>
+    selectProgram(
+      db,
+      { ...scope, actorId: authUser.id },
+      { binding, recipe: recipes[0] },
+      body,
+      authority,
+    );
+  await selectFirst();
+  const target = await targetOf(2);
   const selection = {
     operation: "select",
     sourceId: source.id,
-    expectedGeneration: 0,
+    expectedGeneration: 1,
     reason: "Check fixture revision",
-    target: { revision: 2, captures },
+    target,
   };
   const invalid = await post(admin, {
     ...selection,
-    target: {
-      revision: 2,
-      captures: [{ ...captures[0], body: captures[0].body.replace("2027", "2026") }],
-    },
+    target: { ...target, captures: [{ ...captures[0], body: body.replace("2027", "2026") }] },
   });
-  assert.equal(invalid.status, 422);
-  assert.deepEqual(await readSelection(), { revision: null, generation: 0 });
+  assert.equal(invalid.status, 409);
+  assert.equal(
+    (await post(admin, { ...selection, target: { revision: 2, captures } })).status,
+    400,
+  );
+  assert.deepEqual(await readSelection(), { revision: 1, generation: 1 });
   assert.equal((await post(admin, selection)).status, 200);
   const refusal = async (body) => {
     const response = await post(admin, body);
     return [response.status, (await response.json()).detail];
   };
-  assert.deepEqual(await refusal(selection), [409, "Recipe activation has changed"]);
+  assert.deepEqual(await refusal(selection), [
+    409,
+    "Recipe activation has changed or is unchanged",
+  ]);
   assert.deepEqual(await refusal({ ...selection, reason: " " }), [
     422,
     "Recipe activation requires a concise audit reason",
@@ -1922,44 +1946,30 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   const receipt = await post(admin, { ...selection, operation: "selectionReceipt" });
   assert.equal(receipt.status, 200);
   assert.equal((await receipt.json()).receipt.revision, 2);
+  const rollback = await post(admin, {
+    ...selection,
+    expectedGeneration: 2,
+    reason: "Rollback fixture",
+    target: await targetOf(1),
+  });
+  assert.equal(rollback.status, 200);
+  assert.deepEqual(await readSelection(), { revision: 1, generation: 3 });
   assert.equal(
     (
       await post(admin, {
         ...selection,
-        expectedGeneration: 1,
-        reason: "Rollback fixture",
-        target: { revision: 1, captures },
-      })
-    ).status,
-    200,
-  );
-  assert.deepEqual(await readSelection(), { revision: 1, generation: 2 });
-  assert.equal(
-    (
-      await post(admin, {
-        ...selection,
-        expectedGeneration: 2,
-        reason: "Restore fixture to legacy",
+        expectedGeneration: 3,
+        reason: "Deselect the fixture",
         target: null,
       })
     ).status,
     200,
   );
-  assert.deepEqual(await readSelection(), { revision: null, generation: 3 });
+  assert.deepEqual(await readSelection(), { revision: null, generation: 4 });
   assert.equal((await post(admin, { operation: "candidate", candidateId: "missing" })).status, 404);
   assert.deepEqual(
     await (await post(admin, { operation: "identities", artistIds: ["missing"] })).json(),
     [],
-  );
-  assert.equal(
-    (
-      await post(admin, {
-        operation: "approveOrganizer",
-        candidateId: "missing",
-        intent: { captureId: "missing", manifestSha256: "a".repeat(64), name: "First Crew" },
-      })
-    ).status,
-    409,
   );
   assert.equal(
     (await post(admin, { operation: "validate", padding: "x".repeat(5 * 1024 * 1024) })).status,
@@ -1976,28 +1986,9 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     await db.adminAuditEntry.count({
       where: { actorId: authUser.id, action: "importer.recipe.selection.changed" },
     }),
-    3,
+    4,
   );
-  const enabled = await post(admin, {
-    operation: "enableSource",
-    sourceId: source.id,
-    editionId: edition.id,
-    expectedUrl: source.url,
-    refreshPolicy: "weekly",
-    reason: "The organizer uses this page again",
-  });
-  assert.equal(enabled.status, 200);
-  assert.equal(
-    (
-      await post(admin, {
-        ...selection,
-        expectedGeneration: 3,
-        reason: "Stage fixture for review",
-      })
-    ).status,
-    200,
-  );
-  const scope = { sourceId: source.id, editionId: edition.id };
+  assert.equal((await selectFirst()).generation, 5);
   const where = { id: source.id };
   await db.festivalSource.update({
     where,
@@ -2016,7 +2007,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
       { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
       () => async (url) => {
         assert.equal(url, source.url);
-        return new Response(captures[0].body, {
+        return new Response(body, {
           headers: { "Content-Type": "text/html; charset=UTF-8" },
         });
       },
@@ -2035,21 +2026,24 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal(read.status, 200);
   const candidate = await read.json();
   assert.equal(candidate.status, "pendingMatch");
-  assert.ok(!JSON.stringify(candidate).includes(captures[0].body));
+  assert.ok(!JSON.stringify(candidate).includes(body));
   const approval = {
-    operation: "approveOrganizer",
+    operation: "approveLineup",
     candidateId,
     intent: {
       captureId: candidate.captureId,
       manifestSha256: candidate.manifestSha256,
-      name: "Second Crew",
+      artists: [{ billingText: artist.name, artistId: artist.id, identitySha256: null }],
     },
   };
   assert.equal(
     (
       await post(admin, {
         ...approval,
-        intent: { ...approval.intent, name: "Unproven Crew" },
+        intent: {
+          ...approval.intent,
+          artists: [{ ...approval.intent.artists[0], billingText: "Unproven Crew" }],
+        },
       })
     ).status,
     409,
@@ -2058,7 +2052,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal(approved.status, 200);
   const approvedReceipt = await approved.json();
   assert.equal(approvedReceipt.status, "approved");
-  assert.ok(approvedReceipt.publicationId);
+  assert.equal(approvedReceipt.publicationId, null);
   assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
   assert.deepEqual(await (await post(admin, pendingRequest)).json(), { candidates: [] });
   assert.equal((await (await post(admin, readCandidate)).json()).status, "approved");
@@ -2074,8 +2068,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
       db,
       secondClaim,
       { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
-      () => async () =>
-        new Response(captures[0].body, { headers: { "Content-Type": "text/html" } }),
+      () => async () => new Response(body, { headers: { "Content-Type": "text/html" } }),
     ),
     { status: "reviewPending" },
   );
@@ -2094,7 +2087,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.deepEqual(await refusal(move), [409, "Deselect the recipe before moving its source"]);
   const changedSelection = await post(admin, {
     ...selection,
-    expectedGeneration: 4,
+    expectedGeneration: 5,
     reason: "Roll back the pending observation",
     target: null,
   });
@@ -2134,11 +2127,11 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal((await moved.json()).url, move.url);
   const stale = await (await post(admin, readStale)).json();
   assert.equal(stale.status, "pendingBlocked");
-  assert.equal(stale.supersession.expectedGeneration, 5);
+  assert.equal(stale.supersession.expectedGeneration, 6);
   const disposition = {
     operation: "supersede",
     candidateId: staleCandidateId,
-    intent: { ...stale.supersession, reason: "Dispose the observation from generation four" },
+    intent: { ...stale.supersession, reason: "Dispose the observation from generation five" },
   };
   assert.equal((await post(admin, { ...disposition, candidateId })).status, 409);
   const closed = await post(admin, disposition);
@@ -2284,31 +2277,21 @@ test("protected lineup events approve the due proof only through the automation 
   });
 
   const scope = { sourceId: source.id, editionId: edition.id, actorId: OPERATOR_ID };
-  const [step] = datedLineupFixtureRecipe.steps;
-  await registerRecipeDraft(db, scope, fixtureBinding, {
-    ...datedLineupFixtureRecipe,
-    steps: [
-      { ...step, lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" } },
-    ],
-  });
+  const cardWitness = await storeRetiredCardDraft(
+    db,
+    scope,
+    fixtureBinding,
+    datedLineupFixtureRecipe,
+  );
   const retained = [existing];
   const expanded = [addition, existing];
-  const activation = await changeRecipeActivation(db, {
-    ...scope,
-    expectedGeneration: 0,
-    reason: "Exercise the protected lineup event route",
-    target: {
-      revision: 1,
-      captures: [
-        {
-          format: "html",
-          url: source.url,
-          body: captureHtml(retained),
-          observedAt: new Date().toISOString(),
-        },
-      ],
-    },
-  });
+  const activation = await selectProgram(
+    db,
+    scope,
+    { binding: fixtureBinding, recipe: datedLineupProgram(festival.slug) },
+    captureHtml(retained),
+    { cardWitness },
+  );
   const run = async (cards) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
     const claim = await claimRecipeSourceLease(db, {
@@ -2381,7 +2364,7 @@ test("protected lineup events approve the due proof only through the automation 
   assert.deepEqual(ready.binding, {
     editionId: edition.id,
     editionYear: edition.year,
-    revision: 1,
+    revision: 2,
     generation: activation.generation,
   });
   const { proof } = ready;

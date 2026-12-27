@@ -3,7 +3,7 @@ import { z } from "zod";
 import { recipeProgramDeadline, runnerForBinding } from "../recipe-program/runner.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
-import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
+import { admissionEnabled, admissionVisible, readVisibleLineupText } from "./admission-evidence.ts";
 import { programPage, type Capture } from "./capture.ts";
 import { isInside, loadPage, withLabel } from "./page-branches.ts";
 import {
@@ -12,7 +12,6 @@ import {
   selectedProgramLink,
   type RecipeBinding,
 } from "./schema.ts";
-import { readVisibleLineupText } from "./scoped-lineup-links.ts";
 
 type HtmlBinding = NonNullable<RecipeBinding["linkedHtml"]>;
 type Child = HtmlBinding["children"][number];

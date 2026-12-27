@@ -3,34 +3,25 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { load } from "cheerio";
 import { db } from "../lib/db.ts";
 
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
-import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
-import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
-import {
-  purgeExpiredRecipeCaptureBodies,
-  readProgramCaptureEvidence,
-} from "../lib/ingestion/recipes/capture-store.ts";
-import type { CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
-import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
-import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
-import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/runner.ts";
+import { readProgramCaptureEvidence } from "../lib/ingestion/recipes/capture-store.ts";
+import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { readEarlyObservationPause } from "../lib/ingestion/recipes/early-observation-receipt.ts";
 import {
   lineupReviewEvent,
   readRecipeImportEvent,
   prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
-import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
-import { MAX_DOCUMENT_BYTES, recipeBinding } from "../lib/ingestion/recipes/schema.ts";
-import {
-  prepareProgramCaptureSet,
-  readSealedRecipeManifest,
-} from "../lib/ingestion/recipes/sealed-replay.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { readSealedRecipeManifest } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { selectProgram } from "./support/program-selection.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -104,39 +95,6 @@ async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
     entryPath: "/",
     documentPaths: ["/"],
   });
-  const captures = [
-    { body, url, format: "html" as const, observedAt: new Date(Date.now() - 1000).toISOString() },
-  ];
-  const prior = {
-    version: 1,
-    revision: 1,
-    recipeId: "retention-prior",
-    steps: [
-      {
-        id: "entry",
-        access: { kind: "entry" },
-        format: "html",
-        section: "main",
-        edition: { kind: "html", selector: "h1", yearAffixes: { before: "Festival ", after: "" } },
-        fields: { lineup: { kind: "html", selector: "a" } },
-        lineupLinkInterval: {
-          dateSelector: ".dates",
-          dateLabel: { daySeparator: " - ", monthPrefix: " ", monthName: "July", monthNumber: 7 },
-          linkContainer: ".acts",
-          artistPathPrefix,
-          continuationSelector: ".note",
-          continuationText,
-        },
-      },
-    ],
-  };
-  await registerRecipeDraft(db, scope, binding, prior);
-  await changeRecipeActivation(db, {
-    ...scope,
-    expectedGeneration: 0,
-    target: { revision: 1, captures },
-    reason: "Select equivalent prior lineup",
-  });
   const recipe = {
     version: 2,
     revision: 2,
@@ -172,43 +130,9 @@ async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
       }
     `,
   };
-  const registered = await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
-  assert("auditId" in registered);
-  const baseline = await readRecipeCatalogueContext(db, edition.id, 3);
-  const acquisition: [CaptureAcquisition] = [
-    {
-      requestedUrl: url,
-      finalUrl: url,
-      status: 200,
-      redirects: [],
-      contentType: "text/html",
-    },
-  ];
-  const expiresAt = new Date(Date.now() + 3600000).toISOString();
-  const seal = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
-  const projected = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
-  assert(projected.status === "parsed");
-  await changeRecipeActivation(db, {
-    ...scope,
-    expectedGeneration: 1,
-    reason: "Select verified executable lineup",
-    target: {
-      revision: 2,
-      captures,
-      programEvidence: {
-        version: 1,
-        registrationAuditId: registered.auditId,
-        programSha256: seal.manifest.programSha256,
-        outputSha256: jsonDigest(projected.value),
-        baselineSha256: jsonDigest(baseline),
-        manifestSha256: seal.sha256,
-        acquisition,
-        expiresAt,
-        allowedFields: ["lineup"],
-        artistPathPrefix,
-        continuationText,
-      },
-    },
+  await selectProgram(db, scope, { binding, recipe }, body, {
+    artistPathPrefix,
+    continuationText,
   });
 
   const claim = async () => {
@@ -263,7 +187,7 @@ test("rejected raw output and its source body expire, leaving the typed repair f
   assert.equal(retained.captures[0].body, body);
   assert.equal(retained.programResult.value.debug, body);
   const expiresAt = run.expiresAt.toISOString();
-  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, expiresAt), { count: 2 });
+  assert.deepEqual(await dropCaptureBodies(db, key.id), { count: 2 });
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: run.id } }), 0);
   assert.deepEqual(await db.importerRecipeCaptureRun.findUnique({ where: { id: run.id } }), run);
   assert.deepEqual(await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)), {
@@ -318,7 +242,6 @@ test("the verified weekly control is readable at the actual next due date and ex
     run.expiresAt.getTime() - Date.parse(retained.captures[0].observedAt),
     8 * secondsPerDay * 1000,
   );
-  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, nextDue), { count: 0 });
 
   const justBeforeExpiry = new Date(run.expiresAt.getTime() - 1).toISOString();
   const expiresAt = run.expiresAt.toISOString();
@@ -330,7 +253,7 @@ test("the verified weekly control is readable at the actual next due date and ex
     status: "unavailable",
     reason: "expired",
   });
-  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, expiresAt), { count: 2 });
+  assert.deepEqual(await dropCaptureBodies(db, key.id), { count: 2 });
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: run.id } }), 0);
 });
 
@@ -345,14 +268,7 @@ test("coherent native date drift retains the ordinary failed-run expiry", async 
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
   assert(manifest?.version === 3 && manifest.programResult?.outcome.status === "lineup");
   assert.equal(run.expiresAt.getTime() - run.recordedAt.getTime(), (weeklyCadence - 3600) * 1000);
-  assert.deepEqual(
-    await purgeExpiredRecipeCaptureBodies(
-      db,
-      { id: run.id, actorId: f.scope.actorId },
-      run.expiresAt.toISOString(),
-    ),
-    { count: 2 },
-  );
+  assert.deepEqual(await dropCaptureBodies(db, run.id), { count: 2 });
 });
 
 test("the approved lineup receipt replays exactly after both capture payloads are purged", async (t) => {
@@ -389,7 +305,7 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
   const receipt = await reviewRecipeLineupEvent(db, command);
   assert(receipt.status === "approved" && receipt.publicationId);
   const key = { id: stored.id, actorId: f.scope.actorId };
-  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, stored.expiresAt.toISOString()), {
+  assert.deepEqual(await dropCaptureBodies(db, key.id), {
     count: 2,
   });
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: stored.id } }), 0);
@@ -410,7 +326,7 @@ test("a full source defers without losing evidence or blocking another program",
   let room = quota - Number(usage.charged) - minimum;
   const rows = [];
   while (room >= minimum) {
-    const length = Math.min(room, MAX_DOCUMENT_BYTES);
+    const length = Math.min(room, 512 * 1024);
     rows.push({ id: randomUUID(), length });
     room -= length;
   }
@@ -418,6 +334,11 @@ test("a full source defers without losing evidence or blocking another program",
   const now = new Date();
   const ids = rows.map(({ id }) => id);
   const manifestSha256 = "0".repeat(64);
+  // The selected program cannot reset its source budget by replacing a recipe.
+  const { sourceId, editionId } = f.scope;
+  await db.importerRecipeDraft.create({
+    data: { sourceId, editionId, revision: 1, binding: {}, recipe: { version: 1 } },
+  });
   // These bodies also fill the global quota, so remove those of an aborted run first.
   const removeQuotaRows = () =>
     db.importerRecipeCaptureBody.deleteMany({ where: { run: { manifestSha256 } } });
@@ -428,7 +349,7 @@ test("a full source defers without losing evidence or blocking another program",
       data: ids.map((id) => ({
         id,
         sourceId: f.scope.sourceId,
-        revision: 1, // The selected program cannot reset its source budget by replacing a recipe.
+        revision: 1,
         recordedBy: f.scope.actorId,
         recordedAt: new Date(now.getTime() - 1000),
         expiresAt: now,
@@ -480,4 +401,27 @@ test("a full source defers without losing evidence or blocking another program",
   const other = await selectedFixture(t);
   assert.deepEqual(await other.run(await other.claim()), { status: "reviewPending" });
   assert.equal(await db.importerRecipeCaptureBody.count({ where }), existingBodies);
+});
+
+test("a page the host parser cannot process is a parser error that backs off", async (t) => {
+  const f = await selectedFixture(t);
+  const claim = await f.claim();
+  const began = Date.now();
+  const cheerio = Object.getPrototypeOf(load("").prototype);
+  const clone = t.mock.method(cheerio, "clone", () => {
+    throw new RangeError("host parser limit");
+  });
+  const failed = await f.run(claim);
+  assert(clone.mock.callCount() > 0);
+  clone.mock.restore();
+  assert.deepEqual(failed, { status: "failed", reason: "parser_error" });
+  const after = await db.festivalSource.findUniqueOrThrow({ where: { id: f.scope.sourceId } });
+  assert.equal(after.lastError, "parser_error");
+  assert.equal(after.consecutiveFailures, 1);
+  assert(after.nextRunAt && after.nextRunAt.getTime() >= began + 3_600_000);
+  const audit = await db.adminAuditEntry.findFirstOrThrow({
+    where: { resourceKey: f.scope.sourceId, action: collectionFailureAction },
+  });
+  const { failures } = audit.metadata as { failures: unknown };
+  assert.deepEqual(failures, [{ reason: "unprocessablePage" }]);
 });

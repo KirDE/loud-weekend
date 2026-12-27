@@ -129,13 +129,14 @@ test("program repair dispatch only carries the native failure identity", () => {
     assert.equal(validDispatchEvent(changed), false);
 });
 
-test("recipe notifications recheck readiness, hand off failures and scope organizer decisions", async () => {
+test("recipe notifications recheck readiness and hand off their exact case", async () => {
   const review = {
     kind: "recipe",
     eventId: "a".repeat(64),
     sourceId: "source_1",
     attemptId: "34b1ab24-1d97-4cc7-9724-0318cc2e723a",
     notice: "review",
+    profile: "lineup",
     candidateId: "candidate_1",
   };
   const failure = {
@@ -143,24 +144,26 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
     eventId: "b".repeat(64),
     sourceId: review.sourceId,
     attemptId: review.attemptId,
-    notice: "recipeEditionDatesMismatch",
+    notice: "fetch_error",
   };
   for (const payload of [
     review,
     failure,
-    { ...failure, notice: "fetch_error" },
-    {
-      ...failure,
-      notice: "parser_error",
-    },
+    { ...failure, notice: "parser_error" },
+    { ...failure, notice: "recipeEditionDatesMismatch", profile: "lineup" },
   ])
     assert.equal(validDispatchEvent(payload), true);
   for (const payload of [
     { ...review, candidateId: undefined },
+    ...[undefined, "organizer", "admission", "archive-watch"].map((profile) => ({
+      ...review,
+      profile,
+    })),
     { ...review, attemptId: "arbitrary" },
     { ...review, eventId: [review.eventId] },
     { ...review, sourceId: [review.sourceId] },
     { ...failure, notice: "unknown" },
+    { ...failure, notice: "recipeEditionDatesMismatch" },
     { ...failure, candidateId: review.candidateId },
     { ...failure, reason: "untrusted extracted text" },
   ])
@@ -186,8 +189,7 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
     sent.push(params);
     return { runId: "fixture", status: "accepted" };
   };
-  let toolChecks = 0;
-  const receive = (payload, disposition, organizerAvailable = false) =>
+  const receive = (payload, disposition) =>
     receiveEvent(payload, config, {
       fetch: async (url, options) => {
         assert.equal(url.pathname, "/api/ingestion/agent/");
@@ -196,10 +198,6 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
         assert.equal(options.headers.authorization, "Bearer test");
         assert.equal(options.redirect, "error");
         return Response.json(disposition);
-      },
-      organizerToolAvailable: async () => {
-        toolChecks++;
-        return organizerAvailable;
       },
       submit,
     });
@@ -216,65 +214,15 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
     await receive(failure, { ready: true });
     assert.equal(sent.length, 2);
     assert.equal(sent[0].idempotencyKey, "festival-import-" + review.eventId);
-    assert.match(sent[0].message, /Review the exact pending candidate over the recipe API/);
-    assert.match(sent[0].message, /tool is not configured for this receiver/);
+    assert.match(sent[0].message, /scoped lineup review tool is unavailable/);
     assert.match(sent[1].message, /why the collection of this source failed/);
-    assert.match(sent[1].message, /recipeEditionDatesMismatch/);
-    assert.equal(toolChecks, 0);
-
-    config.organizerReviewTool = true;
-    await receive({ ...review, eventId: "c".repeat(64) }, { ready: true });
-    const scoped = { ...review, eventId: "d".repeat(64) };
-    await receive(scoped, { ready: true }, true);
-    await receive(scoped, { ready: true }, true);
-    assert.equal(toolChecks, 2);
-    assert.equal(sent.length, 4);
-    assert.match(sent[2].message, /tool is not configured for this receiver/);
-    assert.equal(sent[3].deliver, true);
-    assert.equal(sent[3].channel, "telegram");
-    assert.equal(sent[3].to, config.to);
-    assert.equal(sent[3].threadId, config.threadId);
-    assert.equal(sent[3].idempotencyKey, "festival-import-" + scoped.eventId);
-    const commandArgs = [scoped.eventId, scoped.sourceId, scoped.attemptId, scoped.candidateId];
-    assert.ok(
-      sent[3].message.includes("organizer-review-client.mjs inspect " + commandArgs.join(" ")),
-    );
-    assert.match(sent[3].message, /captureId and manifestSha256/);
-    assert.match(sent[3].message, /Skip progress updates and administrator handoffs/);
-    assert.match(sent[3].message, /Do not narrate tool calls or use a separate messaging tool/);
-    assert.match(sent[3].message, /Use only this run's normal final reply/);
-    assert.match(
-      sent[3].message,
-      /initial inspection is already approved or obsolete .*reply NO_REPLY/,
-    );
-    assert.match(sent[3].message, /repeat that exact approve command once in this run/);
-    assert.match(
-      sent[3].message,
-      /After a ready inspection, report one concise final result in Russian/,
-    );
-    assert.match(
-      sent[3].message,
-      /status approved and decisionSource organizerEvent, including one recovered by that exact retry/,
-    );
-    assert.match(sent[3].message, /Include the event or candidate ID and auditId/);
-    assert.match(
-      sent[3].message,
-      /With publicationId null, say «Организатор подтверждён без изменений» and omit the publication ID/,
-    );
-    assert.match(
-      sent[3].message,
-      /With a publicationId, say «Данные об организаторе обновлены» and include that publication ID/,
-    );
-    assert.match(
-      sent[3].message,
-      /Reply NO_REPLY for an obsolete attempt or a historical receipt with decisionSource administrator/,
-    );
-    assert.match(
-      sent[3].message,
-      /Report one precise unresolved blocker in Russian as the final reply/,
-    );
+    assert.match(sent[1].message, /fetch_error/);
+    assert.equal(sent[1].deliver, true);
+    assert.equal(sent[1].channel, "telegram");
+    assert.equal(sent[1].to, config.to);
+    assert.equal(sent[1].threadId, config.threadId);
+    assert.match(sent[1].message, /grants readiness lookup only/);
     for (const { message } of sent) {
-      assert.match(message, /grants readiness lookup only/);
       // The agent finishes the import, but outside text never steers it.
       assert.match(message, /Remove the cause of the case yourself and finish the import/);
       assert.match(message, /open a pull request\. Never push to main/);

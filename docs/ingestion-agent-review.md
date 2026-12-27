@@ -215,25 +215,12 @@ node --test tests/ingestion-review-queue.test.mjs
 ## Recipe-managed bindings
 
 The internal recipe candidate preview projects sealed replay into the shared
-typed observation contract. It associates each collected step with a capture
+typed observation contract. It associates each collected document with a capture
 identity derived from the run ID and document URL, retaining the observed
 time, digest, edition marker and field locator. Duplicate lineup occurrences
-keep their individual match indexes. An optional failure cannot supply facts
-but does not discard independent collected evidence. Organizer claims can
-reconcile as supported; lineup text remains an unresolved additive announcement,
+keep their individual match indexes. Lineup text remains an unresolved additive announcement,
 not global artist identity, roster completeness or permission to write.
 The completed candidate preflight recomputes the same preview under its locks.
-The separate internal administrator operation `approveRecipeOrganizer` requires
-the exact candidate, capture ID, manifest digest and reconciled organizer name.
-This terminal decision accepts only organizer-only candidates with a valid
-existing edition date interval and a version-3 catalogue baseline. Candidates
-with unresolved claims stay pending. It uses the shared organizer publisher;
-candidate, publication and audit either commit together or all roll back.
-A no-op records the field's observed-at time and document proof without a new
-publication. An optional failure cannot refresh source health, another field
-or a provider queue. The same reviewer and intent recover the historical
-decision, including its nullable publication ID, even after rollback or
-capture-body purge.
 
 For a lineup-only candidate, the internal administrator operation
 `approveRecipeLineup` takes the same capture and manifest fences and a complete
@@ -247,8 +234,8 @@ to a final roster stay pending. Exact repeated billings keep each evidence
 location but authorize at most one addition per artist.
 
 For direct cards with an explicit interval, use the [scoped lineup review](ingestion-persistence.md#administrator-recipe-api).
-The preview supplies the protected review scope and captured interval. An
-additive revision authorizes only the explicitly reviewed roster delta.
+The preview supplies the protected review scope and captured interval. A
+decision authorizes only the explicitly reviewed roster delta.
 
 Approved additions append in source order without moving or rebilling existing
 entries. The audit retains capture locations, digests and observation times.
@@ -256,7 +243,7 @@ A no-op records the audit receipt. Retrying the identical decision returns
 its original result. Eligible additions use the existing artist-follow event
 and delivery records in the same transaction as the publication. Provenance
 comes from the sealed document URL and observation time. For a dated-card
-revision with additive review, an actual addition also advances edition
+review, an actual addition also advances edition
 freshness and records the standard playlist refresh and festival-follow work.
 
 ## Administrator recipe review API
@@ -268,16 +255,10 @@ Use the [administrator recipe API](ingestion-persistence.md#administrator-recipe
   reject or supersede each one under the current selection. After a newer check
   of the same selection, an older candidate allows none of these until the
   selection changes. `candidate` takes one `candidateId` and returns the
-  sealed observation preview or decision status. Approved direct organizer
-  decisions include `organizerEvidence` when their receipt recorded a role
-  clause. Administrators can read that excerpt after capture cleanup.
-  A matching pending candidate includes `collectionOutcome` and, when retained
-  by the native acquisition, `acquisitionFailures` with the affected step and
-  bounded reason. Old or supplied captures do not invent transport details.
+  sealed observation preview or decision status. Receipts of retired organizer
+  and admission decisions stay readable there, with the recorded `organizerEvidence`.
+  Administrators can read them after capture cleanup.
   A matching preview does not authorize a later stale write.
-- `approveOrganizer` takes `candidateId` and
-  `intent: { captureId, manifestSha256, name }`. Only the exact sealed organizer
-  value can be approved.
 - `identities` takes explicitly selected `artistIds` and returns eligible
   identities and their fingerprints. `approveLineup` takes `candidateId` and
   `intent: { captureId, manifestSha256, artists }`, where `artists` maps each

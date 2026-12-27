@@ -37,7 +37,6 @@ type Label =
   | "generation"
   | "binding"
   | "engine"
-  | "declarative"
   | "documents"
   | "fields"
   | "effects"
@@ -93,7 +92,6 @@ export const sourceCopy: Record<
     generation: "Generation",
     binding: "Binding",
     engine: "Engine",
-    declarative: "Declarative steps",
     documents: "Documents",
     fields: "Covered fields",
     effects: "Approved effects",
@@ -244,7 +242,6 @@ export const sourceCopy: Record<
     generation: "Generation",
     binding: "Bindung",
     engine: "Engine",
-    declarative: "Deklarative Schritte",
     documents: "Dokumente",
     fields: "Abgedeckte Felder",
     effects: "Freigegebene Wirkungen",
@@ -405,7 +402,6 @@ export const sourceCopy: Record<
     generation: "Поколение",
     binding: "Привязка",
     engine: "Движок",
-    declarative: "Декларативные шаги",
     documents: "Документы",
     fields: "Охваченные поля",
     effects: "Одобренные действия",

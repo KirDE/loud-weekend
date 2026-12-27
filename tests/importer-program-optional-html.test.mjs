@@ -59,7 +59,7 @@ const acquire = async (target, html, status = 200) => {
 
 test("optional HTML preserves both sibling roles and distinguishes failed requests from absence", async () => {
   const pair = binding([news, pinned]);
-  assert.equal(validateStoredRecipeDraft(pair, recipe).kind, "program");
+  validateStoredRecipeDraft(pair, recipe);
   const single = binding([pinned]);
   const missing = await acquire(single, "<main>No link</main>");
   assert.deepEqual(missing.calls, [root]);

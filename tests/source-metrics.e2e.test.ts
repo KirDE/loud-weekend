@@ -1,32 +1,32 @@
 // test-suite: due-worker
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { db } from "../lib/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";
 import { METRICS_RETENTION_MS } from "../lib/ingestion/recipes/attempt-cost.ts";
 import { RECIPE_WORKER_LABEL } from "../lib/ingestion/recipes/capture-store.ts";
 import {
   RecipeAdministratorRequiredError,
+  loadApplicableStoredRecipeDraft,
   registerRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { recipeSelectionAction } from "../lib/ingestion/recipes/program-selection.ts";
 import { lineupApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
-import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
-import { recipeSourceAuthorityAction } from "../lib/ingestion/recipes/source-authority.ts";
-import { MAX_DOCUMENT_BYTES } from "../lib/ingestion/recipes/schema.ts";
+import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
+import {
+  recipeSourceAuthorityAction,
+  recipeSourceAuthorityKey,
+} from "../lib/ingestion/recipes/source-authority.ts";
 import { sourceRegisterAction } from "../lib/ingestion/recipes/source-move.ts";
 import { recordSourceMaintenance } from "../lib/ingestion/source-maintenance.ts";
 import { metricsWindow, readSourceMetrics } from "../lib/ingestion/source-metrics-store.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import {
-  archiveFixtureBinding,
-  archiveFixtureBodies,
-  archiveFixtureRecipe,
-} from "./support/recipe-archive-watch.ts";
+import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
+import { selectProgram } from "./support/program-selection.ts";
 import { sourceCheckedAt } from "./support/source-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -45,10 +45,11 @@ const ago = (hours: number) => new Date(now.getTime() - hours * hour);
 
 type Page = (url: string) => Promise<Response>;
 
-/** One claimable source of a current edition. */
-async function fixture(recipe: object = archiveFixtureRecipe, documentPaths = ["/"]) {
-  // The archive reader scans the host name for years, so it must not contain digits.
-  const slug = "metrics-" + randomUUID().replace(/\d/g, (digit) => "ghijklmnop"[Number(digit)]);
+const continuationText = "More artists will be announced.";
+
+/** One source of a current edition, whose program reads the line-up of `body`. Only a selected one runs. */
+async function fixture({ selected = false } = {}) {
+  const slug = `metrics-${randomUUID()}`;
   const url = `https://${slug}.example.test/`;
   const actor = await db.user.create({ data: { email: `${slug}@example.test`, role: "ADMIN" } });
   const { id: festivalId } = await db.festival.create({
@@ -65,8 +66,10 @@ async function fixture(recipe: object = archiveFixtureRecipe, documentPaths = ["
     data: {
       festivalId,
       year: 2027,
-      status: "TBA",
-      completeness: "TBA",
+      startDate: new Date("2027-07-07"),
+      endDate: new Date("2027-07-10"),
+      status: "PARTIAL",
+      completeness: "PARTIAL",
       recordState: "CURRENT",
       ticketStatus: "UNKNOWN",
       sourceUpdatedAt: new Date(0),
@@ -89,10 +92,32 @@ async function fixture(recipe: object = archiveFixtureRecipe, documentPaths = ["
     },
   });
   sourceIds.push(sourceId);
-  const binding = { ...archiveFixtureBinding(new URL(url).origin), documentPaths };
+  const binding = {
+    version: 1,
+    bindingId: "metrics-fixture",
+    revision: 1,
+    editionYear: 2027,
+    origin: new URL(url).origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+  };
+  const recipe = linkedLineupProgram(slug, {
+    scope: "main",
+    heading: "h1",
+    date: ".dates",
+    continuation: ".more",
+  });
+  const body = `<head><link rel="canonical" href="${url}"></head><body>
+    <p class="dates">7 - 10 July 2027</p><main><h1>Line-up 2027</h1>
+    <a href="/acts/fixture">Fixture Act</a><p class="more">${continuationText}</p></main></body>`;
   const scope = { sourceId, editionId, actorId: actor.id };
-  await registerRecipeDraft(db, scope, binding, recipe);
-  await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  if (selected) {
+    const authority = { artistPathPrefix: "/acts/", continuationText };
+    await selectProgram(db, scope, { binding, recipe }, body, authority);
+  } else {
+    await registerRecipeDraft(db, scope, binding, recipe);
+    await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  }
   /** Only the audit entries differ from the ones that the administrator commands write. */
   const audit = (action: string, hours: number, data: object = {}) =>
     db.adminAuditEntry.create({
@@ -133,12 +158,13 @@ async function fixture(recipe: object = archiveFixtureRecipe, documentPaths = ["
       items: own(report.maintenanceItems),
     };
   };
-  return { slug, url, actor, sourceId, editionId, audit, run, read };
+  return { slug, url, body, actor, sourceId, editionId, audit, run, read };
 }
 
 test("a live run records its cost, and a shadow run or an expired row leaves nothing", async () => {
-  const { slug, url, actor, sourceId, audit, run, read } = await fixture();
-  const body = await readFile(archiveFixtureBodies("home"), "utf8");
+  const { slug, url, body, actor, sourceId, editionId, audit, run, read } = await fixture({
+    selected: true,
+  });
   const page = async () => new Response(body, { headers: { "content-type": "text/html" } });
   await audit(sourceRegisterAction, 5, { metadata: { reason: "Private words of the operator" } });
   await audit(recipeSelectionAction, 4, {
@@ -171,24 +197,50 @@ test("a live run records its cost, and a shadow run or an expired row leaves not
   });
   const responseBytes = Buffer.byteLength(body);
   assert.deepEqual(await run(page), {
-    status: "unchanged",
-    cost: { outcome: "unchanged", reason: null, requests: 1, responseBytes },
+    status: "reviewPending",
+    cost: { outcome: "reviewPending", reason: null, requests: 1, responseBytes },
   });
+  const { id: candidateId } = await db.ingestionCandidate.update({
+    where: {
+      id: (await db.ingestionCandidate.findFirstOrThrow({ where: { festivalSlug: slug } })).id,
+    },
+    data: { reviewState: "APPROVED", reviewedAt: new Date() },
+  });
+  await audit(lineupApprovalAction, 0, { resourceKey: null, target: candidateId });
   const expiredCost = await db.recipeAttemptCost.count({ where: { attemptPinId: expired } });
   assert.equal(expiredCost, 0);
 
   const before = await read();
-  const shadow = await inspectRecipeShadow(
+  const draft = await db.$transaction((tx) =>
+    loadApplicableStoredRecipeDraft(tx, { sourceId, revision: 1 }),
+  );
+  const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+  const registration = await db.adminAuditEntry.findFirstOrThrow({
+    where: { action: "importer.recipe.draft.registered", resourceKey: sourceId },
+  });
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(source, 1, draft);
+  const { programSha256 } = draft;
+  const shadow = await inspectProgramShadow(
     db,
-    { actorId: actor.id, sourceId, revision: 1 },
+    actor.id,
+    {
+      sourceId,
+      editionId,
+      revision: 1,
+      registrationAuditId: registration.id,
+      sourceSha256,
+      pairSha256,
+      programSha256,
+      selection: { generation: 1, revision: 1 },
+    },
     () => page,
   );
-  assert.equal(shadow.collection, "success");
+  assert.equal(shadow.status, "captured");
   const after = await read();
   assert.deepEqual(after.rows, before.rows);
   const [row, other] = after.rows;
   assert.equal(other, undefined);
-  assert.deepEqual(row.outcomes, { failed: 1, unchanged: 1 });
+  assert.deepEqual(row.outcomes, { failed: 1, reviewPending: 1 });
   assert.deepEqual(row.cost, { runs: 2, recorded: 2, requests: 2, responseBytes });
   assert.deepEqual(row.retries, { runs: 1, recorded: 1, requests: 1, responseBytes });
   assert.equal(row.pattern, "singlePage");
@@ -198,39 +250,29 @@ test("a live run records its cost, and a shadow run or an expired row leaves not
 
   const text = JSON.stringify(after.report);
   assert(text.includes(slug));
-  for (const secret of [new URL(url).host, actor.id, actor.email, "Private words", "Ferropolis"])
+  for (const secret of [new URL(url).host, actor.id, actor.email, "Private words", "Fixture Act"])
     assert(!text.includes(secret), secret);
 
   // Runs from before the cost records keep what their audit entry or attempt proves.
   await db.recipeAttemptCost.deleteMany({ where: { pin: { sourceId } } });
   const [baseline] = (await read()).rows;
-  assert.deepEqual(baseline.outcomes, { failed: 1, unchanged: 1 });
+  assert.deepEqual(baseline.outcomes, { failed: 1, reviewPending: 1 });
   assert.equal(baseline.durationMs.count, 2);
   assert.deepEqual(baseline.cost, { runs: 2, recorded: 0, requests: null, responseBytes: null });
 });
 
-test("a run with a failed optional page records the cause of this page", async () => {
-  const step = { format: "html", edition: { kind: "html", selector: "h1" }, fields: {} };
-  const lineup = { kind: "html", selector: ".artist" };
-  const access = { kind: "link", from: "page", selector: "#tickets", targetPath: "/tickets" };
-  const steps = [
-    { ...step, id: "page", access: { kind: "entry" }, fields: { lineup } },
-    { ...step, id: "tickets", access, required: false },
-  ];
-  const recipe = { version: 1, recipeId: "optional-page", revision: 1, steps };
-  const { run, read } = await fixture(recipe, ["/", "/tickets"]);
-  const page = `<h1>2027</h1><p class="artist">First Artist</p><a id="tickets" href="/tickets">Tickets</a>`;
-  const tooLarge = "x".repeat(MAX_DOCUMENT_BYTES + 1);
-
+test("a run that exceeds a limit records its cause", async () => {
+  const { run, read } = await fixture({ selected: true });
+  const tooLarge = Buffer.alloc(PROGRAM_PAGE_BYTES + 1, "x");
   const { status, cost } = await run(
-    async (url) => new Response(Buffer.from(url.endsWith("/tickets") ? tooLarge : page)),
+    async () => new Response(tooLarge, { headers: { "content-type": "text/html" } }),
   );
-  assert.equal(status, "partialReview");
+  assert.equal(status, "failed");
   assert.deepEqual(cost, {
-    outcome: "partialReview",
+    outcome: "failed",
     reason: "bodyTooLarge",
-    requests: 2,
-    responseBytes: page.length + tooLarge.length,
+    requests: 1,
+    responseBytes: tooLarge.length,
   });
   const [row] = (await read()).rows;
   assert.deepEqual(row.reasons, { bodyTooLarge: 1 });
@@ -330,7 +372,7 @@ test("field ages follow accepted evidence of live runs and agree with the public
   await store(12, { review: "PUBLISHED", error: "fetch_error", evidence: ["lineup"] });
   assert.deepEqual(await ages(), { lineup: 12, ticketStatus: 48 });
   assert.deepEqual(await sourceCheckedAt(db, editionId), ago(48));
-  // Declarative recipes keep the proof in the decision and store no field evidence.
+  // A line-up review keeps its proof in the decision and stores no field evidence.
   const candidateId = await store(6, { review: "APPROVED", evidence: [] });
   await audit(lineupApprovalAction, 6, { resourceKey: null, target: candidateId });
   assert.deepEqual(await ages(), { lineup: 6, ticketStatus: 48 });

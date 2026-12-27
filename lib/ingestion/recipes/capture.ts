@@ -7,11 +7,7 @@ import {
   isProgramDeclaration,
   SEQUENCE_BODY_BYTES,
 } from "../program-budgets.ts";
-import {
-  MAX_DECLARED_DOCUMENT_BYTES,
-  MAX_DOCUMENT_BYTES,
-  MAX_DOCUMENT_URL_LENGTH,
-} from "./schema.ts";
+import { MAX_DOCUMENT_URL_LENGTH } from "./schema.ts";
 
 export const MAX_RECIPE_CAPTURE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS = 8 * 24 * 60 * 60 * 1000;
@@ -26,19 +22,16 @@ export const captureIdentity = z.strictObject({
   format: z.enum(["html", "json"]),
   observedAt: captureTimestamp,
 });
-function captureAtLimit(maxBytes: number) {
-  return captureIdentity.extend({
-    body: z
-      .string()
-      .refine(
-        (body) =>
-          body.length <= maxBytes && body.isWellFormed() && Buffer.byteLength(body) <= maxBytes,
-      ),
-  });
-}
-
-export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
-export const programPage = captureAtLimit(PROGRAM_PAGE_BYTES);
+export const programPage = captureIdentity.extend({
+  body: z
+    .string()
+    .refine(
+      (body) =>
+        body.length <= PROGRAM_PAGE_BYTES &&
+        body.isWellFormed() &&
+        Buffer.byteLength(body) <= PROGRAM_PAGE_BYTES,
+    ),
+});
 export const programCaptureFormat = z.enum(["html", "json", "text"]);
 export const programCaptureInputSchema = programPage.extend({ format: programCaptureFormat });
 export const pageSequenceCaptures = z
@@ -51,14 +44,9 @@ export const pageSequenceCaptures = z
   );
 export const htmlCapture = programPage.extend({ format: z.literal("html") });
 export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCapture]);
-const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
 
 export function programCaptureInputFor(declaration: number | undefined) {
   return isProgramDeclaration(declaration) ? htmlCapture : programCaptureInputSchema;
-}
-
-export function captureInputFor(maxBytes: number | undefined) {
-  return maxBytes === MAX_DECLARED_DOCUMENT_BYTES ? declaredCaptureInput : captureInput;
 }
 
 // Live transport only permits a complete direct response. Do not retain raw header values.

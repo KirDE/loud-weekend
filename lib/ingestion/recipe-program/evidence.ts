@@ -6,18 +6,15 @@ import {
   admissionEnabled,
   admissionVisible,
   readNamedDateRange,
+  readVisibleLineupText,
 } from "../recipes/admission-evidence.ts";
 import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
 import { loadPage, nestsWithinLimit, removeBranches } from "../recipes/page-branches.ts";
-import type { diagnoseRecipeReplay } from "../recipes/replay.ts";
+import type { LineupObservation } from "../recipes/replay.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES } from "../recipes/schema.ts";
-import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 
 type Selection = ReturnType<CheerioAPI>;
-type LineupObservation = NonNullable<
-  ReturnType<typeof diagnoseRecipeReplay>["observations"]["lineup"]
->;
 
 export type ProgramLineupAuthority = {
   sourceUrl: string;
