@@ -1473,9 +1473,13 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     venue: readVenue,
     overview: readOverview,
     saleStart: async () =>
-      [await readSaleStart(db, { ...edition, ticketStatus: "not_on_sale" }, "2027-03-24")].filter(
-        Boolean,
-      ),
+      [
+        await readSaleStart(
+          db,
+          { ...edition, ticketStatus: "not_on_sale" },
+          new Date("2027-03-24T12:00:00Z"),
+        ),
+      ].filter(Boolean),
     ticketCategories: () => readTicketCategories(f.edition.id),
   };
   const read = (): Promise<({ checkedOn: string } | undefined)[]> => readers[kind](db, edition);
