@@ -756,7 +756,8 @@ async function fixture(
       const year = contradictoryEdition ? 2026 : editionYear;
       const venue = 'data-venue="Fixture Fortress;50.25;15.75"';
       const shown = `<${tag} datetime="2027-07-06" ${venue}>6 July</${tag}>`;
-      return `<main><h1>Guidance ${year}</h1>${shown}</main>`;
+      // Official guidance pages pass 512 KiB, where the database checks the approval again.
+      return `<main><h1>Guidance ${year}</h1>${shown}</main>`.padEnd(600 * 1024);
     }
     if (stock) {
       return [
