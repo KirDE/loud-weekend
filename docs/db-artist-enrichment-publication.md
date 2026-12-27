@@ -26,8 +26,12 @@ by name has failed to resolve is due at once when it has a verified Spotify iden
 names the interval and the date only for a resolved artist.
 
 Requests keep a distance of 1.1 seconds. A run waits up to 60 seconds if `Retry-After` asks for it.
-A longer wait ends the run, and later runs send no request before that time. A run also ends after
-15 minutes. When an artist gets no usable answer, the run continues, and `enrichmentRun.failedChecks`
+A longer wait ends the run, and later runs send no request before that time. MusicBrainz refuses requests with
+503 and a wait of a second while all its users together send too many. The job then asks up to 10 times.
+
+A run ends after 15 minutes. The profiles, the [links](#official-links) and the
+[media](#pictures-and-biographies) get 5 minutes each, and a step also gets the time that the steps before
+it have left. When an artist gets no usable answer, the run continues, and `enrichmentRun.failedChecks`
 in the job state keeps the time: the artist waits behind older checks and stays due.
 
 ## Evidence and publication
@@ -52,7 +56,7 @@ and string length; credential-bearing evidence is refused without being echoed.
 
 ## Official links
 
-Each run checks the website and the social profiles of at most 20 artists: never-checked artists first, then
+Each run checks the website and the social profiles of at most 40 artists: never-checked artists first, then
 the oldest `Artist.linksCheckedAt`. An artist is due again after 14 days, or after one day while one of its
 links is withdrawn. The job requests the public addresses of every artist.
 
@@ -102,7 +106,7 @@ Each change has the audit entry `ARTIST_LINK_PUBLICATION` with the addresses of 
 
 ## Pictures and biographies
 
-After the links the job reads a picture and the first sentences of the Wikipedia articles for up to 20 artists.
+After the links the job reads a picture and the first sentences of the Wikipedia articles for up to 40 artists.
 An artist is due again after 14 days (`Artist.mediaCheckedAt`). The identity rule is that of the
 [official links](#official-links): MusicBrainz must confirm the Spotify artist and link exactly one Wikidata item,
 and this item must state exactly this MusicBrainz ID. An artist that loses this identity also loses the media.

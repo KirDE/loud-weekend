@@ -43,7 +43,7 @@ export async function runArtistMedia({
   now = () => new Date(),
   deadline,
   longestWaitMs,
-  maxArtists = 20,
+  maxArtists = 40,
 }: {
   db: PrismaClient;
   store: Pick<Awaited<ReturnType<typeof claimOperationalState>>, "key" | "owner" | "save">;
