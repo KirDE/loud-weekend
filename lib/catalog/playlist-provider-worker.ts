@@ -18,7 +18,7 @@ import {
   type PlaylistStage,
 } from "./playlist-failure.ts";
 import { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
-import { isProviderPaused, pauseProvider } from "./provider-pause.ts";
+import { isProviderPaused, pauseProvider, pauseUntilQuotaReset } from "./provider-pause.ts";
 export { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
 type ParentSchedule = {
   status: string;
@@ -307,27 +307,8 @@ ${claim.attempts}
           line,
         ),
       )
-    ) {
-      // Convert to UTC in SQL: the Prisma adapter drops the offset of a timestamptz value.
-      const [{ resetAt }] = await tx.$queryRaw<
-        { resetAt: Date }[]
-      >`SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'America/Los_Angeles')::date +
-1)::timestamp AT TIME ZONE 'America/Los_Angeles' AT TIME ZONE 'UTC' AS "resetAt"`;
-      retryAt = resetAt.toISOString();
-      const payload = {
-        provider,
-        reason: "quotaExceeded",
-        status: 403,
-        reportedAt: now.toISOString(),
-        resetAt: retryAt,
-        jobId: claim.id,
-      };
-      await tx.operationalState.upsert({
-        where: { key: "playlist-provider-quota:youtube_music:v1" },
-        create: { key: "playlist-provider-quota:youtube_music:v1", payload },
-        update: { payload },
-      });
-    }
+    )
+      retryAt = await pauseUntilQuotaReset(tx, claim.id);
     // Only explicit identity/write ambiguity needs a permanent hold. Generic
     // reconciliation errors also cover transient read-only pagination anomalies.
     const blocked =

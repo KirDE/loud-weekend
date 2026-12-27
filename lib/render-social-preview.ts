@@ -11,7 +11,7 @@ const paper = "#171712";
 const white = "#faf9f1";
 const muted = "#bbb9ac";
 
-async function textLayer(
+export async function textLayer(
   text: string,
   size: number,
   colour: string,
