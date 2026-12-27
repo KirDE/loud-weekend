@@ -5,18 +5,28 @@ import { maySpellOneAct } from "../catalog/artist-near-names.ts";
 /** A page with fewer of the stored acts is a teaser and proves nothing about the others. */
 const LEAST_SHARE = 0.75;
 
-type Roster = { editionId: string; url: string; checkedAt: Date; names: string[] };
+type Roster = { editionId: string; url: string; checkedAt: Date | null; names: string[] | null };
 
 /**
  * The acts in the newest result with a roster, for each enabled source at its present address.
- * The names are empty when that result is under review and its candidate does not hold the roster.
+ * The names are null when the page was read and never had a roster. They are empty when nobody knows its
+ * roster: the page has not been read for this edition, or that result is under review without the names.
  */
 function readNewestRosters(db: PrismaClient) {
   return db.$queryRaw<Roster[]>`
     SELECT s."editionId", s.url, run."endedAt" AS "checkedAt",
-      ARRAY(SELECT jsonb_array_elements_text(run.headliners || run.lineup)) AS names
+      CASE
+        WHEN run."endedAt" IS NOT NULL
+          THEN ARRAY(SELECT jsonb_array_elements_text(run.headliners || run.lineup))
+        WHEN NOT EXISTS (
+          SELECT 1 FROM "IngestionAttempt" a
+          JOIN "IngestionCandidate" c ON c."attemptId" = a.id
+          WHERE a."festivalSlug" = s."festivalSlug" AND a."requestedUrl" = s.url
+            AND c.normalized -> 'observedEditionYears' = jsonb_build_array(s."editionYear")
+        ) THEN '{}'
+      END AS names
     FROM "FestivalSource" s
-    JOIN LATERAL (
+    LEFT JOIN LATERAL (
       SELECT a."endedAt", bill.headliners, bill.lineup
       FROM "IngestionAttempt" a
       JOIN "IngestionCandidate" c ON c."attemptId" = a.id
@@ -28,7 +38,7 @@ function readNewestRosters(db: PrismaClient) {
       ) bill
       WHERE a."festivalSlug" = s."festivalSlug" AND a."requestedUrl" = s.url
         AND (c.normalized = '{}' OR (
-          c.normalized -> 'observedEditionYears' @> to_jsonb(s."editionYear")
+          c.normalized -> 'observedEditionYears' = jsonb_build_array(s."editionYear")
           AND bill.headliners || bill.lineup <> '[]'
         ))
       ORDER BY a."endedAt" DESC
@@ -66,8 +76,8 @@ export async function missingActDiagnostics(db: PrismaClient) {
   const pages = Map.groupBy(rosters, ({ editionId }) => editionId);
   return editions.flatMap(({ id, year, festival, lineup }) => {
     const sources = pages.get(id) ?? [];
-    if (sources.some((source) => !source.names.length)) return [];
-    const names = sources.flatMap((source) => source.names);
+    if (sources.some(({ names }) => names?.length === 0)) return [];
+    const names = sources.flatMap((source) => source.names ?? []);
     const seen = new Set(names.flatMap((name) => owners(name).map((artist) => artist.id)));
     const missing = lineup.map(({ artist }) => artist).filter((artist) => !seen.has(artist.id));
     if (!missing.length || missing.length > lineup.length * (1 - LEAST_SHARE)) return [];
@@ -80,7 +90,9 @@ export async function missingActDiagnostics(db: PrismaClient) {
         name,
         spelling: names.find((other) => maySpellOneAct(name, other)) ?? null,
       })),
-      pages: sources.map(({ url, checkedAt }) => ({ url, checkedAt: checkedAt.toISOString() })),
+      pages: sources.flatMap(({ url, checkedAt }) =>
+        checkedAt ? { url, checkedAt: checkedAt.toISOString() } : [],
+      ),
     };
   });
 }

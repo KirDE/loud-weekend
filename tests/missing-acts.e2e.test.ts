@@ -21,7 +21,10 @@ type Page = {
   name?: string;
   enabled?: boolean;
   /** The roster of each check, the oldest first. */
-  checks: ({ lineup?: string[]; headliners?: string[] } & { year?: number; inReview?: boolean })[];
+  checks: ({ lineup?: string[]; headliners?: string[] } & {
+    years?: number[];
+    inReview?: boolean;
+  })[];
 };
 
 async function addEdition(festival: string, pages: Page[]) {
@@ -68,7 +71,7 @@ async function addEdition(festival: string, pages: Page[]) {
         refreshPolicy: "daily",
       },
     });
-    for (const [index, { year: observed = year, inReview, ...roster }] of checks.entries()) {
+    for (const [index, { years = [year], inReview, ...roster }] of checks.entries()) {
       const endedAt = new Date(Date.UTC(2026, 11, 20 + index));
       const attempt = await db.ingestionAttempt.create({
         data: {
@@ -88,7 +91,7 @@ async function addEdition(festival: string, pages: Page[]) {
           attemptId: attempt.id,
           festivalSlug,
           schemaVersion: 1,
-          normalized: inReview ? {} : { ...roster, observedEditionYears: [observed] },
+          normalized: inReview ? {} : { ...roster, observedEditionYears: years },
           warnings: [],
           publishable: false,
         },
@@ -134,8 +137,19 @@ test("the console lists the acts that the official pages no longer show", async 
     { checks: [{ lineup: withoutLast }] },
     { name: "cards", checks: [{ lineup: withoutLast }, { inReview: true }] },
   ]);
+  await addEdition("new-page", [
+    { checks: [{ lineup: withoutLast }] },
+    { name: "cards", checks: [{ lineup: withoutLast, years: [year - 1] }] },
+  ]);
+  await addEdition("two-years", [
+    { checks: [{ lineup: bill }, { lineup: withoutLast, years: [year - 1, year] }] },
+  ]);
+  await addEdition("tickets", [
+    { checks: [{ lineup: withoutLast }] },
+    { name: "tickets", checks: [{}] },
+  ]);
   await addEdition("teaser", [{ checks: [{ lineup: bill.slice(0, 3) }] }]);
-  await addEdition("other-year", [{ checks: [{ lineup: withoutLast, year: year - 1 }] }]);
+  await addEdition("other-year", [{ checks: [{ lineup: withoutLast, years: [year - 1] }] }]);
   await addEdition("retired", [{ enabled: false, checks: [{ lineup: withoutLast }] }]);
 
   const listed = (await missingActDiagnostics(db)).filter(({ slug }) => slug.startsWith(prefix));
@@ -148,6 +162,7 @@ test("the console lists the acts that the official pages no longer show", async 
     [
       ["one-gone", [{ name: last, spelling: null }], ["2026-12-21"]],
       ["respelled", [{ name: last, spelling: "Pravone" }], ["2026-12-20"]],
+      ["tickets", [{ name: last, spelling: null }], ["2026-12-20"]],
     ],
   );
   for (const [language, hint] of [

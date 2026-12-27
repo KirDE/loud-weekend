@@ -92,7 +92,8 @@ selected with `storedVerification.noAnnouncement`. A failed check never means th
 **Parser diagnostics** in the admin console lists published acts that no enabled source of the current edition names
 any more. It compares the bill with the newest stored roster of each source, also of sources that only add acts. An
 edition appears only if its pages still show at least three quarters of the bill, because a page with fewer acts is
-a teaser. An alias counts as the same act.
+a teaser. It is left out while a page has not been read for this edition or its newest result waits for a review.
+An alias counts as the same act.
 
 Open the linked page before you decide:
 
