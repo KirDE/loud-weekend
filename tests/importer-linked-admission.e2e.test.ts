@@ -1423,7 +1423,7 @@ test("linked admission preserves newer field evidence and stages exactly one sol
     where: { publicationId: approved.publicationId },
   });
   assert.deepEqual(
-    outbox.map(({ dedupeKey }) => dedupeKey.split(":").at(-2)),
+    outbox.map(({ event }) => (event as { type: string }).type),
     ["TICKETS_SOLD_OUT"],
   );
   assert.equal(
