@@ -101,6 +101,15 @@ function loadPage(
         return observations.overview;
       },
     },
+    "@/lib/catalog/sale-start": {
+      readSaleStart: async (client, item) => {
+        assert.notEqual(observations.denyReads, true);
+        assert.equal(client, db);
+        assert.equal(item.recordState, "current");
+        assert.ok(!editionOnHiatus(item));
+        return observations.saleStart;
+      },
+    },
     "@/lib/catalog/camping-facts": {
       readCampingFacts: async (client, edition) => {
         assert.notEqual(observations.denyReads, true);
