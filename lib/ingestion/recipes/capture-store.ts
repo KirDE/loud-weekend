@@ -413,14 +413,18 @@ export async function readWorkerProgramCaptures(
 
 export async function readProgramCaptureEvidence(
   tx: Prisma.TransactionClient,
-  key: { id: string } & ({ worker: CaptureAttempt } | { actorId: string }),
+  key: { id: string } & ({ worker: CaptureAttempt } | { actorId: string } | { sourceId: string }),
   now: string,
 ) {
   if ("actorId" in key) await requireRecipeAdministrator(tx, key.actorId);
   const where =
     "worker" in key
       ? workerCaptures(key.id, key.worker, now)
-      : { id: key.id, recordedBy: RECIPE_WORKER_LABEL };
+      : {
+          id: key.id,
+          recordedBy: RECIPE_WORKER_LABEL,
+          ...("sourceId" in key && { sourceId: key.sourceId }),
+        };
   const stored = await loadCaptureEnvelope(tx, where, now);
   if (stored.status !== "loaded") return stored;
   const { run, catalogueContext, manifest, captures, programPayload } = stored;

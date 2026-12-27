@@ -5,6 +5,14 @@ import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
 import { logAdminFailure } from "@/lib/admin-responses";
 import { db } from "@/lib/db";
 import { onboardFestival, onboardFestivalInput } from "@/lib/ingestion/festival-onboarding";
+import {
+  inspectLineupDays,
+  inspectLineupDaysInput,
+  previewLineupDays,
+  previewLineupDaysInput,
+  storeLineupDays,
+  storeLineupDaysInput,
+} from "@/lib/ingestion/lineup-days";
 import { RECIPE_REQUEST_BYTES } from "@/lib/ingestion/program-budgets";
 import { isRecipeProgramSource } from "@/lib/ingestion/recipe-program/protocol";
 import { reviewProgramRepairEvent } from "@/lib/ingestion/recipe-program/repair-event";
@@ -168,6 +176,9 @@ const input = z.discriminatedUnion("operation", [
   registerSourceInput,
   sourceMaintenanceInput,
   onboardFestivalInput,
+  inspectLineupDaysInput,
+  previewLineupDaysInput,
+  storeLineupDaysInput,
   z.strictObject({
     operation: z.literal("compare"),
     sourceId: id,
@@ -396,6 +407,14 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await registerRecipeSource(db, command, actorId));
     case "recordMaintenance":
       return reply(await recordSourceMaintenance(db, command, actorId), 201);
+    case "inspectLineupDays":
+      return reply(await inspectLineupDays(db, command, actorId));
+    case "previewLineupDays":
+      return reply(await previewLineupDays(db, command, actorId));
+    case "storeLineupDays": {
+      const result = await storeLineupDays(db, command, actorId);
+      return reply(result, "revision" in result ? 201 : 409);
+    }
     case "onboardFestival": {
       const result = await onboardFestival(db, command, actorId);
       return reply(result, result.status === "refused" ? 409 : 200);
