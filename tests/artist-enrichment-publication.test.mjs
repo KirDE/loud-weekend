@@ -616,6 +616,11 @@ test("a doubtful answer for the Spotify address leaves the artist unresolved wit
       "multiple_spotify_address_artists",
     ],
     [
+      [relation(id, "Synthetic Artist"), relation(otherId, "Someone Else")],
+      null,
+      "multiple_spotify_address_artists",
+    ],
+    [
       [relation(id, "Someone Else")],
       { ...musicBrainzArtist, name: "Someone Else", aliases: [] },
       "spotify_address_other_name",
@@ -637,6 +642,18 @@ test("a doubtful answer for the Spotify address leaves the artist unresolved wit
     });
     assert.equal(next.failed, 0);
   }
+});
+
+test("the publication refuses an address of several artists, also when one name fits", async () => {
+  const db = linkedDatabase();
+  const { payload } = fixture();
+  const { artists } = payload.cache.synthetic;
+  artists.push({ id: otherId, name: "Someone Else" });
+  payload.cache.synthetic = { resource: spotifyUrl, count: 2, artists };
+  db.state.payload = payload;
+  await publishArtistEnrichment(db, lease);
+  assert.equal(storedIdentity(db), undefined);
+  assert.equal(db.state.checks.synthetic.enrichmentReason, "multiple_spotify_address_artists");
 });
 
 test("MusicBrainz does not know the Spotify address: the search by name runs once", async (t) => {

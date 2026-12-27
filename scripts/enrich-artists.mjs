@@ -235,6 +235,8 @@ export async function runEnrichment({
         reason = "unbounded_provider_search";
       else if (search.count > (search.artists || []).length) reason = "truncated_provider_search";
       else if (search.count < (search.artists || []).length) reason = "invalid_provider_count";
+      // Any second artist makes the address ambiguous, whatever its name is.
+      else if (search.resource && search.count !== 1) reason = "multiple_spotify_address_artists";
       else if (!selected.match) reason = selected.reason;
       else {
         const artist = selected.match;
@@ -266,9 +268,7 @@ export async function runEnrichment({
     } catch {
       reason = "invalid_provider_evidence";
     }
-    if (search.resource && reason === "multiple_exact_matches")
-      reason = "multiple_spotify_address_artists";
-    else if (search.resource && reason === "no_exact_match") reason = "spotify_address_other_name";
+    if (search.resource && reason === "no_exact_match") reason = "spotify_address_other_name";
     else if (address && nameSearchReasons.includes(reason)) reason = "unknown_spotify_address";
     if (reason) manualReview.push({ name, slug: key, reason });
     else profiles[key] = profile;

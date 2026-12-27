@@ -136,6 +136,7 @@ export function validateEnrichmentProfile(name: string, rawProfile: unknown, raw
   if (search.count === undefined) throw new Error("unbounded_provider_search");
   if (search.count < search.artists.length) throw new Error("invalid_provider_count");
   if (search.count > search.artists.length) throw new Error("truncated_provider_search");
+  if (search.resource && search.count !== 1) throw new Error("multiple_spotify_address_artists");
   const matches = search.artists.filter((artist) =>
     [artist.name, ...(artist.aliases ?? []).map((a) => a.name)].some(
       (n) => exactArtistName(n) === exactArtistName(name),
