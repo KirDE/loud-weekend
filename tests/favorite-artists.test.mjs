@@ -28,6 +28,14 @@ test("canonical and unambiguous legacy names share one preference; ambiguous nam
   ]);
 });
 
+test("a favourite of a joined record counts for the artist that it was joined into", () => {
+  const slugs = { "artist:old": "one" };
+  assert.equal(favoriteArtistSlug("artist:old", slugs), "one");
+  assert.deepEqual(toggleFavoriteArtist(["artist:old", "artist:two"], "one", slugs), [
+    "artist:two",
+  ]);
+});
+
 /** Renders a real planner page with these favorites, as after the browser has read the saved plan. */
 async function pageWithFavorites(name, favoriteArtists, props) {
   const require = createRequire(import.meta.url);

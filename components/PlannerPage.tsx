@@ -6,7 +6,7 @@ import Link from "./CatalogLink";
 import { useEffect, useRef, useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
 import { maxPlaylistArtists, maxPlaylistFestivals, playlistLineup } from "@/lib/playlist-selection";
-import type { DiscoveryLineups } from "@/lib/discovery-sort";
+import { discoveryFavoriteSlugs, type DiscoveryLineups } from "@/lib/discovery-sort";
 import type { Festival } from "@/lib/domain/festival";
 import { useLocalPlanner, type Attendance } from "./LocalPlanner";
 import { PlannerReset } from "./PlannerReset";
@@ -457,15 +457,7 @@ export function PlannerPage({
     hasRoster(festivalSlug) ? [] : [currentBySlug.get(festivalSlug)!.name],
   );
   const excluded = new Set(p.playlistExcludedArtists ?? []);
-  const favorites = new Set(
-    p.favoriteArtists.map((key) =>
-      key.startsWith("artist:")
-        ? key.slice("artist:".length)
-        : Object.hasOwn(lineups.legacyFavoriteSlugs, key)
-          ? lineups.legacyFavoriteSlugs[key]
-          : undefined,
-    ),
-  );
+  const favorites = discoveryFavoriteSlugs(p.favoriteArtists, lineups);
   const labelCount = new Map<string, number>();
   for (const { name } of candidates) labelCount.set(name, (labelCount.get(name) ?? 0) + 1);
   const artistLabel = (slug: string, name: string) =>

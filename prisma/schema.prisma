@@ -516,6 +516,19 @@ model Artist {
   timetable      TimetablePerformance[]
   artistWatches ArtistWatch[]
   repertoires   ArtistRepertoire[]
+  formerArtists FormerArtist[]
+}
+
+/// A record that was joined into another artist. Its ID stays in past publications, its slug in old
+/// links and saved favourites. lib/catalog/join-artists.ts writes it.
+model FormerArtist {
+  id       String   @id
+  slug     String   @unique
+  artistId String
+  joinedAt DateTime @default(now())
+  artist   Artist   @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@index([artistId])
 }
 
 /// The songs of the last festival playlist that was read back from the provider, in playlist order.

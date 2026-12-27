@@ -52,7 +52,8 @@ export async function addSeparateArtist(
       const near = nearArtistIndex(artists)(name).map((artist) => artist.slug);
       if (!isDeepStrictEqual(new Set(near), new Set(separateFrom)))
         throw new Error(`Near matches to confirm for "${name}": ${near.join(", ") || "none"}`);
-      const taken = new Set(artists.map((artist) => artist.slug));
+      const formerArtists = await tx.formerArtist.findMany({ select: { slug: true } });
+      const taken = new Set([...artists, ...formerArtists].map((artist) => artist.slug));
       let slug = address;
       for (let number = 2; taken.has(slug); number++) slug = `${address}-${number}`;
       const artist = await createArtist(tx, { slug, name, observedAt: new Date() });
