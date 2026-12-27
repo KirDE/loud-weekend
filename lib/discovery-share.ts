@@ -5,7 +5,8 @@ import {
   readDiscoveryPreferences,
   type DiscoveryPreferences,
 } from "./discovery-preferences.ts";
-import type { DiscoveryLineups } from "./discovery-sort.ts";
+import { discoveryFavoriteSlugs, type DiscoveryLineups } from "./discovery-sort.ts";
+import { favoriteArtistKey, favoriteArtistSlug } from "./favorite-artists.ts";
 
 const textFields = ["country", "month", "genre", "origin", "sort"] as const;
 const flags = ["announcedOnly", "ticketsOnly"] as const;
@@ -18,14 +19,8 @@ function boundedText(value: string | null, max: number): string {
 
 export function shareableFavoriteSlugs(favorites: readonly string[], lineups?: DiscoveryLineups) {
   const current = new Set(Object.values(lineups?.artistSlugsByFestival ?? {}).flat());
-  const slugs = favorites.map((key) =>
-    key.startsWith("artist:")
-      ? key.slice(7)
-      : lineups && Object.hasOwn(lineups.legacyFavoriteSlugs, key)
-        ? lineups.legacyFavoriteSlugs[key]
-        : "",
-  );
-  return [...new Set(slugs.filter((slug) => current.has(slug)))].sort();
+  const slugs = [...discoveryFavoriteSlugs(favorites, lineups)];
+  return slugs.filter((slug) => current.has(slug)).sort();
 }
 
 export function discoveryShareQuery(
@@ -74,22 +69,19 @@ export function discoveryFromQuery(
   const artists = query.getAll("artist");
   const favorites =
     filters.sort === "favorites" && artists.length <= favoriteLimit
-      ? shareableFavoriteSlugs(
-          artists.map((slug) => `artist:${slug}`),
-          lineups,
-        ).map((slug) => `artist:${slug}`)
+      ? shareableFavoriteSlugs(artists.map(favoriteArtistKey), lineups).map(favoriteArtistKey)
       : [];
   const selection = readArtistSelection(query.getAll("matchArtist"));
-  const announced = shareableFavoriteSlugs(
-    selection.map((slug) => `artist:${slug}`),
-    lineups,
-  );
+  const announced = shareableFavoriteSlugs(selection.map(favoriteArtistKey), lineups);
   if (selection.length) {
     filters.artistSelection = announced;
     if (query.get("artistMatch") === "any") filters.artistMatch = "any";
   }
   // The filter cannot apply these artists, so the page must say that it left them out.
-  const missingArtists = selection.filter((slug) => !announced.includes(slug));
+  const legacySlugs = lineups?.legacyFavoriteSlugs ?? {};
+  const missingArtists = selection.filter(
+    (slug) => !announced.includes(favoriteArtistSlug(favoriteArtistKey(slug), legacySlugs)!),
+  );
   return { filters, favorites, missingArtists };
 }
 

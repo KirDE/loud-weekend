@@ -2,6 +2,7 @@ import type { CatalogSnapshot } from "./catalog/repository.ts";
 import { uniqueFavoriteSlugs, type DiscoveryLineups } from "./discovery-sort.ts";
 import type { SuggestionArtist } from "./discovery-suggestions.ts";
 import type { Festival } from "./domain/festival.ts";
+import { isFavoriteArtistKey } from "./favorite-artists.ts";
 
 // What the cards, filters, map and comparison of the home page use, apart from the line-up.
 const festivalFields = [
@@ -49,6 +50,10 @@ export function packHomeCatalogue({
     ambiguousNames: Object.keys(favoriteNames).filter(
       (name) => !Object.hasOwn(discoveryLineups.legacyFavoriteSlugs, name),
     ),
+    // Saved favourites and shared links can still name a record that was joined into another artist.
+    joinedArtists: Object.entries(discoveryLineups.legacyFavoriteSlugs).flatMap(([key, slug]) =>
+      isFavoriteArtistKey(key) ? [[key, positions.get(slug)!] as const] : [],
+    ),
     festivals: festivals.map((festival) => ({
       ...(Object.fromEntries(
         festivalFields.flatMap((key) =>
@@ -64,7 +69,12 @@ export function packHomeCatalogue({
   };
 }
 
-export function unpackHomeCatalogue({ artists, ambiguousNames, festivals }: HomePayload) {
+export function unpackHomeCatalogue({
+  artists,
+  ambiguousNames,
+  joinedArtists,
+  festivals,
+}: HomePayload) {
   const suggestionArtists: SuggestionArtist[] = artists.map(([slug, name, ...aliases]) => ({
     slug,
     name,
@@ -76,6 +86,7 @@ export function unpackHomeCatalogue({ artists, ambiguousNames, festivals }: Home
     new Set(Object.keys(artistNamesBySlug)),
   );
   for (const name of ambiguousNames) delete legacyFavoriteSlugs[name];
+  for (const [key, position] of joinedArtists) legacyFavoriteSlugs[key] = artists[position][0];
   const discoveryLineups: DiscoveryLineups = {
     artistSlugsByFestival: Object.fromEntries(
       festivals.map(({ slug, acts }) => [slug, acts.map((position) => artists[position][0])]),

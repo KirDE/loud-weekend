@@ -18,6 +18,20 @@ import { nextDigest } from "./notification-schedule.ts";
 export const eventTypes = Object.values(NotificationEventType);
 export const channels = Object.values(NotificationChannel);
 export const frequencies = Object.values(NotificationFrequency);
+/** Why a message was left out. The settings page names these reasons in its language. */
+export const skipReasons = {
+  emailUnverified: "Email address is not verified",
+  artistAlertOff: "Artist watch is no longer enabled",
+  festivalAlertOff: "Festival alert is no longer enabled",
+  noChannel: "No active channel subscription",
+} as const;
+export type DeliveryReason = keyof typeof skipReasons | "provider";
+export const deliveryReason = (error: string | null): DeliveryReason | null =>
+  error === null
+    ? null
+    : ((Object.keys(skipReasons) as (keyof typeof skipReasons)[]).find(
+        (reason) => skipReasons[reason] === error,
+      ) ?? "provider");
 export type DetectedChange = {
   dedupeKey: string;
   festivalId: string;
@@ -53,12 +67,37 @@ function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "t
   };
 }
 
+const ticketStates = new Set<NotificationEventType>([
+  "TICKETS_ON_SALE",
+  "TICKETS_LOW",
+  "TICKETS_SOLD_OUT",
+]);
+/**
+ * A source can change its state often: the same ticket state reaches a user at most once in 24 hours.
+ * A message that still waits, for example for a weekly digest, holds back another one as well.
+ */
+const notToldRecently = (event: NotificationEvent) =>
+  ticketStates.has(event.type)
+    ? Prisma.sql`AND NOT EXISTS (
+        SELECT 1 FROM "NotificationDelivery" d
+        JOIN "NotificationEvent" earlier ON earlier.id = d."eventId"
+        JOIN "NotificationEvent" latest ON latest.id = ${event.id}
+        WHERE d."userId" = p."userId" AND earlier.id <> latest.id
+          AND earlier."festivalId" = latest."festivalId" AND earlier.type = latest.type
+          AND (d.status IN ('PENDING', 'CLAIMED')
+            OR d.status = 'SENT' AND d."sentAt" > latest."createdAt" - INTERVAL '24 hours'))`
+    : Prisma.empty;
+
 export async function recordChange(
   change: DetectedChange,
   client: typeof db | Prisma.TransactionClient = db,
   subscriptionCutoff?: { outboxId: string },
 ): Promise<NotificationEvent> {
   if (client === db) return db.$transaction((tx) => recordChange(change, tx, subscriptionCutoff));
+  // Two publications of one ticket state must see the deliveries of each other.
+  if (ticketStates.has(change.type))
+    await client.$executeRaw`SELECT pg_advisory_xact_lock(
+      hashtextextended(${`ticket-alert:${change.festivalId}:${change.type}`}, 0))`;
   const created = await client.notificationEvent.createMany({
     data: [change],
     skipDuplicates: true,
@@ -84,7 +123,7 @@ export async function recordChange(
   const preferences = await client.$queryRaw<EligiblePreference[]>(Prisma.sql`
     SELECT p."userId", p.channel, p.frequency, ${festivalScope} AS "festivalId", u."emailVerifiedAt"
     FROM ${table} p JOIN "User" u ON u.id = p."userId"
-    WHERE p.enabled AND ${scope} AND p."activatedAt" <= ${cutoff}
+    WHERE p.enabled AND ${scope} AND p."activatedAt" <= ${cutoff} ${notToldRecently(event)}
   `);
   const effectivePreferences = new Map<string, (typeof preferences)[number]>();
   for (const preference of preferences) {
@@ -216,8 +255,11 @@ async function dispatchChannel(
     // An erased account takes both its preferences and its deliveries with it.
     if (count) results.push(...ids.map((id) => ({ id, status: outcome })));
   };
-  const skip = (ids: string[], lastError: string) =>
-    finish(ids, "skipped", { status: NotificationStatus.SKIPPED, lastError });
+  const skip = (ids: string[], reason: keyof typeof skipReasons) =>
+    finish(ids, "skipped", {
+      status: NotificationStatus.SKIPPED,
+      lastError: skipReasons[reason],
+    });
   let pauseUntil: Date | undefined;
   // Finish before dispatch-production.sh gives up after 240 seconds, even when a provider is silent.
   const stopAt = Date.now() + 200_000;
@@ -239,7 +281,7 @@ async function dispatchChannel(
     if (!deliveries.length) continue;
     const { userId, user } = deliveries[0];
     if (channel === NotificationChannel.EMAIL && !user.emailVerifiedAt) {
-      await skip(claimed, "Email address is not verified");
+      await skip(claimed, "emailUnverified");
       continue;
     }
     const followed: typeof deliveries = [];
@@ -256,9 +298,7 @@ async function dispatchChannel(
         if (!follower?.present) {
           await skip(
             [delivery.id],
-            delivery.event.artistId
-              ? "Artist watch is no longer enabled"
-              : "Festival alert is no longer enabled",
+            delivery.event.artistId ? "artistAlertOff" : "festivalAlertOff",
           );
           continue;
         }
@@ -285,7 +325,7 @@ async function dispatchChannel(
           });
     const endpoint = subscription?.endpoint;
     if (!endpoint) {
-      await skip(ids, "No active channel subscription");
+      await skip(ids, "noChannel");
       continue;
     }
     try {

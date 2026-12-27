@@ -8,7 +8,11 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import * as localPlanner from "../components/LocalPlanner.tsx";
-import { favoriteArtistSlug, toggleFavoriteArtist } from "../lib/favorite-artists.ts";
+import {
+  favoriteArtistSlug,
+  presentArtistSlugs,
+  toggleFavoriteArtist,
+} from "../lib/favorite-artists.ts";
 import { uniqueFavoriteSlugs } from "../lib/discovery-sort.ts";
 
 test("canonical and unambiguous legacy names share one preference; ambiguous names stay untouched", () => {
@@ -25,6 +29,20 @@ test("canonical and unambiguous legacy names share one preference; ambiguous nam
   assert.deepEqual(toggleFavoriteArtist(["Shared Name"], "one", aliases), [
     "Shared Name",
     "artist:one",
+  ]);
+});
+
+test("a saved filter names a joined record under its present address, and each artist once", () => {
+  const joined = { "artist:old": "present", "Old Name": "other" };
+  assert.deepEqual(presentArtistSlugs(["old", "present", "one"], joined), ["present", "one"]);
+  assert.deepEqual(presentArtistSlugs([], joined), []);
+});
+
+test("a favourite of a joined record counts for the artist that it was joined into", () => {
+  const slugs = { "artist:old": "one" };
+  assert.equal(favoriteArtistSlug("artist:old", slugs), "one");
+  assert.deepEqual(toggleFavoriteArtist(["artist:old", "artist:two"], "one", slugs), [
+    "artist:two",
   ]);
 });
 

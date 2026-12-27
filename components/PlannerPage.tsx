@@ -1,12 +1,12 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import { namedFavorites } from "@/lib/favorite-artists";
+import { namedFavorites, presentArtistSlugs } from "@/lib/favorite-artists";
 import Link from "./CatalogLink";
 import { useEffect, useRef, useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
 import { maxPlaylistArtists, maxPlaylistFestivals, playlistLineup } from "@/lib/playlist-selection";
-import type { DiscoveryLineups } from "@/lib/discovery-sort";
+import { discoveryFavoriteSlugs, type DiscoveryLineups } from "@/lib/discovery-sort";
 import type { Festival } from "@/lib/domain/festival";
 import { useLocalPlanner, type Attendance } from "./LocalPlanner";
 import { PlannerReset } from "./PlannerReset";
@@ -456,16 +456,10 @@ export function PlannerPage({
   const emptyFestivals = selected.flatMap(({ festivalSlug }) =>
     hasRoster(festivalSlug) ? [] : [currentBySlug.get(festivalSlug)!.name],
   );
-  const excluded = new Set(p.playlistExcludedArtists ?? []);
-  const favorites = new Set(
-    p.favoriteArtists.map((key) =>
-      key.startsWith("artist:")
-        ? key.slice("artist:".length)
-        : Object.hasOwn(lineups.legacyFavoriteSlugs, key)
-          ? lineups.legacyFavoriteSlugs[key]
-          : undefined,
-    ),
+  const excluded = new Set(
+    presentArtistSlugs(p.playlistExcludedArtists ?? [], lineups.legacyFavoriteSlugs),
   );
+  const favorites = discoveryFavoriteSlugs(p.favoriteArtists, lineups);
   const labelCount = new Map<string, number>();
   for (const { name } of candidates) labelCount.set(name, (labelCount.get(name) ?? 0) + 1);
   const artistLabel = (slug: string, name: string) =>
@@ -490,6 +484,11 @@ export function PlannerPage({
       ? playlist
       : undefined;
 
+  function toggleArtist(slug: string) {
+    const next = new Set(excluded);
+    if (!next.delete(slug)) next.add(slug);
+    p.setPlaylistExclusions([...next]);
+  }
   function selectArtists(favoritesOnly: boolean) {
     const next = new Set(excluded);
     for (const { slug } of candidates) {
@@ -783,7 +782,7 @@ export function PlannerPage({
                         type="checkbox"
                         disabled={selectionLocked}
                         checked={!excluded.has(slug)}
-                        onChange={() => p.togglePlaylistArtist(slug)}
+                        onChange={() => toggleArtist(slug)}
                       />
                       <span>{artistLabel(slug, name)}</span>
                     </label>

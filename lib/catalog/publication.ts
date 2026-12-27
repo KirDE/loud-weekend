@@ -16,7 +16,7 @@ import { isFestivalLink, removedActs } from "../festival-input.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { nearArtistIndex, nearNameReason } from "./artist-near-names.ts";
 import { artistSlug } from "./artist-slug.ts";
-import { createArtist } from "./new-artist.ts";
+import { createArtist, freeArtistSlug } from "./new-artist.ts";
 import {
   createPublication,
   type PublicationEffects,
@@ -176,6 +176,7 @@ function artistResolver(db: Database, observedAt: Date) {
       select: { id: true, slug: true, name: true, aliases: true },
     });
     return {
+      all,
       lookup: artistAliasIndex(all, { orthography: true }),
       near: nearArtistIndex(all),
     };
@@ -183,7 +184,7 @@ function artistResolver(db: Database, observedAt: Date) {
   let snapshot: ReturnType<typeof load> | undefined;
   const index = () => (snapshot ??= load());
   const ensure = async (name: string, requireNew = false) => {
-    const { lookup, near } = await index();
+    const { all, lookup, near } = await index();
     const slug = artistSlug(name);
     const matches = lookup(name);
     if (matches.length > 1) throw catalogueConflict(`Ambiguous artist identity for ${name}`);
@@ -195,7 +196,12 @@ function artistResolver(db: Database, observedAt: Date) {
     const rivals = near(name);
     if (rivals.length) throw catalogueConflict(nearNameReason(name, rivals));
     if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
-    const created = await createArtist(db, { slug, name, observedAt });
+    const created = await createArtist(db, {
+      slug: await freeArtistSlug(db, slug, all),
+      name,
+      observedAt,
+    });
+    all.push(created);
     lookup.add(created);
     near.add(created);
     return created;

@@ -47,6 +47,7 @@
     "test:persistence-db": "node scripts/run-test-suite.mjs persistence-db",
     "pretest:persistence-db": "node scripts/prepare-test-db.mjs",
     "artists:add-alias": "node scripts/add-artist-aliases.mjs",
+    "artists:join": "node scripts/join-artists.mjs",
     "artists:near-names": "node scripts/near-artist-names.mjs",
     "lineup-days:import": "node scripts/import-lineup-days.mjs",
     "lint": "npm run lint:js && npm run lint:css && npm run lint:format && npm run lint:lines",

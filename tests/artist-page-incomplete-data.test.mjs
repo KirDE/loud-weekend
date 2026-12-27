@@ -37,6 +37,7 @@ const row = {
   topTracks: [],
   recentSetlists: [],
   provenance: [],
+  formerArtists: [],
   freshness: {},
 };
 

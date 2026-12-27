@@ -21,6 +21,7 @@ export const watchedTables = [
   "FestivalPlaylist",
   "FestivalPlaylistLink",
   "Artist",
+  "FormerArtist",
   "ArtistIdentity",
   "ArtistLink",
   "ArtistProvenance",

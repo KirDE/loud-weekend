@@ -61,6 +61,37 @@ test("domain types and DB catalogue repository do not depend on live data module
   assert.doesNotMatch(repository, /from\s*["'][^"']*data\//);
 });
 
+/** An entry of a map or a list that leads from a short name to one page or identifier at a provider. */
+const providerEntry = new RegExp(
+  String.raw`["']?\b[\w-]+["']?\s*[:,]\s*\{?[^\n{}]*["'\x60](?:` +
+    String.raw`(https?://[^/"'\s]+/)[^"'\s?#]*[a-z\d]/?|[\w-]+-[\da-f]{6,}\.html|` +
+    String.raw`(?=[A-Za-z]*\d)[A-Za-z\d]{22}|(?:PL|UC|OL)[\w-]{16,})["'\x60]`,
+  "g",
+);
+/** Three entries of one provider make a map. A list of the providers themselves is none. */
+function holdsProviderMap(source: string) {
+  const entries = Map.groupBy(source.matchAll(providerEntry), ([, site]) => site);
+  return entries.values().some(({ length }) => length >= 3);
+}
+
+test("no code holds a map from festivals or artists to their pages at a provider", async () => {
+  const map = (page: (slug: string) => string) =>
+    ["first-fest", "second", "third"].map((slug) => `  "${slug}": ${page(slug)},`).join("\n");
+  for (const page of [
+    (slug: string) => `"${slug}-13d6bd4d.html"`,
+    (slug: string) => `"https://provider.example/festivals/${slug}/"`,
+    () => '{ spotify: "0123456789abcdefABCDEF" }',
+  ])
+    assert.ok(holdsProviderMap(map(page)));
+  const pairs = map((slug) => `"https://provider.example/${slug}"`).replaceAll(":", ",");
+  assert.ok(holdsProviderMap(pairs.replaceAll("https,", "https:")));
+
+  const found = [];
+  for await (const file of glob("{app,components,lib}/**/*.{ts,tsx,mjs}"))
+    if (holdsProviderMap(await readFile(file, "utf8"))) found.push(file);
+  assert.deepEqual(found, []);
+});
+
 test("the production importer selects no behaviour by festival, edition or source", async () => {
   const entries = [
     "scripts/ingest-festivals.mjs",

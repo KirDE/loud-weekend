@@ -142,9 +142,12 @@ export async function readPublicAnnouncements(
     ? Prisma.sql`AND publication."createdAt" >= ${new Date(Date.now() - filters.days * 86_400_000)}`
     : Prisma.empty;
   const artist = filters.artist
-    ? Prisma.sql`AND publication."affectedArtistIds" @> ARRAY[
-        (SELECT id FROM "Artist" WHERE slug = ${filters.artist})
-      ]::text[]`
+    ? Prisma.sql`AND publication."affectedArtistIds" && ARRAY(
+        SELECT id FROM "Artist" WHERE slug = ${filters.artist}
+        UNION ALL
+        SELECT former.id FROM "FormerArtist" former JOIN "Artist" artist ON artist.id = former."artistId"
+        WHERE artist.slug = ${filters.artist}
+      )`
     : Prisma.empty;
   const offset = (filters.page - 1) * pageSize;
   // Join exact edition identity before paginating; select only approved public facts.
