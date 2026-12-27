@@ -958,7 +958,13 @@ export function verifyRoleBoundStoredCandidate(
   const hasAdmission =
     ticketSupplement !== undefined || (!!optional && facts.ticketStatus !== undefined);
   const pageAdmission = !!completeCandidate && !ticket && facts.ticketStatus !== undefined;
-  if (pageAdmission && !ordinaryStock.safeParse(facts.ticketStatus).success) return blocked;
+  // Free admission needs no shop, so nothing can contradict it there. The publication accepts it from the entry only.
+  const freeAdmission =
+    facts.ticketStatus === "free" &&
+    facts.ticketsUrl === undefined &&
+    declaredRoles?.ticketStatus === "entry";
+  if (pageAdmission && !freeAdmission && !ordinaryStock.safeParse(facts.ticketStatus).success)
+    return blocked;
   let roles = declaredRoles;
   if (optional && !ticket && (facts.ticketStatus !== undefined || facts.ticketsUrl !== undefined))
     return wrongCapture;

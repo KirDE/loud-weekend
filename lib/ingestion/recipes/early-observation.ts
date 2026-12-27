@@ -59,8 +59,8 @@ const lockWaitingSource = (
     now: Date;
     also: Prisma.Sql;
   },
-) => tx.$queryRaw<{ nextRunAt: Date }[]>`
-  SELECT "nextRunAt" FROM "FestivalSource" s
+) => tx.$queryRaw<{ nextRunAt: Date; lastAttemptAt: Date }[]>`
+  SELECT "nextRunAt", "lastAttemptAt" FROM "FestivalSource" s
   WHERE s.id = ${sourceId} AND "editionId" = ${editionId}
     AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
       AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
@@ -190,18 +190,23 @@ export async function recheckRecipeSource(
           editionId,
           now,
           also: Prisma.sql`"consecutiveFailures" = 0 AND ${healthy(now)}
-            AND "lastAttemptAt" <= ${new Date(now.getTime() - recheckPauseMinutes * 60_000)}`,
+            AND "lastAttemptAt" IS NOT NULL`,
         });
         if (!source) throw conflict;
+        // The request often follows the review of the last check. The site gets its pause all the same.
+        const pauseEnd = source.lastAttemptAt.getTime() + recheckPauseMinutes * 60_000;
+        const nextRunAt = new Date(
+          Math.min(source.nextRunAt.getTime(), Math.max(now.getTime(), pauseEnd)),
+        );
         const receipt = {
           sourceId,
           editionId,
           revision,
           generation,
           originalNextRunAt: source.nextRunAt.toISOString(),
-          scheduledAt: now.toISOString(),
+          scheduledAt: nextRunAt.toISOString(),
         };
-        await tx.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: now } });
+        await tx.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt } });
         const audit = await tx.adminAuditEntry.create({
           data: {
             actorId,
