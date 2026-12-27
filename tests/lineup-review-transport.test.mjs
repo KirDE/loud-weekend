@@ -577,7 +577,8 @@ test("the edition facts decision covers its own event and returns only a consist
   const open = { ...pass, status: "available", stockText: "199 EUR" };
   const friday = { ...pass, key: "friday", kind: "day_pass" };
   assert.deepEqual(inspect(tickets(pass, friday)), tickets(pass, friday));
-  assert.deepEqual(inspect(tickets(open)), tickets(open));
+  const inclusive = { ...open, price: { ...pass.price, fees: "included" } };
+  for (const fact of [open, inclusive]) assert.deepEqual(inspect(tickets(fact)), tickets(fact));
   for (const facts of [
     [pass, pass],
     [{ ...pass, status: "available" }],
@@ -585,6 +586,7 @@ test("the edition facts decision covers its own event and returns only a consist
     [{ ...pass, stockText: "199 EUR" }],
     [{ ...pass, price: { amountMinor: 199.5, currency: "EUR" } }],
     [{ ...pass, price: { amountMinor: 19900 } }],
+    [{ ...pass, price: { ...pass.price, fees: "none" } }],
     [{ ...friday, days: 1 }],
     [{ ...pass, kind: "parking" }],
     Array.from({ length: 21 }, (_, index) => ({ ...pass, key: "pass-" + index })),

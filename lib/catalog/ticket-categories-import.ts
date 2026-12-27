@@ -27,7 +27,10 @@ export const ticketCategoriesObservation = z.strictObject({
           kind,
           label,
           status,
-          price: price.unwrap().omit({ fees: true }).optional(),
+          price: price
+            .unwrap()
+            .extend({ fees: z.literal("included").optional() })
+            .optional(),
           saleDateText: saleDateText.unwrap().optional(),
           excerpt,
           days,
@@ -57,7 +60,7 @@ function proposalOf(record: TicketCategoriesObservation, observedAt: string) {
     offers: record.facts.map(({ key, price: observed, ...fact }) => ({
       ...fact,
       key: `${festivalSlug}-${editionYear}-${fact.kind}-${key}`,
-      price: observed ? { ...observed, fees: "unknown" } : null,
+      price: observed ? { ...observed, fees: observed.fees ?? "unknown" } : null,
       saleDateText: fact.saleDateText ?? null,
       sourceUrl,
       observedAt,

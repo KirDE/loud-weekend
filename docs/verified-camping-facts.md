@@ -76,7 +76,8 @@ source daily, because the page shows approved categories for 48 hours after the 
   `stockText`, the words in the excerpt that put it on ordinary sale. A price or a purchase link proves no
   stock, so the status is `unknown` otherwise.
 - `price` (optional): `amountMinor` in the smallest unit and `currency` as the page states it. Without a clear
-  price, leave it out. A crossed-out or later price is not the current one.
+  price, leave it out. A crossed-out or later price is not the current one. Add `fees: "included"` only when the
+  page says that the price contains the ticket or service fees.
 - `days` (optional): the length of a pass that the page states. A day pass has none.
 - `saleDateText` (optional) and `excerpt`: the words of the page. Keep the excerpt short and free of text that
   changes with each visit, because every difference needs a new decision.

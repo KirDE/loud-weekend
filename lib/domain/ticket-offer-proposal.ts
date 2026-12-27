@@ -7,7 +7,7 @@ export type TicketOfferProposal = {
   kind: "full_pass" | "day_pass" | "standard_pass" | "camping" | "vip";
   label: string;
   status: "available" | "sold_out" | "not_on_sale" | "unknown";
-  price: { amountMinor: number; currency: string; fees: "unknown" } | null;
+  price: { amountMinor: number; currency: string; fees: "unknown" | "included" } | null;
   // Unqualified source prose (e.g. no year/time zone) is not a timestamp.
   saleDateText: string | null;
   sourceUrl: string;

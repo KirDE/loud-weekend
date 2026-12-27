@@ -12,7 +12,8 @@ export const ticketOfferFields = z
       .object({
         amountMinor: z.number().int().min(0).max(999_999_999),
         currency: z.string().refine(isCurrency),
-        fees: z.literal("unknown"),
+        // "included" only when the source says that the price contains its ticket fees.
+        fees: z.enum(["unknown", "included"]),
       })
       .strict()
       .nullable(),

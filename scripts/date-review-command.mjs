@@ -355,7 +355,8 @@ const validFact = {
     (price === undefined ||
       (Number.isSafeInteger(price?.amountMinor) &&
         price.amountMinor >= 0 &&
-        matches(price.currency, /^[A-Z]{3}$/))) &&
+        matches(price.currency, /^[A-Z]{3}$/) &&
+        (price.fees === undefined || price.fees === "included"))) &&
     (days === undefined || (Number.isInteger(days) && days > 0 && kind !== "day_pass")) &&
     (saleDateText === undefined || matches(saleDateText, /^[^\p{Cc}]{1,120}$/u)) &&
     (status === "available") === (stockText !== undefined) &&
