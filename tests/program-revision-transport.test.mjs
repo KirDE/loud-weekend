@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { eventPrompt } from "../scripts/import-event-receiver.mjs";
+import { eventPrompt } from "../lib/ingestion/import-event-instructions.ts";
 import { runProgramRevisionClient } from "../scripts/lineup-review-client.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import { textSha256 } from "../scripts/program-repair-command.mjs";

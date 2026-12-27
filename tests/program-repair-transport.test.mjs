@@ -12,7 +12,9 @@ import {
   REPAIR_REQUEST_BYTES,
   RECIPE_REQUEST_BYTES,
 } from "../lib/ingestion/program-budgets.ts";
-import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
+import { eventPrompt } from "../lib/ingestion/import-event-instructions.ts";
+import { agentReply } from "./support/import-agent.mjs";
+import { receiveEvent } from "../scripts/import-event-receiver.mjs";
 import { runProgramRepairClient } from "../scripts/lineup-review-client.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
@@ -598,7 +600,7 @@ test("the receiver keeps the event retryable while its repair tool is unavailabl
     const receiver = { apiConfig, stateDir: join(root, "state"), runbook: "/runbooks/importer" };
     const submitted = [];
     const deps = {
-      fetch: async () => Response.json({ ready: true }),
+      fetch: async (url) => agentReply(url),
       lineupToolAvailable: async () => false,
       submit: async (job) => {
         submitted.push(job);
