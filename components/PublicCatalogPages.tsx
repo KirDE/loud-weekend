@@ -39,8 +39,6 @@ import { CorrectionReportForm } from "./CorrectionReportForm";
 import { ticketPresentation } from "@/lib/tickets";
 import { pluralForm } from "@/lib/festival-count";
 
-// Public route bodies use the selected UI language; their server routes and SEO
-// metadata remain independent of the saved preference and unchanged.
 const copy = {
   en: {
     editions: "FESTIVAL EDITIONS",
@@ -440,7 +438,7 @@ export function FestivalEditionContent({
   const sourceNotes = editionSourceNotes(item.provenance, fieldChanges);
   return (
     <div className="detailPage">
-      <Link className="back" href={`/${language}/editions/${item.editionYear}/`}>
+      <Link className="back" href={`/editions/${item.editionYear}/`}>
         {t.backEdition(item.editionYear)}
       </Link>
       <section className="detailHero editionDetailHero">
@@ -470,7 +468,7 @@ export function FestivalEditionContent({
       </section>
       {hasCurrentEdition && (
         <p>
-          <Link className="textLink" href={`/${language}/festivals/${item.slug}/`}>
+          <Link className="textLink" href={`/festivals/${item.slug}/`}>
             {t.mainPage}
           </Link>
         </p>

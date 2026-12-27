@@ -54,7 +54,7 @@ export function EditionHistory({
         <p>{copy.empty}</p>
       )}
       <p>
-        <Link href={`/${language}/announcements/`}>{copy.timeline}</Link>
+        <Link href="/announcements/">{copy.timeline}</Link>
       </p>
     </CollapsibleSection>
   );

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 async function expectFeedback(page, locator) {
   await locator.scrollIntoViewIfNeeded();
@@ -27,7 +28,8 @@ for (const locale of ["en", "de", "ru"]) {
       if (!localStorage.getItem("festival-radar-planner-v1"))
         localStorage.setItem("festival-radar-planner-v1", JSON.stringify(value));
     }, preserved);
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const cards = await page.locator(".festivalCard").count();
     expect(cards).toBeGreaterThan(0);
@@ -87,7 +89,8 @@ for (const locale of ["en", "de", "ru"]) {
       page,
     }) => {
       await page.setViewportSize({ width, height: 1000 });
-      await page.goto(`/${locale}/`);
+      await chooseLanguage(page, locale);
+      await page.goto("/");
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
       const artistPicker = page.locator(".discoveryArtistPicker");
       await artistPicker.locator("summary").click();
@@ -111,9 +114,7 @@ for (const locale of ["en", "de", "ru"]) {
         .locator(".accountPopover button:visible:not(:disabled)")
         .all())
         await expectFeedback(page, button);
-      await page.goto(
-        `/${locale}/festivals/${process.env.FEEDBACK_FESTIVAL_SLUG || "synthetic-fest"}/`,
-      );
+      await page.goto(`/festivals/${process.env.FEEDBACK_FESTIVAL_SLUG || "synthetic-fest"}/`);
       for (const selector of [
         ".localActions select",
         ".favoriteButton",
@@ -139,7 +140,8 @@ for (const locale of ["en", "de", "ru"]) {
 
 for (const locale of ["en", "de", "ru"]) {
   test(`footer language picker aligns without overflow (${locale})`, async ({ page }) => {
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     for (const width of [320, 375, 700, 850, 1100, 1101, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.locator(".siteFooter").scrollIntoViewIfNeeded();

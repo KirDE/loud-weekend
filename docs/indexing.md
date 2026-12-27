@@ -4,12 +4,12 @@
 database. After an approved release, run `node scripts/check-indexing.mjs`
 from an installed checkout to check the public site without credentials. It
 checks the default robots group and sitemap reference, XML structure, unique
-canonical URLs in supported public route classes, non-future modification
-dates, and reciprocal EN/DE/RU
-alternatives. It checks Googlebot, Bingbot and OAI-SearchBot access to every URL in the
+canonical URLs in supported public route classes, and non-future modification
+dates. No URL may name a language, and an old address with one must lead to the
+page without it in one permanent redirect. The checker tests Googlebot, Bingbot and OAI-SearchBot access to every URL in the
 sitemap against the fetched robots.txt rules, but requests HTML only for a
 bounded sample. The HTML request uses Next.js's non-streaming metadata mode
-and checks that canonical and hreflang links are in the document head. A
+and checks that the canonical link is in the document head. A
 redirect, error document or incomplete response is a
 failed check, not evidence that indexing is healthy. On the public origin the
 checker also verifies HTTP/www and legacy-host redirects without following them.
@@ -31,10 +31,22 @@ database timestamps. Pages without supporting modification evidence omit
 ## Page metadata
 
 Each indexable page declares its own canonical URL. The root layout sets none, because every page
-without one would then name the home page. Use `localizedAlternates()` for the language links of a page that
-exists with and without a language prefix. Link previews repeat the page's title and description
+without one would then name the home page. Link previews repeat the page's title and description
 unless the page sets its own `openGraph` values, so the root layout must not set preview text.
-A localized page without a description uses the localized site description from `app/[lang]/layout.tsx`.
+A page without a description uses the localized site description from `app/layout.tsx`.
+
+## One address for every language
+
+A page has one address, whatever its language, so there are no `hreflang` links and no manifests per language. The
+canonical URL is this address. The [README](../README.md#language-preferences) describes how a page gets its language.
+
+The consequence for search engines: their crawlers usually send no `Accept-Language`, so they receive and index the
+English page. The German and Russian texts are no longer in the index and cannot be found by their words. Visitors
+from a search result still get the page in their own language. This was decided in
+[#1108](https://github.com/KirDE/loud-weekend/issues/1108). Until December 2026 each page also had an
+address with `/en/`, `/de/` or `/ru/`. These redirect permanently, and search engines replace them step by
+step. Expect the number of indexed pages to fall accordingly. Keep the redirects, because
+sent messages, bookmarks and other sites still use the old addresses.
 
 ## Artist pages
 
@@ -59,7 +71,7 @@ application log together with the error. An error that happened only in the brow
 ## Edition detail metadata
 
 Festival series and exact-year dossiers use the same public-fact description
-and MusicEvent projection. An exact-year dossier declares its own localized
+and MusicEvent projection. An exact-year dossier declares its own
 year URL in canonical metadata and, when present, in JSON-LD, not the series URL.
 Paused editions or editions without a valid start date and date range emit no
 MusicEvent; they retain their normal page, metadata and canonical URL. Unknown
@@ -102,7 +114,7 @@ of the last change. The feed does not belong in the sitemap.
 2. In [Google Search Console](https://support.google.com/webmasters/answer/7451001),
    choose the verified property and inspect the sitemap's status and discovered
    URL count. Use [URL Inspection](https://support.google.com/webmasters/answer/9012289)
-   on one festival and artist per locale and one archived edition. Compare the
+   on one festival, one artist and one archived edition. Compare the
    declared and Google-selected canonical, the last crawl and indexing state.
 3. In Bing Webmaster Tools, check the submitted sitemap's status and use
    [URL Inspection](https://www.bing.com/webmasters/help/url-inspection-55a30305)

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const storageKey = "festival-radar-planner-v1";
 const legacyFilters = {
@@ -64,7 +65,7 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
     },
     { key: storageKey, filters: legacyFilters },
   );
-  await page.goto("/en/");
+  await page.goto("/");
   await expectFilters(page, {
     ...legacyFilters,
     genre: "all",
@@ -91,7 +92,7 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
   await expect(page.locator(".festivalCard")).toHaveCount(0);
 
   expect((await register(page, baseURL, credentials)).status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("button", { name: "Sync now", exact: true }).click();
   await expect(page.getByText("Everything is synchronized.")).toBeVisible();
   const document = await page.request.get("/api/sync/saved-filters/");
@@ -108,15 +109,16 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
         })
       ).ok(),
     ).toBe(true);
-    await secondPage.goto("/en/planner/");
+    await secondPage.goto("/planner/");
     await secondPage
       .getByRole("button", { name: "Use account data on this device", exact: true })
       .click();
     await expect(secondPage.getByText("Everything is synchronized.")).toBeVisible();
-    await secondPage.goto("/en/");
+    await secondPage.goto("/");
     await expectFilters(secondPage, activeFilters);
     await expect(secondPage.locator(".festivalCard")).toHaveCount(0);
-    await secondPage.goto("/de/");
+    await chooseLanguage(secondPage, "de");
+    await secondPage.goto("/");
     await expect
       .poll(() =>
         secondPage.evaluate(
@@ -128,7 +130,8 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
     await expect(secondPage.locator(".festivalCard")).toHaveCount(0);
 
     // Leave the second device on the same planner page while the first device saves.
-    await secondPage.goto("/en/planner/");
+    await chooseLanguage(secondPage, "en");
+    await secondPage.goto("/planner/");
     const pull = secondPage.getByRole("button", {
       name: "Use account data on this device",
       exact: true,
@@ -239,7 +242,7 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
     await pull.click();
     await expect(secondPage.getByText("Everything is synchronized.")).toBeVisible();
     await secondPage.unroute(plansRoute);
-    await secondPage.goto("/en/");
+    await secondPage.goto("/");
     await expectFilters(secondPage, latest);
     await expect(secondPage.locator(".festivalCard h2")).toHaveText(["Synthetic Fest"]);
   } finally {
@@ -281,7 +284,7 @@ test("taking remote favorites leaves unrelated unsynced planner data on this dev
   const { document: baseline } = await initial.json();
   expect(baseline.revision).toBe(1);
 
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   // This button becomes enabled only after the React panel has loaded the account document.
   await expect(
     page.getByRole("button", { name: "Use account data on this device", exact: true }),
@@ -370,7 +373,7 @@ test("keeping this device during a sync conflict sends the newest local attendan
     password: "synthetic conflict test password",
   };
   expect((await register(page, baseURL, credentials)).status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const attendance = page.locator(".planList select");
   await expect(attendance).toHaveValue("going");
   const sync = page.getByRole("button", { name: "Sync now", exact: true });
@@ -418,7 +421,7 @@ test("taking a remote plan preserves attendance changed while the account read i
     password: "synthetic conflict test password",
   };
   expect((await register(page, baseURL, credentials)).status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const sync = page.getByRole("button", { name: "Sync now", exact: true });
   await sync.click();
   await expect(page.getByText("Everything is synchronized.")).toBeVisible();
@@ -488,7 +491,7 @@ test("pull finds the first account document created after the planner opened", a
     password: "synthetic filter test password",
   };
   expect((await register(page, baseURL, credentials)).status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const pull = page.getByRole("button", { name: "Use account data on this device", exact: true });
 
   // The panel reads the whole account first, and the test server compiles these routes on demand.
@@ -531,7 +534,7 @@ test("merging into the account leaves a newer device edit intact", async ({ page
     password: "synthetic merge test password",
   };
   expect((await register(page, baseURL, credentials)).status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
 
   const writeStarted = Promise.withResolvers();
   const releaseWrite = Promise.withResolvers();
@@ -594,7 +597,7 @@ test("retrying a partial account merge keeps remote values already merged", asyn
   const loaded = page.waitForResponse(
     (response) => response.url().includes(favoritesUrl) && response.request().method() === "GET",
   );
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   expect((await loaded).status()).toBe(200);
   const plansRoute = "**/api/sync/plans*";
   await page.route(plansRoute, (route) =>
@@ -633,7 +636,7 @@ test("keeping this device in a merge conflict also preserves the merged account 
     password: "synthetic merge test password",
   };
   expect((await register(page, baseURL, credentials)).status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const sync = page.getByRole("button", { name: "Sync now", exact: true });
   await sync.click();
   await expect(page.getByText("Everything is synchronized.")).toBeVisible();
@@ -699,7 +702,7 @@ test("an invalid account write acknowledgement cannot replace device choices", a
   const loaded = page.waitForResponse(
     (response) => response.url().includes(favoritesUrl) && response.request().method() === "GET",
   );
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   expect((await loaded).status()).toBe(200);
   const merge = page.getByRole("button", {
     name: "Merge this device into my account",

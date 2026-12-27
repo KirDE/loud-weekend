@@ -1,12 +1,10 @@
-import { headers } from "next/headers";
 import { ErrorPage } from "@/components/ErrorPage";
 import { errorPageCopy } from "@/lib/error-page-copy";
-import { isLanguage } from "@/lib/language-preference";
+import { requestLanguage } from "@/lib/request-language";
 
 export async function generateMetadata() {
-  const language = (await headers()).get("x-festival-locale");
   return {
-    title: errorPageCopy[isLanguage(language) ? language : "en"].missingTitle,
+    title: errorPageCopy[await requestLanguage()].missingTitle,
     robots: { index: false },
   };
 }

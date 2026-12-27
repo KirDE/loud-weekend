@@ -60,7 +60,7 @@ function render(language, data) {
 }
 
 for (const [lang, t] of Object.entries(copy)) {
-  const link = new RegExp(`<a[^>]*href="/${lang}/?"[^>]*>${t.link}</a>`);
+  const link = new RegExp(`<a[^>]*href="/"[^>]*>${t.link}</a>`);
   test(`${lang}: unavailable catalogue is announced without publishing empty or zero coverage`, () => {
     const html = render(lang, undefined);
     assert.ok(html.includes(`<p role="status">${t.unavailable}`));

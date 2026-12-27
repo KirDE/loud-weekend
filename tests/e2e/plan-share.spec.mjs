@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: [
@@ -56,7 +57,8 @@ for (const [language, [consent, create, revoke]] of Object.entries(copy)) {
       }
       await route.fulfill({ json: { share } });
     });
-    await page.goto(`/${language}/planner/`);
+    await chooseLanguage(page, language);
+    await page.goto("/planner/");
     const createLink = page.getByRole("button", { name: create, exact: true });
     await expect(createLink).toBeDisabled();
     await page.getByRole("checkbox", { name: consent }).check();
@@ -96,7 +98,7 @@ test("the first plan link saves attendance for other seasons before it is create
     if (route.request().method() === "POST") writes.push(["share"]);
     return route.fulfill({ json: { share: null } });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("checkbox", { name: copy.en[0] }).check();
   await page.getByRole("button", { name: copy.en[1], exact: true }).click();
   await expect.poll(() => writes.at(-1)).toEqual(["share"]);

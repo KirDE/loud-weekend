@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect as baseExpect, test } from "@playwright/test";
-import { LANGUAGE_PREFERENCE_KEY } from "../../lib/language-preference.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { createCheckedSource } from "../support/checked-source.ts";
@@ -153,7 +153,7 @@ for (const language of ["en", "de", "ru"])
     baseURL,
   }) => {
     await signIn(context, baseURL, "browser-editor@example.test", "EDITOR");
-    await context.addCookies([{ name: LANGUAGE_PREFERENCE_KEY, value: language, url: baseURL }]);
+    await chooseLanguage(context, language);
     for (const [path, shown] of [
       ["/admin/?section=diagnostics", page.locator(`#source-${failing.sourceId}`)],
       [`/admin/sources/${failing.sourceId}/`, page.getByText("Checked festival 2027")],

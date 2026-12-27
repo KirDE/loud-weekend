@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const festivalSlug = "venue-fixture";
 const sourceUrl = "https://venue-fixture.example/about";
@@ -69,7 +70,8 @@ test("the public map shows only an approved venue of the selected edition", asyn
       );
 
     const venueInMapList = async (page, lang) => {
-      await page.goto(`/${lang}/planner/`);
+      await chooseLanguage(page, lang);
+      await page.goto("/planner/");
       const list = page.locator(".mapTextList");
       await list.locator("summary").click();
       return list
@@ -79,7 +81,7 @@ test("the public map shows only an approved venue of the selected edition", asyn
     };
 
     const eventPlace = async (page, lang, path = "") => {
-      await page.goto(`/${lang}/festivals/${festivalSlug}/${path}`);
+      await page.goto(`/festivals/${festivalSlug}/${path}`);
       const event = JSON.parse(
         await page.locator('script[type="application/ld+json"]').textContent(),
       );

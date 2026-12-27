@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const longName = "Synthetic" + "VeryLongCityName".repeat(7);
 const city = {
@@ -37,7 +38,8 @@ for (const [language, [region, empty, unavailable]] of Object.entries({
           : { json: { available: true, places: query === "empty" ? [] : [city, postal] } },
       );
     });
-    await page.goto(`/${language}/`);
+    await chooseLanguage(page, language);
+    await page.goto("/");
     await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
     const panel = page.locator(".originSearch");
     await panel.locator("summary").click();

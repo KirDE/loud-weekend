@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const locales = {
   en: {
@@ -37,9 +38,10 @@ for (const [locale, copy] of Object.entries(locales)) {
   test(`${locale} planner renders localized navigation, headings and controls`, async ({
     page,
   }) => {
-    await page.goto(`/${locale}/planner/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/planner/");
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
-    await expect(page).toHaveURL(new RegExp(`/${locale}/planner/$`));
+    await expect(page).toHaveURL(/\/planner\/$/);
     await expect(page.getByRole("heading", { level: 1, name: copy.title })).toBeVisible();
     await expect(
       page.getByRole("navigation").getByText(copy.notifications, { exact: true }),

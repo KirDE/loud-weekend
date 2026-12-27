@@ -78,7 +78,7 @@ export async function POST(request: Request) {
     );
   const day = utcDay();
   const { locale } = parsed.data;
-  const path = await countedPath(db, parsed.data.path, locale);
+  const path = await countedPath(db, parsed.data.path);
   await db.analyticsDaily.upsert({
     where: { day_path_locale: { day, path, locale } },
     create: { day, path, locale, views: 1 },

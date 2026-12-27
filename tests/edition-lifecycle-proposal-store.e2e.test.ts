@@ -313,10 +313,8 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
     },
   });
   const pendingDates = await sitemapDates();
-  const prefixes = ["", "/en", "/de", "/ru"];
-  const homePaths = prefixes.map((prefix) => `${prefix}/`);
-  const dossierPaths = prefixes.map((prefix) => `${prefix}/festivals/${slug}/`);
-  for (const path of dossierPaths) assert.equal(pendingDates[path], previousDay.toISOString());
+  const dossierPath = `/festivals/${slug}/`;
+  assert.equal(pendingDates[dossierPath], previousDay.toISOString());
 
   const arrival = await db.editionArrivalFact.create({
     data: {
@@ -363,7 +361,7 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
   const approvalDate = rows[0].audit.createdAt.toISOString();
   const approvedSitemapDates = await sitemapDates();
   // Earlier integration tests may have published newer facts for another festival.
-  for (const path of [...homePaths, ...dossierPaths, "/countries/fr/"]) {
+  for (const path of ["/", dossierPath, "/countries/fr/"]) {
     const baseline = pendingDates[path];
     assert.ok(
       typeof baseline === "string" && baseline < approvalDate,

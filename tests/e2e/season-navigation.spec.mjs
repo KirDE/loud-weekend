@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: {
@@ -72,23 +73,15 @@ test("season navigation and local attendance use verified editions without repla
         },
       });
     }
-    for (const prefix of ["", "/en", "/de", "/ru"]) {
-      const response = await request.get(`${prefix}/festivals/synthetic-fest/2025/`, {
-        headers: { "user-agent": "Twitterbot/1.0" },
-      });
+    for (const language of ["en", "de", "ru"]) {
+      const headers = { "user-agent": "Twitterbot/1.0", "accept-language": language };
+      const response = await request.get("/festivals/synthetic-fest/2025/", { headers });
       expect(response.status()).toBe(404);
       const html = await response.text();
       expect(html).not.toContain("Synthetic Fest 2025");
-      expect(html).not.toContain("/api/social/en/festivals/synthetic-fest/2025/");
-    }
-    for (const prefix of ["", "/en", "/de", "/ru"]) {
-      expect(
-        (
-          await request.get(`${prefix}/festivals/synthetic-fest/2029/`, {
-            headers: { "user-agent": "Twitterbot/1.0" },
-          })
-        ).status(),
-      ).toBe(404);
+      expect(html).not.toContain(`/api/social/${language}/festivals/synthetic-fest/2025/`);
+      const unknown = await request.get("/festivals/synthetic-fest/2029/", { headers });
+      expect(unknown.status()).toBe(404);
     }
     const unpublishedSitemap = await (await request.get("/sitemap.xml")).text();
     expect(unpublishedSitemap).not.toContain("/festivals/synthetic-fest/2025/");
@@ -114,7 +107,8 @@ test("season navigation and local attendance use verified editions without repla
           },
           { planKey },
         );
-        await page.goto(`/${lang}/`);
+        await chooseLanguage(page, lang);
+        await page.goto("/");
         const readPlan = () =>
           page.evaluate((key) => JSON.parse(localStorage.getItem(key)), planKey);
         const remoteMutations = [];
@@ -130,11 +124,11 @@ test("season navigation and local attendance use verified editions without repla
         const calendar = page.locator("a[download$='-plan.ics']");
         const nav = page.getByRole("navigation", { name: t.nav });
         await expect(nav.getByRole("link")).toHaveText(["2028", "2027", "2026"]);
-        await page.goto(lang === "en" ? "/planner/" : `/${lang}/planner/`);
+        await page.goto("/planner/");
         await expect(nav.getByRole("link")).toHaveText(["2028", "2027", "2026"]);
         await nav.getByRole("link", { name: "2028", exact: true }).click();
         // The test server compiles the season route on its first navigation.
-        await expect(page).toHaveURL(new RegExp(`/${lang}/editions/2028/$`), { timeout: 15_000 });
+        await expect(page).toHaveURL(/\/editions\/2028\/$/, { timeout: 15_000 });
         await expect(page.getByRole("heading", { level: 1, name: t.heading })).toBeVisible();
         await expect(nav.getByRole("link", { name: "2028" })).toHaveAttribute(
           "aria-current",
@@ -179,12 +173,12 @@ test("season navigation and local attendance use verified editions without repla
         expect(remoteMutations).toEqual([]);
         expect((await readPlan()).attendance).toEqual({ "synthetic-fest": "going" });
         expect((await readPlan()).favoriteFestivals).toEqual(["synthetic-fest"]);
-        const editionResponse = await page.goto(`/${lang}/festivals/synthetic-fest/2026/`);
+        const editionResponse = await page.goto("/festivals/synthetic-fest/2026/");
         expect(editionResponse.status()).toBe(200);
         await expect(page.locator("html")).toHaveAttribute("lang", lang);
         await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
           "href",
-          `https://loudweekend.eu/${lang}/festivals/synthetic-fest/2026/`,
+          "https://loudweekend.eu/festivals/synthetic-fest/2026/",
         );
         const editionCalendar = page.getByRole("link", { name: t.editionCalendar });
         const [editionDownload] = await Promise.all([
@@ -198,7 +192,7 @@ test("season navigation and local attendance use verified editions without repla
         expect(editionIcs).toContain("DTSTART;VALUE=DATE:20260703");
         expect(editionIcs).not.toContain("20270703");
         await page.setViewportSize({ width: 1280, height: 900 });
-        await page.goto(`/${lang}/festivals/synthetic-fest/2028/`);
+        await page.goto("/festivals/synthetic-fest/2028/");
         await expect(page.locator("html")).toHaveAttribute("lang", lang);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
           1280,
@@ -211,12 +205,12 @@ test("season navigation and local attendance use verified editions without repla
           .getByRole("link")
           .filter({ hasText: /^←.*2028/ })
           .click();
-        await expect(page).toHaveURL(new RegExp(`/${lang}/editions/2028/$`));
+        await expect(page).toHaveURL(/\/editions\/2028\/$/);
         await expect(page.getByRole("heading", { level: 1, name: t.heading })).toBeVisible();
-        expect((await request.get(`/${lang}/festivals/synthetic-fest/02028/`)).status()).toBe(404);
-        expect((await request.get(`/fr/festivals/synthetic-fest/2028/`)).status()).toBe(404);
+        expect((await request.get("/festivals/synthetic-fest/02028/")).status()).toBe(404);
+        expect((await request.get("/fr/festivals/synthetic-fest/2028/")).status()).toBe(404);
         if (lang === "en") {
-          await page.goto("/en/planner/");
+          await page.goto("/planner/");
           await page.getByRole("button", { name: "Clear local data" }).click();
           await page.getByRole("button", { name: "Reset local plan" }).click();
           await expect.poll(async () => (await readPlan()).seasonAttendance).toBeUndefined();
@@ -232,22 +226,22 @@ test("season navigation and local attendance use verified editions without repla
         await context.close();
       }
 
-      const response = await request.get(`/${lang}/editions/2028/`, {
-        headers: { "user-agent": "Twitterbot/1.0" },
+      const response = await request.get("/editions/2028/", {
+        headers: { "user-agent": "Twitterbot/1.0", "accept-language": lang },
       });
       expect(response.status()).toBe(200);
       const html = await response.text();
-      expect(html).toContain(
-        `rel="canonical" href="https://loudweekend.eu/${lang}/editions/2028/"`,
-      );
-      expect(html).toContain('hrefLang="x-default" href="https://loudweekend.eu/editions/2028/"');
+      expect(html).toContain(`<html lang="${lang}"`);
+      expect(html).toContain(t.heading);
+      expect(html).toContain(`rel="canonical" href="https://loudweekend.eu/editions/2028/"`);
+      expect(html).not.toMatch(/hreflang/i);
     }
 
     for (const path of [
       "/editions/2029/",
       "/editions/02027/",
       "/editions/2e3/",
-      "/de/editions/future/",
+      "/editions/future/",
       "/fr/editions/2027/",
     ]) {
       expect(
@@ -258,7 +252,7 @@ test("season navigation and local attendance use verified editions without repla
     const sitemap = await request.get("/sitemap.xml");
     expect(sitemap.ok()).toBe(true);
     const xml = await sitemap.text();
-    expect(xml).toContain("https://loudweekend.eu/ru/editions/2028/");
+    expect(xml).toContain("https://loudweekend.eu/editions/2028/");
     expect(xml).not.toContain("/editions/2029/");
   } finally {
     await removeSeasons(db);
@@ -322,9 +316,9 @@ test("account sync restores only verified season attendance and never links its 
 
     const key = "2028:synthetic-fest";
     const plan = await first.newPage();
-    await plan.goto("/en/editions/2028/");
+    await plan.goto("/editions/2028/");
     await plan.getByRole("combobox", { name: /Synthetic Fest 2028$/ }).selectOption("maybe");
-    await plan.goto("/en/planner/");
+    await plan.goto("/planner/");
     const sync = plan.locator(".accountSync");
     const endpoint = "/api/sync/season-attendance/";
     expect((await (await first.request.get(endpoint)).json()).document).toBeNull();
@@ -363,14 +357,14 @@ test("account sync restores only verified season attendance and never links its 
     }
 
     const restored = await second.newPage();
-    await restored.goto("/en/planner/");
+    await restored.goto("/planner/");
     await restored.getByRole("button", { name: "Use account data on this device" }).click();
     await expect(restored.getByText("Everything is synchronized.", { exact: true })).toBeVisible();
-    await restored.goto("/en/editions/2028/");
+    await restored.goto("/editions/2028/");
     const attendance = restored.getByRole("combobox", { name: /Synthetic Fest 2028$/ });
     await expect(attendance).toHaveValue("maybe");
     await attendance.selectOption("");
-    await restored.goto("/en/planner/");
+    await restored.goto("/planner/");
     await restored.getByRole("button", { name: "Sync now" }).click();
     await expect(restored.getByText("Everything is synchronized.", { exact: true })).toBeVisible();
     const cleared = await (await second.request.get(endpoint)).json();
@@ -378,10 +372,10 @@ test("account sync restores only verified season attendance and never links its 
     await plan.reload();
     await sync.getByRole("button", { name: "Use account data on this device" }).click();
     await expect(sync.getByText("Everything is synchronized.", { exact: true })).toBeVisible();
-    await plan.goto("/en/editions/2028/");
+    await plan.goto("/editions/2028/");
     await expect(plan.getByRole("combobox", { name: /Synthetic Fest 2028$/ })).toHaveValue("");
     await plan.getByRole("combobox", { name: /Synthetic Fest 2028$/ }).selectOption("going");
-    await plan.goto("/en/planner/");
+    await plan.goto("/planner/");
     await expect(sync.getByRole("button", { name: "Sync now" })).toBeVisible();
     const favorite = (await (await second.request.get("/api/sync/favorites/")).json()).document;
     expect(
@@ -395,7 +389,7 @@ test("account sync restores only verified season attendance and never links its 
     await sync.getByRole("button", { name: "Sync now" }).click();
     await expect(sync.getByRole("alert")).toContainText("A newer version exists");
     await sync.getByRole("button", { name: "Use other device" }).click();
-    await plan.goto("/en/editions/2028/");
+    await plan.goto("/editions/2028/");
     await expect(plan.getByRole("combobox", { name: /Synthetic Fest 2028$/ })).toHaveValue("going");
     expect((await (await second.request.get(endpoint)).json()).document.payload).toEqual({
       seasonAttendance: {},
@@ -430,7 +424,8 @@ test("exact current edition ticket actions remain localized and keyboard accessi
             ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort(),
           );
           const page = await context.newPage();
-          const response = await page.goto(`/${lang}/festivals/synthetic-fest/2027/`);
+          await chooseLanguage(page, lang);
+          const response = await page.goto("/festivals/synthetic-fest/2027/");
           expect(response.status()).toBe(200);
           await expect(page.locator("html")).toHaveAttribute("lang", lang);
           const ticket = page.locator('a[data-ticket-status="low"]');

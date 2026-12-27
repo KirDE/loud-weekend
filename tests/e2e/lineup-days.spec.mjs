@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const sourceUrl = "https://festival.example.test/2027/by-day";
 const namesakeSlug = "cancelled-sample-artist-namesake";
@@ -90,10 +91,10 @@ for (const [language, labels] of Object.entries({
 })) {
   test(`${language} shows verified days independently of a timetable at 320px`, async ({
     page,
-    baseURL,
   }) => {
     await page.setViewportSize({ width: 320, height: 760 });
-    await page.goto(`/${language}/festivals/synthetic-fest/`);
+    await chooseLanguage(page, language);
+    await page.goto("/festivals/synthetic-fest/");
     const mark = ` — ${labels[3]}`;
     await expect(page.locator(".headlinerGrid a")).toContainText(`Sample Artist${mark}`);
     await expect(page.locator(".lineupGrid a")).toHaveText(["Second Artist"]);
@@ -144,9 +145,6 @@ for (const [language, labels] of Object.entries({
     await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
     expect(await panel.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(320);
 
-    await page
-      .context()
-      .addCookies([{ name: "festival-radar-language", value: language, url: baseURL }]);
     await page.goto("/festivals/synthetic-fest/2027/");
     await expect(page.locator(".lineupGrid a")).toHaveText([
       `Sample Artist${mark}`,
@@ -174,7 +172,7 @@ for (const [language, labels] of Object.entries({
     ).toBeVisible();
     await expect(panel).toHaveCount(0);
 
-    await page.goto(`/${language}/artists/sample-artist/`);
+    await page.goto("/artists/sample-artist/");
     await expect(page.locator('.appearances a[href*="/synthetic-fest/"] strong')).toHaveText(
       `Synthetic Fest 2027${mark}`,
     );

@@ -1,8 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { cookies } from "next/headers";
-import { headers } from "next/headers";
-import type { Language } from "@/components/LanguageProvider";
 import { LanguageProvider } from "@/components/LanguageProvider";
 import { LocalPlannerProvider } from "@/components/LocalPlanner";
 import { TodayProvider } from "@/components/Today";
@@ -10,14 +8,14 @@ import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistratio
 import { PrivacyAnalytics } from "@/components/PrivacyAnalytics";
 import { AppShell } from "@/components/AppShell";
 import { legalNotices } from "@/lib/legal-notices";
+import { accountLanguage, requestLanguage } from "@/lib/request-language";
+import { siteInformation } from "@/lib/site-information";
 import { fontVariables } from "./fonts";
 import "./globals.css";
 
-export const metadata: Metadata = {
+const siteMetadata: Metadata = {
   metadataBase: new URL("https://loudweekend.eu"),
   title: { default: "Loud Weekend", template: "%s · Loud Weekend" },
-  description:
-    "Europe's rock and metal festivals: dates, lineups, tickets, playlists and setlists.",
   manifest: "/manifest.webmanifest",
   robots: { index: true, follow: true },
   icons: {
@@ -28,12 +26,23 @@ export const metadata: Metadata = {
   openGraph: { type: "website" },
 };
 
+/** Pages without a description of their own use the one of the site. */
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    ...siteMetadata,
+    description: siteInformation[await requestLanguage()].aboutDescription,
+  };
+}
+
 export const viewport: Viewport = { themeColor: "#171712" };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const theme = (await cookies()).get("lw_theme")?.value === "dark" ? "dark" : "light";
-  const requested = (await headers()).get("x-festival-locale");
-  const language: Language = requested === "de" || requested === "ru" ? requested : "en";
+  const [language, account, jar] = await Promise.all([
+    requestLanguage(),
+    accountLanguage(),
+    cookies(),
+  ]);
+  const theme = jar.get("lw_theme")?.value === "dark" ? "dark" : "light";
 
   return (
     <html
@@ -44,7 +53,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     >
       <body>
         <ThemeProvider initialTheme={theme}>
-          <LanguageProvider initialLanguage={language}>
+          <LanguageProvider initialLanguage={language} account={account}>
             <LocalPlannerProvider>
               <AppShell showLegalLinks={Boolean(legalNotices())}>
                 <TodayProvider today={new Date().toISOString().slice(0, 10)}>

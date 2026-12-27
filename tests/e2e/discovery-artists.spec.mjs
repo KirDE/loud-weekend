@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -38,7 +39,8 @@ for (const [locale, t] of Object.entries(labels)) {
       if (!localStorage.getItem(key))
         localStorage.setItem(key, JSON.stringify({ favoriteArtists: ["artist:second-artist"] }));
     });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const picker = page.locator(".discoveryArtistPicker");
     await picker.getByText(t.picker, { exact: true }).press("Enter");
@@ -78,6 +80,7 @@ for (const [locale, t] of Object.entries(labels)) {
     const recipient = await browser.newContext({ baseURL });
     try {
       const other = await recipient.newPage();
+      await chooseLanguage(other, locale);
       await other.goto(link);
       await expect(other.locator(".festivalCard h2").first()).toHaveText("Synthetic Fest");
       await expect(other.locator(".festivalCard")).toHaveCount(4);

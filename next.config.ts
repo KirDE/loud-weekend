@@ -20,12 +20,21 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/social/**/*": ["./node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf"],
   },
+  // The built-in rules for the trailing slash run before all others. An old address without the slash would then
+  // redirect twice, so the last two rules below replace them. Next.js lets each source also match a final slash.
+  skipTrailingSlashRedirect: true,
   async redirects() {
-    return ["impressum", "privacy"].map((page) => ({
-      source: `/${page}/`,
-      destination: `/en/${page}/`,
-      permanent: false,
-    }));
+    const file = "(?:[^/]+/)*[^/]+\\.\\w+";
+    return [
+      // Addresses with a language, published until December 2026.
+      { source: `/:language(en|de|ru)/:file(${file})`, destination: "/:file" },
+      { source: "/:language(en|de|ru)/:path*", destination: "/:path*/" },
+      { source: `/:file((?!\\.well-known/)${file})/`, destination: "/:file" },
+      {
+        source: "/:page((?!.*/$)(?!\\.well-known(?:/|$))(?:[^/]+/)*[^/.]+)",
+        destination: "/:page/",
+      },
+    ].map((rule) => ({ ...rule, permanent: true }));
   },
   async headers() {
     return [

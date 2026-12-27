@@ -14,8 +14,7 @@ function AddressMatches({ pathname }: { pathname: string }) {
   const title = errorPageCopy[useLanguage().language].matches;
   const [matches, setMatches] = useState<AddressMatch[]>([]);
   useEffect(() => {
-    const [, kind, slug] =
-      /^\/(?:en\/|de\/|ru\/)?(artists|festivals)\/([^/]+)/.exec(pathname) ?? [];
+    const [, kind, slug] = /^\/(artists|festivals)\/([^/]+)/.exec(pathname) ?? [];
     if (!slug) return;
     const request = new AbortController();
     // The path is already percent-encoded, except for the character that separates parameters.

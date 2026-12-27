@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 test("explicit mobile trip download keeps only public proof and works offline", async ({
   page,
@@ -77,7 +78,8 @@ test("explicit mobile trip download keeps only public proof and works offline", 
     expect((await request.get(api.replace("2027", "2099"))).status()).toBe(404);
 
     await page.setViewportSize({ width: 320, height: 720 });
-    await page.goto("/de/festivals/synthetic-fest/");
+    await chooseLanguage(page, "de");
+    await page.goto("/festivals/synthetic-fest/");
     await page.evaluate(() => navigator.serviceWorker.ready);
     await expect
       .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
@@ -112,7 +114,7 @@ test("explicit mobile trip download keeps only public proof and works offline", 
     await expect(page.getByRole("heading", { name: "Offline-Reisen", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Festivalliste öffnen" })).toHaveAttribute(
       "href",
-      "/de/",
+      "/",
     );
     const trip = page.locator("#trips article");
     const update = trip.getByRole("button", {
@@ -227,15 +229,20 @@ test("explicit mobile trip download keeps only public proof and works offline", 
       cachedPaths.every((p) => !p.startsWith("/api/auth/") && !p.startsWith("/api/sync/")),
     ).toBe(true);
 
+    // Offline pages open in the language of the last page, which the browser saved.
+    await page.goto("/faq/");
+    await page.getByLabel("Sprache", { exact: true }).selectOption("ru");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ru");
     await context.setOffline(true);
-    await page.goto("/ru/festivals/synthetic-fest/");
+    await page.goto("/festivals/synthetic-fest/");
     await expect(page.locator("html")).toHaveAttribute("lang", "ru");
     await expect(page.getByRole("heading", { name: "Поездки офлайн", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Открыть список фестивалей" })).toHaveAttribute(
       "href",
-      "/ru/",
+      "/",
     );
-    await page.goto("/de/festivals/synthetic-fest/");
+    await page.evaluate(() => localStorage.setItem("loud-weekend-offline-language", "de"));
+    await page.reload();
     await expect(page.locator("html")).toHaveAttribute("lang", "de");
     await expect(trip.getByRole("heading", { name: "Synthetic Fest 2027" })).toBeVisible();
     await expect(trip.getByText("Abgesagt", { exact: false })).toContainText("20:30");
@@ -264,7 +271,7 @@ test("refreshing an offline trip does not restore a copy removed in another tab"
   page,
   context,
 }) => {
-  const festivalPath = "/en/festivals/synthetic-fest/";
+  const festivalPath = "/festivals/synthetic-fest/";
   const key = "festival-radar-offline-trip:v1:synthetic-fest:2027";
   await page.goto(festivalPath);
   const save = page.getByRole("button", { name: "Save trip offline", exact: true });

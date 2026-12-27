@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -65,7 +66,8 @@ for (const [language, [provenance, changes]] of Object.entries(locales)) {
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
-      await page.goto(`/${language}/festivals/${slug}/2027/`);
+      await chooseLanguage(page, language);
+      await page.goto(`/festivals/${slug}/2027/`);
       const sources = page.getByRole("region", { name: provenance });
       const history = page.getByRole("region", { name: changes });
       const source = sources.locator(`p:has-text("${note}")`);
@@ -98,7 +100,7 @@ for (const [language, [provenance, changes]] of Object.entries(locales)) {
 }
 
 test("links into the change history still show their target", async ({ page }) => {
-  await page.goto(`/en/festivals/${slug}/2027/#edition-history`);
+  await page.goto(`/festivals/${slug}/2027/#edition-history`);
   const history = page.getByRole("region", { name: "Published changes" });
   await expect(history.getByRole("heading")).toBeInViewport();
 

@@ -30,7 +30,7 @@ test("a stalled network still opens the saved trips and catalogue, and a late an
   await expect(festival).toBeVisible();
   await expect(status).toHaveText(/was not saved on this device/);
 
-  await page.goto("/en/");
+  await page.goto("/");
   await page.evaluate(() => navigator.serviceWorker.ready);
   await expect
     .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
@@ -49,7 +49,7 @@ test("a stalled network still opens the saved trips and catalogue, and a late an
     ["en", /^This festival edition is no longer published/],
   ]) {
     await page.evaluate((value) => {
-      localStorage.setItem("festival-radar-language", value);
+      localStorage.setItem("loud-weekend-offline-language", value);
     }, language);
     await page.goto("/offline.html");
     await trip.getByRole("button").first().click();

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 for (const [language, label] of [
   ["en", "Dark mode"],
@@ -13,7 +14,8 @@ for (const [language, label] of [
     await page.route("**/api/**", (route) =>
       route.fulfill({ status: 401, contentType: "application/json", body: "{}" }),
     );
-    await page.goto(`/${language}/submit/`);
+    await chooseLanguage(page, language);
+    await page.goto("/submit/");
     const toggle = page.getByRole("switch", { name: label });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.focus();
@@ -23,7 +25,7 @@ for (const [language, label] of [
     expect(await page.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
       "rgb(23, 24, 21)",
     );
-    const response = await page.request.get(`/${language}/submit/`);
+    const response = await page.request.get("/submit/");
     expect(await response.text()).toContain('data-theme="dark"');
     await page.reload();
     await expect(toggle).toHaveAttribute("aria-checked", "true");

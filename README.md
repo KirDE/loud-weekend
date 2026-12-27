@@ -243,26 +243,35 @@ for the Spotify and YouTube workers, the YouTube quota and reconciliation.
 
 ### Language preferences
 
-Selecting EN/DE/RU updates the UI and `html lang` in place: pathname, query
-and hash stay unchanged. The choice is saved in localStorage and a benign
-first-party `festival-radar-language` preference cookie (one year, SameSite=Lax,
-Secure on HTTPS; no identity or tracking value). Blocked storage or cookies are
-handled independently. Bare routes use the cookie for server-rendered UI;
-cookie-dependent documents are private/no-store (the proxy requests a Cookie
-Vary header, which Next.js may replace with its own Vary set). The proxy
-sets no preference cookie and excludes APIs as before; auth cookies are unchanged.
+A page has the same address in English, German and Russian. [`lib/language-preference.ts`](lib/language-preference.ts)
+owns the rule that chooses the language. The first match wins:
 
-Existing `/en/`, `/de/`, `/ru/` routes, metadata, canonicals/hreflang, sitemap,
-manifests and offline/share paths are retained. Fresh direct links use their URL
-locale. A saved choice wins for client UI after hydration, including on prefixed
-reloads; prefixed SSR metadata and server-only content still follow the URL
-locale. Changing language does not refresh server-only content or metadata.
+1. the language setting of the signed-in account;
+2. an explicit choice in this browser, saved under `loud-weekend-language` in local storage and in a cookie with
+   the same value (one year, SameSite=Lax, Secure on HTTPS; no identity or tracking value);
+3. the browser's `Accept-Language`, if it names one of the three languages;
+4. English.
 
-Regression coverage: `tests/admin-language.test.mjs`,
-`tests/language-preference.test.ts` and `tests/e2e/language-preference.spec.mjs`.
-Run `npx playwright test --config playwright.preference.config.mjs` for the
-browser tests marked `[no-db]`, which need no catalogue or account database;
-planner/admin browser coverage uses the existing disposable-database E2E setup.
+Only the language control writes a choice. It changes the page in place, so the address, filters and unsaved input
+stay, and then asks the server for its texts again. With a signed-in account it also saves the choice there. The
+request names the language that the page last saw; if another device changed it since then, nothing is overwritten and
+the control says so. Signing in saves the choice of the browser in an account that has no setting yet. Signing out
+keeps the choice of the browser.
+
+The server applies the rule in `lib/request-language.ts` and the first HTML is already in the right language. Every
+page is rendered for one request and answers with `private, no-store`. Catalogue data has all languages, so its cache
+does not depend on the language. Blocked cookies or local storage are handled independently; without cookies the server
+does not know the choice, so the page changes to it after loading. The offline page cannot ask the server and
+uses the language that the site showed last.
+
+Addresses with `/en/`, `/de/` or `/ru/` were published until December 2026. `next.config.ts` redirects each of them to
+the page without the language in one permanent step. The redirect keeps path and query and chooses no language.
+`tests/universal-urls.test.mjs` fails when a route or link names a language again. Only the address of a
+preview image, `/api/social/<language>/…`, has one, because services that show link previews send no language.
+
+The rule is covered by `tests/language-preference.test.ts`, `tests/e2e/language-preference.spec.mjs` and
+`tests/integration/account-routes.test.mjs`. Run `npx playwright test --config playwright.preference.config.mjs`
+for the browser tests marked `[no-db]`, which need no catalogue or account database.
 
 ### Prisma 7 release contract
 

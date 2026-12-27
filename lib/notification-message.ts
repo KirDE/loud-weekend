@@ -60,9 +60,7 @@ export function composeMessage(channel: NotificationChannel, changes: Change[]) 
     });
     const hidden = festivals.slice(festivalCount).flatMap((festival) => festival.messages).length;
     if (hidden)
-      sections.push(
-        `${more(hidden)} at other festivals\n${absolutePublicUrl("/en/announcements/")}`,
-      );
+      sections.push(`${more(hidden)} at other festivals\n${absolutePublicUrl("/announcements/")}`);
     return sections.join("\n\n");
   };
   const fits = (message: string) =>

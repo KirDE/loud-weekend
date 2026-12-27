@@ -20,7 +20,7 @@ async function openTabs(context, page) {
       );
     };
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.evaluate((key) => {
     localStorage.setItem(
       key,
@@ -30,7 +30,7 @@ async function openTabs(context, page) {
   await page.reload();
   await expect(attendance(page)).toBeEnabled();
   const other = await context.newPage();
-  await other.goto("/en/planner/");
+  await other.goto("/planner/");
   await expect(attendance(other)).toBeEnabled();
   return other;
 }
@@ -42,7 +42,7 @@ async function snapshot(page) {
 test("a stale attendance edit preserves another tab's removal", async ({ context, page }) => {
   const other = await openTabs(context, page);
   await other.evaluate(() => (window.deferPlannerStorageEvent = true));
-  await page.goto("/en/planner/artists/");
+  await page.goto("/planner/artists/");
   await page
     .getByRole("button", { name: /remove/i })
     .first()
@@ -70,7 +70,7 @@ test("rapid writes on different tabs preserve both attendance and favorite edits
   page,
 }) => {
   const other = await openTabs(context, page);
-  await other.goto("/en/planner/artists/");
+  await other.goto("/planner/artists/");
   const remove = other.getByRole("button", { name: /remove/i }).first();
   await expect(remove).toBeVisible();
   await Promise.all([attendance(page).selectOption("not-going"), remove.click()]);
@@ -79,7 +79,7 @@ test("rapid writes on different tabs preserve both attendance and favorite edits
     .toBe("not-going");
   await expect.poll(async () => (await snapshot(page)).favoriteArtists).toEqual([]);
   for (const tab of [page, other]) {
-    await tab.goto("/en/planner/");
+    await tab.goto("/planner/");
     await expect(attendance(tab)).toHaveValue("not-going");
     expect((await snapshot(tab)).favoriteArtists).toEqual([]);
   }
@@ -101,7 +101,7 @@ test("an unsaved edit is rebased after storage recovers", async ({ context, page
   await expect(page.getByText(/changes could not be saved/i).first()).toBeVisible();
   expect((await snapshot(page)).attendance?.["synthetic-fest"]).toBeUndefined();
 
-  await other.goto("/en/planner/artists/");
+  await other.goto("/planner/artists/");
   await other
     .getByRole("button", { name: /remove/i })
     .first()
@@ -125,7 +125,7 @@ test("the last explicit change wins for the same attendance entry", async ({ con
 });
 
 test("editing a saved discovery query keeps the caret while a lock is queued", async ({ page }) => {
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".discoverySearch")).toHaveAttribute("data-ready", "true");
   const search = page.locator(".discoverySearch input");
   await search.fill("Synthetc Fest");

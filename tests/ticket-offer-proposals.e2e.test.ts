@@ -229,16 +229,7 @@ test("explicit review validates revision and authorization, audits and supports 
     ]);
     assert.equal(first.id, second.id);
     const published = await sitemapDates();
-    const dossierPaths = new Set([
-      "/",
-      "/en/",
-      "/de/",
-      "/ru/",
-      "/festivals/tier-fixture/",
-      "/en/festivals/tier-fixture/",
-      "/de/festivals/tier-fixture/",
-      "/ru/festivals/tier-fixture/",
-    ]);
+    const dossierPaths = new Set(["/", "/festivals/tier-fixture/"]);
     assert.deepEqual(Object.keys(published), Object.keys(baseline));
     for (const path of dossierPaths) assert.ok(path in published, path);
     for (const [path, date] of Object.entries(published)) {

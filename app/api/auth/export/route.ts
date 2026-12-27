@@ -26,6 +26,7 @@ export async function POST(request: Request) {
       id: true,
       email: true,
       emailVerifiedAt: true,
+      language: true,
       createdAt: true,
       updatedAt: true,
       documents: {

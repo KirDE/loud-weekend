@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { cache } from "react";
-import { localizedAlternates } from "./seo";
 import { socialPreviewMetadata } from "./social-preview";
 import { readArtistRepertoire } from "./catalog/artist-repertoire";
 import { readArtistSetlists } from "./catalog/artist-setlists";
@@ -101,29 +100,24 @@ export async function joinedArtistPath(slug: string) {
 export function artistMetadata(
   artist: { slug: string; name: string },
   appearances: readonly (Pick<Festival, "name" | "editionYear"> & { cancelled?: boolean })[],
-  language?: Language,
+  language: Language,
 ): Metadata {
-  const locale = language ?? "en";
-  const t = phrases[locale];
-  const path = `/artists/${artist.slug}/`;
+  const t = phrases[language];
+  const canonical = `/artists/${artist.slug}/`;
   const names = [
     ...new Set(
       appearances
         .filter(({ cancelled }) => !cancelled)
         .map(({ name, editionYear }) => (editionYear ? `${name} ${editionYear}` : name)),
     ),
-  ].sort((a, b) => a.localeCompare(b, locale));
+  ].sort((a, b) => a.localeCompare(b, language));
   const description = names.length
-    ? `${artist.name} · ${t.appearances}: ${leadingNames(locale, names)}.`
+    ? `${artist.name} · ${t.appearances}: ${leadingNames(language, names)}.`
     : `${artist.name} · ${t.fallback}`;
-  const canonical = language ? `/${language}${path}` : path;
   return {
-    ...socialPreviewMetadata({ kind: "artists", ...artist }, canonical, locale),
+    ...socialPreviewMetadata({ kind: "artists", ...artist }, canonical, language),
     title: artist.name,
     description,
-    alternates: {
-      canonical,
-      languages: localizedAlternates(path),
-    },
+    alternates: { canonical },
   };
 }

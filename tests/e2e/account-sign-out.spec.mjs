@@ -8,7 +8,7 @@ test("signing out emits one account invalidation event", { tag: "@smoke" }, asyn
     data: { email, password: "synthetic sign-out test password" },
   });
   expect(registration.status()).toBe(201);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const account = page.locator(".accountButton");
   await expect(account).toHaveText(email);
 

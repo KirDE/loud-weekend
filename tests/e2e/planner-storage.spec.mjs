@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const storageKey = "festival-radar-planner-v1";
 const previous = { favoriteFestivals: ["synthetic-fest"], playlistFestivals: ["synthetic-fest"] };
@@ -72,7 +73,8 @@ for (const [locale, copy] of Object.entries(labels)) {
     page,
   }) => {
     const errors = await mockStorage(page, "get");
-    await page.goto(`/${locale}/planner/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/planner/");
     await expect(page.getByText(copy.warning, { exact: false })).toBeVisible();
     await south(page).click();
     await expect(south(page)).toBeChecked();
@@ -94,7 +96,7 @@ test("quota failure preserves the last saved plan and makes in-memory changes ex
   page,
 }) => {
   const errors = await mockStorage(page, "set");
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await south(page).click();
   await expect(south(page)).toBeChecked();
   await expect(page.getByText("Changes could not be saved", { exact: false })).toBeVisible();
@@ -108,7 +110,7 @@ test("quota failure preserves the last saved plan and makes in-memory changes ex
 
 test("discovery and festival detail render when planner reads are denied", async ({ page }) => {
   const errors = await mockStorage(page, "get");
-  await page.goto("/en/");
+  await page.goto("/");
   const festival = page.getByRole("link").filter({
     has: page.getByRole("heading", { name: "Synthetic Fest", exact: true }),
   });
@@ -173,7 +175,8 @@ for (const [locale, copy] of Object.entries(unsavedCopy))
         ["artists/sample-artist", ".artistToolbar"],
         ["festivals/synthetic-south", ".localActions"],
       ]) {
-        await page.goto(`/${locale}/${path}/`);
+        await chooseLanguage(page, locale);
+        await page.goto(`/${path}/`);
         const actions = page.locator(area);
         const favorite = actions.locator(".favoriteButton");
         // The controls accept input once the page has tried to read the stored plan.
@@ -213,7 +216,7 @@ test("the messages disappear after a later successful write", async ({ page }) =
   await attendance.selectOption("maybe");
   await expect(actions.getByRole("status")).toBeEmpty();
 
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const budget = budgetForm(page, unsavedCopy.en);
   await budget.edition.selectOption("synthetic-fest:2027");
   await budget.save.click();
@@ -234,7 +237,7 @@ test("the budget limit keeps its own message while the storage is full", async (
     Array.from({ length: 100 }, (_, index) => [`old-festival-${index}:2027`, estimate]),
   );
   await mockStorage(page, "set", { ...previous, tripBudgets });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const budget = budgetForm(page, unsavedCopy.en);
   await budget.edition.selectOption("synthetic-fest:2027");
   await budget.save.click();

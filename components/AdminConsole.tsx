@@ -38,7 +38,8 @@ import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
 import { SubmissionEditionLink } from "./SubmissionEditionLink";
 import type { SubmissionEditionLink as LinkedEdition } from "@/lib/submission-edition-link";
-import { useLanguage, type Language, type AdminTranslationKey } from "./LanguageProvider";
+import { LanguagePicker } from "./LanguagePicker";
+import { useLanguage, type AdminTranslationKey } from "./LanguageProvider";
 
 import { LifecycleReviewQueue } from "./LifecycleReviewQueue";
 
@@ -160,7 +161,7 @@ export function AdminConsole({
   const [playlistDraft, setPlaylistDraft] = useState<string | undefined>();
   const reviewedPlaylistUrl = selected?.reviewedPlaylistLinks?.[playlistProvider];
   const [openLog, setOpenLog] = useState<string | null>(null);
-  const { language, setLanguage, ta } = useLanguage();
+  const { language, ta } = useLanguage();
   const matchingArtists = useMemo(
     () =>
       artists
@@ -333,17 +334,7 @@ export function AdminConsole({
             </button>
           ),
         )}
-        <label className="adminLanguage">
-          <span>{ta("language")}</span>
-          <select
-            value={language}
-            onChange={(event) => setLanguage(event.target.value as Language)}
-          >
-            <option value="en">English</option>
-            <option value="de">Deutsch</option>
-            <option value="ru">Русский</option>
-          </select>
-        </label>
+        <LanguagePicker className="adminLanguage" />
         <Link href="/admin/corrections/">{correctionQueueLabel[language]}</Link>
         <a href="/">← {ta("publicSite")}</a>
       </nav>

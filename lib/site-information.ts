@@ -222,14 +222,6 @@ export function informationMetadata(lang: Language, page: InformationPage): Meta
   return {
     title: info[page],
     description: page === "about" ? info.aboutDescription : info.faqDescription,
-    alternates: {
-      canonical: `/${lang}/${page}/`,
-      languages: {
-        "x-default": `/en/${page}/`,
-        en: `/en/${page}/`,
-        de: `/de/${page}/`,
-        ru: `/ru/${page}/`,
-      },
-    },
+    alternates: { canonical: `/${page}/` },
   };
 }

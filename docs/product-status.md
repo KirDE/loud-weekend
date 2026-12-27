@@ -4,7 +4,7 @@ Checked against [loudweekend.eu](https://loudweekend.eu) on 27 December 2026. Th
 today, what is missing and which issue tracks it. The site is a proof of concept.
 
 Numbers of festivals, artists, line-ups and tickets change every day and are not copied here. The site shows them on
-[Data quality](https://loudweekend.eu/en/data-quality/). The running version is in
+[Data quality](https://loudweekend.eu/data-quality/). The running version is in
 [`/api/health/deployment/`](https://loudweekend.eu/api/health/deployment/).
 
 ## Purpose

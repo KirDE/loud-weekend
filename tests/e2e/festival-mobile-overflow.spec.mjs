@@ -5,7 +5,7 @@ test(
   { tag: "@smoke" },
   async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/en/");
+    await page.goto("/");
     await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
     const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
     await search.fill("not-a-real-festival");
@@ -23,7 +23,7 @@ test(
   { tag: "@smoke" },
   async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto("/en/");
+    await page.goto("/");
     const result = page.locator(".festivalGrid article").first().getByRole("link");
     await expect(result).toBeVisible();
     const href = await result.getAttribute("href");
@@ -63,7 +63,7 @@ test("square festival logos fit inside mobile card tiles without clipping", asyn
   await page.route("**/api/logos/synthetic-fest.png", (route) =>
     route.fulfill({ status: 200, contentType: "image/png", body: squarePng }),
   );
-  await page.goto("/en/");
+  await page.goto("/");
   const tile = page
     .locator(".festivalCard")
     .filter({ hasText: "Synthetic Fest" })
@@ -94,7 +94,7 @@ test("a logo that fails before hydration becomes initials with contrast in a dar
     await imageFailed;
     await route.continue();
   });
-  await page.goto("/en/festivals/synthetic-fest/", { waitUntil: "commit" });
+  await page.goto("/festivals/synthetic-fest/", { waitUntil: "commit" });
   await expect(page.locator(".detailHero .festivalLogo img")).toHaveJSProperty("complete", true);
   startScripts();
   const fallback = page.locator(".detailHero .festivalLogo span[role=img]");
@@ -109,7 +109,7 @@ test("a logo that fails before hydration becomes initials with contrast in a dar
 for (const width of [320, 375, 390]) {
   test(`similar festivals stays inside the mobile page at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/en/festivals/synthetic-fest/");
+    await page.goto("/festivals/synthetic-fest/");
 
     const recommendations = page.locator(".recommendations");
     await expect(recommendations.getByRole("heading", { name: "Related festivals" })).toBeVisible();

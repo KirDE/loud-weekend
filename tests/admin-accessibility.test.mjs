@@ -22,7 +22,7 @@ test("admin uses the single shell main and a labelled navigation landmark", () =
 test("admin has complete EN, DE and RU catalogs and language control", () => {
   for (const language of ["en", "de", "ru"])
     assert.match(catalog, new RegExp(`\\n  ["']?${language}["']?: \\{`));
-  assert.match(admin, /setLanguage\(event\.target\.value as Language\)/);
+  assert.match(admin, /<LanguagePicker className="adminLanguage"/);
   assert.match(admin, /aria-live="polite"/);
 });
 

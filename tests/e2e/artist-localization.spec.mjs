@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const locales = {
   en: { recentSetlists: "Recent setlists", profile: "Profile" },
@@ -8,7 +9,8 @@ const locales = {
 
 for (const [language, labels] of Object.entries(locales)) {
   test(`${language} artist routes survive navigation and direct reload`, async ({ page }) => {
-    await page.goto(`/${language}/festivals/synthetic-fest/`);
+    await chooseLanguage(page, language);
+    await page.goto("/festivals/synthetic-fest/");
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.locator("a.brand")).toHaveAttribute("href", "/");
     if (language !== "en") {
@@ -60,14 +62,14 @@ for (const [language, labels] of Object.entries(locales)) {
       )
       .toEqual(["https://loudweekend.eu/festivals/synthetic-fest/2027/"]);
 
-    await page.goto(`/${language}/artists/second-artist/`);
+    await page.goto("/artists/second-artist/");
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.getByText(labels.profile, { exact: true })).toBeVisible();
   });
 }
 
 test("language switching preserves the current artist", async ({ page }) => {
-  await page.goto("/en/artists/sample-artist/");
+  await page.goto("/artists/sample-artist/");
 
   for (const language of ["de", "ru", "en"]) {
     const picker = page.locator(".languagePicker select");
@@ -79,7 +81,7 @@ test("language switching preserves the current artist", async ({ page }) => {
       )
       .toBe(true);
     await picker.selectOption(language);
-    await expect(page).toHaveURL(/\/en\/artists\/sample-artist\/$/);
+    await expect(page).toHaveURL(/\/artists\/sample-artist\/$/);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.getByText(locales[language].recentSetlists, { exact: true })).toBeVisible();
   }

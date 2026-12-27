@@ -59,8 +59,8 @@ test("DNT and Global Privacy Control suppress analytics", () => {
   assert.equal(privacySignalEnabled({ doNotTrack: "0", globalPrivacyControl: true }), true);
 });
 test("payload contains only a normalized path and supported locale", () => {
-  assert.deepEqual(pageViewPayload("/de/festivals/wacken?secret=yes#day", documentLike("ru")), {
-    path: "/de/festivals/wacken",
+  assert.deepEqual(pageViewPayload("/festivals/wacken?secret=yes#day", documentLike("de")), {
+    path: "/festivals/wacken",
     locale: "de",
   });
   assert.deepEqual(pageViewPayload("https://other.test/private", documentLike("ru-RU")), {
@@ -97,10 +97,10 @@ test("distinct paths send only the minimized payload with no credentials or refe
   );
 });
 
-test("share token pages never send analytics, with locale or base-path prefixes", (t) => {
+test("share token pages never send analytics, with or without a base path", (t) => {
   const mock = t.mock.method(globalThis, "fetch", async () => ({ ok: true }));
   setAnalyticsPreference(true);
-  for (const pathname of ["/share/private/", "/de/share/private/", "/demo/ru/share/private/"]) {
+  for (const pathname of ["/share/private/", "/demo/share/private/"]) {
     assert.equal(
       sendPrivacyPageView({
         endpoint: "/analytics",

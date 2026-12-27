@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -116,7 +117,8 @@ for (const [language, [title, dates, tickets]] of Object.entries(locales)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    const response = await page.goto(`/${language}/festivals/${slug}/`);
+    await chooseLanguage(page, language);
+    const response = await page.goto(`/festivals/${slug}/`);
     const history = await openHistory(page, title);
     await expect(history.getByRole("listitem")).toHaveCount(2);
     await expect(history.getByRole("listitem").nth(0)).toContainText(tickets);
@@ -189,7 +191,8 @@ for (const [language, [heading, country, period, apply, empty]] of Object.entrie
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto(`/${language}/festivals/${slug}/`);
+    await chooseLanguage(page, language);
+    await page.goto(`/festivals/${slug}/`);
     const history = await openHistory(page, locales[language][0]);
     await history.getByRole("link", { name: heading }).click();
     const main = page.getByRole("main");
@@ -213,15 +216,12 @@ for (const [language, [heading, country, period, apply, empty]] of Object.entrie
       expect(html).not.toContain(privateValue);
     }
     // Check the metadata of a fresh document, not the prior route’s streaming transition.
-    await page.goto(`/${language}/announcements/`);
+    await page.goto("/announcements/");
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
       "href",
-      `https://loudweekend.eu/${language}/announcements/`,
+      "https://loudweekend.eu/announcements/",
     );
-    await expect(page.locator('link[hreflang="de"]')).toHaveAttribute(
-      "href",
-      "https://loudweekend.eu/de/announcements/",
-    );
+    await expect(page.locator("link[hreflang]")).toHaveCount(0);
     await main.getByRole("combobox", { name: country, exact: true }).selectOption("DE");
     await main.getByRole("button", { name: apply }).click();
     await expect(main.getByRole("link", { name: "Synthetic Alpine 2027" })).toHaveCount(0);
@@ -239,7 +239,7 @@ for (const [language, [heading, country, period, apply, empty]] of Object.entrie
 test("changing the page language translates timeline filters and entries without losing the query", async ({
   page,
 }) => {
-  await page.goto("/en/announcements/?country=DE&period=90");
+  await page.goto("/announcements/?country=DE&period=90");
   const main = page.getByRole("main");
   const language = page.locator(".languagePicker select");
   await expect
@@ -256,7 +256,7 @@ test("changing the page language translates timeline filters and entries without
   await expect(main.getByText("Zeitplan aktualisiert")).toBeVisible();
   await page.reload();
   await expect(main.getByRole("heading", { name: "Festivalmeldungen" })).toBeVisible();
-  await expect(page).toHaveURL(/\/en\/announcements\/\?country=DE&period=90/);
+  await expect(page).toHaveURL(/\/announcements\/\?country=DE&period=90/);
 });
 
 test("announcement pagination is newest first and never joins the wrong edition", async ({
@@ -274,7 +274,7 @@ test("announcement pagination is newest first and never joins the wrong edition"
     createdAt: new Date(now - index * 60_000),
   }));
   await db.catalogPublication.createMany({ data: rows });
-  await page.goto("/en/announcements/?country=DE&period=30");
+  await page.goto("/announcements/?country=DE&period=30");
   const main = page.getByRole("main");
   await expect(main.locator("ol > li")).toHaveCount(20);
   await expect(main.locator("ol time").first()).toHaveAttribute(

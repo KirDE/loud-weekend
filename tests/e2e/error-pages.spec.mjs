@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: {
@@ -76,9 +77,10 @@ for (const [lang, labels] of Object.entries(copy)) {
     await context.addCookies([{ name: "lw_theme", value: "dark", url: "http://localhost:3245" }]);
     await page.setViewportSize({ width: 320, height: 850 });
     await withoutCatalogue(async () => {
-      // The second address has a route, which calls notFound() itself.
-      for (const path of ["browse", "guides/unrecognized"]) {
-        const missing = await page.goto(`/${lang}/${path}/`);
+      // The first address has no route. The second one has a route, which calls notFound() itself.
+      for (const path of ["no-such-page", "guides/unrecognized"]) {
+        await chooseLanguage(page, lang);
+        const missing = await page.goto(`/${path}/`);
         expect(missing.status()).toBe(404);
         const html = await missing.text();
         expect(html).toContain('name="robots" content="noindex');
@@ -88,7 +90,7 @@ for (const [lang, labels] of Object.entries(copy)) {
         await expectSiteAround(page, lang);
       }
 
-      const failed = await page.goto(`/${lang}/artists/second-artist/`);
+      const failed = await page.goto("/artists/second-artist/");
       expect(failed.status()).toBe(500);
       expect(await failed.text()).toContain('name="robots" content="noindex');
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(labels.failed);
@@ -106,19 +108,21 @@ for (const [lang, labels] of Object.entries(copy)) {
 
 test("unknown festival and artist addresses suggest close catalogue pages", async ({ page }) => {
   const main = page.getByRole("main");
-  for (const [path, name, target] of [
-    ["/de/artists/secnd-&-artist/", "Second Artist", "/artists/second-artist/"],
-    ["/festivals/synthetic-fst/", "Synthetic Fest 2027", "/festivals/synthetic-fest/2027/"],
+  for (const [language, path, name, target] of [
+    ["de", "/artists/secnd-&-artist/", "Second Artist", "/artists/second-artist/"],
+    ["ru", "/festivals/synthetic-fst/", "Synthetic Fest 2027", "/festivals/synthetic-fest/2027/"],
     [
-      "/ru/festivals/synthetic-fest/2031/",
+      "ru",
+      "/festivals/synthetic-fest/2031/",
       "Synthetic Fest 2027",
       "/festivals/synthetic-fest/2027/",
     ],
   ]) {
+    await chooseLanguage(page, language);
     const response = await page.goto(path);
     expect(response.status()).toBe(404);
     expect(await response.text()).not.toContain('content="index');
-    await expect(page).toHaveTitle(/^(Seite nicht gefunden|Страница не найдена) · Loud Weekend$/);
+    await expect(page).toHaveTitle(`${copy[language].missing} · Loud Weekend`);
     await main.getByRole("link", { name, exact: true }).press("Enter");
     await expect(page).toHaveURL(target);
     await expect(page.getByRole("heading", { level: 1 })).toContainText(/Second Artist|Synthetic/);
@@ -126,14 +130,14 @@ test("unknown festival and artist addresses suggest close catalogue pages", asyn
   const invalid = await page.request.get("/api/catalog/address-matches/?kind=users&slug=sample");
   expect(invalid.status()).toBe(400);
   await page.goto("/artists/zzzz-nothing-like-it/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.de.missing);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.ru.missing);
 });
 
 test(
   "the search of a not-found page opens the matching festivals",
   { tag: "@smoke" },
   async ({ page }) => {
-    await page.goto("/en/no-such-page/");
+    await page.goto("/no-such-page/");
     await page.getByRole("searchbox", { name: copy.en.search }).fill("Synthetic Alpine");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL("/?filters=1&q=Synthetic+Alpine");
@@ -141,7 +145,7 @@ test(
   },
 );
 
-test("a failed site layout keeps the language of the address", async ({ context, page }) => {
+test("a failed site layout keeps the language of the page", async ({ context, page }) => {
   await context.addCookies([{ name: "lw_theme", value: "dark", url: "http://localhost:3245" }]);
   // The layout fails while it renders, so it cannot save a language before the error page does.
   await page.route("**/_next/static/chunks/**", async (route) => {
@@ -152,7 +156,8 @@ test("a failed site layout keeps the language of the address", async ({ context,
     );
     await route.fulfill({ response, body });
   });
-  await page.goto("/ru/no-such-page/");
+  await chooseLanguage(page, "ru");
+  await page.goto("/no-such-page/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.ru.failed);
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

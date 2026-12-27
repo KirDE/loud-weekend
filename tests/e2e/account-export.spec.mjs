@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: "Download account data (JSON)",
@@ -19,7 +20,8 @@ for (const [locale, label] of Object.entries(labels)) {
         headers: { "Content-Disposition": 'attachment; filename="loud-weekend-account-data.json"' },
       });
     });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await page.getByRole("button", { name: email, exact: true }).click();
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: label, exact: true }).click();

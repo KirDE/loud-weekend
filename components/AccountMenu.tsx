@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { useLanguage } from "./LanguageProvider";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { accountSecurityCopy } from "@/lib/account-security-copy";
 import { accountDataCopy, legalLabels } from "@/lib/privacy-copy";
 import { authErrorMessage } from "@/lib/auth-error-copy";
@@ -110,6 +111,7 @@ const copy = {
 } as const;
 
 export function AccountMenu() {
+  const router = useRouter();
   const { language } = useLanguage();
   const t = copy[language];
   const google = googleCopy[language];
@@ -199,6 +201,14 @@ export function AccountMenu() {
     trigger.current?.focus();
   }
 
+  function signedIn(account: User) {
+    setUser(account);
+    setOpen(false);
+    window.dispatchEvent(new CustomEvent("loud-weekend-authenticated"));
+    // The server renders the page for the account and in its language.
+    router.refresh();
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -215,9 +225,7 @@ export function AccountMenu() {
         setError(authErrorMessage(language, result.error, t.failed));
         return;
       }
-      setUser(result.user);
-      setOpen(false);
-      window.dispatchEvent(new CustomEvent("loud-weekend-authenticated"));
+      signedIn(result.user);
     } catch {
       setError(t.failed);
     } finally {
@@ -257,9 +265,7 @@ export function AccountMenu() {
         setError(authErrorMessage(language, verificationResult.error, t.failed));
         return;
       }
-      setUser(verificationResult.user);
-      setOpen(false);
-      window.dispatchEvent(new CustomEvent("loud-weekend-authenticated"));
+      signedIn(verificationResult.user);
     } catch (reason) {
       setError(
         reason instanceof DOMException && reason.name === "NotAllowedError"
@@ -346,11 +352,11 @@ export function AccountMenu() {
                 </button>
               </form>
               <p>
-                <Link href={`/${language}/account-data/#security`} onClick={() => setOpen(false)}>
+                <Link href="/account-data/#security" onClick={() => setOpen(false)}>
                   {accountSecurityCopy[language].heading}
                 </Link>
               </p>
-              <Link href={`/${language}/account-data/`} onClick={() => setOpen(false)}>
+              <Link href="/account-data/" onClick={() => setOpen(false)}>
                 {legalLabels[language].account}
               </Link>
             </>

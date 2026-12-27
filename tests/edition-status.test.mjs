@@ -14,12 +14,7 @@ import { readEditionHistory } from "../lib/catalog/public-history.ts";
 import { EditionHistory } from "../components/EditionHistory.tsx";
 import { FestivalEditionContent } from "../components/PublicCatalogPages.tsx";
 import { parseSeasonYear, publicSeasonEditions } from "../lib/catalog/seasons.ts";
-import {
-  canonicalPath,
-  festivalDescription,
-  festivalMusicEvent,
-  localizedAlternates,
-} from "../lib/seo.ts";
+import { canonicalPath, festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { ticketPresentation } from "../lib/tickets.ts";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
@@ -85,6 +80,7 @@ function loadPage(
     },
     "@/lib/festival-lineup": { lineupDayProfileSlugs, lineupProfiles },
     "@/lib/social-preview": { socialPreviewMetadata },
+    "@/lib/request-language": { requestLanguage: async () => "en" },
     "@/lib/catalog/arrival-facts": {
       readArrivalFacts: async () => {
         assert.notEqual(observations.denyReads, true);
@@ -125,7 +121,7 @@ function loadPage(
     "@/lib/catalog/repository": {
       getCatalog: async () => ({ editions, artists, pastArtists: [], editionPlaylists }),
     },
-    "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent, localizedAlternates },
+    "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent },
     "@/components/PublicCatalogPages": { FestivalEditionContent },
     "@/components/EditionHistory": { EditionHistory },
     "@/lib/catalog/seasons": { parseSeasonYear, publicSeasonEditions },
@@ -313,7 +309,7 @@ test("edition route keeps partial facts and localized badges in DE and RU", asyn
 });
 
 test("the edition route links to the main festival page only when a current edition opens it", async () => {
-  const mainPage = /href="\/en\/festivals\/synthetic-fest\/?"/;
+  const mainPage = /href="\/festivals\/synthetic-fest\/?"/;
   const archived = makeEdition({ editionYear: 2026, recordState: "archived" });
   const current = makeEdition({ recordState: "current" });
   const elsewhere = makeEdition({ slug: "other-fest", recordState: "current" });
@@ -481,7 +477,7 @@ test("exact current edition renders reviewed overview and camping without leakin
   }
 });
 
-test("bare tracking metadata agrees with sitemap publication and localized alternates", async () => {
+test("bare tracking metadata agrees with sitemap publication", async () => {
   for (const reviewed of [false, true]) {
     const item = makeEdition({ provenance: reviewed ? [{ field: "edition" }] : [] });
     const route = loadPage([item]);
@@ -491,11 +487,7 @@ test("bare tracking metadata agrees with sitemap publication and localized alter
     if (!reviewed) assert.deepEqual(meta, {});
     else {
       assert.equal(meta.title, "Synthetic Fest 2027");
-      assert.equal(meta.alternates.canonical, "/festivals/synthetic-fest/2027/");
-      assert.deepEqual(
-        meta.alternates.languages,
-        localizedAlternates("/festivals/synthetic-fest/2027/"),
-      );
+      assert.deepEqual(meta.alternates, { canonical: "/festivals/synthetic-fest/2027/" });
     }
   }
 });
@@ -511,18 +503,14 @@ test("unpublished archives have neither route body nor metadata before any downs
   }
 });
 
-test("published archives keep their route body and reciprocal metadata", async () => {
+test("published archives keep their route body and metadata", async () => {
   const item = makeEdition({ recordState: "archived" });
   const before = structuredClone(item);
   const page = loadPage([item]);
   const props = { params: Promise.resolve({ slug: item.slug, year: String(item.editionYear) }) };
   assert.ok(await page(props));
   const meta = await page.generateMetadata(props);
-  assert.equal(meta.alternates.canonical, "/festivals/synthetic-fest/2027/");
-  assert.deepEqual(
-    meta.alternates.languages,
-    localizedAlternates("/festivals/synthetic-fest/2027/"),
-  );
+  assert.deepEqual(meta.alternates, { canonical: "/festivals/synthetic-fest/2027/" });
   assert.deepEqual(item, before);
 });
 

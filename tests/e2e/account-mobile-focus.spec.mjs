@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const accountNames = { en: "Account", de: "Konto", ru: "Аккаунт" };
 
@@ -10,7 +11,8 @@ for (const [lang, name] of Object.entries(accountNames)) {
       await page.route("**/api/auth/me", (route) =>
         route.fulfill({ status: 401, json: { error: "signed out" } }),
       );
-      await page.goto(`/${lang}/`);
+      await chooseLanguage(page, lang);
+      await page.goto("/");
       const trigger = page.getByRole("button", { name, exact: true });
       await expect(trigger).toBeEnabled();
       await trigger.focus();
@@ -42,7 +44,7 @@ test("a stalled session check does not trap the account disclosure", async ({ pa
     // Leave the session request unanswered so the client must time out.
   });
   const request = page.waitForRequest("**/api/auth/me");
-  await page.goto("/en/");
+  await page.goto("/");
   await request;
   const trigger = page.getByRole("button", { name: "Account", exact: true });
   await expect(trigger).toBeEnabled({ timeout: 10_000 });
@@ -64,7 +66,7 @@ test("the account disclosure recovers from a stalled session check without Abort
     sessionRequested = true;
     // Leave the session request unanswered so readiness depends on the timeout.
   });
-  await page.goto("/en/");
+  await page.goto("/");
   expect(await page.evaluate(() => typeof AbortSignal.any)).toBe("undefined");
   const trigger = page.getByRole("button", { name: "Account", exact: true });
   await expect(trigger).toBeEnabled({ timeout: 10_000 });

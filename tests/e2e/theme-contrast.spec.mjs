@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 test.use({ serviceWorkers: "block" });
 
 function contrastRatio(...colors) {
@@ -88,7 +89,8 @@ for (const language of ["en", "de", "ru"]) {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const theme of ["light", "dark"]) {
-      await page.goto(`/${language}/`);
+      await chooseLanguage(page, language);
+      await page.goto("/");
       await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
       const toggle = page.locator(".themeToggle");
       if (theme === "dark") await toggle.click();
@@ -143,7 +145,8 @@ for (const language of ["en", "de", "ru"]) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const theme of ["light", "dark"]) {
-      await page.goto(`/${language}/`);
+      await chooseLanguage(page, language);
+      await page.goto("/");
       await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
       const toggle = page.locator(".themeToggle");
       if (theme === "dark") await toggle.click();
@@ -161,7 +164,7 @@ for (const language of ["en", "de", "ru"]) {
         .poll(() => textContrast(label), { message: `${theme} focused card label` })
         .toBeGreaterThanOrEqual(4.5);
 
-      await page.goto(`/${language}/festivals/synthetic-south/`);
+      await page.goto("/festivals/synthetic-south/");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       for (const selector of [".sourceNote > p", ".timetableEmpty > div > span"]) {
         const note = page.locator(selector).first();
@@ -176,7 +179,7 @@ test("planner calendar cards keep readable text and a complete focus frame", asy
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await expect(page.locator(".planList")).toBeAttached(); // Rendered only after hydration.
   const grid = page.locator(".calendarGrid");
   const cards = grid.getByRole("link");
@@ -227,7 +230,7 @@ test("related festival cards stay readable when hovered or focused", async ({ pa
   const card = cards.nth(1);
   for (const theme of ["light", "dark"]) {
     await page.context().addCookies([{ name: "lw_theme", value: theme, url: baseURL }]);
-    await page.goto("/en/festivals/synthetic-fest/");
+    await page.goto("/festivals/synthetic-fest/");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await expect(card.locator("span")).not.toBeEmpty();
     const inspectText = async (state) => {
@@ -272,7 +275,8 @@ for (const [language, create] of Object.entries(playlistCopy)) {
           ? route.fulfill({ json: { connected: true } })
           : route.fulfill({ status: 401, json: { error: "Fixture signed out" } }),
       );
-      await page.goto(`/${language}/planner/`);
+      await chooseLanguage(page, language);
+      await page.goto("/planner/");
       if (theme === "dark") await page.locator(".themeToggle").click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const button = page.getByRole("button", { name: create });

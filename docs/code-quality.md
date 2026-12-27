@@ -29,7 +29,7 @@ The Quality workflow runs independent jobs on pull requests and on pushes to `ma
   copy of the migrated database. On branches `tests/support/warm-recipe-sandbox.mjs` also lets one worker process
   run several programs, each in a new QuickJS runtime. It replaces the process after a failed run. Runs on `main`,
   production and the tests of the sandbox itself start a new process for every program.
-- `release-tests`: build, container and archive checks, and localized route smoke against a seeded disposable database.
+- `release-tests`: build, container and archive checks, and a check of every language against a seeded disposable database.
   It also limits [the size of the HTML](performance/catalogue-mobile.md#size-of-the-html) with a large catalogue.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
   navigation and local plan persistence, locale preference, account sign-out and the admin role boundary.

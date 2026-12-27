@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = { en: "Sort festivals", de: "Festivals sortieren", ru: "Сортировка фестивалей" };
 const alphabetical = ["Synthetic Alpine", "Synthetic Fest", "Synthetic South", "Synthetic West"];
@@ -16,7 +17,8 @@ for (const [locale, name] of Object.entries(labels)) {
           JSON.stringify({ favoriteArtists: ["artist:second-artist", "Second Artist"] }),
         );
     });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     const sort = page.getByRole("combobox", { name });
     const cards = page.locator(".festivalCard h2");
     await expect(sort).toBeEnabled();

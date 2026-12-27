@@ -39,7 +39,7 @@ test.afterAll(async () => {
 });
 
 test("the server's date puts a finished festival last", async ({ page }) => {
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.getByRole("combobox", { name: "Sort festivals" })).toBeEnabled();
   const last = page.locator(".festivalCard").last();
   await expect(last.getByRole("heading")).toHaveText("Finished Yesterday");

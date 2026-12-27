@@ -3,6 +3,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { storeEditionLifecycle } from "../support/stored-proposals.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 let festivalId, editionId, snapshot, actorId, staleArtistId;
@@ -69,7 +70,7 @@ test.beforeAll(async () => {
       passwordHash: "not-a-login-hash",
       role: "ADMIN",
     },
-    update: { role: "ADMIN" },
+    update: { role: "ADMIN", language: null },
   });
   actorId = actor.id;
 });
@@ -95,14 +96,14 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
       }),
     ),
   );
-  await page.goto("/en/editions/2027/");
+  await page.goto("/editions/2027/");
   const seasonCalendar = page.locator('a[download="loud-weekend-2027-plan.ics"]');
   await expect(seasonCalendar).toHaveCount(1);
   expect(decodeURIComponent(await seasonCalendar.getAttribute("href"))).toContain(
     "UID:pause-fixture-2027@festival-radar",
   );
   // Pending never publishes a hiatus.
-  await page.goto("/en/festivals/pause-fixture/");
+  await page.goto("/festivals/pause-fixture/");
   await expect(
     page.locator("section.sourceNote[aria-label]").filter({ has: page.locator("time") }),
   ).toHaveCount(0);
@@ -137,7 +138,8 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     for (const locale of ["en", "de", "ru"]) {
-      await page.goto(`/${locale}/festivals/pause-fixture/`);
+      await chooseLanguage(page, locale);
+      await page.goto("/festivals/pause-fixture/");
       const notice = page
         .locator("section.sourceNote[aria-label]")
         .filter({ has: page.locator("time") });
@@ -157,7 +159,8 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     }
   }
   for (const locale of ["en", "de", "ru"]) {
-    await page.goto(`/${locale}/editions/2027/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/editions/2027/");
     const pausedAttendance = page.getByRole("combobox", { name: /Pause Festival 2027$/ });
     await expect(pausedAttendance).toBeEnabled();
     await expect(pausedAttendance).toHaveValue("going");
@@ -171,7 +174,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     ru: ["Опубликованные данные", "Проверка источников", /Выпуски на паузе учитываются/],
   };
   const currentCount = await db.festivalEdition.count({ where: { recordState: "CURRENT" } });
-  await page.goto("/en/data-quality/");
+  await page.goto("/data-quality/");
   const languagePicker = page.locator("footer").getByRole("combobox");
   for (const [lang, [coverageLabel, sourceLabel, explanation]] of Object.entries(qualityCopy)) {
     await languagePicker.selectOption(lang);
@@ -203,7 +206,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
       json: { playlistUrl: "https://example.invalid/synthetic-playlist", trackCount: 1 },
     });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const pausedPlaylist = page.getByRole("checkbox", { name: "Pause Festival — Edition on hiatus" });
   await expect(pausedPlaylist).toBeDisabled();
   await expect(pausedPlaylist).not.toBeChecked();
@@ -231,7 +234,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
       ),
     )
     .toBeUndefined();
-  await page.goto("/en/festivals/pause-fixture/");
+  await page.goto("/festivals/pause-fixture/");
   const detailAttendance = page.locator(".localActions select");
   await expect(detailAttendance).toHaveValue("going");
   await expect(detailAttendance).toBeEnabled();

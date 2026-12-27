@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -22,7 +23,8 @@ for (const [locale, t] of Object.entries(labels)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const search = page.locator(".search input");
     const panel = page.locator(".discoverySuggestions");
@@ -84,7 +86,7 @@ for (const [locale, t] of Object.entries(labels)) {
 }
 
 test("composition keys remain available to the input method", async ({ page }) => {
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const search = page.locator(".search input");
   const suggestion = page
@@ -122,7 +124,7 @@ test("ArrowDown can open suggestions before the typing debounce completes", asyn
   // Own the app's timers from startup; installing after hydration mixes real
   // debounce timers with the fake clearTimeout implementation.
   await page.clock.install();
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const search = page.locator(".search input");
   await page.clock.pauseAt(new Date(Date.now() + 1000));
@@ -157,7 +159,8 @@ for (const locale of ["en", "de", "ru"]) {
       await page.route("**/*", (route) =>
         ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort(),
       );
-      await page.goto(`/${locale}/`);
+      await chooseLanguage(page, locale);
+      await page.goto("/");
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
       const search = page.locator(".search input");
       await search.fill("synthetic fest");

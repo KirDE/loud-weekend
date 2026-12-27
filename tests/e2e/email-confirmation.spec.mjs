@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const db = createPrismaClient();
 const email = "email-confirmation@example.test";
@@ -44,7 +45,6 @@ for (const [language, copy] of Object.entries(locales))
   test(`the mailed link confirms the address only after a click (${language})`, async ({
     page,
     context,
-    baseURL,
   }) => {
     await db.user.deleteMany({ where: { email } });
     const token = randomBytes(32).toString("base64url");
@@ -61,7 +61,7 @@ for (const [language, copy] of Object.entries(locales))
     });
     const verifiedAt = async () =>
       (await db.user.findUniqueOrThrow({ where: { id: user.id } })).emailVerifiedAt;
-    await context.addCookies([{ name: "festival-radar-language", value: language, url: baseURL }]);
+    await chooseLanguage(context, language);
     const urls = [];
     page.on("request", (request) => urls.push(request.url(), request.headers().referer ?? ""));
 

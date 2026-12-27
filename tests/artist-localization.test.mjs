@@ -12,8 +12,8 @@ const artistDetail = await readFile(
   new URL("../components/ArtistDetail.tsx", import.meta.url),
   "utf8",
 );
-const providerRoute = await readFile(
-  new URL("../app/[lang]/artists/[slug]/page.tsx", import.meta.url),
+const artistRoute = await readFile(
+  new URL("../app/artists/[slug]/page.tsx", import.meta.url),
   "utf8",
 );
 
@@ -67,15 +67,15 @@ test("artist enrichment labels are complete when switching every supported langu
   }
 });
 
-test("artist deep links remain localized while UI navigation uses bare paths", () => {
+test("artist pages have one address for every language and are rendered for each request", () => {
   assert.doesNotMatch(provider, /window\.location\.(assign|replace)/);
-  assert.match(providerRoute, /export const dynamic = "force-dynamic"/);
-  assert.match(providerRoute, /export const dynamicParams = true/);
-  assert.doesNotMatch(providerRoute, /generateStaticParams/);
+  assert.match(artistRoute, /export const dynamic = "force-dynamic"/);
+  assert.match(artistRoute, /export const dynamicParams = true/);
+  assert.doesNotMatch(artistRoute, /generateStaticParams/);
   const artist = { name: "Example", slug: "example" };
   for (const lang of Object.keys(expected)) {
     const { alternates } = artistMetadata(artist, [], lang);
-    assert.equal(alternates.canonical, `/${lang}/artists/example/`);
+    assert.deepEqual(alternates, { canonical: "/artists/example/" });
   }
   assert.match(artistDetail, /href="\/"/);
   assert.match(artistDetail, /href=\{`\/festivals\/\$\{festival\.slug\}/);

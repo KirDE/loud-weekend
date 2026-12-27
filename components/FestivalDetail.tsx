@@ -132,10 +132,7 @@ export function FestivalDetail({
       <EditionLifecycleNotice item={item} />
       {item.editionYear !== undefined && (
         <p>
-          <Link
-            className="textLink"
-            href={`/${language}/festivals/${item.slug}/${item.editionYear}/`}
-          >
+          <Link className="textLink" href={`/festivals/${item.slug}/${item.editionYear}/`}>
             {editionLinkLabel[language](item.editionYear)}
           </Link>
         </p>

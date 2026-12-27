@@ -400,7 +400,7 @@ export function GroupTrips() {
 
   return (
     <div className="directoryPage groupTrips">
-      <Link className="back" href={`/${language}/planner/`}>
+      <Link className="back" href="/planner/">
         {t.back}
       </Link>
       <h1 ref={heading} tabIndex={-1}>

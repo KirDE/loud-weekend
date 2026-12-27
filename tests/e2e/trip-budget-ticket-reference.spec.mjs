@@ -50,7 +50,7 @@ test("only an approved full-pass price can be copied into a blank matching-curre
     const input = budget.getByLabel("Ticket per person", { exact: true });
     const copy = budget.getByRole("button", { name: "Use price in estimate" });
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto("/en/planner/");
+    await page.goto("/planner/");
     await choose.selectOption("tier-fixture:2027");
     await expect(copy).toHaveCount(0);
     await expect(input).toBeEmpty();
