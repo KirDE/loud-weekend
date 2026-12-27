@@ -4,10 +4,19 @@ export function favoriteArtistKey(slug: string) {
   return prefix + slug;
 }
 
+/** `legacySlugs` has the names of artists, and the keys of records that were joined into another artist. */
 export function favoriteArtistSlug(key: string, legacySlugs: Readonly<Record<string, string>>) {
-  if (key.startsWith(prefix)) return key.slice(prefix.length);
-  return Object.hasOwn(legacySlugs, key) ? legacySlugs[key] : undefined;
+  if (Object.hasOwn(legacySlugs, key)) return legacySlugs[key];
+  return key.startsWith(prefix) ? key.slice(prefix.length) : undefined;
 }
+
+/** Chosen artists under their present address, each of them once. */
+export const presentArtistSlugs = (
+  slugs: readonly string[],
+  legacySlugs: Readonly<Record<string, string>>,
+) => [...new Set(slugs.map((slug) => favoriteArtistSlug(favoriteArtistKey(slug), legacySlugs)!))];
+
+export const isFavoriteArtistKey = (key: string) => key.startsWith(prefix);
 
 type NamedArtist = { slug: string; name: string };
 

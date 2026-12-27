@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { ArtistDetail } from "@/components/ArtistDetail";
-import { artistMetadata, readArtistPage } from "@/lib/artist-page";
+import { artistMetadata, joinedArtistPath, readArtistPage } from "@/lib/artist-page";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -17,7 +17,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ArtistPage({ params }: Props) {
   const { slug } = await params;
   const data = await readArtistPage(slug);
-  if (!data) notFound();
+  if (!data) {
+    const path = await joinedArtistPath(slug);
+    if (path) permanentRedirect(path);
+    notFound();
+  }
   return (
     <ArtistDetail
       artist={data.artist}

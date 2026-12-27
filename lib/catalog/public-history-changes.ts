@@ -65,7 +65,8 @@ function readLineupChanges(
   // Importers only append acts, so every artist on their receipt joined the lineup.
   const names = artists.filter(({ id }) => affectedArtistIds.includes(id)).map(({ name }) => name);
   if (!names.length || names.length !== affectedArtistIds.length) return null;
-  return [{ field: allocation ? "lineupDays" : "actsAdded", acts: names }];
+  // One receipt can name two records that were joined later.
+  return [{ field: allocation ? "lineupDays" : "actsAdded", acts: [...new Set(names)] }];
 }
 
 /**
@@ -92,12 +93,17 @@ export async function publishedChangeReader(
       : [],
     artistIds.length
       ? database.artist.findMany({
-          where: { id: { in: artistIds } },
-          select: { id: true, name: true },
+          where: {
+            OR: [{ id: { in: artistIds } }, { formerArtists: { some: { id: { in: artistIds } } } }],
+          },
+          select: { id: true, name: true, formerArtists: { select: { id: true } } },
           orderBy: { name: "asc" },
         })
       : [],
   ]);
+  const artistNames = artists.flatMap(({ id, name, formerArtists }) =>
+    [id, ...formerArtists.map((former) => former.id)].map((artistId) => ({ id: artistId, name })),
+  );
 
   return (publication: Publication, fields: string[]): PublishedChange[] | null => {
     const records =
@@ -106,7 +112,7 @@ export async function publishedChangeReader(
         .filter((diff) => diff.candidateId === candidateId(publication))
         .map(({ field, beforeValue: before, afterValue: after }) => ({ field, before, after }));
     if (fields.some((field) => ["lineup", "headliners", "lineupDays"].includes(field)))
-      return readLineupChanges(publication, fields, records, artists);
+      return readLineupChanges(publication, fields, records, artistNames);
     const changes = fields.flatMap((field) => readFieldChange(field, records) ?? []);
     return changes.length === fields.length ? changes : null;
   };
