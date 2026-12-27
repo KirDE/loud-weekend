@@ -2,7 +2,9 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { GET, POST } from "../app/api/ingestion/agent/route.ts";
+import { GET as receiverHealth } from "../app/api/health/import-receiver/route.ts";
 import { db } from "../lib/db.ts";
+import { importReceiverVersion } from "../lib/ingestion/import-event-transport.mjs";
 import { drainImportEvents } from "../lib/ingestion/import-events.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
@@ -170,4 +172,39 @@ test("retired agent commands are refused plainly, and only for an authorized cli
       400,
     );
   assert.equal(await db.operationalState.count(), states);
+});
+
+test("the health check shows a receiver that the release has outgrown", async (t) => {
+  const headers = useAgentSecret(t);
+  const key = "import-receiver:v1";
+  await db.operationalState.deleteMany({ where: { key } });
+  t.after(() => db.operationalState.deleteMany({ where: { key } }));
+  const health = async () => {
+    const response = await receiverHealth();
+    const { status, version } = await response.json();
+    return [response.status, status, version];
+  };
+  assert.deepEqual(await health(), [200, "unknown", null]);
+  const url = new URL(endpoint);
+  url.searchParams.set("mode", "event");
+  url.searchParams.set(
+    "event",
+    JSON.stringify({
+      kind: "recipe",
+      eventId: "d".repeat(64),
+      sourceId: "source",
+      attemptId: randomUUID(),
+      notice: "fetch_error",
+    }),
+  );
+  const ask = async () => (await GET(new Request(url, { headers }))).json();
+  // The first receivers sent no version.
+  assert.deepEqual(await ask(), { ready: false, obsolete: true });
+  assert.deepEqual(await health(), [503, "outdated", 1]);
+  url.searchParams.set("receiver", String(importReceiverVersion));
+  url.searchParams.set("runbook", "/fixture/runbook.md");
+  assert.deepEqual(await ask(), { ready: false, obsolete: true });
+  assert.deepEqual(await health(), [200, "ok", importReceiverVersion]);
+  url.searchParams.set("runbook", "a runbook\nwith a command");
+  assert.equal((await GET(new Request(url, { headers }))).status, 400);
 });

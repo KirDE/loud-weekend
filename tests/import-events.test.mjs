@@ -11,7 +11,9 @@ import {
   sendImportEvent,
   transportConfigured,
 } from "../lib/ingestion/import-event-transport.mjs";
-import { receiveEvent, eventPrompt } from "../scripts/import-event-receiver.mjs";
+import { eventPrompt } from "../lib/ingestion/import-event-instructions.ts";
+import { agentReply } from "./support/import-agent.mjs";
+import { receiveEvent } from "../scripts/import-event-receiver.mjs";
 const event = {
   kind: "recipe",
   eventId: "a".repeat(64),
@@ -75,9 +77,22 @@ test("probe, stale and inaccessible events invoke no model; repeated accepted ev
         submit,
       }),
     );
+    // A release without instructions, or with those of another event, starts no run.
+    for (const instructions of [
+      undefined,
+      "Do something.",
+      `${event.eventId} ${"x".repeat(20_000)}`,
+    ])
+      await assert.rejects(
+        receiveEvent(event, config, {
+          fetch: async () => Response.json({ ready: true, instructions }),
+          submit,
+        }),
+        /instructions unavailable/,
+      );
     assert.equal(calls, 0);
     await receiveEvent(event, config, {
-      fetch: async () => Response.json({ ready: true }),
+      fetch: async (url) => agentReply(url),
       submit,
     });
     await receiveEvent(event, config, {
@@ -197,7 +212,7 @@ test("recipe notifications recheck readiness and hand off their exact case", asy
         assert.deepEqual(JSON.parse(url.searchParams.get("event")), payload);
         assert.equal(options.headers.authorization, "Bearer test");
         assert.equal(options.redirect, "error");
-        return Response.json(disposition);
+        return agentReply(url, disposition);
       },
       submit,
     });

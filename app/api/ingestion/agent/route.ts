@@ -1,6 +1,8 @@
 import { db } from "@/lib/db";
 import { agentAuthorized } from "@/lib/ingestion/agent-contract";
 import { verifyDispatchEvent } from "@/lib/ingestion/import-events";
+import { eventPrompt } from "@/lib/ingestion/import-event-instructions";
+import { recordImportReceiver } from "@/lib/ingestion/import-receiver";
 import { validDispatchEvent } from "@/lib/ingestion/import-event-transport.mjs";
 
 export const runtime = "nodejs";
@@ -29,8 +31,20 @@ export async function GET(request: Request) {
   }
   if (!validDispatchEvent(event) || event.kind === "probe")
     return reply({ error: "Invalid event" }, 400);
+  const runbook = params.get("runbook");
+  if (runbook !== null && !/^[\w:./-]{1,300}$/.test(runbook))
+    return reply({ error: "Invalid runbook" }, 400);
   try {
-    return reply(await verifyDispatchEvent(db, event));
+    await recordImportReceiver(db, params.get("receiver"));
+    const state = await verifyDispatchEvent(db, event);
+    return reply({
+      ...state,
+      // An older receiver has instructions of its own and sends no runbook.
+      ...(state.ready &&
+        runbook && {
+          instructions: eventPrompt(event, runbook, params.get("lineupTool") === "true"),
+        }),
+    });
   } catch {
     return reply({ error: "Import agent service unavailable" }, 503);
   }
