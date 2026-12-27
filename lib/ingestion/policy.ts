@@ -4,9 +4,10 @@ import {
   canonicalArtistNames,
   type AliasArtist,
 } from "../catalog/artist-aliases.ts";
+import { maySpellOneAct } from "../catalog/artist-near-names.ts";
 import { artistOrthographyKey } from "../catalog/artist-orthography.ts";
 import type { Festival } from "../domain/festival.ts";
-import type { FestivalCandidate, IngestionResult } from "./types.ts";
+import type { FestivalCandidate, FestivalChange, IngestionResult } from "./types.ts";
 import { INGESTION_SCHEMA_VERSION } from "./types.ts";
 import { diffFestival } from "./diff.ts";
 
@@ -14,6 +15,29 @@ export const PROVIDER_REVIEW_WARNING =
   "Agent review required before lineup-triggered provider activity";
 const BILLING_REVIEW = "Billing changes require reviewed reclassification";
 export const APPROVED_SCOPE_REVIEW = "The approved source scope requires review of changes";
+
+const isRemoval = ({ kind }: FestivalChange) =>
+  kind === "artist_removed" || kind === "headliner_removed";
+
+/**
+ * Publish the other changes of a check first. The next check reports the missing acts again, then alone.
+ * A missing act that a new one may respell must not wait, and a page without most of the bill proves nothing.
+ */
+function withoutWaitingRemovals(changes: FestivalChange[], current: Festival) {
+  const removed = changes.filter(isRemoval);
+  const others = changes.filter((change) => !isRemoval(change));
+  const together =
+    !others.length ||
+    others.some(({ reviewRequired }) => reviewRequired) ||
+    removed.length * 2 > current.headliners.length + current.lineup.length ||
+    removed.some(({ before = "" }) =>
+      others.some(
+        ({ kind, after = "" }) =>
+          (kind === "artist_added" || kind === "headliner_added") && maySpellOneAct(before, after),
+      ),
+    );
+  return together ? changes : others;
+}
 
 export function evaluateCandidate(
   current: Festival,
@@ -53,7 +77,7 @@ export function evaluateCandidate(
       };
     }
   }
-  const changes = diffFestival(current, candidate);
+  let changes = diffFestival(current, candidate);
   const reviewReasons = new Set(candidate.warnings);
   const additions = changes.filter(
     ({ kind }) => kind === "artist_added" || kind === "headliner_added",
@@ -106,6 +130,8 @@ export function evaluateCandidate(
     reviewReasons.add("Lineup edition could not be verified against the catalogue year");
   if (candidate.lineup && candidate.lineup.length === 0 && current.lineup.length > 0)
     reviewReasons.add("A non-empty lineup cannot be replaced by an empty lineup");
+  if ([...reviewReasons].every((reason) => reason === PROVIDER_REVIEW_WARNING))
+    changes = withoutWaitingRemovals(changes, current);
   changes
     .filter((change) => change.reviewRequired)
     .forEach((change) => reviewReasons.add(change.reason || `${change.kind} requires review`));

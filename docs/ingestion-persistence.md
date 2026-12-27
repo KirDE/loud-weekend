@@ -265,7 +265,25 @@ covers the first line-up of a `TBA` edition whose dates are already published. A
 bill without ranks may repeat a known headliner, who keeps that billing. A
 changed status, city or ticket fact does not block the decision and stays
 unpublished until the next ordinary run. A `confirmed` status also stays after
-that run. A removal, a billing change or a changed date still blocks it.
+that run. A billing change or a changed date still blocks it.
+
+An act that is [missing from a full bill](#acts-that-leave-the-bill) waits for its own decision. The new acts and
+the other facts of that check do not wait for it.
+
+#### Acts that leave the bill
+
+Only a source that returns the whole bill reports a missing act, and never as a partial announcement. The importer
+never removes an act on its own:
+
+1. The check publishes its other changes, or offers them for review, without the missing act. The act stays public.
+2. The next check finds only the missing act and asks for a review with "Removals require confirmation".
+3. An editor or the review agent opens the official page. If the act is really gone, they remove it with a
+   [festival draft](admin-access.md#festival-and-link-drafts) that names this page. Otherwise they repair the program, or add an
+   alias.
+
+Everything waits together if a new act may be the missing one under another name, if more than half of the stored
+acts are missing, or if the check needs a review for another reason. Sources that only add acts report no missing
+act. The admin console [lists them](ingestion-health.md#acts-missing-from-the-official-pages).
 
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox

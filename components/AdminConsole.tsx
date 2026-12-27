@@ -7,6 +7,7 @@ import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
 import { AdminLineupPages } from "./AdminLineupPages";
+import { AdminMissingActs } from "./AdminMissingActs";
 import { AdminMissingFacts } from "./AdminMissingFacts";
 import { AdminPlaylistGaps } from "./AdminPlaylistGaps";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/admin-queue";
 import { holdDecisionFocus } from "@/lib/decision-focus";
 import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
+import type { MissingActDiagnostics } from "@/lib/ingestion/missing-acts";
 import type { MissingFactDiagnostics } from "@/lib/ingestion/missing-facts";
 import type { SourceHealth } from "@/lib/ingestion/source-detail";
 import {
@@ -91,6 +93,7 @@ export function AdminConsole({
   lineupPages,
   playlistGaps = [],
   missingFacts = [],
+  missingActs = [],
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
@@ -114,6 +117,7 @@ export function AdminConsole({
   lineupPages?: LineupPageDiagnostics;
   playlistGaps?: PlaylistGap[];
   missingFacts?: MissingFactDiagnostics;
+  missingActs?: MissingActDiagnostics;
 }) {
   const [section, setSection] = useState<Section>(initialSection);
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
@@ -890,6 +894,7 @@ export function AdminConsole({
             )}
             {sourceHealth.length > 0 && <AdminSourceList sources={sourceHealth} />}
             <AdminMissingFacts editions={missingFacts} />
+            <AdminMissingActs editions={missingActs} />
             {lineupPages && <AdminLineupPages {...lineupPages} />}
             <AdminPlaylistGaps gaps={playlistGaps} />
             {parserRuns.map((run) => {
