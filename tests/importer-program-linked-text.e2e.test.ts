@@ -235,7 +235,7 @@ async function setup(t: TestContext, entryPath = "/") {
   programEvidence.authorityAuditId = (await recordAuthority("composedDocuments")).id;
   await select();
   const active = await readActiveStoredRecipe(db, source.id, "preview");
-  assert(active?.kind === "program");
+  assert(active);
   assert.equal(active.generation, 1);
   assert.deepEqual(active.binding.linkedText, binding.linkedText);
   const afterSelection = await db.festivalSource.findUniqueOrThrow({ where });
@@ -621,7 +621,7 @@ test("an independently approved child route revision may update its compiled pre
   ).id;
   await changeRecipeActivation(db, command);
   const active = await readActiveStoredRecipe(db, f.source.id, "preview");
-  assert(active?.kind === "program");
+  assert(active);
   assert.equal(active.generation, 2);
   assert.deepEqual(active.binding.linkedText, binding.linkedText);
   const unchanged = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });

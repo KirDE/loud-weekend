@@ -59,6 +59,7 @@ const recipeNotice = () => ({
   sourceId: "fixture-source",
   attemptId: randomUUID(),
   notice: "review",
+  profile: "lineup",
   candidateId: "fixture-candidate",
   completedAt: new Date(0).toISOString(),
 });

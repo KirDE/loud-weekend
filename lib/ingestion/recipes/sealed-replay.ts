@@ -8,6 +8,7 @@ import {
   logoOrderMatches,
   publicPagePin,
 } from "../public-page-route.mjs";
+import { readProgramCardLineupProposal } from "../recipe-program/card-lineup-evidence.ts";
 import { programDateFailureReason, programDateInterval } from "../recipe-program/date-evidence.ts";
 import {
   programEvidenceLocator,
@@ -24,12 +25,9 @@ import {
   type RecipeProgramResult,
   RECIPE_PROGRAM_ENGINE,
 } from "../recipe-program/protocol.ts";
-import { archiveWatchProof } from "./archive-watch.ts";
 import {
   captureAcquisition,
-  captureFailure,
   captureIdentity,
-  captureInputFor,
   captureTimestamp,
   programCaptureFormat,
   sha256Text,
@@ -37,7 +35,6 @@ import {
   supportsPageFormat,
   type Capture,
   type CaptureAcquisition,
-  type CaptureFailure,
 } from "./capture.ts";
 import {
   validNativeProgramCount,
@@ -55,42 +52,17 @@ import {
   programHtmlUrls,
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
-import { diagnoseRecipeReplay } from "./replay.ts";
 import {
-  MAX_DECLARED_DOCUMENT_BYTES,
   programByteDeclaration,
-  MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
   selectedProgramLink,
   recipeBinding,
   recipeEntryFetchUrl,
   recipeProgram,
-  recipeStepByteLimit,
-  recipeStepPath,
-  validateRecipePair,
   type RecipeBinding,
 } from "./schema.ts";
 
-export const RECIPE_DIAGNOSTICS_ENGINE = "recipe-diagnostics-v1";
-
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
-const documentDescriptor = captureIdentity.extend({
-  bytes: z.number().int().min(0).max(MAX_DOCUMENT_BYTES),
-  sha256: digest,
-});
-const manifestV1 = z.strictObject({
-  version: z.literal(1),
-  engine: z.literal(RECIPE_DIAGNOSTICS_ENGINE),
-  pairSha256: digest,
-  expiresAt: captureTimestamp,
-  documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(documentDescriptor)),
-});
-
-const acquisitionDescriptor = documentDescriptor.extend({
-  bytes: z.number().int().min(0).max(MAX_DECLARED_DOCUMENT_BYTES),
-  acquisition: captureAcquisition,
-  maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
-});
 function sameOriginDirectCapture(url: string, requestedUrl: string) {
   const destination = URL.parse(requestedUrl);
   return (
@@ -99,57 +71,6 @@ function sameOriginDirectCapture(url: string, requestedUrl: string) {
     destination.origin + destination.pathname === requestedUrl
   );
 }
-const acquiredDocument = acquisitionDescriptor.refine(
-  ({ url, format, acquisition: { requestedUrl, finalUrl }, bytes, maxBytes }) =>
-    requestedUrl === finalUrl &&
-    (requestedUrl === url ||
-      (format === "html" && maxBytes && sameOriginDirectCapture(url, requestedUrl))) &&
-    bytes <= (maxBytes ?? MAX_DOCUMENT_BYTES),
-);
-export const acquisitionFailureList = z
-  .array(z.unknown())
-  .max(MAX_DOCUMENTS)
-  .pipe(z.array(captureFailure));
-const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const admissionInterval = z.strictObject({
-  stepId: z.string().max(64),
-  documentSha256: digest,
-  startDate: calendarDay,
-  endDate: calendarDay,
-});
-const linkedAdmissionEvidence = z.strictObject({
-  homepage: admissionInterval.optional(),
-  link: z
-    .strictObject({
-      parentStepId: z.string().max(64),
-      parentDocumentSha256: digest,
-      linkSelector: z.string().max(500),
-      targetUrl: captureIdentity.shape.url,
-      outcome: z.enum(["approved", "absent", "rejected"]),
-      form: z.enum(["absolute", "rootRelative"]).optional(),
-    })
-    .optional(),
-  child: admissionInterval
-    .extend({ stock: z.enum(["available", "soldOut", "unknown"]) })
-    .optional(),
-});
-const manifestV2 = manifestV1
-  .extend({
-    version: z.literal(2),
-    documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(acquiredDocument)),
-    acquisitionFailures: acquisitionFailureList.optional(),
-    linkedAdmission: linkedAdmissionEvidence.optional(),
-    archiveWatch: archiveWatchProof.optional(),
-  })
-  .refine(
-    ({ documents, archiveWatch }) =>
-      documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
-      documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES &&
-      documents.every(
-        ({ acquisition, url }) =>
-          acquisition.requestedUrl === url || (documents.length === 1 && archiveWatch),
-      ),
-  );
 const programOutcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("candidate"), diagnostic: z.boolean() }),
   z.strictObject({ status: z.literal("lineup"), dateSelector: programEvidenceLocator }),
@@ -179,10 +100,12 @@ const programResultDescriptor = z.strictObject({
   sha256: digest,
   outcome: programOutcome,
 });
-const acquiredProgramDocument = acquisitionDescriptor
+const acquiredProgramDocument = captureIdentity
   .extend({
     format: programCaptureFormat,
     bytes: z.int().nonnegative().max(PROGRAM_PAGE_BYTES),
+    sha256: digest,
+    acquisition: captureAcquisition,
     maxBytes: programByteDeclaration.optional(),
   })
   .refine(({ url, acquisition, maxBytes, format }) => {
@@ -229,17 +152,20 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
   );
 }
 
-const programDescriptors = manifestV1
-  .extend({
+// The stored digest covers this key order. Versions 1 and 2 are retired and stay unread.
+const programDescriptors = z
+  .strictObject({
     version: z.literal(3),
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
-    programSha256: digest,
-    programResult: programResultDescriptor.optional(),
+    pairSha256: digest,
+    expiresAt: captureTimestamp,
     documents: z
       .array(z.unknown())
       .min(1)
       .max(MAX_SEQUENCE_PAGES)
       .pipe(z.array(acquiredProgramDocument)),
+    programSha256: digest,
+    programResult: programResultDescriptor.optional(),
     linkedHtml: programHtmlDiscovery.optional(),
     pageSequence: z.literal(true).optional(),
   })
@@ -257,7 +183,7 @@ const programManifest = programDescriptors.refine(
     message: "Page manifest exceeds storage limit",
   },
 );
-const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
+type Manifest = z.infer<typeof programManifest>;
 
 // The optional last slot holds a logo receipt or the physical entry URL. Old tuples
 // expand unchanged. The digest always covers the expanded v3 descriptors.
@@ -315,247 +241,45 @@ function pageStorageFits(stored: unknown) {
   return Buffer.byteLength(json) + spaces <= 32768;
 }
 
-export function captureStorageManifest(manifest: z.infer<typeof manifestSchema>) {
-  return manifest.version === 3 && manifest.pageSequence ? compactPages(manifest) : manifest;
+export function captureStorageManifest(manifest: Manifest) {
+  return manifest.pageSequence ? compactPages(manifest) : manifest;
 }
 
-function directTransportMatches(manifest: z.infer<typeof manifestSchema>, supplementUrl?: string) {
-  if (manifest.version === 3 && manifest.pageSequence)
-    return sequenceReceiptsMatch(manifest.documents);
-  return (
-    manifest.version !== 1 &&
-    manifest.documents.every(
-      ({ format, url, acquisition: { contentType } }) =>
-        contentType === null ||
-        (url === supplementUrl
-          ? supportsPageFormat(contentType, format, url)
-          : supportsCaptureFormat(contentType, format)),
-    )
-  );
-}
-
-function recipeAcquisitionMatches(binding: RecipeBinding, manifest: z.infer<typeof manifestV2>) {
-  const logical = binding.origin + binding.entryPath;
+function directTransportMatches(manifest: Manifest, supplementUrl?: string) {
+  if (manifest.pageSequence) return sequenceReceiptsMatch(manifest.documents);
   return manifest.documents.every(
-    ({ url, acquisition }) =>
-      acquisition.requestedUrl === (url === logical ? recipeEntryFetchUrl(binding) : url),
+    ({ format, url, acquisition: { contentType } }) =>
+      contentType === null ||
+      (url === supplementUrl
+        ? supportsPageFormat(contentType, format, url)
+        : supportsCaptureFormat(contentType, format)),
   );
 }
-
-type Preview = ReturnType<typeof diagnoseRecipeReplay>;
-type Pair = ReturnType<typeof validateRecipePair>;
-export type SealedRecipeReplayResult =
-  | { status: "replayed"; preview: Preview; acquisitionFailures?: CaptureFailure[] }
-  | { status: "unavailable"; reason: "missingManifest" | "missingDocument" | "expired" }
-  | { status: "invalid" };
 
 function describe({ url, format, observedAt, body }: Capture) {
   return { url, format, observedAt, bytes: Buffer.byteLength(body), sha256: sha256Text(body) };
 }
 
-function allowedRoutes({ binding, recipe }: Pair) {
-  return new Map(
-    recipe.steps.map(
-      (step) =>
-        [
-          binding.origin + recipeStepPath(binding, step),
-          { format: step.format, maxBytes: recipeStepByteLimit(step) },
-        ] as const,
-    ),
-  );
-}
-
-function captureMap(inputs: readonly unknown[], routes: ReturnType<typeof allowedRoutes>) {
-  if (!Array.isArray(inputs) || inputs.length > routes.size) return null;
-  const byUrl = new Map<string, Capture>();
-  for (const input of inputs) {
-    const url = input && typeof input === "object" && "url" in input ? input.url : undefined;
-    const route = typeof url === "string" ? routes.get(url) : undefined;
-    if (!route) return null;
-    const parsed = captureInputFor(route.maxBytes).safeParse(input);
-    if (!parsed.success || parsed.data.format !== route.format) return null;
-    if (byUrl.has(parsed.data.url)) return null;
-    byUrl.set(parsed.data.url, parsed.data);
-  }
-  return byUrl;
-}
-
 function describeAcquisition(
   captures: Capture[],
   acquisition: readonly CaptureAcquisition[],
-  routes?: ReadonlyMap<string, { maxBytes?: number }>,
-  entryFetchUrl?: string,
+  binding: RecipeBinding,
 ) {
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
   const byUrl = new Map(acquisition.map((receipt) => [receipt.requestedUrl, receipt]));
   return captures.map((capture, index) => {
-    const maxBytes = routes?.get(capture.url)?.maxBytes;
+    const maxBytes = programDocumentMaxBytes(binding, capture.url);
     return {
       ...describe(capture),
-      acquisition: byUrl.get(index === 0 && entryFetchUrl ? entryFetchUrl : capture.url),
-      ...(maxBytes !== undefined && maxBytes !== MAX_DOCUMENT_BYTES && { maxBytes }),
+      acquisition: byUrl.get(
+        index === 0 && binding.entryFetchPath !== undefined
+          ? recipeEntryFetchUrl(binding)
+          : capture.url,
+      ),
+      ...(maxBytes !== undefined && { maxBytes }),
     };
   });
-}
-
-function matchesFailedSteps(failures: CaptureFailure[], preview: Preview, requireAll = false) {
-  const eligible = new Set(
-    preview.steps.flatMap((step) =>
-      step.outcome === "failed" && step.reason === "captureUnavailable" ? [step.stepId] : [],
-    ),
-  );
-  return (
-    failures.every(({ stepId }) => eligible.delete(stepId)) && (!requireAll || eligible.size === 0)
-  );
-}
-
-function declaredChildCollectionMatches(
-  { binding, recipe }: Pair,
-  inputs: Map<string, Capture>,
-  preview: Preview,
-  failures: CaptureFailure[],
-) {
-  const [entryStep, childStep] = recipe.steps;
-  const entry = inputs.get(binding.origin + recipeStepPath(binding, entryStep));
-  const child = inputs.get(binding.origin + recipeStepPath(binding, childStep));
-  return (
-    (!child ||
-      (entry &&
-        preview.steps[0].outcome === "collected" &&
-        entry.observedAt <= child.observedAt)) &&
-    matchesFailedSteps(failures, preview, true)
-  );
-}
-
-function admissionIntervalProof(step: Preview["steps"][number]) {
-  if (step.outcome !== "collected" || !step.dateRange) return;
-  return {
-    stepId: step.stepId,
-    documentSha256: step.evidence.documentSha256,
-    startDate: step.dateRange.startDate,
-    endDate: step.dateRange.endDate,
-  };
-}
-
-function describeLinkedAdmission({ steps: [entry, child] }: Preview) {
-  const homepage = admissionIntervalProof(entry);
-  const childInterval = admissionIntervalProof(child);
-  const failedLink = "linkFailure" in child ? child.linkFailure : undefined;
-  const proof = child.discovery ?? failedLink;
-  const link = proof && {
-    parentStepId: proof.parentStepId,
-    parentDocumentSha256: proof.parentDocumentSha256,
-    linkSelector: proof.linkSelector,
-    targetUrl: proof.targetUrl,
-    outcome: child.discovery
-      ? "approved"
-      : child.outcome === "notApplicable"
-        ? "absent"
-        : "rejected",
-    ...(child.discovery && { form: child.discovery.linkForm }),
-  };
-  return {
-    ...(homepage && { homepage }),
-    ...(link && { link }),
-    ...(childInterval &&
-      child.outcome === "collected" &&
-      child.pricedAdmission && {
-        child: { ...childInterval, stock: child.pricedAdmission.state },
-      }),
-  };
-}
-
-/** Call only with public parser inputs from the approved acquisition boundary. Does not parse or store them. */
-export function prepareRecipeCaptureSet(
-  binding: unknown,
-  recipe: unknown,
-  captures: readonly Capture[],
-  expiresAt: string,
-  acquisition?: readonly CaptureAcquisition[],
-  failures?: readonly CaptureFailure[],
-) {
-  const pair = validateRecipePair(binding, recipe);
-  const routes = allowedRoutes(pair);
-  const inputs = captureMap(captures, routes);
-  if (!inputs) throw new Error("Invalid captured documents");
-  const ordered = [...routes.keys()].flatMap((url) => {
-    const capture = inputs.get(url);
-    return capture ? [capture] : [];
-  });
-  const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
-  const extendedEntry = recipeStepByteLimit(pair.recipe.steps[0]) > MAX_DOCUMENT_BYTES;
-  const requiresDirectProof = declaredChild || extendedEntry;
-  if ((requiresDirectProof || failures?.length) && !acquisition)
-    throw new Error("Missing capture acquisition receipts");
-  const acquisitionFailures = failures?.length ? acquisitionFailureList.parse(failures) : undefined;
-  const preview =
-    declaredChild ||
-    acquisitionFailures ||
-    (acquisition !== undefined &&
-      (pair.recipe.linkedAdmission || pair.recipe.steps[0].archiveWatch))
-      ? diagnoseRecipeReplay(pair.binding, pair.recipe, ordered)
-      : undefined;
-  if (
-    preview &&
-    (declaredChild
-      ? !declaredChildCollectionMatches(pair, inputs, preview, acquisitionFailures ?? [])
-      : acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview))
-  )
-    throw new Error("Invalid acquisition failures");
-  const shared = {
-    engine: RECIPE_DIAGNOSTICS_ENGINE,
-    pairSha256: recipePairSha256(pair),
-    expiresAt,
-  };
-  const manifest =
-    acquisition === undefined
-      ? manifestV1.parse({ version: 1, ...shared, documents: ordered.map(describe) })
-      : manifestV2.parse({
-          version: 2,
-          ...shared,
-          documents: describeAcquisition(
-            ordered,
-            acquisition,
-            routes,
-            pair.binding.entryFetchPath === undefined
-              ? undefined
-              : recipeEntryFetchUrl(pair.binding),
-          ),
-          ...(acquisitionFailures && { acquisitionFailures }),
-          ...(preview &&
-            pair.recipe.linkedAdmission && {
-              linkedAdmission: describeLinkedAdmission(preview),
-            }),
-          ...(preview?.archiveWatch && { archiveWatch: preview.archiveWatch }),
-        });
-  if (requiresDirectProof && !directTransportMatches(manifest))
-    throw new Error("Declared capture transport proof is invalid");
-  if (manifest.version === 2 && !recipeAcquisitionMatches(pair.binding, manifest))
-    throw new Error("Declared capture transport proof is invalid");
-  if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
-    throw new Error("Capture must precede expiry");
-  }
-  return { manifest, sha256: sha256Text(JSON.stringify(manifest)), captures: ordered };
-}
-
-export function sealRecipeCaptures(
-  binding: unknown,
-  recipe: unknown,
-  captures: readonly Capture[],
-  expiresAt: string,
-  acquisition?: readonly CaptureAcquisition[],
-  failures?: readonly CaptureFailure[],
-) {
-  const { manifest, sha256 } = prepareRecipeCaptureSet(
-    binding,
-    recipe,
-    captures,
-    expiresAt,
-    acquisition,
-    failures,
-  );
-  return { manifest, sha256 };
 }
 
 /** Bind the executable revision to the exact direct inputs even when the program fails. */
@@ -642,12 +366,7 @@ export function prepareProgramCaptureSet(
     linkedHtml: input.linkedHtml,
     ...(binding.pageSequence && { pageSequence: true }),
     expiresAt,
-    documents: describeAcquisition(
-      ordered,
-      acquisition,
-      new Map(ordered.map(({ url }) => [url, { maxBytes: programDocumentMaxBytes(binding, url) }])),
-      binding.entryFetchPath === undefined ? undefined : recipeEntryFetchUrl(binding),
-    ),
+    documents: describeAcquisition(ordered, acquisition, binding),
   });
   if (
     !directTransportMatches(manifest, binding.ticketSupplement?.url) ||
@@ -677,7 +396,7 @@ export function prepareProgramCaptureSet(
 
 export function programAcquisitionMatches(
   binding: RecipeBinding,
-  documents: z.infer<typeof programManifest>["documents"],
+  documents: Manifest["documents"],
   linkedHtml?: ProgramHtmlDiscovery,
   pageSequence?: true,
 ) {
@@ -776,7 +495,7 @@ export function programAcquisitionMatches(
 
 function linkedHtmlTransportMatches(
   binding: RecipeBinding,
-  documents: z.infer<typeof programManifest>["documents"],
+  documents: Manifest["documents"],
   urls: readonly string[],
 ) {
   return (
@@ -808,11 +527,7 @@ export function verifySealedProgramCaptures(
   if (storedManifest === null)
     return { status: "unavailable" as const, reason: "missingManifest" as const };
   const manifest = readSealedRecipeManifest(storedManifest, expectedSha256);
-  if (
-    !manifest ||
-    manifest.version !== 3 ||
-    manifest.documents.some(({ observedAt }) => observedAt > now)
-  )
+  if (!manifest || manifest.documents.some(({ observedAt }) => observedAt > now))
     return { status: "invalid" as const };
   const binding = recipeBinding.safeParse(bindingInput);
   const recipe = recipeProgram.safeParse(recipeInput);
@@ -894,7 +609,7 @@ export async function verifyRetainedProgramCaptures(
   binding: unknown,
   recipe: unknown,
   manifestSha256: string,
-  manifest: NonNullable<ReturnType<typeof readSealedRecipeManifest>>,
+  manifest: Manifest,
   captures: readonly Capture[],
   now: string,
   programPayload?: string,
@@ -907,11 +622,7 @@ export async function verifyRetainedProgramCaptures(
     captures.length === manifest.documents.length
   ) {
     if (parsed.data.pageSequence) {
-      if (
-        manifest.version !== 3 ||
-        !manifest.pageSequence ||
-        !captureTimestamp.safeParse(now).success
-      )
+      if (!manifest.pageSequence || !captureTimestamp.safeParse(now).success)
         return { status: "invalid" as const };
       if (now >= manifest.expiresAt)
         return { status: "unavailable" as const, reason: "expired" as const };
@@ -940,7 +651,7 @@ export async function verifyRetainedProgramCaptures(
     : verified;
 }
 
-/** Read only after obtaining the expected digest from the trusted run record. */
+/** Read a program capture only after obtaining the expected digest from the trusted run record. */
 export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256: string) {
   if (
     storedManifest &&
@@ -955,101 +666,8 @@ export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256
     if (!pages.success) return null;
     storedManifest = { ...storedManifest, documents: pages.data };
   }
-  const manifest = manifestSchema.safeParse(storedManifest);
+  const manifest = programManifest.safeParse(storedManifest);
   return manifest.success && sha256Text(JSON.stringify(manifest.data)) === expectedSha256
     ? manifest.data
     : null;
 }
-
-export function recipePairSha256({ binding, recipe }: Pair) {
-  return sha256Text(JSON.stringify({ binding, recipe }));
-}
-
-export function readSealedRecipePair(binding: unknown, recipe: unknown, pairSha256: string) {
-  try {
-    const pair = validateRecipePair(binding, recipe);
-    return pairSha256 === recipePairSha256(pair) ? pair : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The expected digest must come from the trusted run record, never from the restored payload. */
-export function replaySealedRecipe(
-  binding: unknown,
-  recipe: unknown,
-  expectedSha256: string,
-  storedManifest: unknown,
-  storedCaptures: readonly unknown[],
-  now: string,
-): SealedRecipeReplayResult {
-  if (!digest.safeParse(expectedSha256).success || !captureTimestamp.safeParse(now).success) {
-    return { status: "invalid" };
-  }
-  if (storedManifest === null) return { status: "unavailable", reason: "missingManifest" };
-  const manifest = readSealedRecipeManifest(storedManifest, expectedSha256);
-  if (!manifest || manifest.version === 3) return { status: "invalid" };
-  const pair = readSealedRecipePair(binding, recipe, manifest.pairSha256);
-  if (!pair) return { status: "invalid" };
-  const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
-  const extendedEntry = recipeStepByteLimit(pair.recipe.steps[0]) > MAX_DOCUMENT_BYTES;
-  if ((declaredChild || extendedEntry) && !directTransportMatches(manifest))
-    return { status: "invalid" };
-  if (manifest.version === 2 && !recipeAcquisitionMatches(pair.binding, manifest))
-    return { status: "invalid" };
-
-  const { documents, expiresAt } = manifest;
-  if (now >= expiresAt) return { status: "unavailable", reason: "expired" };
-  const routes = allowedRoutes(pair);
-  const expected = new Map(documents.map((doc) => [doc.url, doc]));
-  if (
-    expected.size !== documents.length ||
-    documents.some((doc) => {
-      const route = routes.get(doc.url);
-      const maxBytes = "maxBytes" in doc ? doc.maxBytes : undefined;
-      return (
-        !route ||
-        route.format !== doc.format ||
-        doc.bytes > route.maxBytes ||
-        (maxBytes ?? MAX_DOCUMENT_BYTES) !== route.maxBytes ||
-        doc.observedAt > now
-      );
-    })
-  ) {
-    return { status: "invalid" };
-  }
-  const inputs = captureMap(storedCaptures, routes);
-  if (!inputs) return { status: "invalid" };
-  for (const capture of inputs.values()) {
-    const doc = expected.get(capture.url);
-    const actual = describe(capture);
-    if (
-      !doc ||
-      actual.format !== doc.format ||
-      actual.observedAt !== doc.observedAt ||
-      actual.bytes !== doc.bytes ||
-      actual.sha256 !== doc.sha256
-    ) {
-      return { status: "invalid" };
-    }
-  }
-  if (inputs.size !== expected.size) return { status: "unavailable", reason: "missingDocument" };
-  const preview = diagnoseRecipeReplay(pair.binding, pair.recipe, [...inputs.values()]);
-  const acquisitionFailures = manifest.version === 2 ? manifest.acquisitionFailures : undefined;
-  if (
-    declaredChild
-      ? !declaredChildCollectionMatches(pair, inputs, preview, acquisitionFailures ?? [])
-      : acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview)
-  ) {
-    return { status: "invalid" };
-  }
-  if (manifest.version === 2) {
-    const linked = pair.recipe.linkedAdmission ? describeLinkedAdmission(preview) : undefined;
-    if (JSON.stringify(manifest.linkedAdmission) !== JSON.stringify(linked))
-      return { status: "invalid" };
-    if (JSON.stringify(manifest.archiveWatch) !== JSON.stringify(preview.archiveWatch))
-      return { status: "invalid" };
-  }
-  return { status: "replayed", preview, ...(acquisitionFailures && { acquisitionFailures }) };
-}
-import { readProgramCardLineupProposal } from "../recipe-program/card-lineup-evidence.ts";

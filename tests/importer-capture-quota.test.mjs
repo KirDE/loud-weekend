@@ -9,15 +9,26 @@ import {
   SOURCE_CONTROL_RESERVE_BYTES,
 } from "../lib/ingestion/program-budgets.ts";
 import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/protocol.ts";
-import { CaptureQuotaError } from "../lib/ingestion/recipes/capture-store.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import {
-  organizerFixtureBinding as binding,
-  organizerTermsHtml,
-  organizerFixtureRecipe as recipe,
-  organizerTermsUrl as url,
-} from "./support/recipe-organizer.ts";
+import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 
+const url = "https://festival.example.test/lineup";
+const binding = {
+  version: 1,
+  bindingId: "quota-fixture",
+  revision: 1,
+  editionYear: 2027,
+  origin: new URL(url).origin,
+  entryPath: "/lineup",
+  documentPaths: ["/lineup"],
+};
+const recipe = linkedLineupProgram("fixture", {
+  scope: "main",
+  heading: "h1",
+  date: "time",
+  continuation: "p",
+});
 const MiB = 1024 * 1024;
 const hour = 3600_000;
 
@@ -31,15 +42,34 @@ test("source headroom covers the full repair lifecycle and a separate worker cap
   assert(SOURCE_CAPTURE_BYTES + SOURCE_CONTROL_RESERVE_BYTES < CAPTURE_QUOTA_BYTES);
 });
 
-// Run acquisition, validation and the storage rejection with a disposable in-memory database double.
+// Run acquisition, the program and the storage rejection with a disposable in-memory database double.
 function fixture({ usage, stale = false, early = false, admin = false }) {
   const updatedAt = new Date(Date.now() - 1000);
   const lease = { id: "fixture", owner: randomUUID(), updatedAt };
-  const pin = { sourceId: lease.id, attemptId: randomUUID(), revision: 1, generation: 1 };
+  const pin = {
+    sourceId: lease.id,
+    attemptId: randomUUID(),
+    revision: 1,
+    generation: 1,
+    program: {
+      programSha256: sha256Text(recipe.source),
+      authority: {
+        festivalSlug: "fixture",
+        sourceUrl: url,
+        editionYear: 2027,
+        allowedFields: ["lineup"],
+        artistPathPrefix: "/acts/",
+        continuationText: "More to come",
+      },
+    },
+  };
   const originalNextRunAt = new Date(Date.now() + 8 * hour).toISOString();
   const requestId = randomUUID();
   const receipt = {
-    ...pin,
+    sourceId: pin.sourceId,
+    attemptId: pin.attemptId,
+    revision: 1,
+    generation: 1,
     editionId: "edition",
     requestId,
     status: "running",
@@ -103,8 +133,7 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
       db,
       claim,
       { trigger: "SCHEDULE", sourceCommit: "fixture" },
-      () => async () =>
-        new Response(organizerTermsHtml(), { headers: { "content-type": "text/html" } }),
+      () => async () => new Response("<main></main>", { headers: { "content-type": "text/html" } }),
     );
   return { run, writes, originalNextRunAt };
 }
@@ -123,22 +152,6 @@ test("either storage limit defers the exact worker and fences manual retries", a
     assert.equal(writes.length, 1);
     const retry = Date.parse(writes[0].retryAt);
     assert(retry >= start + hour && retry <= Date.now() + hour);
-  }
-});
-
-test("quota refusal preserves a longer origin pause and its weekly recheck", async () => {
-  for (const delay of [2 * hour, 10 * 24 * hour]) {
-    const start = Date.now();
-    const retryAt = start + delay;
-    const usage = new CaptureQuotaError("source", [
-      { stepId: "terms", reason: "originPaused", retryAt },
-    ]);
-    const { run, writes } = fixture({ usage });
-    assert.deepEqual(await run(), { status: "deferred", reason: "captureQuota" });
-    const retry = Date.parse(writes[0].retryAt);
-    const week = 7 * 24 * hour;
-    if (delay < week) assert.equal(retry, retryAt);
-    else assert(retry >= start + week && retry <= Date.now() + week);
   }
 });
 

@@ -1,31 +1,22 @@
 // test-suite: due-worker
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
-import { load } from "cheerio";
 import { db } from "../lib/db.ts";
 import { claimNextDueSource, claimRefreshRecipeLease } from "../lib/ingestion/lease.ts";
-import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import { quietArchivePage, selectArchiveProgram } from "./support/archive-program.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import {
-  archiveFixtureBinding,
-  archiveFixtureBodies,
-  archiveFixtureRecipe,
-} from "./support/recipe-archive-watch.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
 
-const body = await readFile(archiveFixtureBodies("home"), "utf8");
 const hour = 3_600_000;
 
-/** One source with a selected archive recipe. The callers use times before every other due source. */
+/** One source with a selected archive program. The callers use times before every other due source. */
 async function dueSource(t: TestContext, nextRunAt: Date) {
-  // The archive reader scans the host name for years, so it must not contain digits.
-  const slug = "due-queue-" + randomUUID().replace(/\d/g, (digit) => "ghijklmnop"[Number(digit)]);
+  const slug = `due-queue-${randomUUID()}`;
   const url = `https://${slug}.example.test/`;
   const actor = await db.user.create({ data: { email: `${slug}@example.test`, role: "ADMIN" } });
   const { id: festivalId } = await db.festival.create({
@@ -71,17 +62,18 @@ async function dueSource(t: TestContext, nextRunAt: Date) {
     // Later suites share this database and its capture quota.
     await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId } } });
   });
-  const binding = archiveFixtureBinding(new URL(url).origin);
-  const scope = { sourceId, editionId, actorId: actor.id };
-  await registerRecipeDraft(db, scope, binding, archiveFixtureRecipe);
-  await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  await selectArchiveProgram(db, { sourceId, editionId, actorId: actor.id });
   return sourceId;
 }
 
 const page = async (url: string) =>
-  Object.defineProperty(new Response(body, { headers: { "content-type": "text/html" } }), "url", {
-    value: url,
-  });
+  Object.defineProperty(
+    new Response(quietArchivePage, { headers: { "content-type": "text/html" } }),
+    "url",
+    {
+      value: url,
+    },
+  );
 
 /** The failing source is due first. Both ticks claim whatever the scheduler would claim. */
 async function queue(t: TestContext) {
@@ -175,38 +167,11 @@ test("a failed admin refresh keeps its step and queues no import event", async (
       generation: 1,
       revision: 1,
       outcome: "fetch_error",
-      failures: [{ stepId: "homepage", reason: "http", status: 404 }],
+      failures: [{ stepId: "entry", reason: "http", status: 404 }],
     },
   ]);
   assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
   const after = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
   assert.equal(after.consecutiveFailures, 3);
   assert.equal(after.nextRunAt!.getTime() - after.lastAttemptAt!.getTime(), 24 * hour);
-});
-
-test("a page the host parser cannot process is a parser error of its own source", async (t) => {
-  const { failing, tick, healthyRunsNext, state } = await queue(t);
-  const began = Date.now();
-  const cheerio = Object.getPrototypeOf(load("").prototype);
-  const clone = t.mock.method(cheerio, "clone", () => {
-    throw new RangeError("host parser limit");
-  });
-  const failed = await tick();
-  assert(clone.mock.callCount() > 0);
-  clone.mock.restore();
-  await healthyRunsNext();
-
-  assert.deepEqual(failed, {
-    sourceId: failing,
-    outcome: { status: "failed", reason: "parser_error" },
-  });
-  const after = await state();
-  assert.equal(after.lastError, "parser_error");
-  assert.equal(after.consecutiveFailures, 1);
-  assert(after.nextRunAt && after.nextRunAt.getTime() >= began + hour);
-  const audit = await db.adminAuditEntry.findFirstOrThrow({
-    where: { resourceKey: failing, action: collectionFailureAction },
-  });
-  const { failures } = audit.metadata as { failures: unknown };
-  assert.deepEqual(failures, [{ reason: "unprocessablePage" }]);
 });

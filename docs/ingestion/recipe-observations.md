@@ -1,14 +1,14 @@
 # Recipe observations
 
-How declarative recipes describe what a source says, and how those claims are compared.
-Stored programs return an ingestion candidate instead and follow the
-[persistence guide](../ingestion-persistence.md#executable-recipes-returning-an-ingestion-candidate).
+How a line-up review describes what a source says, and how those claims are compared. The importer builds the
+observations from the checked output of a stored program. Programs that return a complete candidate follow the
+[persistence guide](../ingestion-persistence.md#executable-recipes-returning-an-ingestion-candidate) instead.
 
 ## Semantics
 
-A scoped link interval recipe can use a rendered continuation marker to prove an
-additive announcement. The recipe defines exact edition and date labels, the
-section and link locators, the permitted artist path prefix, and the marker text.
+A line-up program can use a rendered continuation marker to prove an
+additive announcement. The approved scope pins the permitted artist path prefix and the marker text. The
+program returns the edition and date labels and the section and link locators.
 Replay ties the heading, dates, marker and actual anchor locations to the same
 direct, edition-scoped document. Hidden, foreign, conflicting or missing evidence
 cannot support that announcement.

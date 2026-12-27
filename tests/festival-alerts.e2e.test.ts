@@ -4,7 +4,10 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { NotificationFrequency } from "@prisma/client";
 import { db } from "../lib/db.ts";
-import { publishReviewedLinkedAdmission } from "../lib/catalog/publication.ts";
+import {
+  publishAdminFestivalChange,
+  publishReviewedDateInterval,
+} from "../lib/catalog/publication.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -26,7 +29,7 @@ const follow = (name: string, ...scopes: [string | null, NotificationFrequency][
         create: scopes.map(([festivalId, frequency]) => ({
           festivalId,
           frequency,
-          eventType: "TICKETS_ON_SALE",
+          eventType: "FESTIVAL_DATE_MOVED",
           channel: "EMAIL",
         })),
       },
@@ -52,30 +55,21 @@ test.after(async () => {
   await db.$disconnect();
 });
 
-const publishTickets = async (editionId: string, before: string, after: string) => {
-  const observedAt = new Date(Date.now() - 1000).toISOString();
-  await db.$transaction((tx) =>
-    publishReviewedLinkedAdmission(tx, {
-      sourceId: randomUUID(),
-      editionId,
-      festivalSlug: slug,
-      editionYear: 2027,
-      changes: [
-        {
-          kind: "ticket_status_changed",
-          field: "ticketStatus",
-          before,
-          after,
-          reviewRequired: false,
-          evidence: { url: "https://official.example.test/", observedAt, excerpt: after },
-        },
-      ],
-      observedAt,
-      reviewedAt: new Date().toISOString(),
-      evidence: {},
+const publishTickets = (before: string, after: string) =>
+  db.$transaction((tx) =>
+    publishAdminFestivalChange(tx, {
+      change: {
+        id: randomUUID(),
+        resourceKey: slug,
+        field: "ticketStatus",
+        beforeValue: before,
+        afterValue: after,
+        parserRunId: null,
+        sourceEvidence: { url: "https://official.example.test/" },
+      },
+      actorLabel: "fixture-editor",
     }),
   );
-};
 
 test("a published change reaches the followers of its festival once, by their closest scope", async () => {
   const festival = await db.festival.create({
@@ -89,6 +83,8 @@ test("a published change reaches the followers of its festival once, by their cl
       editions: {
         create: {
           year: 2027,
+          startDate: new Date("2027-07-08"),
+          endDate: new Date("2027-07-10"),
           status: "CONFIRMED",
           ticketStatus: "UNKNOWN",
           recordState: "CURRENT",
@@ -106,7 +102,29 @@ test("a published change reaches the followers of its festival once, by their cl
   await follow("other-festival", [`${slug}-two`, "IMMEDIATE"], [slug.slice(0, -1), "IMMEDIATE"]);
   await follow("other-edition", [`${slug}:2028`, "IMMEDIATE"]);
 
-  await publishTickets(festival.editions[0].id, "unknown", "available");
+  const observedAt = new Date(Date.now() - 1000).toISOString();
+  const evidence = { url: "https://official.example.test/", observedAt, excerpt: "New dates" };
+  await db.$transaction((tx) =>
+    publishReviewedDateInterval(tx, {
+      sourceId: randomUUID(),
+      editionId: festival.editions[0].id,
+      festivalSlug: slug,
+      editionYear: 2027,
+      changes: [
+        {
+          kind: "date_changed",
+          field: "endDate",
+          before: "2027-07-10",
+          after: "2027-07-11",
+          reviewRequired: true,
+          evidence,
+        },
+      ],
+      observedAt,
+      reviewedAt: new Date().toISOString(),
+      evidence: {},
+    }),
+  );
   await drainIngestionNotificationOutbox(db);
 
   const deliveries = await db.notificationDelivery.findMany({
@@ -131,14 +149,14 @@ test("a queued alert is sent only while a matching preference is still enabled",
   await db.notificationPreference.create({
     data: {
       user: { connect: { email: address("still-all") } },
-      eventType: "TICKETS_ON_SALE",
+      eventType: "FESTIVAL_DATE_MOVED",
       channel: "EMAIL",
     },
   });
   const event = await recordChange({
     dedupeKey: randomUUID(),
     festivalId: edition,
-    type: "TICKETS_ON_SALE",
+    type: "FESTIVAL_DATE_MOVED",
     title: "Fixture",
     message: "Fixture",
     occurredAt: new Date(),
@@ -179,9 +197,8 @@ test("a queued alert is sent only while a matching preference is still enabled",
 });
 
 test("tickets that return alert again, the same state at most once in 24 hours", async () => {
-  const { id: editionId } = await db.festivalEdition.findFirstOrThrow({
-    where: { festival: { slug } },
-  });
+  await publishTickets("unknown", "available");
+  await drainIngestionNotificationOutbox(db);
   await db.notificationEvent.deleteMany({ where: { festivalId: edition } });
   await db.user.create({
     data: {
@@ -206,14 +223,13 @@ test("tickets that return alert again, the same state at most once in 24 hours",
     return deliveries.map(({ event }) => event.type);
   };
   const [onSale, soldOut] = ["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"];
-  // The first test left the edition on sale.
-  await publishTickets(editionId, "available", "sold_out");
-  await publishTickets(editionId, "sold_out", "available");
+  await publishTickets("available", "sold_out");
+  await publishTickets("sold_out", "available");
   assert.deepEqual(await alerts(), [soldOut, onSale]);
   await drainIngestionNotificationOutbox(db);
   assert.deepEqual(await alerts(), [soldOut, onSale], "a repeated run adds nothing");
 
-  await publishTickets(editionId, "available", "sold_out");
+  await publishTickets("available", "sold_out");
   assert.deepEqual(await alerts(), [soldOut, onSale], "sold out was reported a moment ago");
   const onSaleAlerts = async () => (await alerts()).filter((type) => type === onSale).length;
   const told = { event: { festivalId: edition } };
@@ -231,7 +247,7 @@ test("tickets that return alert again, the same state at most once in 24 hours",
     where: { festivalId: edition },
     data: { createdAt: hours(200) },
   });
-  await publishTickets(editionId, "sold_out", "available");
+  await publishTickets("sold_out", "available");
   assert.equal(await onSaleAlerts(), 1, "an old alert that still waits is enough");
 
   await db.notificationDelivery.updateMany({

@@ -17,6 +17,28 @@ let working;
 test.beforeAll(async () => {
   failing = await createCheckedSource(db, `source-page-failing-${randomUUID()}`);
   working = await createCheckedSource(db, `source-page-working-${randomUUID()}`);
+  for (const { sourceId, editionId, origin, select } of [failing, working]) {
+    const binding = {
+      version: 1,
+      bindingId: "checked-page",
+      revision: 1,
+      origin,
+      entryPath: "/",
+      documentPaths: ["/"],
+      editionYear: 2027,
+    };
+    const recipe = {
+      version: 2,
+      recipeId: "checked-page",
+      revision: 1,
+      engine: "quickjs-wasm-v1",
+      source: "function parse() { return {}; }",
+    };
+    await db.importerRecipeDraft.create({
+      data: { sourceId, editionId, revision: 1, binding, recipe },
+    });
+    await select(1, null, 1);
+  }
   const { sourceId } = failing;
   await db.festivalSource.update({
     where: { id: working.sourceId },
@@ -40,19 +62,20 @@ test.beforeAll(async () => {
       finishedAt: at,
       outcome: "failed",
       reason: "http",
-      requests: 2,
+      requests: 1,
       responseBytes: 1,
     },
   });
-  await db.importerRecipeCaptureRun.create({
+  await db.adminAuditEntry.create({
     data: {
-      ...pin,
-      pinId,
-      recordedBy: "runtime:recipe-importer",
-      recordedAt: at,
-      expiresAt: new Date(at.getTime() + 86_400_000),
-      manifest: { acquisitionFailures: [{ stepId: "tickets", reason: "http", status: 404 }] },
-      manifestSha256: "0".repeat(64),
+      actorLabel: "runtime:recipe-importer",
+      action: "ingestion.recipe.collection-failed",
+      resourceKey: sourceId,
+      createdAt: at,
+      metadata: {
+        attemptPinId: pinId,
+        failures: [{ stepId: "entry", reason: "http", status: 404 }],
+      },
     },
   });
 });
@@ -105,7 +128,7 @@ test("an editor opens a source from Parser diagnostics and returns with the keyb
   await entry.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Checked festival 2027");
   await expect(
-    page.getByText("tickets: The page had to answer 200, but answered 404."),
+    page.getByText("entry: The page had to answer 200, but answered 404."),
   ).toBeVisible();
   await expect(page.getByText("Use moveSource for the registered address.")).toBeVisible();
   const back = page.getByRole("link", { name: "Back to Parser diagnostics" });

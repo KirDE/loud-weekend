@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -17,21 +17,9 @@ async function databaseEpochMs() {
   return Math.floor(Number(row.epoch) * 1000);
 }
 
-const recipe = {
-  version: 1,
-  recipeId: "origin-test",
-  revision: 1,
-  steps: [
-    {
-      id: "home",
-      access: { kind: "entry" },
-      format: "html",
-      edition: { kind: "html", selector: "#year" },
-      fields: { lineup: { kind: "html", selector: ".artist" } },
-    },
-  ],
-};
 const body = '<h1 id="year">2027</h1><p class="artist">Fixture</p>';
+const page = (stream: BodyInit = body) =>
+  new Response(stream, { headers: { "content-type": "text/html" } });
 function binding(origin: string, id: string, revision = 1) {
   return {
     version: 1,
@@ -48,12 +36,11 @@ test("two clients share the origin slot through body reads and backoff across re
   const origin = "https://shared-budget.example.test";
   const firstBinding = binding(origin, "first");
   const secondBinding = binding(origin, "second", 2);
-  const secondRecipe = { ...recipe, revision: 2 };
   const reading = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  const acquireFirst = createRecipeAcquirer(
+  const acquireFirst = createProgramAcquirer(
     async () =>
-      new Response(
+      page(
         new ReadableStream<Uint8Array>({
           async pull(controller) {
             reading.resolve();
@@ -63,39 +50,38 @@ test("two clients share the origin slot through body reads and backoff across re
           },
         }),
       ),
-    () => 1,
     createPostgresRecipeOriginBudget(db1),
+    () => 1,
   );
   let starts = 0;
   let throttled = true;
-  const acquireSecond = createRecipeAcquirer(
+  const acquireSecond = createProgramAcquirer(
     async () => {
       starts++;
       return throttled
         ? new Response(null, { status: 503, headers: { "Retry-After": "30" } })
-        : new Response(Buffer.from(body));
+        : page();
     },
-    () => 2,
     createPostgresRecipeOriginBudget(db2),
+    () => 2,
   );
 
-  const first = acquireFirst(firstBinding, recipe);
+  const first = acquireFirst(firstBinding);
   try {
     await Promise.race([reading.promise, first.then(() => assert.fail("no body read"))]);
-    const busy = await acquireSecond(secondBinding, secondRecipe);
-    assert.deepEqual(busy.failures, [{ reason: "originBusy", stepId: "home" }]);
+    const busy = await acquireSecond(secondBinding);
+    assert.deepEqual(busy.failures, [{ reason: "originBusy", stepId: "entry" }]);
     assert.equal(starts, 0);
   } finally {
     finish.resolve();
-    assert.equal((await first).replay.requiredCollectionComplete, true);
+    assert.equal((await first).captures[0].body, body);
   }
   const before = await databaseEpochMs();
-  assert.deepEqual((await acquireSecond(secondBinding, secondRecipe)).failures, [
-    { reason: "http", status: 503, stepId: "home" },
+  assert.deepEqual((await acquireSecond(secondBinding)).failures, [
+    { reason: "http", status: 503, stepId: "entry" },
   ]);
   const after = await databaseEpochMs();
-  const paused = (await acquireFirst({ ...firstBinding, revision: 3 }, { ...recipe, revision: 3 }))
-    .failures[0];
+  const paused = (await acquireFirst({ ...firstBinding, revision: 3 })).failures[0];
   assert.ok(paused?.reason === "originPaused");
   assert.ok(paused.retryAt >= before + 30_000);
   assert.ok(paused.retryAt <= after + 30_000);
@@ -108,10 +94,7 @@ test("two clients share the origin slot through body reads and backoff across re
     WHERE "origin" = ${origin}
   `;
   throttled = false;
-  assert.equal(
-    (await acquireSecond(secondBinding, secondRecipe)).replay.requiredCollectionComplete,
-    true,
-  );
+  assert.equal((await acquireSecond(secondBinding)).captures.length, 1);
   assert.equal(starts, 2);
 });
 
@@ -142,21 +125,16 @@ test("expired owners cannot clear or pause a replacement; other origins can run 
 
 test("a lost request fence cannot yield a capture or refresh evidence", async () => {
   const origin = "https://lost-budget.example.test";
-  const acquire = createRecipeAcquirer(
-    async () => {
-      await db2.$executeRaw`
+  const acquire = createProgramAcquirer(async () => {
+    await db2.$executeRaw`
         UPDATE "ImporterRecipeOriginBudget" SET "expiresAt" = clock_timestamp() - interval '1 second'
         WHERE "origin" = ${origin}
       `;
-      return new Response(Buffer.from(body));
-    },
-    Date.now,
-    createPostgresRecipeOriginBudget(db1),
-  );
-  const result = await acquire(binding(origin, "lost"), recipe);
+    return page();
+  }, createPostgresRecipeOriginBudget(db1));
+  const result = await acquire(binding(origin, "lost"));
   assert.deepEqual(result.captures, []);
-  assert.deepEqual(result.failures, [{ reason: "deadline", stepId: "home" }]);
-  assert.equal(result.replay.requiredCollectionComplete, false);
+  assert.deepEqual(result.failures, [{ reason: "deadline", stepId: "entry" }]);
 });
 
 const week = 7 * 86_400_000;
@@ -176,22 +154,18 @@ test("one Retry-After header pauses an origin for at most seven days", async (t)
     ["shorter-seconds", "518400", () => 518_400_000],
   ];
   for (const [name, header, wait] of cases) {
-    const pair = [binding(`${pausePrefix}${name}.example.test`, name), recipe] as const;
+    const target = binding(`${pausePrefix}${name}.example.test`, name);
     let starts = 0;
-    const acquire = createRecipeAcquirer(
-      async () => {
-        starts++;
-        return new Response(null, { status: 503, headers: { "Retry-After": header } });
-      },
-      Date.now,
-      createPostgresRecipeOriginBudget(db1),
-    );
+    const acquire = createProgramAcquirer(async () => {
+      starts++;
+      return new Response(null, { status: 503, headers: { "Retry-After": header } });
+    }, createPostgresRecipeOriginBudget(db1));
     const before = await databaseEpochMs();
-    assert.deepEqual((await acquire(...pair)).failures, [
-      { reason: "http", status: 503, stepId: "home" },
+    assert.deepEqual((await acquire(target)).failures, [
+      { reason: "http", status: 503, stepId: "entry" },
     ]);
     const after = await databaseEpochMs();
-    const [paused] = (await acquire(...pair)).failures;
+    const [paused] = (await acquire(target)).failures;
     assert.ok(paused?.reason === "originPaused", name);
     assert.ok(paused.retryAt >= before + wait(before), name);
     assert.ok(paused.retryAt <= after + wait(after), name);
@@ -213,12 +187,11 @@ test("a stored pause beyond seven days does not block the origin and is replaced
     });
   };
   let response = new Response(null, { status: 503, headers: { "Retry-After": "30" } });
-  const acquire = createRecipeAcquirer(
+  const acquire = createProgramAcquirer(
     async () => response,
-    Date.now,
     createPostgresRecipeOriginBudget(db1),
   );
-  const check = async () => (await acquire(binding(origin, "stored"), recipe)).failures[0]?.reason;
+  const check = async () => (await acquire(binding(origin, "stored"))).failures[0]?.reason;
 
   await storePause(week - 60_000);
   assert.equal(await check(), "originPaused");
@@ -231,7 +204,7 @@ test("a stored pause beyond seven days does not block the origin and is replaced
 
   // Without a new pause, the old one must not block the origin again during its last seven days.
   await storePause(week + 60_000);
-  response = new Response(Buffer.from(body));
+  response = page();
   assert.equal(await check(), undefined);
   const cleared = await db1.importerRecipeOriginBudget.findUniqueOrThrow({ where });
   assert.equal(cleared.retryAtMs, BigInt(0));

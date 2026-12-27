@@ -40,10 +40,7 @@ export async function readProgramFailureAudit(
   return audit && parsed.success ? { ...parsed.data, createdAt: audit.createdAt } : null;
 }
 
-type ActiveProgram = Extract<
-  Awaited<ReturnType<typeof readActiveStoredRecipe>>,
-  { kind: "program" }
->;
+type ActiveProgram = NonNullable<Awaited<ReturnType<typeof readActiveStoredRecipe>>>;
 
 /** Readiness has no administrator, lease, case-writing or source-acquisition capability. */
 export async function programRepairFailureIsCurrent(
@@ -135,7 +132,7 @@ export async function programRepairFailureIsCurrent(
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   // Packed sequences share physical slots. The decoder validates the exact slots and body boundaries.
   if (
-    manifest?.version !== 3 ||
+    !manifest ||
     !manifest.programResult ||
     !validNativeProgramCount(selection.binding, manifest.documents.length) ||
     programBodyCount(manifest) !== capture.bodies.length

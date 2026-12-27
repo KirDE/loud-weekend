@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
@@ -26,7 +25,6 @@ import {
   readProgramCaptureEvidence,
   readApprovedProgramControl,
   RECIPE_WORKER_LABEL,
-  replayStoredRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import {
@@ -45,12 +43,10 @@ import {
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { readProgramSelectionProof } from "../lib/ingestion/recipes/program-selection.ts";
-import { recipeBinding, recipeEntryFetchUrl } from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
-  prepareRecipeCaptureSet,
   readSealedRecipeManifest,
-  replaySealedRecipe,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
   recipeSourceAuthorityKey,
@@ -58,12 +54,6 @@ import {
 } from "../lib/ingestion/recipes/source-authority.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { missingFactReason } from "./support/source-check.ts";
-import {
-  archiveFixtureBinding,
-  archiveFixtureBodies,
-  boundedArchiveFixtureRecipe,
-  padArchiveFixtureMarker,
-} from "./support/recipe-archive-watch.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -159,15 +149,7 @@ async function fixture(
     ...(physicalPath && { entryFetchPath: physicalPath }),
     ...(entryMaxBytes && { entryMaxBytes }),
   });
-  async function register(revision: number, entryFetchPathOverride?: string) {
-    const draftBinding =
-      entryFetchPathOverride === undefined
-        ? binding
-        : recipeBinding.parse({ ...binding, revision, entryFetchPath: entryFetchPathOverride });
-    const physicalUrl = recipeEntryFetchUrl(draftBinding);
-    const draftAcquisition: [CaptureAcquisition] = [
-      { ...acquisition[0], requestedUrl: physicalUrl, finalUrl: physicalUrl },
-    ];
+  async function register(revision: number) {
     const recipe = {
       version: 2,
       recipeId: slug,
@@ -189,12 +171,11 @@ async function fixture(
     const registered = await registerRecipeDraft(
       db,
       { ...scope, draftRevision: revision },
-      draftBinding,
+      binding,
       recipe,
     );
     assert("auditId" in registered);
-    const draft = validateStoredRecipeDraft(draftBinding, recipe, revision);
-    assert.equal(draft.kind, "program");
+    const draft = validateStoredRecipeDraft(binding, recipe, revision);
     const key = recipeSourceAuthorityKey(source, revision, draft);
     const review: RecipeSourceAuthorityReview = {
       version: 1,
@@ -213,16 +194,10 @@ async function fixture(
       const observedAt = new Date(Date.now() - 3_000).toISOString();
       const expiresAt = new Date(Date.now() + 60_000).toISOString();
       const captures: [Capture] = [{ url, format: "html", body, observedAt }];
-      const sealed = prepareProgramCaptureSet(
-        draftBinding,
-        recipe,
-        captures,
-        expiresAt,
-        draftAcquisition,
-      );
-      const result = await runnerForBinding(draftBinding)(
+      const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+      const result = await runnerForBinding(binding)(
         recipe.source,
-        programCaptureInput(draftBinding, captures),
+        programCaptureInput(binding, captures),
       );
       assert.equal(result.status, "parsed");
       assert(result.status === "parsed");
@@ -236,7 +211,7 @@ async function fixture(
           evidenceAuthority: { archiveOnly: true as const },
           authorityAuditId,
           registrationAuditId: registered.auditId,
-          acquisition: draftAcquisition,
+          acquisition,
           expiresAt,
           programSha256: sealed.manifest.programSha256,
           manifestSha256: sealed.sha256,
@@ -346,7 +321,10 @@ test("early archive observation preserves the normal slot and replays its exact 
       fetches++;
       return new Response(body, { headers: { "content-type": "text/html" } });
     });
-  await assert.rejects(observe({ ...request, generation: 2 }, quiet), /exact active organizer/u);
+  await assert.rejects(
+    observe({ ...request, generation: 2 }, quiet),
+    /exact active archive-only recipe/u,
+  );
   await db.festivalSource.update({ where: f.where, data: { consecutiveFailures: 1 } });
   assert.deepEqual(await observe(request, quiet), { status: "blocked", reason: "sourceNotReady" });
   assert.equal(fetches, 0);
@@ -563,6 +541,86 @@ test("quiet archive and ambiguous warning reuse native cadence, exact holds and 
   assert.equal(await db.editionProvenance.count({ where: { editionId: f.scope.editionId } }), 0);
 });
 
+test("a hold retries PostgreSQL aborts within a bound and stores one audit receipt", async (t) => {
+  const f = await fixture(t);
+  await f.change(0, await (await f.register(1)).reviewCapture(quiet));
+  const observed = await f.observe(uncertain);
+  assert(observed.event?.profile === "candidate");
+  const event = programCandidateReviewEvent.parse(
+    (await prepareRecipeImportEvent(db, observed.event)).event,
+  );
+  const inspect = {
+    actorId: OPERATOR_ID,
+    event,
+    operation: "inspectProgramCandidateEvent",
+  } as const;
+  const proof = await reviewProgramCandidateHold(db, inspect);
+  assert(proof.status === "ready");
+  const { decisionSha256 } = proof;
+  const hold = () =>
+    reviewProgramCandidateHold(db, {
+      ...inspect,
+      operation: "holdProgramCandidateEvent",
+      decisionSha256,
+    });
+  const audits = () =>
+    db.adminAuditEntry.count({ where: { target: event.candidateId, actorId: OPERATOR_ID } });
+  const candidateState = () =>
+    db.ingestionCandidate.findUniqueOrThrow({ where: { id: event.candidateId } });
+  const before = await candidateState();
+
+  t.after(async () => {
+    await db.$executeRaw`DROP TRIGGER IF EXISTS hold_retry_fault ON "AdminAuditEntry"`;
+    await db.$executeRaw`DROP FUNCTION IF EXISTS hold_retry_fault()`;
+    await db.$executeRaw`DROP TABLE IF EXISTS hold_retry_fault_config`;
+    await db.$executeRaw`DROP SEQUENCE IF EXISTS hold_retry_fault_attempts`;
+  });
+  await db.$executeRaw`CREATE SEQUENCE hold_retry_fault_attempts`;
+  await db.$executeRaw`CREATE TABLE hold_retry_fault_config (failures integer, state text)`;
+  // A sequence keeps its value when the transaction is rolled back, so it counts the attempts.
+  await db.$executeRaw`
+    CREATE FUNCTION hold_retry_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE fault hold_retry_fault_config%ROWTYPE;
+    BEGIN
+      SELECT * INTO fault FROM hold_retry_fault_config;
+      IF nextval('hold_retry_fault_attempts') <= fault.failures THEN
+        RAISE EXCEPTION 'fixture hold audit failure' USING ERRCODE = fault.state;
+      END IF;
+      RETURN NEW;
+    END;
+    $$
+  `;
+  await db.$executeRaw`
+    CREATE TRIGGER hold_retry_fault BEFORE INSERT ON "AdminAuditEntry"
+    FOR EACH ROW EXECUTE FUNCTION hold_retry_fault()
+  `;
+  const inject = async (failures: number, state: string) => {
+    await db.$executeRaw`DELETE FROM hold_retry_fault_config`;
+    await db.$executeRaw`ALTER SEQUENCE hold_retry_fault_attempts RESTART WITH 1`;
+    await db.$executeRaw`INSERT INTO hold_retry_fault_config VALUES (${failures}, ${state})`;
+  };
+  const attempts = async () => {
+    const [row] = await db.$queryRaw<{ count: number }[]>`
+      SELECT last_value::integer AS count FROM hold_retry_fault_attempts
+    `;
+    return row.count;
+  };
+  await inject(8, "22023");
+  await assert.rejects(hold(), /fixture hold audit failure/);
+  assert.equal(await attempts(), 1);
+  await inject(8, "40001");
+  await assert.rejects(hold(), /write conflict or a deadlock/);
+  assert.equal(await attempts(), 3);
+  assert.equal(await audits(), 0);
+  await inject(2, "40P01");
+  const receipt = await hold();
+  assert.equal(receipt.status, "held");
+  assert.equal(await attempts(), 3);
+  assert.deepEqual(await hold(), receipt);
+  assert.equal(await audits(), 1);
+  assert.deepEqual(await candidateState(), before);
+});
+
 test("initial and recurring archive warnings never become automatic repair controls", async (t) => {
   const f = await fixture(t);
   const registered = await f.register(1);
@@ -675,135 +733,22 @@ test("large archive repair exposes the approved entry limit but still requires r
   assert.deepEqual(await f.state(), failure.source);
 });
 
-test("a larger archive switches to the exact direct route and rolls back between working recipes", async (t) => {
+test("a larger archive stores only its exact sealed entry and its approved control", async (t) => {
   const f = await fixture(t, true, 1024 * 1024, "/en");
   const initial = await f.baseline();
-  const binding = archiveFixtureBinding(new URL(f.url).origin);
-  const recipe = boundedArchiveFixtureRecipe;
-  const routed = { ...binding, revision: 2, entryFetchPath: "/en" };
-  const large = padArchiveFixtureMarker(
-    await readFile(archiveFixtureBodies("home"), "utf8"),
-    600 * 1024,
-  );
-  assert(Buffer.byteLength(large) > 512 * 1024);
-  await registerRecipeDraft(db, f.scope, binding, recipe);
-  function declarative(
-    body: string,
-    revision = 1,
-    targetBinding = binding,
-    acquisition = f.acquisition.map((item) => ({ ...item, requestedUrl: f.url, finalUrl: f.url })),
-  ) {
-    const observedAt = new Date(Date.now() - 3_000).toISOString();
-    const expiresAt = new Date(Date.now() + 60_000).toISOString();
-    const captures: [Capture] = [{ url: f.url, format: "html", body, observedAt }];
-    const seal = prepareRecipeCaptureSet(targetBinding, recipe, captures, expiresAt, acquisition);
-    assert(seal.manifest.version === 2 && seal.manifest.archiveWatch);
-    return {
-      revision,
-      captures,
-      archiveEvidence: {
-        version: 1 as const,
-        acquisition,
-        manifestSha256: seal.sha256,
-        expiresAt,
-        expectedOutcome: seal.manifest.archiveWatch,
-      },
-    };
-  }
-  const prior = declarative(large);
-  assert.equal(prior.archiveEvidence.expectedOutcome.outcome, "archive");
-  await f.change(0, prior);
-  const oldObservation = await f.observe(large, 200, undefined, f.url);
-  assert.deepEqual(oldObservation.result, { status: "unchanged" });
-  assert(oldObservation.capture);
+  const large = quiet.padEnd(600 * 1024);
   const program = await f.register(3);
-  const working = (bytes: string) => declarative(bytes, 2, routed, f.acquisition);
-  await registerRecipeDraft(db, { ...f.scope, draftRevision: 2 }, routed, recipe);
-  const rootRedirect = await f.claim();
-  let requests = 0;
-  assert.deepEqual(
-    await executeDueRecipe(db, rootRedirect, trigger, () => async (target, options) => {
-      assert.equal(target, f.url);
-      assert.equal(options?.redirect, "manual");
-      requests++;
-      return new Response(null, { status: 307, headers: { location: f.fetchUrl } });
-    }),
-    { status: "failed", reason: "fetch_error" },
-  );
-  assert.equal(requests, 1);
-  const futureProgram = await program.reviewCapture(large);
-  await assert.rejects(() => f.change(1, futureProgram), /preserve the current source authority/);
-  const fallback = working(large);
-  const routedSeal = prepareRecipeCaptureSet(
-    routed,
-    recipe,
-    fallback.captures,
-    fallback.archiveEvidence.expiresAt,
-    f.acquisition,
-  );
-  assert(routedSeal.manifest.version === 2);
-  const routeAltered = structuredClone(routedSeal.manifest);
-  routeAltered.documents[0].acquisition = {
-    ...routeAltered.documents[0].acquisition,
-    requestedUrl: f.url + "different/",
-    finalUrl: f.url + "different/",
-  };
-  assert.deepEqual(
-    replaySealedRecipe(
-      routed,
-      recipe,
-      sha256Text(JSON.stringify(routeAltered)),
-      routeAltered,
-      fallback.captures,
-      new Date().toISOString(),
-    ),
-    { status: "invalid" },
-  );
-  await assert.rejects(
-    () =>
-      f.change(1, {
-        ...fallback,
-        archiveEvidence: {
-          ...fallback.archiveEvidence,
-          acquisition: prior.archiveEvidence.acquisition,
-        },
-      }),
-    /Invalid archive selection capture authority/,
-  );
-  await f.change(1, fallback);
-  const workingObservation = await f.observe(large);
-  assert.deepEqual(workingObservation.result, { status: "unchanged" });
-  assert.equal(workingObservation.capture?.stagedAttempt?.requestedUrl, f.url);
-  assert.equal(workingObservation.capture?.stagedAttempt?.finalUrl, f.fetchUrl);
-  const currentMarker = large.replace("</body>", "<h2>Official 2027 announcement</h2></body>");
-  assert.equal(working(currentMarker).archiveEvidence.expectedOutcome.outcome, "review");
-  const expanded = large + " ".repeat(1_048_577 - Buffer.byteLength(large));
-  const contradictory = await program.reviewCapture(
-    expanded + "<h2>Official 2027 announcement</h2>",
-  );
-  await assert.rejects(
-    () => f.change(2, contradictory),
-    /Executable recipe changed the reviewed archive outcome/,
-  );
-  await f.change(2, await program.reviewCapture(expanded));
+  const expanded = quiet.padEnd(1_048_577);
+  await f.change(0, await program.reviewCapture(expanded));
   const approval = await db.$transaction((tx) =>
-    readProgramSelectionProof(tx, f.source.id, program.draft, 3),
+    readProgramSelectionProof(tx, f.source.id, program.draft, 1),
   );
-  assert(approval && "archivePredecessor" in approval && approval.archivePredecessor);
-  assert.deepEqual(approval.archivePredecessor, {
-    revision: 2,
-    pairSha256: routedSeal.manifest.pairSha256,
-  });
-  const control = approval.controlCapture;
+  const control = approval?.controlCapture;
   assert(control);
   const approved = await db.$transaction((tx) =>
     readApprovedProgramControl(
       tx,
-      {
-        ...control,
-        sourceId: f.source.id,
-        draft: program.draft,
-      },
+      { ...control, sourceId: f.source.id, draft: program.draft },
       new Date().toISOString(),
     ),
   );
@@ -905,40 +850,9 @@ test("a larger archive switches to the exact direct route and rolls back between
     observed.source.nextRunAt!.getTime() - observed.source.lastSuccessAt!.getTime(),
     cadence * 1_000,
   );
-  const incompatible = await f.register(4, "/another-direct-page");
-  const proposed = await incompatible.reviewCapture(large);
-  const activeBefore = await f.active();
-  await assert.rejects(
-    () => f.change(3, proposed),
-    /Archive replacement must retain the approved declarative route/,
-  );
-  assert.deepEqual(await f.active(), activeBefore);
-  assert.deepEqual(await f.state(), observed.source);
-  assert.equal(
-    await db.importerRecipeCaptureRun.count({ where: { sourceId: f.source.id, revision: 4 } }),
-    0,
-  );
-  await assert.rejects(
-    () => f.change(3, declarative(large)),
-    /Archive rollback requires its approved declarative revision/,
-  );
-  const compatible = await f.register(5);
-  await f.change(3, await compatible.reviewCapture(large));
-  const renewed = await db.$transaction((tx) =>
-    readProgramSelectionProof(tx, f.source.id, compatible.draft, 4),
-  );
-  assert(renewed && "archivePredecessor" in renewed);
-  assert.deepEqual(renewed.archivePredecessor, approval.archivePredecessor);
+  const replacement = await f.register(4);
+  await f.change(1, await replacement.reviewCapture(large));
   assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
-  await f.change(4, working(large));
-  assert.equal((await f.active())?.revision, 2);
-  assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
-  const historical = await replayStoredRecipeCaptures(
-    db,
-    { id: oldObservation.capture.id, actorId: OPERATOR_ID },
-    new Date().toISOString(),
-  );
-  assert.equal(historical.status, "replayed");
   const executableHistory = await db.$transaction((tx) =>
     readProgramCaptureEvidence(
       tx,

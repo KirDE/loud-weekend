@@ -180,7 +180,6 @@ async function sourceFixture(t: TestContext) {
   }: Awaited<ReturnType<typeof register>>) {
     assert("auditId" in draft);
     const program = validateStoredRecipeDraft(binding, recipe, revision);
-    assert(program.kind === "program");
     const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
       source,
       revision,
@@ -474,21 +473,15 @@ test("a corrected program is compared with the selected one on the retained page
     await refused(2, retained, "The retained capture has expired");
     now.reset();
 
-    await registerRecipeDraft(db, { ...f.scope, draftRevision: 99 }, first.binding, {
-      version: 1,
-      revision: 1,
-      recipeId: "declared",
-      steps: [
-        {
-          id: "entry",
-          access: { kind: "entry" },
-          format: "html",
-          edition: { kind: "html", selector: "h1" },
-          fields: { lineup: { kind: "html", selector: "li" } },
-        },
-      ],
+    const { sourceId, editionId } = f.scope;
+    await db.importerRecipeDraft.create({
+      data: { sourceId, editionId, revision: 99, binding: first.binding, recipe: { version: 1 } },
     });
-    await refused(99, retained, "Compare two executable or two declarative revisions");
+    await refused(
+      99,
+      retained,
+      "Declarative recipes are retired: they stay readable as history, but only a stored program can run",
+    );
 
     const foreign = await sourceFixture(t);
     await foreign.register({});

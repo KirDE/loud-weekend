@@ -96,18 +96,6 @@ so the count must be zero. The [review queue](ingestion-agent-review.md) lists e
 [recipe API](ingestion-persistence.md#administrator-recipe-api).
 The other due and lease counts cover claimable sources only.
 
-## Sources per recipe engine
-
-`due-health` also shows how far the [move to stored programs](ingestion-persistence.md#one-recipe-engine) is:
-
-- `programSelections` and `declarativeSelections` count the selected recipes by engine. They include disabled
-  sources, because their selection needs the engine as well.
-- `programRollbackTargets` and `declarativeRollbackTargets` count the recipes that the selected ones replaced
-  directly. A first selection, or one made after a deselection, has no such target. Compare the sum with the
-  number of selections to find how many are without one.
-
-The counts do not prove that a rollback target still matches its page.
-
 ## The page of one source
 
 **Parser diagnostics** in the admin console lists every enabled source with its edition, address and state. Failing
@@ -120,8 +108,8 @@ only reads the database. It shows:
 - the state of the checks. "Working" means that the importer can read the page. It does not mean that the published
   facts are current.
 - the selected recipe with its document roles, its [lineup page](#lineup-pages) and the recorded source authority.
-- the last 20 selections and the recipe that the selected one replaced directly, by the rule
-  [above](#sources-per-recipe-engine). A rollback is a new selection and must prove that recipe again.
+- the last 20 selections and the recipe that the selected one replaced directly. A first selection, or one
+  made after a deselection, replaced none. A rollback is a new selection and must prove that recipe again.
 - the last 20 checks, including refused claims, each with its reason, the capture and the candidate. A document that
   could not be fetched also has its role and HTTP status, if the importer recorded them. A recipe or program that
   cannot read a page names no document. The outcomes are those of the

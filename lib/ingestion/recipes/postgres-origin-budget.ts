@@ -3,17 +3,13 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import {
   MAX_ORIGIN_PAUSE_MS,
-  RECIPE_ACQUISITION_MS,
   recipeOriginRetryAt,
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
 
 /** One persisted slot per canonical HTTPS origin, independent of binding, edition and revision. */
-export function createPostgresRecipeOriginBudget(
-  db: PrismaClient,
-  kind: "recipe" | "program" = "recipe",
-): RecipeOriginBudget {
-  const leaseMs = (kind === "program" ? PROGRAM_ACQUISITION_MS : RECIPE_ACQUISITION_MS) + 10_000;
+export function createPostgresRecipeOriginBudget(db: PrismaClient): RecipeOriginBudget {
+  const leaseMs = PROGRAM_ACQUISITION_MS + 10_000;
   return async (origin) => {
     const owner = randomUUID();
     // Older releases stored pauses without a maximum. Such a row does not block, and the claim clears it.

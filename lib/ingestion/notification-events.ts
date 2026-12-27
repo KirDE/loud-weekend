@@ -108,16 +108,3 @@ export const eventOfPublication = (event: PublishedNotificationEvent, publicatio
   returning.has(event.type)
     ? { ...event, dedupeKey: `${event.dedupeKey}:${publicationId}` }
     : event;
-
-/** Use the same admission effects for protected publication and offline comparison. */
-export function reviewedAdmissionEffects(
-  festival: Parameters<typeof notificationEventsForChanges>[0],
-  reviewedChanges: (FestivalChange & { evidence: unknown })[],
-  observedAt: string,
-) {
-  const changes = reviewedChanges.map(({ evidence: _evidence, ...change }) => change);
-  const notifications = uniqueNotificationEvents(
-    notificationEventsForChanges(festival, changes, observedAt),
-  );
-  return { changes, notifications, playlistJobs: 0 };
-}

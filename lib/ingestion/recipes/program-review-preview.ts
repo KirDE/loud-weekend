@@ -11,7 +11,7 @@ import {
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
-import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
+import { RecipeReplayError, type RecipePreview } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 import type { readSealedRecipeManifest } from "./sealed-replay.ts";
 
@@ -50,8 +50,7 @@ export function readSealedProgramDateObservation(
   manifest: ReturnType<typeof readSealedRecipeManifest>,
 ) {
   if (
-    manifest?.version !== 3 ||
-    manifest.programResult?.outcome.status !== "dates" ||
+    manifest?.programResult?.outcome.status !== "dates" ||
     manifest.documents.length !== 1 ||
     manifest.documents[0].format !== "html"
   )
@@ -120,7 +119,7 @@ export function programReviewPreview(
       url: linked.url,
       observedAt: linked.observedAt,
     });
-  const preview: ReturnType<typeof diagnoseRecipeReplay> = {
+  const preview: RecipePreview = {
     bindingId: binding.bindingId,
     bindingRevision: binding.revision,
     recipeId: recipe.recipeId,

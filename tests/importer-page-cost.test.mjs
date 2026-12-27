@@ -1,47 +1,27 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "cheerio";
 import { copyVisibleDescendants } from "../lib/ingestion/recipe-program/candidate-edition-witness.ts";
-import { admissionEnabled, admissionVisible } from "../lib/ingestion/recipes/admission-evidence.ts";
+import { readProgramCardLineup } from "../lib/ingestion/recipe-program/card-witness.ts";
+import {
+  admissionEnabled,
+  admissionVisible,
+  readVisibleLineupText,
+} from "../lib/ingestion/recipes/admission-evidence.ts";
 import {
   loadPage,
   nestsWithinLimit,
   removeBranches,
   withCompactText,
 } from "../lib/ingestion/recipes/page-branches.ts";
-import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
-import { readVisibleLineupText } from "../lib/ingestion/recipes/scoped-lineup-links.ts";
 import { withinCpuBudget } from "./support/cpu-budget.ts";
-import {
-  archiveFixtureBinding,
-  archiveFixtureBodies,
-  archiveFixtureRecipe,
-} from "./support/recipe-archive-watch.ts";
 import {
   datedLineupFixtureBinding,
   datedLineupFixtureHtml,
   datedLineupFixtureRecipe,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
-import {
-  mediaArchiveFixtureHome,
-  mediaArchiveFixtureRecipe,
-} from "./support/recipe-media-archive.ts";
-import {
-  organizerFixtureBinding,
-  organizerFixtureName,
-  organizerFixtureRecipe,
-  organizerTermsHtml,
-  organizerTermsUrl,
-} from "./support/recipe-organizer.ts";
 
-const replay = (binding, recipe, url, body) =>
-  withinCpuBudget(() =>
-    diagnoseRecipeReplay(binding, recipe, [
-      { url, format: "html", observedAt: "2026-12-09T17:29:19.808Z", body },
-    ]),
-  );
 const nested = (content, depth = 1000) => "<b>".repeat(depth) + content + "</b>".repeat(depth);
 
 test("a page nests at most as deep as in a browser and keeps its text and order", () => {
@@ -89,19 +69,17 @@ test("each element of a deep heading is checked once for visibility", () => {
 
 test("links that share deep ancestors do not repeat the ancestor checks", () => {
   const links = "<a href='/act'>Act</a>".repeat(1000);
-  const read = (markup, hiddenClasses) => {
+  const read = (markup) => {
     const html = load(markup);
     return withinCpuBudget(
       () =>
         html("a").filter(
-          (_, node) =>
-            admissionVisible(html, html(node), hiddenClasses) && admissionEnabled(html, html(node)),
+          (_, node) => admissionVisible(html, html(node)) && admissionEnabled(html, html(node)),
         ).length,
     );
   };
-  const page = nested(links) + `<div class="past">${links}</div><div hidden>${links}</div>`;
-  assert.equal(read(page + `<div aria-disabled="true">${links}</div>`), 2000);
-  assert.equal(read(page, ["past"]), 1000);
+  const page = nested(links) + `<div hidden>${links}</div>`;
+  assert.equal(read(page + `<div aria-disabled="true">${links}</div>`), 1000);
 });
 
 test("a large hidden block is dropped from a copy without searching it again for each element", () => {
@@ -151,58 +129,6 @@ test("only matches with the wanted text are kept, whatever ordinary wrappers als
   );
 });
 
-test("an archived edition is proven by its own venue line, not by the paragraphs around it", () => {
-  const url = "https://full-force.de/";
-  const page = readFileSync(archiveFixtureBodies("home"), "utf8");
-  const read = (markup) => {
-    const body = page.replace("</body>", markup + "</body>");
-    return replay(archiveFixtureBinding(new URL(url).origin), archiveFixtureRecipe, url, body)
-      .archiveWatch;
-  };
-  assert.equal(read("<p></p><p><object>".repeat(20) + "Festival").outcome, "archive");
-  const repeated = "<p></p><p><object>".repeat(500) + "Ferropolis, Germany";
-  assert.equal(read(repeated).reason, "heroUnproven");
-});
-
-test("an archived venue in capitals is recognized in every alphabet", () => {
-  const url = "https://full-force.de/";
-  const recipe = structuredClone(archiveFixtureRecipe);
-  recipe.steps[0].archiveWatch.venueText = "Πολις Αθηνας";
-  const body = readFileSync(archiveFixtureBodies("home"), "utf8");
-  const read = (venue) =>
-    replay(
-      archiveFixtureBinding(new URL(url).origin),
-      recipe,
-      url,
-      body.replaceAll("Ferropolis, Germany", venue),
-    ).archiveWatch.outcome;
-  assert.equal(read("ΠΟΛΙΣ ΑΘΗΝΑΣ"), "archive");
-  assert.equal(read("ΠΟΛΙΣ ΑΘΗΝΑ"), "review");
-});
-
-test("lineup cards next to many headings inside each other are ambiguous", () => {
-  const read = (levels) => {
-    const markup = "<h2><object>".repeat(levels) + "x".repeat(200_000);
-    const body = datedLineupFixtureHtml().replace("</main>", markup + "</main>");
-    return replay(datedLineupFixtureBinding, datedLineupFixtureRecipe, datedLineupFixtureUrl, body)
-      .observations.lineup?.value;
-  };
-  assert.deepEqual(read(8), ["Zebra", "Antelope"]);
-  assert.equal(read(6000), undefined);
-});
-
-test("organizer terms with many paragraphs still yield the one definition", () => {
-  const read = (markup) => {
-    const body = organizerTermsHtml().replace("</main>", markup + "</main>");
-    return replay(organizerFixtureBinding, organizerFixtureRecipe, organizerTermsUrl, body)
-      .observations.organizerName?.value;
-  };
-  assert.equal(read(nested("<p>Term</p>".repeat(1000))), organizerFixtureName);
-  const inner = "<i></i>".repeat(4000);
-  assert.equal(read("<p><object>".repeat(8) + inner), organizerFixtureName);
-  assert.equal(read("<p><object>".repeat(500) + inner), undefined);
-});
-
 const padding = " ".repeat(80_000);
 const scripts = "<script type='application/json'>1</script>".repeat(2000);
 for (const [name, markup] of [
@@ -214,18 +140,18 @@ for (const [name, markup] of [
   ["many blocks in extreme nesting", "<div>".repeat(10_000) + "<p></p>".repeat(40_000)],
   ["a template in extreme nesting", "<div>".repeat(1000) + "<template><p>Old</p></template>"],
 ])
-  test(`an archive page with ${name} keeps its result`, () => {
-    const url = "https://festival.example.test/";
-    const binding = {
-      version: 1,
-      bindingId: "media-archive-fixture",
-      revision: 1,
-      editionYear: 2027,
-      origin: new URL(url).origin,
-      entryPath: "/",
-      documentPaths: ["/"],
-    };
-    const body = mediaArchiveFixtureHome(url).html + markup;
-    const { archiveWatch } = replay(binding, mediaArchiveFixtureRecipe, url, body);
-    assert.equal(archiveWatch.outcome, "archive");
+  test(`dated cards on a page with ${name} keep their result`, () => {
+    const body = datedLineupFixtureHtml().replace("</body>", markup);
+    const { value } = withinCpuBudget(() =>
+      readProgramCardLineup(
+        { binding: datedLineupFixtureBinding, recipe: datedLineupFixtureRecipe },
+        {
+          url: datedLineupFixtureUrl,
+          format: "html",
+          observedAt: "2026-12-09T17:29:19.808Z",
+          body,
+        },
+      ),
+    );
+    assert.deepEqual(value, ["Zebra", "Antelope"]);
   });

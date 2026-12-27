@@ -1,13 +1,11 @@
-import type { replayRecipe } from "./replay.ts";
-
-type Lineup = ReturnType<typeof replayRecipe>["observations"]["lineup"];
+import type { LineupObservation } from "./replay.ts";
 
 export function verifyScopedLineupInterval(
-  lineup: Lineup,
+  lineup: LineupObservation | undefined,
   entryUrl: string,
   edition: { startDate: string | null; endDate: string | null },
 ) {
-  if (!lineup?.interval || !edition.startDate || !edition.endDate)
+  if (!lineup || !edition.startDate || !edition.endDate)
     return { status: "blocked" as const, reason: "recipeEditionDatesUnproven" as const };
   if (lineup.evidence.url !== entryUrl)
     return { status: "blocked" as const, reason: "lineupPageMismatch" as const };
