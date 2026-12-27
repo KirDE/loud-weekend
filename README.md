@@ -5,9 +5,8 @@ with dates, lineups, official ticket links, artist pages, playlists and setlists
 It also contains the playlist-generation engine that seeds listening links from
 recent setlist.fm songs and streaming-platform catalogue matches.
 
-See [the product status and gap inventory](docs/product-status.md) for the
-deployed function set and the production-verified gaps against the original
-concept.
+See [the product status](docs/product-status.md) for what works today and what is
+missing from the original plan.
 
 [loudweekend.eu](https://loudweekend.eu) runs as a server application: a Next.js site,
 PostgreSQL for the catalogue and the user accounts, and an importer that reads the
