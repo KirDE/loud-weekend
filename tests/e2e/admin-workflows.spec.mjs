@@ -63,19 +63,24 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({
   await page.evaluate(() => {
     window.__adminLanguageDocument = 42;
   });
-  for (const language of ["de", "ru", "en"]) {
+  async function choose(language) {
     await page.locator(".adminLanguage select").selectOption(language);
+    const account = { where: { email: "browser-admin@example.test" } };
+    await expect
+      .poll(async () => (await db.user.findUniqueOrThrow(account)).language)
+      .toBe(language);
+  }
+  for (const language of ["de", "ru", "en"]) {
+    await choose(language);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     expect(page.url()).toBe(adminUrl);
     expect(await page.evaluate(() => window.__adminLanguageDocument)).toBe(42);
   }
-  await page.locator(".adminLanguage select").selectOption("de");
-  const account = { where: { email: "browser-admin@example.test" } };
-  await expect.poll(async () => (await db.user.findUniqueOrThrow(account)).language).toBe("de");
+  await choose("de");
   await reloadAdmin();
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   expect(page.url()).toBe(adminUrl);
-  await page.locator(".adminLanguage select").selectOption("en");
+  await choose("en");
 
   await expect(page.locator(".adminRole")).toContainText("Administrator");
   await expect(page.locator(".adminRole")).toContainText("browser-admin@example.test");

@@ -70,7 +70,7 @@ test.beforeAll(async () => {
       passwordHash: "not-a-login-hash",
       role: "ADMIN",
     },
-    update: { role: "ADMIN" },
+    update: { role: "ADMIN", language: null },
   });
   actorId = actor.id;
 });
