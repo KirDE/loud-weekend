@@ -65,9 +65,9 @@ the sizes of December 24:
 
 | Page of the large fixture                          |      Before |     After |     Limit |
 | -------------------------------------------------- | ----------: | --------: | --------: |
-| `/en/`                                             | 1,623,069 B | 535,008 B | 600,000 B |
-| `/en/festivals/mobile-fest-1/`, enough shared acts | 1,191,799 B |  37,085 B |  50,000 B |
-| `/en/festivals/mobile-fest-100/`, every festival   | 1,192,168 B | 475,176 B | 530,000 B |
+| `/`                                                | 1,623,069 B | 535,008 B | 600,000 B |
+| `/festivals/mobile-fest-1/`, enough shared acts    | 1,191,799 B |  37,085 B |  50,000 B |
+| `/festivals/mobile-fest-100/`, every festival      | 1,192,168 B | 475,176 B | 530,000 B |
 | `/countries/de/`, 92 festivals                     |     ~617 KB |   ~260 KB | 290,000 B |
 | `/months/07/`, 92 festivals                        |     ~617 KB |   ~260 KB | 290,000 B |
 

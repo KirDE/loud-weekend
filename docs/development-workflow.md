@@ -87,12 +87,12 @@ Record known limits honestly; do not claim a security review or production accep
 ## Exact-edition navigation
 
 Exact festival-edition links use `components/CatalogLink.tsx` for a full document navigation.
-This preserves the server-owned canonical/alternate/social metadata when leaving another catalogue page;
+This preserves the server-owned canonical and social metadata when leaving another catalogue page;
 client transitions in the pinned Next.js runtime can retain the previous document's canonical alongside
 that of the exact edition. Native edition anchors include the build-time `NEXT_PUBLIC_BASE_PATH`, matching `next.config.ts`.
 Other links keep Next navigation and let Next apply that prefix, except for an early click. React 19.3 hydrates the
-head of a document shortly after its visible part. A client navigation before that moment keeps the title, canonical
-and language links of the old page. `components/followEarlyClick.ts` on the header, the main area and the footer
+head of a document shortly after its visible part. A client navigation before that moment keeps the title and canonical
+link of the old page. `components/followEarlyClick.ts` on the header, the main area and the footer
 leaves such a click to the browser. The trade-off is a document request for edition entry and for an early click,
 not a second SEO implementation or client-side metadata deletion. Persisted local planner
 choices survive navigation. `components/useKeptResults.ts` keeps the comparison and the number of shown cards

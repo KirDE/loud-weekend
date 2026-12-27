@@ -37,7 +37,7 @@ and deploys can be verified and rolled back.
   availability distinguishes available, unavailable and unknown states.
 - Browse an immutable 2026 archive and distinct 2027/2028 edition records.
   Unknown edition URLs fail closed instead of inventing data.
-- Use canonical URLs, reciprocal language alternates, sitemap entries and
+- Use one canonical URL per page for all languages, sitemap entries and
   truthful `MusicEvent` structured data.
 
 ### Plan and share
@@ -78,9 +78,9 @@ and deploys can be verified and rolled back.
 
 ### Languages, accessibility and offline use
 
-- Serve English, German and Russian route trees with matching document
-  language, metadata, language switching, manifests and localized public
-  content.
+- Serve every page in English, German and Russian at the same address, with
+  matching document language, metadata and public content. The language comes
+  from the account, the browser's choice or its preferred languages.
 - Provide keyboard focus styles, skip links, landmarks, live status regions
   and a localized admin shell.
 - Install as a PWA, cache an allowlisted public shell, keep account/API traffic
