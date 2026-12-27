@@ -5,7 +5,8 @@ explicitly requires **no ticket**. It is not a stock signal, a complimentary tic
 a free child tariff, a campsite offer, or a prediction about capacity.
 
 A stored program that reports `free` needs current-edition, official evidence that
-ordinary admission needs no ticket. The publisher checks that evidence again.
+ordinary admission needs no ticket. This has to be on the entry page of the source, and the program
+returns no `ticketsUrl` with it. The publisher checks that evidence again.
 Unknown/missing/blocked responses must preserve last-good data, never imply free
 admission. No historic festival copy may silently establish next year's policy.
 
