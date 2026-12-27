@@ -27,6 +27,19 @@ for (const [locale, [impressum, privacy]] of Object.entries(labels)) {
   });
 }
 
+test("a notice follows a choice that only local storage holds", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(document, "cookie", { get: () => "", set: () => {} }),
+  );
+  await page.goto("/privacy/");
+  await expect(page.getByText("Synthetic disclosure (en)")).toBeVisible();
+  await page.locator(".languagePicker select").selectOption("de");
+  await expect(page.getByText("Synthetic disclosure (de)")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: labels.de[1] })).toBeVisible();
+  await expect(page.getByText("Synthetic disclosure (de)")).toBeVisible();
+});
+
 test("account settings require sign-in and explicit confirmation before erasure", async ({
   page,
 }) => {

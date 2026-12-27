@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { isLanguage, LANGUAGE_KEY, saveChoice, type Language } from "@/lib/language-preference";
 import { useLanguage } from "./LanguageProvider";
 
+/** Local storage entry with the time at which the account last answered to a choice. */
+const ACCOUNT_ANSWER_KEY = `${LANGUAGE_KEY}-account-answer`;
 const problems = {
   en: {
     conflict: "Your account already has a different language setting. Choose again to change it.",
@@ -34,10 +36,11 @@ export function LanguagePicker({ className }: { className: string }) {
     accountLanguage.current = account?.language ?? null;
   }, [account]);
   useEffect(() => {
-    // Another tab made a choice. Without this, pages opened here would mix both languages.
+    // Another tab made a choice. Without this, pages opened here would mix both languages. The server
+    // knows the choice of an account only after its answer, so that is a second reason to refresh.
     const follow = ({ key, newValue }: StorageEvent) => {
-      if (key !== LANGUAGE_KEY || !isLanguage(newValue)) return;
-      setLanguage(newValue);
+      if (key === LANGUAGE_KEY && isLanguage(newValue)) setLanguage(newValue);
+      else if (key !== ACCOUNT_ANSWER_KEY) return;
       router.refresh();
     };
     window.addEventListener("storage", follow);
@@ -57,7 +60,13 @@ export function LanguagePicker({ className }: { className: string }) {
     const saved = response?.ok || response?.status === 401;
     const result = saved ? null : response?.status === 409 ? "conflict" : "failed";
     setProblem(result);
-    return result !== "failed";
+    if (result === "failed") return false;
+    try {
+      localStorage.setItem(ACCOUNT_ANSWER_KEY, String(Date.now()));
+    } catch {
+      /* Without local storage, other tabs do not learn about the choice at all. */
+    }
+    return true;
   }
 
   function choose(selected: Language) {

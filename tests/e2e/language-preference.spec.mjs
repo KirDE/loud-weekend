@@ -304,6 +304,33 @@ test.describe("with an account", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "de");
   });
 
+  test("an open tab follows a choice that the account saves late", async ({ page, context }) => {
+    await save("en");
+    await page.goto("/submit/");
+    await signIn(page);
+    const other = await context.newPage();
+    await other.goto("/submit/");
+    await other.waitForLoadState("networkidle");
+    const late = Promise.withResolvers();
+    await page.route("**/api/auth/language/", async (route) => {
+      await late.promise;
+      await route.continue();
+    });
+    // The router can also abort a request as soon as it has read the whole answer.
+    const early = Promise.race(
+      ["requestfinished", "requestfailed"].map((end) =>
+        other.waitForEvent(end, (request) => request.url().includes("_rsc=")),
+      ),
+    );
+    await picker(page).selectOption("de");
+    await early;
+    await expect(picker(other)).toHaveValue("de");
+    await expect(other).toHaveTitle(submit.en[1]);
+    late.resolve();
+    await expect(other).toHaveTitle(submit.de[1]);
+    await expect(picker(other)).toHaveValue("de");
+  });
+
   test("a choice reaches the account and never overwrites a change on another device", async ({
     page,
   }) => {

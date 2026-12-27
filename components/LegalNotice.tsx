@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import type { Language } from "@/lib/language-preference";
 import { legalNotices, type LegalPage } from "@/lib/legal-notices";
 import { legalLabels } from "@/lib/privacy-copy";
 import { requestLanguage } from "@/lib/request-language";
+import { LegalNoticeText } from "./LegalNoticeText";
 
 export async function noticeMetadata(page: LegalPage): Promise<Metadata> {
   if (!legalNotices()) notFound();
@@ -12,24 +14,15 @@ export async function noticeMetadata(page: LegalPage): Promise<Metadata> {
   };
 }
 
-export async function LegalNotice({ page }: { page: LegalPage }) {
+export function LegalNotice({ page }: { page: LegalPage }) {
   const notices = legalNotices();
   if (!notices) notFound();
-  const language = await requestLanguage();
-  const content = notices[language];
+  const sections = (language: Language) =>
+    page === "privacy" ? notices[language].privacy : [{ paragraphs: notices[language].impressum }];
   return (
-    <article className="siteInformation" lang={language}>
-      <h1>{legalLabels[language][page]}</h1>
-      {page === "impressum"
-        ? content.impressum.map((paragraph, index) => <p key={index}>{paragraph}</p>)
-        : content.privacy.map((section, index) => (
-            <section key={index}>
-              <h2>{section.heading}</h2>
-              {section.paragraphs.map((paragraph, position) => (
-                <p key={position}>{paragraph}</p>
-              ))}
-            </section>
-          ))}
-    </article>
+    <LegalNoticeText
+      page={page}
+      notices={{ en: sections("en"), de: sections("de"), ru: sections("ru") }}
+    />
   );
 }
