@@ -15,7 +15,7 @@ npm run build
 `npm run build` downloads the typefaces in `app/fonts.ts` from Google Fonts and fails when it cannot reach
 `fonts.googleapis.com` and `fonts.gstatic.com`. `npm run dev` uses system fonts in that case.
 
-The Quality workflow runs independent jobs on pushes and pull requests:
+The Quality workflow runs independent jobs on pull requests and on pushes to `main`:
 
 - `lint`: lint, line-length and dependency audit.
 - `core`: TypeScript and fast authentication and locale tests. No database, provider services, Python or build.
