@@ -3,6 +3,7 @@ import { z } from "zod";
 import { officialSiteHost } from "../../official-site.ts";
 import { arrivalObservation } from "../../catalog/arrival-import.ts";
 import { campingObservation } from "../../catalog/camping-import.ts";
+import { overviewObservation } from "../../catalog/overview-import.ts";
 import { reviewedEditionShape } from "../../catalog/reviewed-edition.ts";
 import { venueObservation } from "../../catalog/venue-import.ts";
 import { editionFactsCandidate, type EditionFactKind } from "../edition-facts.ts";
@@ -23,6 +24,7 @@ const factSchemas = {
   camping: campingObservation.shape.facts,
   arrival: arrivalObservation.shape.facts,
   venue: venueObservation.shape.facts,
+  overview: overviewObservation.shape.facts,
 };
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
 
@@ -62,7 +64,7 @@ export function verifyEditionFactsEvidence(
     return blocked;
   const { facts } = parser.data;
   const names = facts.map((fact) =>
-    "kind" in fact ? fact.kind : "field" in fact ? fact.field : "venue",
+    "kind" in fact ? fact.kind : "field" in fact ? fact.field : kind,
   );
   if (
     new Set(names).size !== facts.length ||

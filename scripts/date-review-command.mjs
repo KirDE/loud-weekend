@@ -341,6 +341,7 @@ const validFact = {
     [latitude, longitude].every(Number.isFinite) &&
     Math.abs(latitude) <= 85.051129 &&
     Math.abs(longitude) <= 180,
+  overview: ({ summary }) => localized(summary),
 };
 
 function editionFactsInspection(body, event) {
