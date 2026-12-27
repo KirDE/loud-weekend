@@ -11,6 +11,7 @@ const artist = (slug, name, aliases = []) => ({ id: slug, slug, name, aliases })
 async function createdSlugs(names, stored = []) {
   const db = {
     artist: { findMany: async () => stored, create: async ({ data }) => ({ id: "new", ...data }) },
+    formerArtist: { findMany: async () => [] },
   };
   const { artists } = await createReviewedLineupArtists(db, names, "2027-01-01T00:00:00.000Z");
   return artists.map(({ slug }) => slug);
