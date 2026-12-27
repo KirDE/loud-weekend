@@ -381,11 +381,13 @@ test("an import does not give the address of a joined record to a new act", asyn
   await createArtist("old");
   await createArtist("new");
   await joinArtists(db, input, true);
-  assert.equal(await freeArtistSlug(db, input.from), `${input.from}-2`);
-  assert.equal(await freeArtistSlug(db, slug("other")), slug("other"));
+  const freeSlug = async (address: string) =>
+    freeArtistSlug(db, address, await db.artist.findMany({ select: { slug: true } }));
+  assert.equal(await freeSlug(input.from), `${input.from}-2`);
+  assert.equal(await freeSlug(slug("other")), slug("other"));
   // The next number can already belong to a living record.
   await createArtist("old-2");
-  assert.equal(await freeArtistSlug(db, input.from), `${input.from}-3`);
+  assert.equal(await freeSlug(input.from), `${input.from}-3`);
 });
 
 test("a join chain leads every old address to the last record", async () => {

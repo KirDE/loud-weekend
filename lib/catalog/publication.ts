@@ -179,6 +179,7 @@ function artistResolver(db: Database, observedAt: Date) {
       select: { id: true, slug: true, name: true, aliases: true },
     });
     return {
+      all,
       lookup: artistAliasIndex(all, { orthography: true }),
       near: nearArtistIndex(all),
     };
@@ -186,7 +187,7 @@ function artistResolver(db: Database, observedAt: Date) {
   let snapshot: ReturnType<typeof load> | undefined;
   const index = () => (snapshot ??= load());
   const ensure = async (name: string, requireNew = false) => {
-    const { lookup, near } = await index();
+    const { all, lookup, near } = await index();
     const slug = artistSlug(name);
     const matches = lookup(name);
     if (matches.length > 1) throw catalogueConflict(`Ambiguous artist identity for ${name}`);
@@ -199,10 +200,11 @@ function artistResolver(db: Database, observedAt: Date) {
     if (rivals.length) throw catalogueConflict(nearNameReason(name, rivals));
     if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
     const created = await createArtist(db, {
-      slug: await freeArtistSlug(db, slug),
+      slug: await freeArtistSlug(db, slug, all),
       name,
       observedAt,
     });
+    all.push(created);
     lookup.add(created);
     near.add(created);
     return created;
