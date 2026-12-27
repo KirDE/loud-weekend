@@ -526,13 +526,18 @@ test("direct stock requires explicit ordinary admission and cannot erase known s
     ticketsUrl: "entry",
     ticketStatus: "entry",
   });
-  const stock = (value, ordinaryAdmission) =>
+  const stock = (value, ordinaryAdmission, ticketsUrl) =>
     check({
       scope,
       data: {
         ...candidate,
         ticketStatus: value,
-        evidence: [...candidate.evidence, { ...evidence, field: "ticketStatus" }],
+        ...(ticketsUrl && { ticketsUrl }),
+        evidence: [
+          ...candidate.evidence,
+          { ...evidence, field: "ticketStatus" },
+          ...(ticketsUrl ? [{ ...evidence, field: "ticketsUrl" }] : []),
+        ],
       },
       proof: {
         ...report,
@@ -545,6 +550,9 @@ test("direct stock requires explicit ordinary admission and cannot erase known s
             role: "entry",
             excerpt: "Current weekend admission",
           },
+          ...(ticketsUrl
+            ? [{ field: "ticketsUrl", value: ticketsUrl, role: "entry", excerpt: "Tickets" }]
+            : []),
         ],
       },
     });
@@ -552,6 +560,11 @@ test("direct stock requires explicit ordinary admission and cannot erase known s
   assert.equal(stock("unknown", true).status, "blocked");
   assert.equal(stock("available").status, "blocked");
   assert.equal(stock("available", true).status, "verified");
+  assert.equal(stock("available", true, url).status, "verified");
+  // A festival without tickets has no shop.
+  assert.equal(stock("free").status, "blocked");
+  assert.equal(stock("free", true).status, "verified");
+  assert.equal(stock("free", true, url).status, "blocked");
   assert.equal(check({ scope }).status, "verified");
 });
 
@@ -628,18 +641,15 @@ test("repeated sequence claims bind both the entry and an actual child with dist
     verify({ ...sale, ordinaryAdmission: true }, withStock, withScope).status,
     "verified",
   );
-  const invalid = { ...withStock, ticketStatus: "unavailable" };
-  assert.equal(
-    verify(
-      {
-        ...sale,
-        claims: [...proof.claims, { ...status, value: "unavailable" }],
-        ordinaryAdmission: true,
-      },
-      invalid,
-      withScope,
-    ).status,
-    "blocked",
-  );
+  // The publication accepts free admission from the entry page only.
+  for (const value of ["unavailable", "free"])
+    assert.equal(
+      verify(
+        { ...sale, claims: [...proof.claims, { ...status, value }], ordinaryAdmission: true },
+        { ...withStock, ticketStatus: value },
+        withScope,
+      ).status,
+      "blocked",
+    );
   assert.equal(verify({ ...proof, ordinaryAdmission: true }).status, "blocked");
 });
