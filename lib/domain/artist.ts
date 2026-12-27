@@ -1,3 +1,5 @@
+import type { Language } from "../language-preference.ts";
+
 export type ArtistSource =
   "official" | "spotify" | "musicbrainz" | "wikidata" | "setlist.fm" | "wikimedia";
 
@@ -30,6 +32,20 @@ export type ArtistLiveSets = {
   } | null;
 };
 
+/** A free picture from Wikimedia Commons and the first sentences of the Wikipedia articles. */
+export type ArtistMedia = {
+  picture: {
+    url: string;
+    width: number;
+    height: number;
+    author: string | null;
+    license: string;
+    licenseUrl: string | null;
+    sourceUrl: string;
+  } | null;
+  texts: Partial<Record<Language, { text: string; title: string; sourceUrl: string }>>;
+};
+
 export type ArtistProfile = {
   name: string;
   slug: string;
@@ -37,7 +53,6 @@ export type ArtistProfile = {
   origin?: string;
   genres: string[];
   biography?: string;
-  image?: { url: string; alt: string; width: number; height: number };
   identities: { spotify?: string; musicbrainz?: string; setlistFm?: string };
   identityState: "linked" | "ambiguous" | "unresolved" | "retryable";
   links: { label: string; url: string; source: ArtistSource; verified: boolean }[];
@@ -50,7 +65,8 @@ export type ArtistProfile = {
   } | null;
   topTracks: string[];
   recentSetlists: { date: string; venue: string; city?: string; url: string }[];
-  /** Both are read for the artist page only. */
+  /** These are read for the artist page only. */
+  media?: ArtistMedia;
   repertoire?: ArtistRepertoire;
   liveSets?: ArtistLiveSets;
   provenance: { field: string; source: ArtistSource; url: string; checkedAt: string }[];

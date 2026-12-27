@@ -1,3 +1,4 @@
+import { createECDH } from "node:crypto";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
@@ -367,4 +368,51 @@ test("a Telegram chat is connected through the bot link in EN/DE/RU", async ({ p
   await expect(chats).toHaveCount(0);
   await expect(link).toHaveCount(0);
   await db.user.deleteMany({ where: { email } });
+});
+
+test("push is enabled only after permission, and an old key is replaced", async ({
+  page,
+  baseURL,
+}) => {
+  const email = "push-browser@example.test";
+  await db.user.deleteMany({ where: { email } });
+  const registration = { headers: { origin: baseURL }, data: { email, password } };
+  expect((await page.request.post("/api/auth/register", registration)).status()).toBe(201);
+  // A test browser has no push service. The page gets a fixed answer of one, and an older key of the site.
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  await page.addInitScript(
+    ([endpoint, keys]) => {
+      window.pushCalls = [];
+      window.pushPermission = "denied";
+      Notification.requestPermission = async () => window.pushPermission;
+      PushManager.prototype.getSubscription = async () => ({
+        options: { applicationServerKey: new Uint8Array(65).buffer },
+        unsubscribe: async () => window.pushCalls.push("unsubscribe"),
+      });
+      PushManager.prototype.subscribe = async (options) => {
+        window.pushCalls.push(options.applicationServerKey.length);
+        return { endpoint, toJSON: () => ({ endpoint, keys }) };
+      };
+    },
+    ["https://fcm.googleapis.com/wp/browser-fixture", { p256dh, auth: "a".repeat(22) }],
+  );
+  const status = page.locator(".notificationMessage");
+  for (const [lang, enable, denied, enabled] of [
+    ["en", "Enable browser push", "The browser blocks", "enabled in this browser"],
+    ["de", "Browser-Push aktivieren", "Der Browser blockiert", "in diesem Browser aktiv"],
+    ["ru", "Включить push в браузере", "Браузер блокирует", "включены в этом браузере"],
+  ]) {
+    await chooseLanguage(page, lang);
+    await page.goto("/notifications/");
+    const button = page.getByRole("button", { name: enable, exact: true });
+    await button.click();
+    await expect(status).toContainText(denied);
+    expect(await page.evaluate(() => window.pushCalls)).toEqual([]);
+    await page.evaluate(() => (window.pushPermission = "granted"));
+    await button.click();
+    await expect(status).toContainText(enabled);
+    expect(await page.evaluate(() => window.pushCalls)).toEqual(["unsubscribe", 65]);
+  }
+  const user = { email };
+  expect(await db.notificationSubscription.count({ where: { user, channel: "WEB_PUSH" } })).toBe(1);
 });

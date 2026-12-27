@@ -376,15 +376,6 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         origin: row.origin ?? undefined,
         genres: row.genres,
         biography: row.biography ?? undefined,
-        image:
-          row.imageUrl && row.imageAlt && row.imageWidth && row.imageHeight
-            ? {
-                url: row.imageUrl,
-                alt: row.imageAlt,
-                width: row.imageWidth,
-                height: row.imageHeight,
-              }
-            : undefined,
         identities: Object.fromEntries(
           row.identities.map(({ provider, externalId }) => [provider, externalId]),
         ) as ArtistProfile["identities"],

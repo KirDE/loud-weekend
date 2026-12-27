@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { type ArtistIdentityState, Prisma, type PrismaClient } from "@prisma/client";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { setlistKeyPrefix } from "./artist-setlists.ts";
+import { deleteUnusedPicture } from "./artist-media-publication.ts";
 import { linkKind } from "./artist-link-publication.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import {
@@ -15,6 +16,7 @@ const records = {
   links: { orderBy: { position: "asc" } },
   provenance: { orderBy: { position: "asc" } },
   repertoires: true,
+  picture: { select: { assetHash: true } },
   formerArtists: true,
   lineupDays: {
     include: {
@@ -76,11 +78,8 @@ function profileOf(from: StoredArtist, into: StoredArtist) {
     data.biography = from.biography;
     fields.push("biography");
   }
-  if (into.imageUrl === null && from.imageUrl !== null) {
-    const { imageUrl, imageAlt, imageWidth, imageHeight } = from;
-    Object.assign(data, { imageUrl, imageAlt, imageWidth, imageHeight });
-    fields.push("image");
-  }
+  // A complaint about the pictures of one record also counts for the other.
+  if (into.mediaWithheldReason === null) data.mediaWithheldReason = from.mediaWithheldReason;
   if (into.spotifyStatsArtistId === null && from.spotifyStatsArtistId !== null)
     Object.assign(data, {
       spotifyPopularity: from.spotifyPopularity,
@@ -378,6 +377,7 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
           enrichmentCheckedAt: null,
           enrichmentReason: null,
           linksCheckedAt: null,
+          mediaCheckedAt: null,
         },
       });
       await tx.formerArtist.updateMany({
@@ -385,6 +385,7 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
         data: { artistId: into.id },
       });
       await tx.artist.delete({ where: { id: from.id } });
+      if (from.picture) await deleteUnusedPicture(tx, from.picture.assetHash);
       await tx.formerArtist.create({ data: { id: from.id, slug: from.slug, artistId: into.id } });
       const plan: JoinPlan = {
         slug: into.slug,

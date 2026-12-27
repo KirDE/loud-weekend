@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import sharp from "sharp";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";
@@ -16,6 +18,19 @@ const fixtures = [
 const alias = "UnbrokenSyntheticAliasThatAlsoNeedsRoomToWrap";
 const venue = "UnbrokenSyntheticVenueThatAlsoNeedsRoomToWrap, Synthetic City";
 const slugs = fixtures.map(({ slug }) => slug);
+const text = {
+  language: "en",
+  text: "This synthetic act from Synthetic City has played loud music since 1999.",
+  title: "Synthetic act",
+  revisionId: 5,
+};
+const bytes = await sharp({
+  create: { width: 640, height: 427, channels: 3, background: "#4a5568" },
+})
+  .webp()
+  .toBuffer();
+const sizeBytes = bytes.length;
+const sha256 = createHash("sha256").update(bytes).digest("hex");
 test.beforeAll(async () => {
   const edition = await db.festivalEdition.findFirstOrThrow({
     where: { festival: { slug: "synthetic-fest" }, year: 2027 },
@@ -33,10 +48,19 @@ test.beforeAll(async () => {
         freshness: {},
         ...(portrait
           ? {
-              imageUrl: "/icons/icon-192.png",
-              imageAlt: "Synthetic portrait",
-              imageWidth: 192,
-              imageHeight: 192,
+              picture: {
+                create: {
+                  width: 640,
+                  height: 427,
+                  author: "UnbrokenSyntheticPhotographerNameThatNeedsRoom",
+                  license: "CC BY-SA 4.0",
+                  licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+                  sourceUrl: "https://commons.wikimedia.org/wiki/File:Synthetic.jpg",
+                  fileSha1: "synthetic",
+                  asset: { create: { sha256, mimeType: "image/webp", sizeBytes, bytes } },
+                },
+              },
+              texts: { create: text },
             }
           : {}),
       },
@@ -55,6 +79,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await db.lineupEntry.deleteMany({ where: { artist: { slug: { in: slugs } } } });
   await db.artist.deleteMany({ where: { slug: { in: slugs } } });
+  await db.assetBlob.deleteMany({ where: { sha256 } });
   await db.$disconnect();
 });
 
@@ -80,6 +105,28 @@ async function measure(hero) {
     };
   });
 }
+
+test("a picture and a text name their sources and licences", async ({ page }) => {
+  const [, { slug, name }] = fixtures;
+  await page.goto(`/artists/${slug}/`);
+  const image = page.getByRole("img", { name: `Photo: ${name}` });
+  await expect
+    .poll(() => image.evaluate(({ complete, naturalWidth }) => complete && naturalWidth))
+    .toBe(640);
+  const caption = page.locator(".artistPicture figcaption");
+  await expect(caption).toHaveText(
+    "Photo: UnbrokenSyntheticPhotographerNameThatNeedsRoom, CC BY-SA 4.0, Wikimedia Commons, resized",
+  );
+  await expect(page.getByText(text.text)).toBeVisible();
+  const source = page.locator(".artistTextSource");
+  await expect(source).toHaveText(
+    "From the Wikipedia article Synthetic act, CC BY-SA 4.0, shortened",
+  );
+  await chooseLanguage(page, "de");
+  await page.reload();
+  await expect(page.getByText(text.text)).toHaveAttribute("lang", "en");
+  await expect(source).toContainText("Text auf Englisch.");
+});
 
 for (const lang of ["en", "de", "ru"]) {
   test(`${lang} place of a show does not cover its setlist link`, async ({ page }) => {
@@ -118,7 +165,7 @@ for (const lang of ["en", "de", "ru"]) {
       const hero = page.locator(".artistHero");
       await expect(hero.getByRole("heading", { name, exact: true })).toBeVisible();
       await expect(hero.locator("small")).toContainText(alias);
-      await expect(hero.locator(portrait ? ".artistPortrait" : ".artistMonogram")).toBeVisible();
+      await expect(hero.locator(portrait ? ".artistPicture" : ".artistMonogram")).toBeVisible();
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await page.screenshot({ path: info.outputPath("340px.png") });
       for (const width of [340, 320, 375, 390, 1280]) {

@@ -146,6 +146,7 @@ test("page views get a row for every real page and one shared row for all other 
     "/",
     "/about/",
     "/planner/artists/",
+    "/artists/",
     `/festivals/${slug}/`,
     `/festivals/${slug}/2093/`,
     `/artists/${slug}/`,
