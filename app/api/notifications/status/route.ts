@@ -6,6 +6,7 @@ import { error, requireUser } from "@/lib/api";
 import { notificationProviderState } from "@/lib/notification-providers";
 import { channelTestKey, deliveryReason, subscriptionActive } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
+import { webPushKeys } from "@/lib/web-push";
 
 const requestSchema = z.object({ channel: z.nativeEnum(NotificationChannel) });
 const testIntervalMs = 60_000;
@@ -59,7 +60,7 @@ export async function GET() {
     telegramLinkUnused: unusedTelegramCodes > 0,
     emailVerified: user.emailVerified,
     providers: notificationProviderState(),
-    webPushPublicKey: process.env.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY || null,
+    webPushPublicKey: webPushKeys()?.publicKey ?? null,
   });
 }
 

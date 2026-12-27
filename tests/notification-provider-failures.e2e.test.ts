@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -144,16 +145,19 @@ test("a silent provider cannot hold a run or another channel", { timeout: 20_000
     elapsed += delay;
     return originalTimeout.call(AbortSignal, 5);
   });
-  process.env.WEB_PUSH_WEBHOOK_URL = "https://push.example.test/";
+  process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
+  const endpoint = "https://fcm.googleapis.com/wp/fixture";
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
   const request = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) =>
-    url === process.env.WEB_PUSH_WEBHOOK_URL ? new Response() : request(url, init),
+    url === endpoint ? new Response() : request(url, init),
   );
   await queue(25);
   const { id: userId } = await db.user.update({
     where: { email: "provider-failure@example.test" },
     data: {
-      notificationSubscriptions: { create: { channel: "WEB_PUSH", endpoint: "fixture" } },
+      notificationSubscriptions: { create: { channel: "WEB_PUSH", endpoint, metadata } },
       notificationPreferences: {
         create: { eventType: "ARTIST_ADDED", channel: "WEB_PUSH", activatedAt: new Date(0) },
       },
@@ -178,6 +182,50 @@ test("a silent provider cannot hold a run or another channel", { timeout: 20_000
     waiting.map((alert) => [alert.status, alert.attempts, alert.claimToken]),
     waiting.map((_, index) => ["PENDING", index < retried ? 1 : 0, null]),
   );
+});
+
+test("a message for two browsers waits for the service that asks for the longest time", async (t) => {
+  await queue(1);
+  process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
+  const [failing, limited] = ["failing", "limited"].map(
+    (name) => `https://fcm.googleapis.com/wp/${name}`,
+  );
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === failing) return new Response(null, { status: 503 });
+    // The other failure is known first.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return new Response(null, { status: 429, headers: { "retry-after": "3600" } });
+  });
+  const { id: userId } = await db.user.update({
+    where: { email: "provider-failure@example.test" },
+    data: {
+      notificationSubscriptions: {
+        deleteMany: {},
+        create: [failing, limited].map((endpoint) => ({
+          channel: "WEB_PUSH" as const,
+          endpoint,
+          metadata,
+        })),
+      },
+      notificationPreferences: {
+        create: { eventType: "ARTIST_ADDED", channel: "WEB_PUSH", activatedAt: new Date(0) },
+      },
+    },
+  });
+  const [{ id, eventId }] = await alerts();
+  await db.notificationDelivery.delete({ where: { id } });
+  await db.notificationDelivery.create({
+    data: { userId, eventId, channel: "WEB_PUSH", frequency: "IMMEDIATE" },
+  });
+  const before = Date.now();
+  assert.deepEqual(await dispatch(), ["retry"]);
+  const [waiting] = await alerts();
+  await db.notificationSubscription.deleteMany({ where: { userId } });
+  await db.notificationPreference.deleteMany({ where: { userId, channel: "WEB_PUSH" } });
+  assert.equal(waiting.status, "PENDING");
+  assert.ok(waiting.nextAttemptAt!.getTime() >= before + 3_600_000);
 });
 
 test("a wrong provider URL is not repeated in the stored error", async () => {

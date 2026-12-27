@@ -55,6 +55,13 @@ with a snapshot, announces the act. Archived editions and current editions whose
 listed in a separate section with past appearances. Search, matching, playlists and "My artists" use current
 editions only.
 
+## Directories
+
+`/artists/`, `/countries/` and `/months/` list the catalogue, and `/browse/` leads to all of them. The sitemap names
+each one only while it has entries. `/artists/` shows 60 names per page. A search (`?q=`), a first letter (`?letter=`)
+and a further page (`?page=`) are parts of the same directory: they name `/artists/` as canonical and carry `noindex`,
+because the sitemap already lists every artist page.
+
 ## Not-found and error pages
 
 An unknown address answers 404 and a failed page 500, both with `noindex`. A failed page can also carry its own

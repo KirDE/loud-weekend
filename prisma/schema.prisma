@@ -316,6 +316,7 @@ model AssetBlob {
   bytes     Bytes
   createdAt DateTime       @default(now())
   logos     FestivalLogo[]
+  artistPictures ArtistPicture[]
 }
 
 model FestivalLogo {
@@ -505,6 +506,9 @@ model Artist {
   enrichmentReason String?
   /// Last completed check of the official links.
   linksCheckedAt DateTime?
+  /// Last completed check of the picture and the Wikipedia texts, and why they must not be shown.
+  mediaCheckedAt DateTime?
+  mediaWithheldReason String?
   identityState  ArtistIdentityState
   topTracks      String[]
   recentSetlists Json
@@ -520,6 +524,38 @@ model Artist {
   artistWatches ArtistWatch[]
   repertoires   ArtistRepertoire[]
   formerArtists FormerArtist[]
+  picture       ArtistPicture?
+  texts         ArtistText[]
+}
+
+/// A scaled copy of a free picture from Wikimedia Commons, with what its licence asks us to name.
+model ArtistPicture {
+  artistId   String    @id
+  assetHash  String    @db.Char(64)
+  width      Int
+  height     Int
+  author     String?
+  license    String
+  licenseUrl String?
+  sourceUrl  String
+  /// The original file on Commons. The copy is made again only when it changes.
+  fileSha1   String
+  artist     Artist    @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  asset      AssetBlob @relation(fields: [assetHash], references: [sha256], onDelete: Restrict)
+
+  @@index([assetHash])
+}
+
+/// The first sentences of a Wikipedia article (CC BY-SA 4.0).
+model ArtistText {
+  artistId   String
+  language   String
+  text       String
+  title      String
+  revisionId BigInt
+  artist     Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([artistId, language])
 }
 
 /// A record that was joined into another artist. Its ID stays in past publications, its slug in old
@@ -1018,6 +1054,8 @@ model NotificationDelivery {
   claimedAt     DateTime?
   claimToken    String?
   messageId     String?
+  /// Subscriptions that have received the message. A retry leaves them out.
+  deliveredTo   String[]              @default([])
   sentAt        DateTime?
   lastError     String?
   createdAt     DateTime              @default(now())

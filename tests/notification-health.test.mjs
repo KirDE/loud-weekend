@@ -22,8 +22,7 @@ test("scheduler liveness is degraded until a delivery provider is configured", a
   process.env.NOTIFICATION_SCHEDULER_STATE_FILE = stateFile;
   delete process.env.EMAIL_WEBHOOK_URL;
   delete process.env.TELEGRAM_BOT_TOKEN;
-  delete process.env.WEB_PUSH_WEBHOOK_URL;
-  delete process.env.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY;
+  delete process.env.AUTH_SECRET;
   const { GET } = await import("../app/api/health/notification-scheduler/route.ts");
 
   const degraded = await GET();

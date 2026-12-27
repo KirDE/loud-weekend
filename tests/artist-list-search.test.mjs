@@ -6,7 +6,7 @@ import { transform } from "esbuild";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
-import { catalogueBrowse } from "../lib/catalog/browse.ts";
+import { artistDirectory } from "../lib/catalog/browse.ts";
 import { uniqueFavoriteSlugs } from "../lib/discovery-sort.ts";
 
 const require = createRequire(import.meta.url);
@@ -49,11 +49,6 @@ async function searchablePage(name, props) {
 }
 
 const pages = {
-  CatalogueBrowse: {
-    props: { data: catalogueBrowse([], [], artists) },
-    unsearched: ["mol", "motorhead", "xmolx-act"],
-    noMatches: "No artists found.",
-  },
   FavoriteArtistsPage: {
     props: {
       artists,
@@ -81,3 +76,13 @@ for (const [name, { props, unsearched, noMatches }] of Object.entries(pages)) {
     assert.deepEqual(search("unrelated"), { found: [], status: noMatches });
   });
 }
+
+test("the artist directory finds artists by plain spelling and by stored alias", () => {
+  const found = (query) =>
+    artistDirectory(artists, {}, { query }, "en").artists.map(({ slug }) => slug);
+  assert.deepEqual(found("motorhead"), ["motorhead"]);
+  assert.deepEqual(found("mol"), ["mol", "xmolx-act"]);
+  assert.deepEqual(found("verified—alias"), ["motorhead"]);
+  assert.deepEqual(found(" "), ["mol", "motorhead", "xmolx-act"]);
+  assert.deepEqual(found("unrelated"), []);
+});

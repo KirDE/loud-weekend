@@ -92,6 +92,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ]);
     add(`/artists/${slug}/`, latestDate([appearanceDates.get(name), ...pastDates]));
   }
+  // No publication records when a name joined the artist directory, so it has no date.
+  if (artists.length + pastArtists.length) add("/artists/");
+  if (countries.size) add("/countries/", latestDate([...countries.values()]));
+  if (months.size) add("/months/", latestDate([...months.values()]));
   for (const [code, date] of countries) add(`/countries/${code.toLowerCase()}/`, date);
   for (const [month, date] of months) add(`/months/${String(month).padStart(2, "0")}/`, date);
 
