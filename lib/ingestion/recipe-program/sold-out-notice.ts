@@ -23,6 +23,9 @@ type Words = {
   /** What follows leaves some tickets out: "sold out, except VIP". */
   except: string;
   but: string;
+  /** The notice is about one day or seller: "sold out, at our reseller only". */
+  only: string;
+  at: string;
 };
 
 const languages: Words[] = [
@@ -41,6 +44,8 @@ const languages: Words[] = [
     condition: "if|when|once|until|unless|before|should|as soon as|in case",
     except: "except|excluding|excepting|apart from|aside from|other than|with the exception",
     but: "but|however",
+    only: "only",
+    at: "at|on|in|via|through|from",
   },
   // German
   {
@@ -57,6 +62,8 @@ const languages: Words[] = [
     condition: "wenn|falls|sobald|sollten?|bis|bevor|solange",
     except: "ausser|ausgenommen|mit ausnahme|abgesehen von",
     but: "aber|jedoch|doch",
+    only: "nur",
+    at: "bei|am|an|im|in|uber",
   },
   // French
   {
@@ -73,6 +80,8 @@ const languages: Words[] = [
     condition: "si|quand|lorsque|des que|une fois|jusqu|avant",
     except: "sauf|excepte|a l exception|hormis|hors|a part",
     but: "mais",
+    only: "seulement|uniquement",
+    at: "chez|sur|a|via|le",
   },
   // Spanish
   {
@@ -89,6 +98,8 @@ const languages: Words[] = [
     condition: "si|cuando|hasta|antes|una vez|en cuanto",
     except: "salvo|excepto|a excepcion|menos",
     but: "pero",
+    only: "solo|solamente|unicamente",
+    at: "en|via|el",
   },
   // Italian
   {
@@ -105,6 +116,8 @@ const languages: Words[] = [
     condition: "se|quando|fino|prima|una volta|appena",
     except: "tranne|eccetto|ad eccezione|salvo|esclusi",
     but: "ma|pero",
+    only: "solo|soltanto|unicamente",
+    at: "su|da|presso|in|via|il",
   },
   // Dutch
   {
@@ -121,6 +134,8 @@ const languages: Words[] = [
     condition: "als|wanneer|zodra|indien|tot|voordat",
     except: "behalve|uitgezonderd|met uitzondering",
     but: "maar",
+    only: "alleen|enkel",
+    at: "bij|op|in|via",
   },
   // Polish
   {
@@ -137,6 +152,8 @@ const languages: Words[] = [
     condition: "jesli|jezeli|gdy|kiedy|dopoki|zanim|po",
     except: "oprocz|poza|z wyjatkiem",
     but: "ale|lecz",
+    only: "tylko|wylacznie",
+    at: "w|u|przez",
   },
   // Finnish. The event stands before the ticket: "festivaalin liput".
   {
@@ -153,6 +170,8 @@ const languages: Words[] = [
     condition: "jos|kun|kunnes|ennen|mikali",
     except: "paitsi|lukuun ottamatta",
     but: "mutta",
+    only: "vain|ainoastaan",
+    at: "osoitteessa",
   },
   // Swedish
   {
@@ -169,6 +188,8 @@ const languages: Words[] = [
     condition: "om|nar|tills|innan|sa snart",
     except: "forutom|utom|med undantag",
     but: "men",
+    only: "bara|endast",
+    at: "hos|pa|i|via",
   },
   // Danish and Norwegian
   {
@@ -185,6 +206,8 @@ const languages: Words[] = [
     condition: "hvis|nar|dersom|inntil|indtil",
     except: "undtagen|bortset fra|unntatt|med unntak|bortsett fra",
     but: "men",
+    only: "bare|kun",
+    at: "hos|pa|i|via",
   },
   // Czech
   {
@@ -201,6 +224,8 @@ const languages: Words[] = [
     condition: "pokud|kdyz|az|jakmile|dokud|nez",
     except: "krome|s vyjimkou|mimo",
     but: "ale",
+    only: "jen|pouze",
+    at: "u|v|pres",
   },
   // Portuguese
   {
@@ -217,6 +242,8 @@ const languages: Words[] = [
     condition: "se|quando|ate|antes|assim que",
     except: "exceto|excepto|com excecao|salvo|menos",
     but: "mas",
+    only: "apenas|so|somente",
+    at: "em|no|na|via",
   },
 ];
 
@@ -236,7 +263,23 @@ const NAME = "NAME";
 const YEAR = "YEAR";
 
 const rules = languages.map(
-  ({ all, pass, ticket, of, article, event, be, adverb, sold, we, condition, except, but }) => {
+  ({
+    all,
+    pass,
+    ticket,
+    of,
+    article,
+    event,
+    be,
+    adverb,
+    sold,
+    we,
+    condition,
+    except,
+    but,
+    only,
+    at,
+  }) => {
     const which = `(?:(?:${article}) )?`;
     const adverbs = `(?:(?:${adverb}) )*`;
     const named = `${which}${NAME}(?: (?:${event}))?(?: ${YEAR})?`;
@@ -249,6 +292,9 @@ const rules = languages.map(
       condition: new RegExp(`\\b(?:${condition})\\b`),
       except: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${except})\\b(.*)`),
       but: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${but})\\b.*\\b(?:${pass})\\b`),
+      part: new RegExp(
+        `\\b(?:${sold}) (?:(?:${only}) (?:${of}|${at})|(?:${of}|${at})\\b.* (?:${only})$)`,
+      ),
       notice: new RegExp(
         `^${adverbs}(?:(?:${every}|${usual}|${whole}) (?:${be}) ${adverbs}|` +
           `(?:${every}|${named}) ${adverbs}|(?:${we}) ${adverbs})(?:${sold})(?: (?:${adverb}))*$`,
@@ -266,21 +312,28 @@ function festivalName(slug: string) {
 
 const hidden = "dialog:not([open]),select,textarea";
 
-/** The rules of a stylesheet without comments and without blocks for one medium, such as print. */
+/** Whether a block such as "@media all" or "@media screen, print" always applies to the page on a screen. */
+const alwaysApplies = (selector: string) =>
+  /^@media\b/iu.test(selector) &&
+  selector
+    .slice("@media".length)
+    .split(",")
+    .some((medium) => /^(?:(?:only )?(?:all|screen))?$/iu.test(medium.trim()));
+
+/** The rules of a stylesheet without comments and without blocks for some pages only, such as print. */
 function styleRules(css: string) {
   const rules: { selector: string; body: string }[] = [];
-  let depth = 0;
+  // The open blocks, and whether the rules inside them count.
+  const open: boolean[] = [];
   let selector = "";
   for (const part of css.replace(/\/\*[\s\S]*?\*\//gu, "").split(/(?=[{}])/u)) {
     const text = part.replace(/^[{}]/u, "");
     if (part.startsWith("{")) {
-      if (depth === 0 && !selector.startsWith("@")) rules.push({ selector, body: text });
-      depth += 1;
-    } else {
-      if (part.startsWith("}")) depth = Math.max(0, depth - 1);
-      // A statement such as @import ends with a semicolon.
-      if (depth === 0) selector = text.slice(text.lastIndexOf(";") + 1).trim();
-    }
+      if (open.every(Boolean) && !selector.startsWith("@")) rules.push({ selector, body: text });
+      open.push(alwaysApplies(selector));
+    } else if (part.startsWith("}")) open.pop();
+    // A statement such as @import ends with a semicolon.
+    if (open.every(Boolean)) selector = text.slice(text.lastIndexOf(";") + 1).trim();
   }
   return rules;
 }
@@ -553,7 +606,10 @@ function underOtherTitle(before: string, read: (text: string) => string) {
   const title = before.split("\n").findLast((line) => line.trim());
   return (
     title !== undefined &&
-    (namesOtherTickets(title, read) || (/:\s*$/u.test(title) && !opening.test(read(title))))
+    (namesOtherTickets(title, read) ||
+      // A name has no word in lower case, unlike "Thanks for a great festival".
+      (!/(?<!\p{L})\p{Ll}/u.test(title) && namesOtherFestival(read(title))) ||
+      (/:\s*$/u.test(title) && !opening.test(read(title))))
   );
 }
 
@@ -595,6 +651,7 @@ function soldOutSentence(
             !rule.condition.test(whole) &&
             statements(sentence, read).some((statement) => rule.notice.test(statement)) &&
             // An exception can stand on the next line.
+            !rule.part.test(words) &&
             !leavesPass(wrapped.slice(start, start + 1000), rule),
         );
         if (!found || underOtherTitle(wrapped.slice(0, start), read)) continue;
