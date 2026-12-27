@@ -772,6 +772,8 @@ nav {
   font-weight: 700;
 }
 
+.artistPicture a,
+.artistTextSource a,
 nav a:is(:hover, :focus-visible) {
   text-decoration: underline;
 }

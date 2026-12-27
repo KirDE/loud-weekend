@@ -108,7 +108,7 @@ async function measure(hero) {
 
 test("a picture and a text name their sources and licences", async ({ page }) => {
   const [, { slug, name }] = fixtures;
-  await page.goto(`/en/artists/${slug}/`);
+  await page.goto(`/artists/${slug}/`);
   const image = page.getByRole("img", { name: `Photo: ${name}` });
   await expect
     .poll(() => image.evaluate(({ complete, naturalWidth }) => complete && naturalWidth))
@@ -122,7 +122,8 @@ test("a picture and a text name their sources and licences", async ({ page }) =>
   await expect(source).toHaveText(
     "From the Wikipedia article Synthetic act, CC BY-SA 4.0, shortened",
   );
-  await page.goto(`/de/artists/${slug}/`);
+  await chooseLanguage(page, "de");
+  await page.reload();
   await expect(page.getByText(text.text)).toHaveAttribute("lang", "en");
   await expect(source).toContainText("Text auf Englisch.");
 });

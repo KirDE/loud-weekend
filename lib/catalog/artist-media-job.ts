@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import type { Language } from "../language-preference.ts";
+import { type Language, supportedLanguages } from "../language-preference.ts";
 import { artistBatch } from "./artist-batch.ts";
 import { linkIdentity } from "./artist-link-publication.ts";
 import { musicBrainzLinks, wikidataMedia } from "./artist-link-sources.ts";
@@ -15,7 +15,6 @@ import {
   settledRevision,
 } from "./artist-media-sources.ts";
 import type { claimOperationalState } from "./operational-state.ts";
-import { supportedLanguages } from "./public.ts";
 
 const mediaCheckDays = 14;
 const nothing = (): ArtistMedia => ({ picture: null, texts: { en: null, de: null, ru: null } });
