@@ -627,7 +627,36 @@
   text-decoration: underline;
 }
 
-.catalogueGroups a {
+.letterNavigation,
+.directoryPager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.letterNavigation a,
+.directoryPager a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+}
+
+.letterNavigation a[aria-current] {
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+
+.catalogueBrowse h2 a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.directoryList a {
   display: inline-block;
   min-height: 32px;
   padding-block: 6px;
@@ -3793,21 +3822,22 @@ summary:focus-visible {
   text-underline-offset: 0.3em;
 }
 
-.catalogueGroups {
+.directoryList {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 18px 28px;
-  margin-top: 28px;
-}
-
-.catalogueGroups section {
-  min-width: 0;
-  margin: 0;
-}
-
-.catalogueGroups ul {
-  list-style: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+  gap: 4px 28px;
+  margin-block: 20px;
   padding: 0;
+  list-style: none;
+}
+
+.directoryList li {
+  min-width: 0;
+}
+
+.directoryList small {
+  display: block;
+  color: var(--muted);
 }
 
 .browseArtistSearch {
@@ -3828,6 +3858,19 @@ summary:focus-visible {
   gap: 12px;
   max-width: 720px;
   margin-block: 28px;
+}
+
+.artistSearch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  max-width: 560px;
+  margin-block: 20px;
+}
+
+.artistSearch .browseArtistSearch {
+  flex: 1 1 220px;
 }
 
 .errorPage .browseArtistSearch {

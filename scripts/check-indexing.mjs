@@ -16,6 +16,9 @@ const guide = /^\/guides\/(?:germany|multi-day)\/$/;
 const editionDirectory = /^\/editions\/\d{4}\/$/;
 const routeClasses = [
   /^\/browse\/$/,
+  /^\/artists\/$/,
+  /^\/countries\/$/,
+  /^\/months\/$/,
   /^\/(?:about|faq)\/$/,
   /^\/announcements\/$/,
   /^\/festivals\/[^/]+\/$/,
