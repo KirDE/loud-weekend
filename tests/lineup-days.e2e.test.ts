@@ -350,16 +350,16 @@ test("a check does not publish with a reading that is switched off meanwhile", a
   });
   await db.lineupDayRecipe.create(add(3, { program, verification }));
   const waiting = async () => {
-    const [{ count }] = await db.$queryRaw<{ count: bigint }[]>`
-      SELECT count(*) FROM pg_locks
+    const [{ count }] = await db.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int FROM pg_locks
       WHERE relation = '"LineupDayRecipe"'::regclass AND NOT granted`;
-    return count > 0n;
+    return count > 0;
   };
   let running: Promise<void> | undefined;
   await db.$transaction(
     async (tx) => {
       await tx.lineupDayRecipe.create(add(4));
-      running = refreshLineupDays(db, { sourceId, attemptId: pinId });
+      running = refreshLineupDays(db, { sourceId, attemptId: pinId! });
       const end = Date.now() + 20_000;
       while (!(await waiting())) {
         assert(Date.now() < end, "the check did not wait for the new revision");
