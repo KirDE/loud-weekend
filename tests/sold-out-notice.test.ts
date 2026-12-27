@@ -182,6 +182,8 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     '<article><time itemprop="startDate" datetime="2026-10-30">30.10.</time><p>All tickets are sold out.</p></article>',
     "<p hidden>All tickets are sold out.</p>",
     "<style>.inactive { display: none }</style><p class=inactive>All tickets are sold out.</p>",
+    "<style>.off{display:block;visibility:hidden}</style><p class=off>All tickets are sold out.</p>",
+    "<style>.off{visibility:hidden}.off{display:block}</style><p class=off>All tickets are sold out.</p>",
     "<style>/* a */ @import 'x.css'; a:hover,b::after{display:none} .x p{color:red;visibility:hidden}</style>" +
       "<div class=x><p>All tickets are sold out.</p></div>",
     '<div style="display:none"><p>All tickets are sold out.</p></div>',

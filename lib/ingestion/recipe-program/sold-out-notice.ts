@@ -285,31 +285,42 @@ function styleRules(css: string) {
   return rules;
 }
 
-/** Take away what the stylesheets inside the page hide. A later rule can show a part again. */
-function removeHiddenByStyle(html: ReturnType<typeof loadPage>) {
-  const css = html("style:not([media]),style[media=all],style[media=screen]");
-  const hiddenParts = new Set<AnyNode>();
-  for (const { selector, body } of styleRules(
-    css
-      .toArray()
-      .map((style) => html(style).text())
-      .join("\n"),
-  )) {
-    const [, value] = body.match(/(?:^|[;\s])(?:display|visibility)\s*:\s*([a-z-]+)/iu) ?? [];
+/** The parts that a property hides. A later rule can show a part again. */
+function partsHiddenBy(
+  html: ReturnType<typeof loadPage>,
+  rules: ReturnType<typeof styleRules>,
+  property: "display" | "visibility",
+) {
+  const parts = new Set<AnyNode>();
+  const declaration = new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([a-z-]+)`, "giu");
+  for (const { selector, body } of rules) {
+    // The last declaration of a rule counts.
+    const value = [...body.matchAll(declaration)].at(-1)?.[1].toLowerCase();
     if (!value) continue;
-    const hides = /^(?:none|hidden|collapse)$/iu.test(value);
-    if (!hides && !hiddenParts.size) continue;
+    const hides = ["none", "hidden", "collapse"].includes(value);
+    if (!hides && !parts.size) continue;
     try {
-      const scope = hides ? html(selector) : html([...hiddenParts]).filter(selector);
+      const scope = hides ? html(selector) : html([...parts]).filter(selector);
       for (const part of scope.toArray()) {
-        if (hides) hiddenParts.add(part);
-        else hiddenParts.delete(part);
+        if (hides) parts.add(part);
+        else parts.delete(part);
       }
     } catch {
       // A state such as :hover has no place in a captured page.
     }
   }
-  html([...hiddenParts]).remove();
+  return parts;
+}
+
+/** Take away what the stylesheets inside the page hide. */
+function removeHiddenByStyle(html: ReturnType<typeof loadPage>) {
+  const css = html("style:not([media]),style[media=all],style[media=screen]")
+    .toArray()
+    .map((style) => html(style).text())
+    .join("\n");
+  const rules = styleRules(css);
+  for (const property of ["display", "visibility"] as const)
+    html([...partsHiddenBy(html, rules, property)]).remove();
 }
 
 /** The visible text of each block, read once and in the order of the page. */
