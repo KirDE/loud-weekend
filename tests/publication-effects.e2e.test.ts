@@ -69,6 +69,11 @@ const writers = {
   },
   async "signed roster decision"() {
     const { id } = await db.artist.findUniqueOrThrow({ where: { slug: reviewed.slug } });
+    // An old mark without evidence. The further act disproves it.
+    await db.festivalEdition.update({
+      where: { id: editionId },
+      data: { completeness: "COMPLETE" },
+    });
     await db.$transaction((tx) =>
       publishReviewedRosterAdditions(
         tx,
@@ -135,6 +140,7 @@ type Outcome = {
   effects: Record<string, boolean>;
   artistFollowers: boolean;
   omittedEffects: unknown;
+  fields: string[];
 };
 const outcomes: Record<string, Outcome> = {};
 
@@ -203,6 +209,7 @@ test.before(async () => {
       },
       artistFollowers: after.artistEvents > before.artistEvents,
       omittedEffects: receipt.omittedEffects,
+      fields: receipt.fields,
     };
   }
 });
@@ -241,6 +248,12 @@ test("each writer keeps its own effects of a catalogue change", () => {
     Object.entries(outcomes).flatMap(([writer, item]) => (item.artistFollowers ? [writer] : [])),
     ["automatic import", "signed roster decision", "administrator change"],
   );
+});
+
+test("a further act removes a complete mark, and the receipt says so", async () => {
+  assert.deepEqual(outcomes["signed roster decision"].fields, ["lineup", "completeness"]);
+  const { completeness } = await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } });
+  assert.equal(completeness, "PARTIAL");
 });
 
 test("the receipt names the reason for each effect that was left out", () => {

@@ -1303,7 +1303,8 @@ For additions, register and select a distinct immutable recipe revision with
 `lineupCardInterval.reviewPolicy: "additive"`. This option requires verified
 linked identity proof for each new artist. Omissions, reordering of retained
 credits, cancelled entries, other billing and additions to a final roster are
-blocked. The edition must already be published as partial or confirmed before
+blocked. Only an editor's decision makes a roster final. A `COMPLETE` record without
+that decision takes additions, and the first one makes it `PARTIAL`. The edition must already be published as partial or confirmed before
 an addition can apply. New artists append in source order without moving
 existing catalogue rows. The publication and terminal audit retain both source
 and canonical order for this exact binding. A later review verifies that
