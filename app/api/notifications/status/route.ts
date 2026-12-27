@@ -4,7 +4,7 @@ import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { notificationProviderState } from "@/lib/notification-providers";
-import { channelTestKey, subscriptionActive } from "@/lib/notifications";
+import { channelTestKey, deliveryReason, subscriptionActive } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({ channel: z.nativeEnum(NotificationChannel) });
@@ -51,7 +51,10 @@ export async function GET() {
             ? `chat …${item.endpoint.slice(-4)}`
             : "browser subscription",
     })),
-    recent,
+    recent: recent.map(({ lastError, ...delivery }) => ({
+      ...delivery,
+      reason: deliveryReason(lastError),
+    })),
     // A chat that connects itself deletes the code of its link.
     telegramLinkUnused: unusedTelegramCodes > 0,
     emailVerified: user.emailVerified,
