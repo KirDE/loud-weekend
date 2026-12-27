@@ -56,11 +56,17 @@ test("a picture needs a free licence and everything that this licence asks us to
     { mime: "image/svg+xml" },
     { mime: "video/webm" },
     { thumburl: "https://example.test/960px-Band.jpg" },
-    // Replaced a few hours ago.
-    { timestamp: "2027-01-15T02:00:00Z" },
   ])
     assert.equal(file({}, info), null, JSON.stringify(info));
   assert.equal(commonsPicture({ query: { pages: [{ missing: true }] } }, now), null);
+  // The caption names every author, or the picture is not shown.
+  const credit = "Jane Doe and John Roe, ".repeat(20).trim();
+  assert.equal(file({ Artist: credit })?.author, credit);
+  assert.equal(file({ Artist: credit.repeat(2) }), null);
+  // Replaced a few hours ago: neither accepted nor refused, unless its licence is refused already.
+  const replaced = { timestamp: "2027-01-15T02:00:00Z" };
+  assert.equal(file({}, replaced), undefined);
+  assert.equal(file({ License: "gfdl" }, replaced), null);
 });
 
 test("an article gives its newest revision that stood for a day", () => {

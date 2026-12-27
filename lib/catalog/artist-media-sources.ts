@@ -52,8 +52,14 @@ const wikimediaUrl = (value: unknown) => {
   return url?.protocol === "https:" && url.hostname.endsWith(".wikimedia.org") ? url : null;
 };
 
-/** The picture of a Commons file, or null unless everything that its licence asks for is known. */
-export function commonsPicture(answer: unknown, now: Date): CommonsPicture | null {
+/** The caption names the author in full, because the licence asks for it. A longer credit does not fit there. */
+const maxCredit = 500;
+
+/**
+ * The picture of a Commons file. `null`: not everything that its licence asks for is known. `undefined`: somebody
+ * has just replaced the file, so it can show anything.
+ */
+export function commonsPicture(answer: unknown, now: Date): CommonsPicture | null | undefined {
   const [page] = commonsFileAnswer.parse(answer).query.pages;
   const file = page?.imageinfo?.[0];
   if (!file || !/^image\/(?:jpeg|png|webp|tiff)$/.test(file.mime)) return null;
@@ -70,19 +76,18 @@ export function commonsPicture(answer: unknown, now: Date): CommonsPicture | nul
     field("Categories")
       .split("|")
       .some((category) => doubtful.test(category)) ||
-    // A file that somebody has just replaced can show anything.
-    now.getTime() - Date.parse(file.timestamp) < settledMs ||
     !download ||
     !source
   )
     return null;
-  if (!publicDomain.test(code) && !author) return null;
+  if ((!publicDomain.test(code) && !author) || author.length > maxCredit) return null;
   if (code.startsWith("cc-by") && licenseUrl?.hostname !== "creativecommons.org") return null;
+  if (now.getTime() - Date.parse(file.timestamp) < settledMs) return undefined;
   return {
     downloadUrl: download.origin + download.pathname,
     sha1: file.sha1,
     sourceUrl: source.href,
-    author: author.slice(0, 200) || null,
+    author: author || null,
     license: licenseName || code,
     licenseUrl: licenseUrl?.hostname === "creativecommons.org" ? licenseUrl.href : null,
   };

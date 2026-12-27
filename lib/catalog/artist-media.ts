@@ -27,7 +27,8 @@ export async function readArtistMedia(
     texts: Object.fromEntries(
       texts.map(({ language, text, title, revisionId }) => {
         const query = new URLSearchParams({ title, oldid: String(revisionId) });
-        const sourceUrl = `https://${language}.wikipedia.org/w/index.php?${query}`;
+        const host = `${language}.wikipedia.org`;
+        const sourceUrl = `https://${host}/w/index.php?${query}`;
         return [language, { text, title, sourceUrl }];
       }),
     ),

@@ -109,11 +109,18 @@ export async function runArtistMedia({
           run.deferred++;
           continue;
         }
-        if (wikidataItem && named)
+        if (wikidataItem && named) {
+          const picture = await readPicture(sources, named.picture, artist.picture?.fileSha1, time);
+          // The same for a file. Until then the page keeps the picture that it has.
+          if (picture === undefined) {
+            run.deferred++;
+            continue;
+          }
           media = {
-            picture: await readPicture(sources, named.picture, artist.picture?.fileSha1, time),
+            picture,
             texts: await readTexts(sources, named.article, wikidataItem, time),
           };
+        }
       }
       const check = { artistId: artist.id, identity, wikidataItem, media, checkedAt: now() };
       if (await publishArtistMedia(db, store, check)) run.changed++;
@@ -140,9 +147,9 @@ async function readPicture(
   name: string | null,
   storedSha1: string | undefined,
   now: Date,
-): Promise<ArtistMedia["picture"]> {
+): Promise<ArtistMedia["picture"] | undefined> {
   const picture = name && commonsPicture(await fetchCommonsFile(name), now);
-  if (!picture) return null;
+  if (!picture) return picture === undefined ? undefined : null;
   const { downloadUrl, ...names } = picture;
   if (names.sha1 === storedSha1) return names;
   const copy = await copyPicture(downloadUrl);

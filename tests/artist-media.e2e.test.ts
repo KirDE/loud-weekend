@@ -28,6 +28,7 @@ type Source = {
   /** Name and content of the Commons file. */
   picture?: string;
   license?: string;
+  replaced?: string;
   articles: Record<string, string>;
   modified?: string;
 };
@@ -91,13 +92,13 @@ const requests: MediaSources = {
     return { entities: { [item]: { ...answer.entities[item], modified, sitelinks } } };
   },
   fetchCommonsFile: async (name) => {
-    const { license = "cc-by-sa-4.0" } = sources
+    const { license = "cc-by-sa-4.0", replaced = "2026-01-01T00:00:00Z" } = sources
       .values()
       .find(({ picture }) => `${picture}.jpg` === name)!;
     const sha1 = createHash("sha1").update(name).digest("hex");
     return commonsAnswer(
       { License: license },
-      { sha1, thumburl: `https://upload.wikimedia.org/${name}` },
+      { sha1, thumburl: `https://upload.wikimedia.org/${name}`, timestamp: replaced },
     );
   },
   copyPicture: async (url) => {
@@ -205,6 +206,18 @@ test("a changed item waits a day, and an artist without its identity loses the m
   await db.artistIdentity.deleteMany({ where: { artistId: id, provider: "musicbrainz" } });
   assert.equal((await checkOnDay(2)).changed, 1);
   assert.equal(await readArtistMedia(slug, db), undefined);
+});
+
+test("a picture stays while its replacement is younger than a day", async () => {
+  const { slug, source } = await createArtist("replaced", { picture: "Old", articles: {} });
+  await checkOnDay(0);
+  const { url } = (await readArtistMedia(slug, db))!.picture!;
+  source.picture = "New";
+  source.replaced = new Date(start + 14 * 86_400_000 - 3_600_000).toISOString();
+  assert.partialDeepStrictEqual(await checkOnDay(14), { checked: 0, deferred: 1, changed: 0 });
+  assert.equal((await readArtistMedia(slug, db))!.picture!.url, url);
+  assert.partialDeepStrictEqual(await checkOnDay(15), { checked: 1, changed: 1 });
+  assert.notEqual((await readArtistMedia(slug, db))!.picture!.url, url);
 });
 
 test("withheld media stay away until they are allowed again, also in a joined record", async () => {

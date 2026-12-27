@@ -109,7 +109,8 @@ and this item must state exactly this MusicBrainz ID. An artist that loses this 
 
 - **Picture:** the image of the Wikidata item from Wikimedia Commons, only under a public-domain, CC0, CC BY,
   CC BY-SA or attribution licence that is known completely: licence, address of a CC licence and, unless it is in
-  the public domain, the author. A file with a doubt about its licence is refused. The page serves its own copy
+  the public domain, the author. A file with a doubt about its licence, or with a credit that is too long to
+  show in full (500 characters), is refused. The page serves its own copy
   with at most 640 pixels, so the browser of a visitor does not contact Wikimedia. The caption names the author,
   the licence, the source and that the picture was resized.
 - **Text:** at most about 480 characters in complete sentences from the English, German and Russian article,
@@ -142,7 +143,8 @@ the timer off and on by the same rules as the
 - `links`: `checked`, `failed` and `deferred` artists, those with a `changed` link, and how many artists have
   a public website (`withWebsite`) and a public social profile (`withSocialProfile`);
 - `media`: the same counts for pictures and texts, and how many artists have a picture (`withPicture`) and a text
-  in each language (`withText`). `deferred` also counts artists whose Wikidata item changed in the last day.
+  in each language (`withText`). `deferred` also counts artists whose Wikidata item or picture
+  changed in the last day.
 
 A failed run writes its reason to the journal and keeps the previous file:
 `journalctl -u festival-radar-collection@artist-enrichment.service`.
