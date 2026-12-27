@@ -164,11 +164,8 @@ async function send(
   deliveryId: string,
   channel: NotificationChannel,
   { endpoint, metadata }: Recipient,
-  { title, message, url, settings }: ReturnType<typeof composeMessage>,
+  { title, text, message, url, settings }: ReturnType<typeof composeMessage>,
 ) {
-  const text = [message, url, "", `${settings.label}: ${settings.url}`]
-    .filter((line) => line !== undefined)
-    .join("\n");
   const headers = { "content-type": "application/json", "idempotency-key": deliveryId };
   const signal = AbortSignal.timeout(10_000);
   if (channel === NotificationChannel.EMAIL) {
@@ -349,10 +346,11 @@ async function dispatchChannel(
       continue;
     }
     const messageId = messageKey(ids);
+    const language = chooseLanguage(followed[0].language ?? user.language, null, null);
     const message = composeMessage(
       channel,
       followed.map((delivery) => delivery.event),
-      chooseLanguage(user.language, null, null),
+      language,
     );
     const deliver = async (recipient: Recipient) => {
       // After a partial failure, a browser that has the message does not get it again.
@@ -368,7 +366,7 @@ async function dispatchChannel(
             ? { notificationSubscriptions: { some: { id: recipient.id, enabled: true } } }
             : undefined,
         },
-        data: { messageId },
+        data: { messageId, language },
       });
       if (current.count !== ids.length) return "lost";
       const response = await send(messageId, channel, recipient, message);

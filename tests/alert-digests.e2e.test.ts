@@ -109,7 +109,7 @@ test("40 daily changes become one message that names the festival and the artist
 });
 
 test("a retry repeats the message, and a change in between goes into the next one", async () => {
-  await follow("weekly", "WEEKLY");
+  const { id: userId } = await follow("weekly", "WEEKLY");
   await publish("one", ["Band 1", "Band 2"]);
   await publish("two", ["Band 1"]);
   providerStatus = 503;
@@ -122,12 +122,18 @@ test("a retry repeats the message, and a change in between goes into the next on
       `Fixture two\nNew artist: Band 1\n${link("two")}${settings}`,
   );
 
+  // The provider knows the message by its key, so a new language counts only for the next message.
+  await db.user.update({ where: { id: userId }, data: { language: "de" } });
   await publish("one", ["Late band"]);
   providerStatus = 202;
   await dispatch();
   assert.equal(messages.length, 2);
   assert.deepEqual(messages[0], first);
-  assert.equal(messages[1].text, `New artist: Late band\n${link("one")}${settings}`);
+  assert.equal(
+    messages[1].text,
+    `Neu im Line-up: Late band\n${link("one")}\n\n` +
+      "Benachrichtigungen ändern oder beenden: https://loudweekend.eu/notifications/",
+  );
   assert.notEqual(messages[1].key, first.key);
   await dispatch();
   assert.deepEqual(messages, []);

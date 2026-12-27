@@ -199,7 +199,8 @@ It is built from the change in the event; the English `message` of an event is f
 to the alert settings, a browser push message has it as a button where the browser supports that.
 
 The deliveries of a message get the same `messageId` before the first attempt: the delivery ID for a single change,
-otherwise a hash of all delivery IDs. A retry takes these deliveries only and sends the same text. If the user stopped
+otherwise a hash of all delivery IDs. They also keep the language of this attempt, so that a changed account
+language does not change the message. A retry takes these deliveries only and sends the same text. If the user stopped
 following one of the changes in the meantime, the rest becomes a different message with another ID. Status, attempts
 and errors stay on the delivery of each change.
 

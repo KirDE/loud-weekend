@@ -13,6 +13,7 @@ const moved = { kind: "date_changed", field: "startDate", before: "2027-07-01" }
 test("a single change keeps its own text", () => {
   assert.deepEqual(composeMessage("EMAIL", events("one", added(1)), "en"), {
     title: "Fest one",
+    text: `New artist: Band 0\n${url("one")}\n\nChange or stop alerts: https://loudweekend.eu/notifications/`,
     message: "New artist: Band 0",
     url: url("one"),
     settings: { label: "Change or stop alerts", url: "https://loudweekend.eu/notifications/" },
@@ -93,13 +94,18 @@ for (const [channel, limit] of [
 ])
   test(`${channel}: a long message is cut to the limit and says what is missing`, () => {
     const text = (changes) => {
-      const { title, message, url, settings } = composeMessage(channel, changes, "en");
-      const text = [title, message, url].filter(Boolean).join("\n");
-      const { length } = `${text}\n${settings.label}\n${settings.url}`;
+      const { title, text } = composeMessage(channel, changes, "en");
+      // Telegram gets exactly this, email and web push a little less.
+      const { length } = `${title}\n${text}`;
       assert.ok(length <= limit, `${length} characters`);
       assert.ok(length > limit - 150, `${length} characters`);
-      return text;
+      const [content, settings] = `${title}\n${text}`.split(/\n\n(?=Change or stop alerts: )/);
+      assert.ok(settings);
+      return content;
     };
+    // Every length near the limit, not only the one of these names.
+    for (let count = 0; count < 12; count++)
+      text(events("one", [...added(3000), { kind: "artist_added", after: "x".repeat(count + 1) }]));
     // One festival: every change is either named or counted, and the link leads to the rest.
     const one = text(events("one", [...added(3000), { ...moved, after: "2027-07-02" }]));
     const [, shown, names, hidden, link] = one.match(

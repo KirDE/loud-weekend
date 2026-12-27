@@ -97,12 +97,16 @@ export function composeMessage(channel: NotificationChannel, events: Event[], la
       sections.push(`${copy.moreElsewhere(hidden)}\n${absolutePublicUrl("/announcements/")}`);
     return sections.join("\n\n");
   };
-  const fits = (message: string) =>
-    [title, message, url, settings.label, settings.url].filter(Boolean).join("\n").length <=
-    maxLength[channel];
+  const asText = (message: string) =>
+    [message, url, "", `${settings.label}: ${settings.url}`]
+      .filter((line) => line !== undefined)
+      .join("\n");
+  const fits = (message: string) => `${title}\n${asText(message)}`.length <= maxLength[channel];
   // Rather one change of each festival than all changes of the first ones.
   const festivalCount = largestFit(festivals.length, (count) => fits(render(count, 1)));
   const longest = Math.max(...festivals.map(({ changes }) => changes.length));
   const changeCount = largestFit(longest, (count) => fits(render(festivalCount, count)));
-  return { title, message: render(festivalCount, changeCount), url, settings };
+  const message = render(festivalCount, changeCount);
+  // Email and Telegram send the text, and a browser shows the parts.
+  return { title, text: asText(message), message, url, settings };
 }
