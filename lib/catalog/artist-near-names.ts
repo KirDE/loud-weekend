@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { AliasArtist } from "./artist-aliases.ts";
-import { artistSlug } from "./artist-slug.ts";
+import { artistSlug, artistWords } from "./artist-slug.ts";
 
 /** Names with one key differ at most in accents, punctuation, spaces, "&" or "and", and the form of "featuring". */
 const nearKey = (slug: string) =>
@@ -29,13 +29,24 @@ export function nearArtistIndex<T extends Omit<AliasArtist, "id">>(artists: read
   return Object.assign(near, { add });
 }
 
-function editDistance(left: string, right: string) {
+/** The number of typing errors between two words. Two exchanged neighbours are one error. */
+function typingErrors(left: string[], right: string[]) {
+  let before: number[] = [];
   let row = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (const [i, letter] of [...left].entries()) {
+  for (const [i, letter] of left.entries()) {
     const next = [i + 1];
-    for (const [j, other] of [...right].entries())
-      next.push(Math.min(next[j] + 1, row[j + 1] + 1, row[j] + (letter === other ? 0 : 1)));
-    row = next;
+    for (const [j, other] of right.entries()) {
+      const exchanged = i && j && letter === right[j - 1] && other === left[i - 1];
+      next.push(
+        Math.min(
+          next[j] + 1,
+          row[j + 1] + 1,
+          row[j] + (letter === other ? 0 : 1),
+          exchanged ? before[j - 1] + 1 : Infinity,
+        ),
+      );
+    }
+    [before, row] = [row, next];
   }
   return row[right.length];
 }
@@ -43,9 +54,12 @@ function editDistance(left: string, right: string) {
 /** A wider guess for two names of one bill: a typing error, or one name that contains the other. */
 export function maySpellOneAct(left: string, right: string) {
   const [short, long] = [left, right]
-    .map((name) => nearKey(artistSlug(name)) || name.toLowerCase())
+    // Not the address: for a name without a Latin letter it is a hash.
+    .map((name) => nearKey(artistWords(name)) || name.toLowerCase())
     .sort((a, b) => a.length - b.length);
-  return long.includes(short) || editDistance(short, long) <= Math.ceil(short.length / 6);
+  if (long.includes(short)) return true;
+  const letters = [...short];
+  return typingErrors(letters, [...long]) <= Math.ceil(letters.length / 6);
 }
 
 export function nearNameReason(name: string, artists: readonly { name: string }[]) {

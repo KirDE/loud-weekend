@@ -7,7 +7,10 @@ const LEAST_SHARE = 0.75;
 
 type Roster = { editionId: string; url: string; checkedAt: Date; names: string[] };
 
-/** The acts in the newest result with a roster, for each enabled source at its present address. */
+/**
+ * The acts in the newest result with a roster, for each enabled source at its present address.
+ * The names are empty when that result is under review and its candidate does not hold the roster.
+ */
 function readNewestRosters(db: PrismaClient) {
   return db.$queryRaw<Roster[]>`
     SELECT s."editionId", s.url, run."endedAt" AS "checkedAt",
@@ -24,8 +27,10 @@ function readNewestRosters(db: PrismaClient) {
             THEN c.normalized -> 'lineup' ELSE '[]' END AS lineup
       ) bill
       WHERE a."festivalSlug" = s."festivalSlug" AND a."requestedUrl" = s.url
-        AND c.normalized -> 'observedEditionYears' @> to_jsonb(s."editionYear")
-        AND bill.headliners || bill.lineup <> '[]'
+        AND (c.normalized = '{}' OR (
+          c.normalized -> 'observedEditionYears' @> to_jsonb(s."editionYear")
+          AND bill.headliners || bill.lineup <> '[]'
+        ))
       ORDER BY a."endedAt" DESC
       LIMIT 1
     ) run ON true
@@ -61,6 +66,7 @@ export async function missingActDiagnostics(db: PrismaClient) {
   const pages = Map.groupBy(rosters, ({ editionId }) => editionId);
   return editions.flatMap(({ id, year, festival, lineup }) => {
     const sources = pages.get(id) ?? [];
+    if (sources.some((source) => !source.names.length)) return [];
     const names = sources.flatMap((source) => source.names);
     const seen = new Set(names.flatMap((name) => owners(name).map((artist) => artist.id)));
     const missing = lineup.map(({ artist }) => artist).filter((artist) => !seen.has(artist.id));

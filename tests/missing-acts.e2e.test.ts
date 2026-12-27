@@ -21,7 +21,7 @@ type Page = {
   name?: string;
   enabled?: boolean;
   /** The roster of each check, the oldest first. */
-  checks: ({ lineup?: string[]; headliners?: string[] } & { year?: number })[];
+  checks: ({ lineup?: string[]; headliners?: string[] } & { year?: number; inReview?: boolean })[];
 };
 
 async function addEdition(festival: string, pages: Page[]) {
@@ -68,7 +68,7 @@ async function addEdition(festival: string, pages: Page[]) {
         refreshPolicy: "daily",
       },
     });
-    for (const [index, { year: observed = year, ...roster }] of checks.entries()) {
+    for (const [index, { year: observed = year, inReview, ...roster }] of checks.entries()) {
       const endedAt = new Date(Date.UTC(2026, 11, 20 + index));
       const attempt = await db.ingestionAttempt.create({
         data: {
@@ -88,7 +88,7 @@ async function addEdition(festival: string, pages: Page[]) {
           attemptId: attempt.id,
           festivalSlug,
           schemaVersion: 1,
-          normalized: { ...roster, observedEditionYears: [observed] },
+          normalized: inReview ? {} : { ...roster, observedEditionYears: [observed] },
           warnings: [],
           publishable: false,
         },
@@ -129,6 +129,10 @@ test("the console lists the acts that the official pages no longer show", async 
   await addEdition("two-pages", [
     { checks: [{ lineup: withoutLast }] },
     { name: "news", checks: [{ lineup: [last] }] },
+  ]);
+  await addEdition("unread-page", [
+    { checks: [{ lineup: withoutLast }] },
+    { name: "cards", checks: [{ lineup: withoutLast }, { inReview: true }] },
   ]);
   await addEdition("teaser", [{ checks: [{ lineup: bill.slice(0, 3) }] }]);
   await addEdition("other-year", [{ checks: [{ lineup: withoutLast, year: year - 1 }] }]);

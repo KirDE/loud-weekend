@@ -250,6 +250,17 @@ test("a removal waits while the other changes of the check are published", () =>
     [[warning], [["artist_added", "Newcomer"]]],
   );
 
+  // A name without a Latin letter is compared by its own letters.
+  const cyrillic = { ...stored, lineup: [...kept, "Аркона"] };
+  const other = (name) =>
+    evaluateCandidate(cyrillic, {
+      ...candidate,
+      headliners: ["Big Name"],
+      lineup: [...kept, name],
+    });
+  assert.equal(other("Аркноа").publishable, false);
+  assert.equal(other("Ленинград").publishable, true);
+
   for (const [reason, lineup, changes] of [
     ["another spelling", [...kept, "Thrid Act"]],
     ["a longer name", [...kept, "The Third Act and Friends"]],
