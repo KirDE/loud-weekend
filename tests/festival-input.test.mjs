@@ -33,9 +33,27 @@ test("a festival link is a complete http or https address without credentials", 
       assert.equal(isFestivalLink(field, link), false, String(link));
 });
 
-test("only the ticket link may be empty", () => {
+test("a set list link is the page of a festival on setlist.fm", () => {
+  const page = "https://www.setlist.fm/festivals/example-fest-1a2b3c4d.html";
+  assert.equal(isFestivalLink("setlistUrl", ` ${page} `), true);
+  for (const link of [
+    "https://harbour.example.test/",
+    page.replace("https:", "http:"),
+    page.replace("www.setlist.fm", "www.setlist.fm.example.test"),
+    page.replace("www.setlist.fm", "editor@www.setlist.fm"),
+    page.replace("/festivals/", "/festival/2027/"),
+    `${page}?page=2`,
+    "https://www.setlist.fm/search?query=example",
+    "https://www.setlist.fm/festivals/",
+    [page],
+  ])
+    assert.equal(isFestivalLink("setlistUrl", link), false, String(link));
+});
+
+test("only the official link is required", () => {
   for (const empty of ["", "  ", null]) {
     assert.equal(isFestivalLink("ticketsUrl", empty), true);
+    assert.equal(isFestivalLink("setlistUrl", empty), true);
     assert.equal(isFestivalLink("officialUrl", empty), false);
   }
 });

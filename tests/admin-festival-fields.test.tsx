@@ -8,6 +8,7 @@ import {
   AdminRemovedActs,
 } from "../components/AdminFestivalFields";
 import { LanguageProvider, type Language } from "../components/LanguageProvider";
+import type { FestivalLinkField } from "../lib/festival-input";
 import { festival } from "./support/catalog";
 
 const copy = {
@@ -22,13 +23,18 @@ const edited = () => undefined;
 for (const language of ["en", "de", "ru"] as const)
   test(`the ${language} editor names an invalid link and coordinates that will be cleared`, () => {
     const { invalid, cleared } = copy[language];
-    const link = (field: "officialUrl" | "ticketsUrl", value: string) =>
+    const link = (field: FestivalLinkField, value: string) =>
       render(language, <AdminFestivalLink field={field} value={value} onChange={edited} />);
     const refused = link("officialUrl", "www.festival.example.test");
     assert.match(refused, new RegExp(invalid));
     const [, description] = /aria-invalid="true" aria-describedby="([^"]+)"/.exec(refused) ?? [];
     assert.ok(description && refused.includes(`id="${description}"`));
-    for (const accepted of [link("officialUrl", festival.officialUrl), link("ticketsUrl", "")])
+    assert.match(link("setlistUrl", festival.officialUrl), /setlist\.fm\/festivals\/name-1a2b3c/);
+    for (const accepted of [
+      link("officialUrl", festival.officialUrl),
+      link("ticketsUrl", ""),
+      link("setlistUrl", ""),
+    ])
       assert.doesNotMatch(accepted, /aria-invalid|aria-describedby/);
 
     const place = (draft: Record<string, string>, item = festival) =>

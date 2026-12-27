@@ -292,6 +292,7 @@ model Festival {
   countryCode String            @db.Char(2)
   city        String?
   officialUrl String
+  setlistUrl  String?
   latitude    Float?
   longitude   Float?
   genres      String[]

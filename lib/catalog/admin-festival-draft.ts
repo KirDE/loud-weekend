@@ -11,9 +11,13 @@ const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? nul
 /** Check typed links, places and acts, and return the values in the form that the approval publishes. */
 function draftValues(values: Record<string, unknown>, festival: Festival) {
   const { coordinates, ...result } = values;
-  for (const field of ["officialUrl", "ticketsUrl"] as const)
+  for (const field of ["officialUrl", "ticketsUrl", "setlistUrl"] as const)
     if (Object.hasOwn(result, field) && !isFestivalLink(field, result[field]))
-      throw invalidValues(`${field} must be a complete http or https address without credentials`);
+      throw invalidValues(
+        field === "setlistUrl"
+          ? "setlistUrl must be the page of a festival on www.setlist.fm"
+          : `${field} must be a complete http or https address without credentials`,
+      );
   for (const field of ["headliners", "lineup"] as const)
     if (Object.hasOwn(result, field)) result[field] = stringList(result[field], field);
   if (Object.hasOwn(result, "country")) {
@@ -77,6 +81,7 @@ export async function prepareFestivalDraft(
     status: edition.status.toLowerCase(),
     ticketStatus: edition.ticketStatus.toLowerCase(),
     ticketsUrl: edition.ticketsUrl,
+    setlistUrl: festival.setlistUrl,
     headliners: roster("HEADLINER"),
     lineup: roster("LINEUP"),
   };

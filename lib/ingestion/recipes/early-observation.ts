@@ -38,6 +38,42 @@ export const earlyObservationInput = z.strictObject({
 export const scheduleFirstCheckInput = earlyObservationInput.omit({ requestId: true }).extend({
   operation: z.literal("scheduleFirstCheck"),
 });
+export const recheckSourceInput = earlyObservationInput
+  .pick({ sourceId: true, reason: true })
+  .extend({
+    operation: z.literal("recheckSource"),
+  });
+
+const recheckAction = "ingestion.recipe.recheck-scheduled";
+const recheckPauseMinutes = 10;
+
+/** A healthy source that nobody claims and that waits for its next regular check. */
+const lockWaitingSource = (
+  tx: Prisma.TransactionClient,
+  {
+    sourceId,
+    editionId,
+    now,
+    also,
+  }: Record<"sourceId" | "editionId", string> & {
+    now: Date;
+    also: Prisma.Sql;
+  },
+) => tx.$queryRaw<{ nextRunAt: Date }[]>`
+  SELECT "nextRunAt" FROM "FestivalSource" s
+  WHERE s.id = ${sourceId} AND "editionId" = ${editionId}
+    AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
+      AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
+    AND enabled AND "configurationBackfilledAt" IS NOT NULL AND "parserKey" IS NOT NULL
+    AND "deprecatedAt" IS NULL AND "cadenceSeconds" > 0 AND "nextRunAt" > ${now}
+    AND "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL
+    AND "leaseRecipeAttemptId" IS NULL AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL
+    AND ${also}
+  FOR UPDATE
+`;
+const healthy = (now: Date) => Prisma.sql`("lastSuccessAt" IS NOT DISTINCT FROM "lastAttemptAt"
+  AND "nextRunAt" <= coalesce("lastSuccessAt", ${now}) + make_interval(secs => "cadenceSeconds")
+  AND "lastError" IS NULL AND "failureStartedAt" IS NULL)`;
 
 function reconcileReservation<T>(reserve: () => Promise<T>) {
   return reserve().catch((error: unknown) => {
@@ -94,22 +130,14 @@ export async function scheduleFirstCheck(
         SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
       `;
         if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
-        const [source] = await tx.$queryRaw<{ nextRunAt: Date }[]>`
-        SELECT "nextRunAt" FROM "FestivalSource" s
-        WHERE s.id = ${sourceId} AND "editionId" = ${editionId}
-          AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
-            AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
-          AND enabled AND "configurationBackfilledAt" IS NOT NULL AND "parserKey" IS NOT NULL
-          AND "deprecatedAt" IS NULL AND "cadenceSeconds" > 0 AND "nextRunAt" > ${now}
-          AND ("consecutiveFailures" > 0 OR ("lastSuccessAt" IS NOT DISTINCT FROM "lastAttemptAt"
-            AND "nextRunAt" <= coalesce("lastSuccessAt", ${now}) + make_interval(secs => "cadenceSeconds")
-            AND "lastError" IS NULL AND "failureStartedAt" IS NULL))
-          AND "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL
-          AND "leaseRecipeAttemptId" IS NULL AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL
-          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id
-            AND (generation = ${generation} OR s."lastAttemptAt" IS NULL))
-        FOR UPDATE
-      `;
+        const [source] = await lockWaitingSource(tx, {
+          sourceId,
+          editionId,
+          now,
+          also: Prisma.sql`("consecutiveFailures" > 0 OR ${healthy(now)})
+            AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id
+              AND (generation = ${generation} OR s."lastAttemptAt" IS NULL))`,
+        });
         if (!source) throw conflict;
         const receipt = {
           sourceId,
@@ -125,6 +153,61 @@ export async function scheduleFirstCheck(
             actorId,
             actorLabel: "administrator",
             action: firstCheckAction,
+            resourceKey: sourceId,
+            metadata: { ...receipt, reason },
+          },
+        });
+        return { ...receipt, auditId: audit.id };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  return reconcileReservation(reserve);
+}
+
+/**
+ * Another check of the selected revision after a catalogue change, for example a new artist alias.
+ * A failed source keeps its retry time, because the site may have asked for it.
+ */
+export async function recheckRecipeSource(
+  db: PrismaClient,
+  value: z.input<typeof recheckSourceInput>,
+  actorId: string,
+) {
+  const { sourceId, reason } = recheckSourceInput.parse(value);
+  const conflict = new RecipeSelectionConflictError("Source is not eligible for another check");
+  const reserve = () =>
+    db.$transaction(
+      async (tx) => {
+        await lockRecipeReviewAdministrator(tx, actorId);
+        const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
+        if (active?.kind !== "program") throw conflict;
+        const { editionId, revision, generation } = active;
+        const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
+          SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
+        `;
+        if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
+        const [source] = await lockWaitingSource(tx, {
+          sourceId,
+          editionId,
+          now,
+          also: Prisma.sql`"consecutiveFailures" = 0 AND ${healthy(now)}
+            AND "lastAttemptAt" <= ${new Date(now.getTime() - recheckPauseMinutes * 60_000)}`,
+        });
+        if (!source) throw conflict;
+        const receipt = {
+          sourceId,
+          editionId,
+          revision,
+          generation,
+          originalNextRunAt: source.nextRunAt.toISOString(),
+          scheduledAt: now.toISOString(),
+        };
+        await tx.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: now } });
+        const audit = await tx.adminAuditEntry.create({
+          data: {
+            actorId,
+            actorLabel: "administrator",
+            action: recheckAction,
             resourceKey: sourceId,
             metadata: { ...receipt, reason },
           },

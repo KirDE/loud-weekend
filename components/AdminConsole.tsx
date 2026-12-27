@@ -779,6 +779,7 @@ export function AdminConsole({
                 [
                   ["officialUrl", selected.officialUrl],
                   ["ticketsUrl", selected.ticketsUrl],
+                  ["setlistUrl", selected.setlistUrl],
                 ] as const
               ).map(([field, value]) => (
                 <AdminFestivalLink

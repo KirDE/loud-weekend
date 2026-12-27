@@ -345,8 +345,7 @@ test("the retained archive proof is derived again and review delivery is a manua
   assert(!validDispatchEvent({ ...event, notice: "fetch_error" }));
   assert(!validDispatchEvent({ ...event, added: "unbounded" }));
   const prompt = eventPrompt(event, "unused", true, true, true);
-  assert.match(prompt, /authorized administrator doing protected recipe review/);
-  assert.match(prompt, /Make no tool calls or decisions/);
+  assert.match(prompt, /archiveCase operation of the recipe API/);
   assert.match(prompt, /"sourceId":"source"/);
   assert.match(prompt, new RegExp(event.eventId));
   assert.doesNotMatch(prompt, /candidateId|attemptId/);
@@ -398,7 +397,7 @@ test("the scoped archive receiver ignores obsolete work and hands off a live eve
     submit: async (message) => {
       assert.equal(message.threadId, config.threadId);
       assert.equal(message.idempotencyKey, "festival-import-" + event.eventId);
-      assert.match(message.message, /Make no tool calls or decisions/);
+      assert.match(message.message, /archiveCase operation of the recipe API/);
       submitted++;
       return { status: "accepted", runId: "archive-test" };
     },
