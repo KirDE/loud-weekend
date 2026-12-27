@@ -3,6 +3,8 @@ import { NotificationChannel, NotificationFrequency, NotificationStatus } from "
 import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
+import { chooseLanguage } from "@/lib/language-preference";
+import { alertCopy } from "@/lib/notification-copy";
 import { notificationProviderState } from "@/lib/notification-providers";
 import { channelTestKey, deliveryReason, subscriptionActive } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -97,13 +99,16 @@ export async function POST(request: Request) {
       select: { id: true },
     });
     if (recent) return null;
+    const { language } = await tx.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { language: true },
+    });
     const event = await tx.notificationEvent.create({
       data: {
         dedupeKey: `${testKey}${Date.now()}`,
         festivalId: "notification-test",
         type: "TIMETABLE_PUBLISHED",
-        title: "Loud Weekend test",
-        message: "Your notification channel is connected.",
+        ...alertCopy[chooseLanguage(language, null, null)].test,
         occurredAt: new Date(),
       },
     });

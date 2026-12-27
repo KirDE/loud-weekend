@@ -55,7 +55,13 @@ export function webPushKeys() {
 export function webPushRequest(
   keys: NonNullable<ReturnType<typeof webPushKeys>>,
   stored: { endpoint: string; metadata: unknown },
-  message: { id: string; title: string; body: string; url?: string },
+  message: {
+    id: string;
+    title: string;
+    body: string;
+    url?: string;
+    settings: { label: string; url: string };
+  },
 ) {
   const subscription = pushSubscription.safeParse({
     ...(stored.metadata as object | null),

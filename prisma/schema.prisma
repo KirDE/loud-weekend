@@ -1074,6 +1074,8 @@ model NotificationDelivery {
   claimedAt     DateTime?
   claimToken    String?
   messageId     String?
+  /// Language of the message since its first attempt. A retry keeps it.
+  language      String?
   /// Subscriptions that have received the message. A retry leaves them out.
   deliveredTo   String[]              @default([])
   sentAt        DateTime?

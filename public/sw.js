@@ -440,7 +440,8 @@ self.addEventListener("push", (event) => {
       icon: `${BASE}/icons/icon-192.png`,
       // A repeated message replaces the first one.
       tag: message.id,
-      data: { url: message.url },
+      data: { url: message.url, settings: message.settings?.url },
+      actions: message.settings ? [{ action: "settings", title: message.settings.label }] : [],
     }),
   );
 });
@@ -448,9 +449,9 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const fallback = new URL(`${BASE}/announcements/`, self.location.origin);
-  const requested = URL.canParse(event.notification.data?.url)
-    ? new URL(event.notification.data.url)
-    : fallback;
+  const { url, settings } = event.notification.data ?? {};
+  const link = event.action === "settings" ? settings : url;
+  const requested = URL.canParse(link) ? new URL(link) : fallback;
   const target = sameOrigin(requested) ? requested.href : fallback.href;
   event.waitUntil(
     self.clients

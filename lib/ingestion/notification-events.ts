@@ -11,7 +11,13 @@ export type PublishedNotificationEvent = {
   message: string;
   url: string;
   occurredAt: string;
-  payload: { editionYear: number; change: FestivalChange; dateChanges?: FestivalChange[] };
+  payload: {
+    editionYear: number;
+    change: FestivalChange;
+    dateChanges?: FestivalChange[];
+    /** The resulting first and last day. */
+    dates?: string[];
+  };
 };
 
 const passSoldOut = (status?: string) => status === "sold_out" || status === "day_tickets_only";
@@ -51,9 +57,10 @@ export function notificationEventsForChanges(
   const dateChanges = changes.filter(({ kind }) => kind === "date_changed");
   const dateAfter = (name: "startDate" | "endDate") =>
     dateChanges.find(({ field }) => field === name)?.after ?? festival[name];
-  const interval = [...new Set([dateAfter("startDate"), dateAfter("endDate")])]
-    .filter(Boolean)
-    .join(" to ");
+  const dates = [...new Set([dateAfter("startDate"), dateAfter("endDate")])].filter(
+    (date) => date !== undefined,
+  );
+  const interval = dates.join(" to ");
   const datesMoved = dateChanges.some(({ before }) => before);
   return changes.flatMap((change) => {
     const isDate = change.kind === "date_changed";
@@ -80,7 +87,7 @@ export function notificationEventsForChanges(
         message: isSellout ? "festival pass sold out" : `${label}: ${subject}`,
         url,
         occurredAt,
-        payload: { editionYear, change, ...(isDate && { dateChanges }) },
+        payload: { editionYear, change, ...(isDate && { dateChanges, dates }) },
       },
     ];
   });
