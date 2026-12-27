@@ -10,6 +10,15 @@ export type PublicSaleStart = {
   checkedOn: string;
 };
 
+/** The calendar day at the festival. In a country with several time zones, the last one to end the day counts. */
+function localDay(countryCode: string, now: Date) {
+  const zones = new Intl.Locale("und", { region: countryCode }).getTimeZones() ?? ["UTC"];
+  const [day] = zones
+    .map((timeZone) => new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now))
+    .toSorted();
+  return day;
+}
+
 /** The announced start of the general sale. It says nothing once the day has passed or the sale is open. */
 export async function readSaleStart(
   db: PrismaClient,
@@ -17,7 +26,7 @@ export async function readSaleStart(
     Festival,
     "slug" | "editionYear" | "city" | "countryCode" | "officialUrl" | "ticketStatus"
   >,
-  today = new Date().toISOString().slice(0, 10),
+  now = new Date(),
 ): Promise<PublicSaleStart | undefined> {
   const organizerHost = officialSiteHost(item.officialUrl);
   if (item.ticketStatus !== "not_on_sale" || !organizerHost || !item.city || !item.editionYear)
@@ -29,7 +38,7 @@ export async function readSaleStart(
       countryCode,
       organizerHost,
       editionYear,
-      opensOn: { gte: new Date(today) },
+      opensOn: { gte: new Date(localDay(countryCode, now)) },
       edition: { year: editionYear, recordState: "CURRENT", festival: { slug } },
     },
   });
