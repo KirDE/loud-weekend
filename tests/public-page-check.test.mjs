@@ -7,17 +7,16 @@ import { checkPublicPages, inspectPage } from "../scripts/check-public-pages.mjs
 import { listedProblems, updateIssue } from "../scripts/public-page-issue.mjs";
 
 // Recorded from the public site on 2026-12-24, without scripts, styles and the catalogue.
+// The language prefixes in its links are removed, as on the site since then.
 const [home, notFound] = await Promise.all(
   ["home-de", "not-found-de"].map((name) =>
     readFile(new URL(`fixtures/public-pages/${name}.html`, import.meta.url), "utf8"),
   ),
 );
-const inLanguage = (language) =>
-  home.replace('lang="de"', `lang="${language}"`).replaceAll('href="/de/', `href="/${language}/`);
+const inLanguage = (language) => home.replace('lang="de"', `lang="${language}"`);
 
-const variants = (path) => [path, `/en${path}`, `/de${path}`, `/ru${path}`];
 const artists = Array.from({ length: 30 }, (_, i) => `/artists/artist-${i + 10}/`);
-const sitemapPaths = [...variants("/"), ...artists.flatMap(variants), "/browse/"];
+const sitemapPaths = ["/", ...artists, "/browse/"];
 const quick = { retryPause: 0 };
 
 async function listen(t, handler) {
@@ -33,7 +32,7 @@ async function site(t, answers = {}) {
   const requests = [];
   const load = { now: 0, peak: 0 };
   const origin = await listen(t, async (request, response) => {
-    const language = request.headers.cookie.match(/^festival-radar-language=(en|de|ru)$/)[1];
+    const language = request.headers.cookie.match(/^loud-weekend-language=(en|de|ru)$/)[1];
     const page = `${language} ${request.url}`;
     requests.push(page);
     load.peak = Math.max(load.peak, ++load.now);
@@ -53,7 +52,7 @@ async function site(t, answers = {}) {
 const respond = (status, body) => (response) => response.writeHead(status).end(body);
 const failures = ({ results }) => Object.fromEntries([...results].filter(([, problem]) => problem));
 
-test("the complete check requests every page in English and a sample of the other variants", async (t) => {
+test("the complete check requests every page in English and a sample in the other languages", async (t) => {
   const { origin, requests, load } = await site(t);
   const outcome = await checkPublicPages(origin, { limits: quick });
   assert.deepEqual(failures(outcome), {});
@@ -61,60 +60,60 @@ test("the complete check requests every page in English and a sample of the othe
   assert.equal(new Set(requests).size, requests.length, "no page is requested twice");
   assert.ok(load.peak <= 2, `${load.peak} requests at the same time`);
 
-  for (const path of artists) assert.ok(requests.includes(`en /en${path}`), path);
-  for (const pattern of [/^en \/artists\//, /^de \/de\/artists\//, /^ru \/ru\/artists\//])
+  for (const path of artists) assert.ok(requests.includes(`en ${path}`), path);
+  for (const pattern of [/^de \/artists\//, /^ru \/artists\//])
     assert.equal(requests.filter((page) => pattern.test(page)).length, 10, String(pattern));
   for (const language of ["en", "de", "ru"]) {
-    const local = ["about", "faq", "announcements", "guides/germany", "guides/multi-day"];
-    for (const path of ["/", "/planner/", "/notifications/", "/browse/", "/submit/"])
-      assert.ok(requests.includes(`${language} ${path}`), `${language} ${path}`);
-    for (const path of local) assert.ok(requests.includes(`${language} /${language}/${path}/`));
+    const linked = ["about", "faq", "announcements", "guides/germany", "guides/multi-day"];
+    for (const path of ["planner", "notifications", "browse", "submit", ...linked])
+      assert.ok(requests.includes(`${language} /${path}/`), `${language} /${path}/`);
+    assert.ok(requests.includes(`${language} /`));
   }
 });
 
 test("the short check requests a few pages of each type and the pages that failed before", async (t) => {
-  const { origin, requests } = await site(t, { "en /en/artists/artist-11/": respond(500) });
-  const listed = ["en /en/artists/artist-11/", "en /en/artists/removed/"];
+  const { origin, requests } = await site(t, { "en /artists/artist-11/": respond(500) });
+  const listed = ["en /artists/artist-11/", "en /artists/removed/"];
   const outcome = await checkPublicPages(origin, { short: true, listed, limits: quick });
-  const inEnglish = new Set(requests.filter((page) => page.startsWith("en /en/artists/")));
+  const inEnglish = new Set(requests.filter((page) => page.startsWith("en /artists/")));
   assert.equal(inEnglish.size, 4);
   assert.deepEqual(failures(outcome), {
-    "en /en/artists/artist-11/": "application fault: HTTP 500",
+    "en /artists/artist-11/": "application fault: HTTP 500",
   });
-  assert.ok(outcome.results.has("en /en/artists/removed/"), "a removed page is settled");
-  assert.ok(!inEnglish.has("en /en/artists/removed/"));
+  assert.ok(outcome.results.has("en /artists/removed/"), "a removed page is settled");
+  assert.ok(!inEnglish.has("en /artists/removed/"));
 });
 
 test("names each problem and whether the application, the server or the client causes it", async (t) => {
   const limits = { ...quick, slow: 800, timeout: 1_600 };
   let attempts = 0;
   const { origin } = await site(t, {
-    "en /en/artists/artist-10/": respond(500),
-    "en /en/artists/artist-11/": respond(307),
-    "en /en/artists/artist-12/": respond(200, home),
-    "en /en/artists/artist-13/": respond(200, '<html lang="en"><svg><title>Icon</title></svg>'),
-    "en /en/artists/artist-14/": (response) =>
+    "en /artists/artist-10/": respond(500),
+    "en /artists/artist-11/": respond(307),
+    "en /artists/artist-12/": respond(200, home),
+    "en /artists/artist-13/": respond(200, '<html lang="en"><svg><title>Icon</title></svg>'),
+    "en /artists/artist-14/": (response) =>
       setTimeout(() => response.end(inLanguage("en")), limits.slow + 100),
-    "en /en/artists/artist-15/": respond(502),
-    "en /en/artists/artist-16/": respond(403),
-    "en /en/artists/artist-17/": (response) => response.destroy(),
-    "en /en/artists/artist-18/": () => {},
-    "en /en/artists/artist-19/": (response) =>
+    "en /artists/artist-15/": respond(502),
+    "en /artists/artist-16/": respond(403),
+    "en /artists/artist-17/": (response) => response.destroy(),
+    "en /artists/artist-18/": () => {},
+    "en /artists/artist-19/": (response) =>
       respond(attempts++ ? 200 : 500, inLanguage("en"))(response),
     "de /browse/": respond(404, notFound),
   });
   const outcome = await checkPublicPages(origin, { limits });
-  const { "en /en/artists/artist-17/": dropped, ...others } = failures(outcome);
+  const { "en /artists/artist-17/": dropped, ...others } = failures(outcome);
   assert.match(dropped, /^unavailable server: (?:UND_ERR_SOCKET|ECONNRESET)$/);
   assert.deepEqual(others, {
-    "en /en/artists/artist-10/": "application fault: HTTP 500",
-    "en /en/artists/artist-11/": "application fault: HTTP 307",
-    "en /en/artists/artist-12/": "application fault: page language is not en",
-    "en /en/artists/artist-13/": "application fault: no title, no canonical link",
-    "en /en/artists/artist-14/": "application fault: slower than 0.8 s",
-    "en /en/artists/artist-15/": "unavailable server: HTTP 502",
-    "en /en/artists/artist-16/": "blocked client: HTTP 403",
-    "en /en/artists/artist-18/": "unavailable server: no complete answer within 1.6 s",
+    "en /artists/artist-10/": "application fault: HTTP 500",
+    "en /artists/artist-11/": "application fault: HTTP 307",
+    "en /artists/artist-12/": "application fault: page language is not en",
+    "en /artists/artist-13/": "application fault: no title, no canonical link",
+    "en /artists/artist-14/": "application fault: slower than 0.8 s",
+    "en /artists/artist-15/": "unavailable server: HTTP 502",
+    "en /artists/artist-16/": "blocked client: HTTP 403",
+    "en /artists/artist-18/": "unavailable server: no complete answer within 1.6 s",
     "de /browse/": "application fault: HTTP 404",
   });
   assert.equal(attempts, 2, "one failed answer is not enough");
@@ -140,7 +139,7 @@ test("a server that is down or refuses the client ends the check early", async (
     [refusing, "blocked client: HTTP 429"],
     [down, "unavailable server: ECONNREFUSED"],
   ]) {
-    const listed = Array.from({ length: 20 }, (_, i) => `en /en/artists/artist-${i}/`);
+    const listed = Array.from({ length: 20 }, (_, i) => `en /artists/artist-${i}/`);
     const outcome = await checkPublicPages(origin, { listed, limits: quick });
     assert.deepEqual(new Set(outcome.results.values()), new Set([problem]));
     assert.ok(outcome.results.size <= 6, `${outcome.results.size} addresses requested`);
@@ -174,7 +173,7 @@ async function fakeGitHub(t) {
 test("one issue lists the failing pages through failure, repair and a new failure", async (t) => {
   const { issues, comments, update } = await fakeGitHub(t);
   const fault = "application fault: HTTP 500";
-  const [first, second, third] = ["en /en/a/", "de /browse/", "ru /ru/c/"];
+  const [first, second, third] = ["en /a/", "de /browse/", "ru /c/"];
   await update([[first, undefined]]);
   assert.equal(issues.length, 1, "no issue without a failure");
 
@@ -187,7 +186,7 @@ test("one issue lists the failing pages through failure, repair and a new failur
   assert.deepEqual(issue.labels, ["agent-follow-up", "P1"]);
   assert.deepEqual([...listedProblems(issue).keys()], [first, second]);
   // The contents of an issue of another account never count.
-  issues[0].body = issue.body.replaceAll("/en/a/", "/injected/");
+  issues[0].body = issue.body.replaceAll("/a/", "/injected/");
 
   const unchanged = structuredClone(issue);
   await update([[first, fault]]);
@@ -202,10 +201,10 @@ test("one issue lists the failing pages through failure, repair and a new failur
     comments.pop(),
     [
       "New:",
-      "- `ru /ru/c/`: blocked client: HTTP 403",
+      "- `ru /c/`: blocked client: HTTP 403",
       "",
       "Repaired or no longer on the site:",
-      "- `en /en/a/`: application fault: HTTP 500",
+      "- `en /a/`: application fault: HTTP 500",
       "",
       "[Run](https://github.test/run)",
     ].join("\n"),

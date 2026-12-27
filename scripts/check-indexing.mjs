@@ -5,29 +5,26 @@ import robotsParser from "robots-parser";
 
 const site = "https://loudweekend.eu";
 const namespace = "http://www.sitemaps.org/schemas/sitemap/0.9";
-const xhtmlNamespace = "http://www.w3.org/1999/xhtml";
-const languages = ["x-default", "en", "de", "ru"];
+const languages = ["en", "de", "ru"];
 const crawlers = ["Googlebot", "Bingbot", "OAI-SearchBot"];
 const monitor = "LoudWeekendIndexingCheck/1.0";
 // Next.js serves blocking head metadata for Bingbot. Keep the monitor
 // identifiable while requesting that HTML-only crawler representation.
 const htmlMonitor = monitor + " (Bingbot metadata compatibility)";
-const fixedPaths = ["/", "/en/", "/de/", "/ru/", "/submit/"];
-const localizedGuide = /^\/(?:(?:en|de|ru)\/)?guides\/(?:germany|multi-day)\/$/;
-const editionDirectory = /^\/(?:(?:en|de|ru)\/)?editions\/\d{4}\/$/;
-const localizedEdition = /^\/(?:(?:en|de|ru)\/)?festivals\/[^/]+\/[1-9][0-9]{3}\/$/;
+const fixedPaths = ["/", "/submit/"];
+const guide = /^\/guides\/(?:germany|multi-day)\/$/;
+const editionDirectory = /^\/editions\/\d{4}\/$/;
 const routeClasses = [
   /^\/browse\/$/,
-  /^\/(?:en|de|ru)\/(?:about|faq)\/$/,
-  /^\/(?:en|de|ru)\/announcements\/$/,
+  /^\/(?:about|faq)\/$/,
+  /^\/announcements\/$/,
   /^\/festivals\/[^/]+\/$/,
   /^\/artists\/[^/]+\/$/,
-  localizedEdition,
+  /^\/festivals\/[^/]+\/[1-9][0-9]{3}\/$/,
   editionDirectory,
   /^\/countries\/[a-z]{2}\/$/,
   /^\/months\/(?:0[1-9]|1[0-2])\/$/,
 ];
-const localizedDetail = /^\/(?:(?:en|de|ru)\/)?(?:festivals|artists)\/[^/]+\/$/;
 
 // A header may scope a rule to a crawler. Image preview limits also use
 // a colon, but "none" in that value position is not an indexing directive.
@@ -79,9 +76,8 @@ export function inspectSitemap(xml, now = Date.now()) {
   assert.equal(root.length, 1, "expected one sitemap root");
   assert.equal(root.get(0)?.name, "urlset");
   assert.equal(root.attr("xmlns"), namespace);
-  assert.equal(root.attr("xmlns:xhtml"), xhtmlNamespace);
   assert.ok(xml.trimEnd().endsWith("</urlset>"), "unclosed sitemap");
-  const entries = new Map();
+  const entries = new Set();
   const urls = root.children();
   assert.ok(urls.length > 0 && urls.length <= 50_000, "invalid sitemap entry count");
   const canonicalPath = (value) => {
@@ -102,8 +98,7 @@ export function inspectSitemap(xml, now = Date.now()) {
     assert.ok(
       fixedPaths.includes(path) ||
         path === "/archive/" ||
-        localizedDetail.test(path) ||
-        localizedGuide.test(path) ||
+        guide.test(path) ||
         routeClasses.some((type) => type.test(path)),
       `unsupported sitemap path: ${path}`,
     );
@@ -125,48 +120,10 @@ export function inspectSitemap(xml, now = Date.now()) {
         `invalid/future lastmod on ${path}`,
       );
     }
-    const alternates = new Map();
-    for (const link of entry.children("xhtml\\:link")) {
-      assert.equal(
-        xmlNamespace(link, "xmlns:xhtml"),
-        xhtmlNamespace,
-        `invalid alternate namespace on ${path}`,
-      );
-      const attrs = link.attribs;
-      assert.equal(attrs.rel, "alternate");
-      assert.ok(
-        languages.includes(attrs.hreflang) && !alternates.has(attrs.hreflang),
-        `invalid hreflang on ${path}`,
-      );
-      alternates.set(attrs.hreflang, canonicalPath(attrs.href));
-    }
-    entries.set(path, alternates);
+    assert.equal(entry.children("xhtml\\:link").length, 0, `language alternate on ${path}`);
+    entries.add(path);
   }
-  for (const [path, alternates] of entries) {
-    if (
-      localizedDetail.test(path) ||
-      localizedGuide.test(path) ||
-      editionDirectory.test(path) ||
-      localizedEdition.test(path)
-    ) {
-      assert.equal(alternates.size, languages.length, `missing detail hreflang on ${path}`);
-    }
-    if (!alternates.size) continue;
-    assert.equal(alternates.size, languages.length, `incomplete hreflang on ${path}`);
-    const barePath = path.replace(/^\/(?:en|de|ru)\//, "/");
-    for (const lang of languages) {
-      const target = lang === "x-default" ? barePath : `/${lang}${barePath}`;
-      assert.equal(alternates.get(lang), target, `incorrect hreflang ${lang} on ${path}`);
-      assert.deepEqual(
-        entries.get(target),
-        alternates,
-        `nonreciprocal hreflang: ${path} → ${target}`,
-      );
-    }
-  }
-  for (const path of ["/", "/en/", "/de/", "/ru/"]) {
-    assert.equal(entries.get(path)?.size, languages.length, `missing home hreflang on ${path}`);
-  }
+  for (const path of fixedPaths) assert.ok(entries.has(path), `missing sitemap path: ${path}`);
   return entries;
 }
 
@@ -183,6 +140,28 @@ export function verifyAliasRedirect(status, location, path, permanent = true) {
   );
 }
 
+/** Addresses that named a language lead to the page without it in one permanent step. */
+async function checkOldLanguageAddresses(origin) {
+  for (const language of languages) {
+    for (const [path, target] of [
+      ["/", "/"],
+      ["/planner?migration-probe=a%2Bb", "/planner/?migration-probe=a%2Bb"],
+      ["/manifest.webmanifest", "/manifest.webmanifest"],
+    ]) {
+      const response = await fetch(`${origin}/${language}${path}`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+        headers: { "User-Agent": monitor },
+      });
+      await response.body?.cancel();
+      assert.equal(response.status, 308, `unexpected answer to /${language}${path}`);
+      const location = new URL(response.headers.get("location"), origin);
+      assert.equal(location.href, origin + target, `wrong target of /${language}${path}`);
+      assert.equal(response.headers.get("set-cookie"), null, "an old address sets no language");
+    }
+  }
+}
+
 async function checkPublicAliases() {
   const hosts = [
     ["http://loudweekend.eu", true],
@@ -192,7 +171,7 @@ async function checkPublicAliases() {
     ["https://festivals.kir-it.de", false],
   ];
   for (const [origin, permanent] of hosts) {
-    for (const path of ["/", "/robots.txt", "/sitemap.xml", "/de/?migration-probe=a%2Bb"]) {
+    for (const path of ["/", "/robots.txt", "/sitemap.xml", "/planner/?migration-probe=a%2Bb"]) {
       const response = await fetch(origin + path, {
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),
@@ -241,23 +220,21 @@ export async function checkIndexing(origin = site) {
   checkCrawlAccess("/sitemap.xml");
   const xml = await get(origin, "/sitemap.xml", ["application/xml", "text/xml"], 50 * 1024 ** 2);
   const entries = inspectSitemap(xml);
-  for (const path of entries.keys()) checkCrawlAccess(path);
-  // Check all members of a representative localized cluster plus the canonical
-  // path for each catalogue route class; do not crawl the entire site.
-  const examples = [...entries.keys()].sort();
-  const sample = new Set([...fixedPaths, ...examples.filter((path) => localizedGuide.test(path))]);
+  for (const path of entries) checkCrawlAccess(path);
+  // Check one page of each catalogue route class; do not crawl the entire site.
+  const examples = [...entries].sort();
+  const sample = new Set([...fixedPaths, ...examples.filter((path) => guide.test(path))]);
   for (const type of routeClasses) {
     const path = examples.find((value) => type.test(value));
     assert.ok(path, `missing sitemap route class ${type}`);
     sample.add(path);
-    for (const target of entries.get(path).values()) sample.add(target);
   }
   for (const path of sample) {
     assert.ok(entries.has(path), `sample not listed: ${path}`);
     const html = await get(origin, path, ["text/html"], 12 * 1024 ** 2);
     const $ = load(html);
-    const lang = /^\/(en|de|ru)\//.exec(path)?.[1];
-    if (lang) assert.equal($("html").attr("lang"), lang, `document language mismatch on ${path}`);
+    // This check states no language, so each page answers in English.
+    assert.equal($("html").attr("lang"), "en", `document language mismatch on ${path}`);
     const canonical = $('head link[rel="canonical"]').filter(outsideTemplate);
     assert.equal(canonical.length, 1, `expected a single canonical on ${path}`);
     assert.equal(canonical.attr("href"), site + path, `canonical mismatch on ${path}`);
@@ -273,11 +250,7 @@ export async function checkIndexing(origin = site) {
       /(?:^|,)\s*(?:noindex|none)\s*(?:,|$)/i,
       `not indexable: ${path}`,
     );
-    for (const [lang, target] of entries.get(path)) {
-      const link = $(`head link[rel="alternate"][hreflang="${lang}"]`).filter(outsideTemplate);
-      assert.equal(link.length, 1, `missing/duplicate ${lang} alternate on ${path}`);
-      assert.equal(link.attr("href"), site + target, `alternate mismatch on ${path}`);
-    }
+    assert.equal($("link[hreflang]").length, 0, `language alternate on ${path}`);
     if (editionDirectory.test(path)) {
       // The year directory links to the archive only when there are archive records.
       const catalogueLink = $(".directoryPage > a").attr("href");
@@ -293,6 +266,7 @@ export async function checkIndexing(origin = site) {
       if (catalogueLink === "/archive/") sample.add("/archive/");
     }
   }
+  await checkOldLanguageAddresses(origin);
   if (origin === site) await checkPublicAliases();
   return { entries: entries.size, sampled: sample.size };
 }

@@ -2,8 +2,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { load } from "cheerio";
-import { supportedLanguages } from "../lib/catalog/public.ts";
-import { LANGUAGE_PREFERENCE_KEY } from "../lib/language-preference.ts";
+import { LANGUAGE_KEY, supportedLanguages } from "../lib/language-preference.ts";
 import { SITE_ORIGIN } from "../lib/public-url.ts";
 import { listedProblems, readIssue, updateIssue } from "./public-page-issue.mjs";
 
@@ -14,7 +13,6 @@ import { listedProblems, readIssue, updateIssue } from "./public-page-issue.mjs"
 
 const [mainLanguage, ...otherLanguages] = supportedLanguages;
 const sitemapPath = "/sitemap.xml";
-const languagePrefix = new RegExp(`^/(${supportedLanguages.join("|")})(?=/)`);
 const defaults = {
   workers: 2,
   slow: 5_000,
@@ -64,7 +62,7 @@ export function inspectPage(answer, language, slow = defaults.slow) {
 /** @param {string[]} paths @param {number} count */
 function samplePageTypes(paths, count) {
   const types = Map.groupBy(paths, (path) => {
-    const [, section, ...rest] = path.replace(languagePrefix, "").split("/");
+    const [, section, ...rest] = path.split("/");
     return `${section}/${rest.length}`;
   });
   return [...types.values()].flatMap((group) =>
@@ -75,30 +73,16 @@ function samplePageTypes(paths, count) {
 }
 
 /**
- * The complete selection has every page once in the main language. All other variants of a page are sampled:
- * the other languages, and the address without a language when the sitemap also lists the page with one.
+ * The complete selection has every page in the main language. The other languages are sampled.
  * @param {string[]} paths
  */
 function selectPages(paths, short = false) {
-  const known = new Set(paths);
-  const count = short ? 3 : 10;
-  /** @param {string} language */
-  const inLanguage = (language) =>
-    paths.filter((path) => {
-      const prefix = languagePrefix.exec(path)?.[1];
-      return prefix ? prefix === language : !known.has(`/${language}${path}`);
-    });
-  const main = inLanguage(mainLanguage);
-  const covered = new Set(main);
-  const unprefixed = paths.filter((path) => !languagePrefix.test(path) && !covered.has(path));
+  const sample = samplePageTypes(paths, short ? 3 : 10);
   /** @param {string} language @param {string[]} selected */
   const pages = (language, selected) => selected.map((path) => ({ path, language }));
   return [
-    ...pages(mainLanguage, short ? samplePageTypes(main, count) : main),
-    ...pages(mainLanguage, samplePageTypes(unprefixed, count)),
-    ...otherLanguages.flatMap((language) =>
-      pages(language, samplePageTypes(inLanguage(language), count)),
-    ),
+    ...pages(mainLanguage, short ? sample : paths),
+    ...otherLanguages.flatMap((language) => pages(language, sample)),
   ];
 }
 
@@ -113,7 +97,7 @@ function navigationPaths(body, origin) {
 }
 
 /**
- * Requests the public pages like a new visitor who prefers the language of the page. Changes nothing.
+ * Requests the public pages like a visitor who chose the language of the page. Changes nothing.
  * @param {string} origin
  * @param {{ short?: boolean, listed?: string[], limits?: Partial<typeof defaults> }} [options]
  */
@@ -133,7 +117,7 @@ export async function checkPublicPages(origin, { short, listed = [], limits } = 
         signal: AbortSignal.timeout(timeout),
         headers: {
           "User-Agent": "LoudWeekendPageCheck/1.0",
-          Cookie: `${LANGUAGE_PREFERENCE_KEY}=${language}`,
+          Cookie: `${LANGUAGE_KEY}=${language}`,
         },
       });
       const body = await response.text();
