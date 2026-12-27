@@ -342,6 +342,10 @@ const validFact = {
     Math.abs(latitude) <= 85.051129 &&
     Math.abs(longitude) <= 180,
   overview: ({ summary }) => localized(summary),
+  saleStart: ({ opensOn, opensAt }, editionYear) =>
+    matches(opensOn, date) &&
+    opensOn <= editionYear + "-12-31" &&
+    (opensAt === undefined || matches(opensAt, /^(?:[01]\d|2[0-3]):[0-5]\d$/)),
 };
 
 function editionFactsInspection(body, event) {

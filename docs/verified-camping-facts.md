@@ -1,7 +1,7 @@
-# Reviewed facts of an edition: camping, arrival, venue and overview
+# Reviewed facts of an edition: camping, arrival, venue, overview and sale start
 
-The site reads reviewed camping and arrival guidance, the venue point and the overview from the matching
-festival edition in PostgreSQL. It does not ship them with the application or reuse them across years.
+The site reads reviewed camping and arrival guidance, the venue point, the overview and the announced
+ticket sale start from the matching festival edition in PostgreSQL. It does not ship them with the application or reuse them across years.
 
 A selected recipe stages a review-only observation. Publication needs the signed decision described in
 [Camping and arrival guidance](openclaw-lineup-review.md#camping-guidance). It checks the current edition,
@@ -14,7 +14,7 @@ unchanged facts moves their check date only, and an older check cannot replace a
 For an existing direct manual source, approve the exact parser and a separate
 verifier with the stored source authority. Use `directEntry`, one field and
 exactly `manualReview` and `publication` as effects. The field is `camping`,
-`arrival`, `venue` or `overview`. Select `profile: "candidate"`, the same field as the only entry of
+`arrival`, `venue`, `overview` or `saleStart`. Select `profile: "candidate"`, the same field as the only entry of
 `allowedFields` and `evidenceAuthority.<field>` containing the verifier `sha256`,
 `editionId`, `city`, `countryCode` and `organizerHost`. Use the version 5
 catalogue baseline. The source must match the current edition and the approved
@@ -52,6 +52,12 @@ three locales. Say in two to four plain sentences what the visitor can expect: t
 the stages, the length or what sets the festival apart. Each statement needs its own evidence on the page, and
 the verifier checks each one. Leave out advertising, comparisons with other festivals and anything that only
 applies to an earlier year. Do not repeat the dates, the city or the line-up, which the page already shows.
+
+The field `saleStart` supplies the announced start of the general ticket sale: exactly one fact with the day
+`opensOn` (`YYYY-MM-DD`) and, if the organizer names a time, `opensAt` as `HH:MM` in the festival's own time
+zone. The page must name day, month and year. A presale, a waiting list or the sale of a single category is no
+general sale. The pages show the date only while the ticket state is `not_on_sale` and the day has not passed.
+The fact never changes the ticket state.
 
 ## Directions from the saved discovery origin
 

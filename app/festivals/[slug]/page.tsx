@@ -10,6 +10,7 @@ import { FestivalDetail } from "@/components/FestivalDetail";
 import { readCampingFacts } from "@/lib/catalog/camping-facts";
 import { socialPreviewMetadata } from "@/lib/social-preview";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
+import { readSaleStart } from "@/lib/catalog/sale-start";
 import { readArrivalFacts } from "@/lib/catalog/arrival-facts";
 import { getCatalog } from "@/lib/catalog/repository";
 import { relatedFestivalData } from "@/lib/planning";
@@ -59,7 +60,10 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
   const failures = item.editionYear
     ? await getPlaylistRefreshFailures(item.slug, item.editionYear)
     : {};
-  const overview = await readFestivalOverview(db, item);
+  const [overview, saleStart] = await Promise.all([
+    readFestivalOverview(db, item),
+    readSaleStart(db, item),
+  ]);
   const history =
     item.editionYear === undefined
       ? []
@@ -72,6 +76,7 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
       <StructuredData data={event} />
       <FestivalDetail
         overview={overview}
+        saleStart={saleStart}
         item={item}
         arrivalFacts={arrivalFacts}
         campingFacts={campingFacts}

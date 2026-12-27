@@ -1588,6 +1588,10 @@ main {
   background: var(--soft);
 }
 
+.ticketSaleStart {
+  margin-top: 16px;
+}
+
 .lineupSection {
   padding: 72px 0 25px;
 }

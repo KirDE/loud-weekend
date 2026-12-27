@@ -3,11 +3,12 @@ import type { Prisma } from "@prisma/client";
 import type { ArrivalObservation } from "../catalog/arrival-import.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
 import type { OverviewObservation } from "../catalog/overview-import.ts";
+import type { SaleStartObservation } from "../catalog/sale-start-import.ts";
 import type { VenueObservation } from "../catalog/venue-import.ts";
 import { INGESTION_SCHEMA_VERSION, type FestivalCandidate, type IngestionResult } from "./types.ts";
 
 /** Facts of one edition that a recipe may supply for review. Each kind has its own authority. */
-export const editionFactKinds = ["camping", "arrival", "venue", "overview"] as const;
+export const editionFactKinds = ["camping", "arrival", "venue", "overview", "saleStart"] as const;
 export type EditionFactKind = (typeof editionFactKinds)[number];
 type FactHolder = Partial<Record<EditionFactKind, unknown>>;
 type FactsIn<Holder extends FactHolder> = {
@@ -55,6 +56,7 @@ export function editionFactsCandidate(
       | ArrivalObservation["facts"]
       | CampingObservation["facts"]
       | OverviewObservation["facts"]
+      | SaleStartObservation["facts"]
       | VenueObservation["facts"];
   },
   html: string,
@@ -102,7 +104,7 @@ export function editionFactsReview(
 /** The published rows that an approval of this candidate would replace. */
 export async function storedEditionFacts(
   tx: Prisma.TransactionClient,
-  { camping, arrival, venue, overview }: Pick<FestivalCandidate, EditionFactKind>,
+  { camping, arrival, venue, overview, saleStart }: Pick<FestivalCandidate, EditionFactKind>,
 ) {
   if (camping)
     return tx.editionCampingFact.findMany({
@@ -119,5 +121,6 @@ export async function storedEditionFacts(
     });
   if (venue) return tx.editionVenue.findMany({ where: { editionId: venue.editionId } });
   if (overview) return tx.editionOverview.findMany({ where: { editionId: overview.editionId } });
+  if (saleStart) return tx.editionSaleStart.findMany({ where: { editionId: saleStart.editionId } });
   return [];
 }

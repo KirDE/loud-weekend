@@ -12,7 +12,9 @@ import type { RelatedFestival } from "@/lib/planning";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
 import { CancelledMark, LineupByDay } from "./LineupByDay";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
+import type { PublicSaleStart } from "@/lib/catalog/sale-start";
 import { FestivalOverview } from "./FestivalOverview";
+import { TicketSaleStart } from "./TicketSaleStart";
 import { OfflineTripDownload } from "./OfflineTrip";
 import { FestivalLogo } from "./FestivalLogo";
 import type { PublicCampingFact } from "@/lib/domain/festival";
@@ -58,6 +60,7 @@ export function FestivalDetail({
   playlist,
   playlistRefreshFailures,
   overview,
+  saleStart,
   artistPopularity = {},
   arrivalFacts = [],
   campingFacts = [],
@@ -70,6 +73,7 @@ export function FestivalDetail({
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
   overview?: PublicFestivalOverview;
+  saleStart?: PublicSaleStart;
   arrivalFacts?: readonly PublicArrivalFact[];
   campingFacts?: readonly PublicCampingFact[];
   artistPopularity?: Readonly<Record<string, number | null>>;
@@ -208,6 +212,7 @@ export function FestivalDetail({
           </a>
         )}
       </div>
+      {!hiatus && <TicketSaleStart value={saleStart} />}
       {!hiatus && item.ticketOffers && (
         <FestivalTicketOffers value={item.ticketOffers} locale={language} />
       )}

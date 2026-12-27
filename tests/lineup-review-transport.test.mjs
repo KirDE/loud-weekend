@@ -540,6 +540,22 @@ test("the edition facts decision covers its own event and returns only a consist
     [point],
   ])
     assert.throws(() => inspect(overview(...facts)), JSON.stringify(facts));
+
+  const sale = (...facts) => ({
+    ...venue(...facts),
+    factKind: "saleStart",
+    evidence: { ...ready.evidence, field: "saleStart", adapter: "saleStart-guidance-v1" },
+  });
+  for (const fact of [{ opensOn: "2027-03-24" }, { opensOn: "2027-03-24", opensAt: "12:00" }])
+    assert.deepEqual(inspect(sale(fact)), sale(fact));
+  for (const fact of [
+    { opensOn: "24 March" },
+    { opensOn: "2028-01-01" },
+    { opensOn: "2027-03-24", opensAt: "24:00" },
+    { opensAt: "12:00" },
+    point,
+  ])
+    assert.throws(() => inspect(sale(fact)), JSON.stringify(fact));
 });
 
 test("the roster decision crosses only the existing exact candidate capability", () => {

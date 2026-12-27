@@ -8,6 +8,7 @@ import { publishArrivalObservation, type ArrivalObservation } from "./arrival-im
 import { openHiddenEdition } from "./new-edition.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { publishOverviewObservation, type OverviewObservation } from "./overview-import.ts";
+import { publishSaleStartObservation, type SaleStartObservation } from "./sale-start-import.ts";
 import { publishVenueObservation, type VenueObservation } from "./venue-import.ts";
 import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
@@ -1660,6 +1661,7 @@ export async function publishAgentEditionFacts(
     | { kind: "arrival"; value: ArrivalObservation }
     | { kind: "venue"; value: VenueObservation }
     | { kind: "overview"; value: OverviewObservation }
+    | { kind: "saleStart"; value: SaleStartObservation }
   ),
 ) {
   const { kind, value } = input;
@@ -1670,7 +1672,9 @@ export async function publishAgentEditionFacts(
         ? await publishArrivalObservation(db, value)
         : kind === "venue"
           ? await publishVenueObservation(db, value)
-          : await publishOverviewObservation(db, value);
+          : kind === "overview"
+            ? await publishOverviewObservation(db, value)
+            : await publishSaleStartObservation(db, value);
   if (!changed) return null;
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,

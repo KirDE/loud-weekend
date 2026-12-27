@@ -30,7 +30,7 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 The site still shows organizer names and reviewed ticket categories. No collector writes new ones. See [ticket categories](ticket-states.md).
 [Pauses of an edition](design/festival-hiatus-display.md) and
-[camping and arrival guidance, the venue point and the overview](verified-camping-facts.md) come from recipes.
+[camping and arrival guidance, the venue point, the overview and the sale start](verified-camping-facts.md) come from recipes.
 Without a stored venue of the edition, the map labels the city coordinates as approximate.
 
 An arrival fact covers one kind: the venue, the nearest station, shuttles, shuttles from railway stations,
@@ -174,7 +174,7 @@ table.
 | Date decision | yes | yes | yes | no |
 | Operator request for a [missing provider](#playlists-after-a-published-line-up) | no | no | no | that provider only |
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
-| Camping, arrival, venue or overview decision | no | no | no | no |
+| Camping, arrival, venue, overview or sale start decision | no | no | no | no |
 | Line-up days, imported or read from a source | no | no | no | no |
 | Import of a stage timetable | no | no | first timetable of a current edition | no |
 

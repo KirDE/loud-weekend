@@ -27,6 +27,7 @@ const sourceFields = z.enum([
   "camping",
   "arrival",
   "overview",
+  "saleStart",
   "diagnostic",
   "other",
 ]);

@@ -79,6 +79,7 @@ import {
 import { reviewProgramRosterEvent } from "../lib/ingestion/recipes/program-roster-review.ts";
 import { reviewProgramFactsEvent } from "../lib/ingestion/recipes/program-facts-review.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
+import { readSaleStart } from "../lib/catalog/sale-start.ts";
 import { readFestivalOverview } from "../lib/catalog/festival-overviews.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
 import { publicFestivalVenue } from "../lib/catalog/festival-venues.ts";
@@ -302,6 +303,21 @@ function parse({documents:[doc],editionYear}) {
  const day=doc.body.match(/>(\\d+ July)</)?.[1];
  if(!day || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
  return {status:"parsed",editionYear,facts:[{summary:{en:"Opens on "+day,de:"Beginn: "+day,ru:"Начало: "+day}}]};
+}`,
+  },
+  saleStart: {
+    source: `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ const opensOn=html("time").attr("data-sale");
+ if(!opensOn) return {status:"withheld"};
+ return {candidate:{status:"parsed",facts:[{opensOn,opensAt:"12:00"}]}};
+}`,
+    verification: `
+function parse({documents:[doc],editionYear}) {
+ const opensOn=doc.body.match(/data-sale="([\\d-]+)"/)?.[1];
+ if(!opensOn || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
+ return {status:"parsed",editionYear,facts:[{opensOn,opensAt:"12:00"}]};
 }`,
   },
 };
@@ -770,7 +786,7 @@ async function fixture(
     if (factKind) {
       const tag = movedDateLocator ? "span" : "time";
       const year = contradictoryEdition ? 2026 : editionYear;
-      const venue = 'data-venue="Fixture Fortress;50.25;15.75"';
+      const venue = 'data-venue="Fixture Fortress;50.25;15.75" data-sale="2027-03-24"';
       const shown = `<${tag} datetime="2027-07-06" ${venue}>6 July</${tag}>`;
       // Official guidance pages pass 512 KiB, where the database checks the approval again.
       return `<main><h1>Guidance ${year}</h1>${shown}</main>`.padEnd(600 * 1024);
@@ -1391,6 +1407,10 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     arrival: readArrivalFacts,
     venue: readVenue,
     overview: readOverview,
+    saleStart: async () =>
+      [await readSaleStart(db, { ...edition, ticketStatus: "not_on_sale" }, "2027-03-24")].filter(
+        Boolean,
+      ),
   };
   const read = () => readers[kind](db, edition);
   const before = await f.lineup();
@@ -1494,12 +1514,14 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     overview: {
       summary: { en: "Opens on 6 July", de: "Beginn: 6 July", ru: "Начало: 6 July" },
     },
+    saleStart: { opensOn: "2027-03-24", opensAt: "12:00" },
   };
   const shownSource = {
     camping: { sourceUrl: f.url },
     arrival: { sourceUrl: f.url },
     venue: { source: f.url },
     overview: { sources: [f.url] },
+    saleStart: { sourceUrl: f.url },
   };
   assert.deepEqual(await read(), [
     {
@@ -1545,13 +1567,21 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
               where,
               data: { latitude: 44.25 + guidance.day, checkedOn: guidance.checkedOn },
             })
-          : db.editionOverview.updateMany({
-              where,
-              data: {
-                summaryEn: `Opens on ${guidance.day} July`,
-                checkedOn: guidance.checkedOn,
-              },
-            });
+          : kind === "overview"
+            ? db.editionOverview.updateMany({
+                where,
+                data: {
+                  summaryEn: `Opens on ${guidance.day} July`,
+                  checkedOn: guidance.checkedOn,
+                },
+              })
+            : db.editionSaleStart.updateMany({
+                where,
+                data: {
+                  opensOn: new Date("2027-03-" + (18 + guidance.day)),
+                  checkedOn: guidance.checkedOn,
+                },
+              });
   for (const [guidance, reason] of [
     [{ day: 5, checkedOn }, "intentMismatch"],
     [

@@ -24,6 +24,8 @@ import { FestivalDirectionLink, useSavedDirectionsOrigin } from "./PlanningTools
 import { FestivalArrival } from "./FestivalArrival";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { FestivalOverview } from "./FestivalOverview";
+import { TicketSaleStart } from "./TicketSaleStart";
+import type { PublicSaleStart } from "@/lib/catalog/sale-start";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import type { SharedPlanFestival } from "@/lib/catalog/shared-plan-festivals";
 import { FestivalCamping } from "./FestivalCamping";
@@ -395,6 +397,7 @@ export function FestivalEditionContent({
   lineupDayArtistSlugs = [],
   arrivalFacts = [],
   overview,
+  saleStart,
   campingFacts = [],
   fieldChanges = [],
   playlist,
@@ -407,6 +410,7 @@ export function FestivalEditionContent({
   lineupDayArtistSlugs?: readonly string[];
   arrivalFacts?: readonly PublicArrivalFact[];
   overview?: PublicFestivalOverview;
+  saleStart?: PublicSaleStart;
   campingFacts?: readonly PublicCampingFact[];
   fieldChanges?: readonly FieldChange[];
   playlist?: PlaylistStatus;
@@ -501,6 +505,7 @@ export function FestivalEditionContent({
           )}
         </div>
       )}
+      <TicketSaleStart value={saleStart} />
       {item.recordState === "current" && (
         <FestivalDirectionLink
           item={item}
