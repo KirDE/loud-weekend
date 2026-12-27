@@ -3,6 +3,7 @@
 import { sharedSeasonYear } from "@/lib/catalog/seasons";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { MostPlayedLive, SetlistSource } from "./ArtistLiveSets";
+import { ArtistPicture, ArtistText } from "./ArtistMedia";
 import { ArtistRepertoire } from "./ArtistRepertoire";
 import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
@@ -66,6 +67,7 @@ export function ArtistDetail({
   const sentence =
     language === "ru" ? `${announcement}: ${countLabel}` : `${countLabel} ${announcement}`;
   const setlists: ArtistProfile["recentSetlists"] = artist.liveSets?.shows ?? artist.recentSetlists;
+  const hasText = artist.biography || artist.media?.texts[language] || artist.media?.texts.en;
   const hasSources =
     Object.values(artist.identities).some(Boolean) ||
     artist.spotifyStats ||
@@ -81,14 +83,8 @@ export function ArtistDetail({
         <UnsavedPlanNotice />
       </div>
       <div className="artistHero">
-        {artist.image ? (
-          <img
-            className="artistPortrait"
-            src={artist.image.url}
-            alt={artist.image.alt}
-            width={artist.image.width}
-            height={artist.image.height}
-          />
+        {artist.media?.picture ? (
+          <ArtistPicture picture={artist.media.picture} artist={artist.name} />
         ) : (
           <div className="artistMonogram" aria-hidden="true">
             {artist.name[0]}
@@ -154,11 +150,11 @@ export function ArtistDetail({
           })}
       </div>
       <ArtistRepertoire repertoire={artist.repertoire} />
-      {(artist.biography || artist.genres.length > 0) && (
+      {(hasText || artist.genres.length > 0) && (
         <section className="artistMetadata">
           <div>
             <div className="eyebrow">{t("profile")}</div>
-            {artist.biography && <p>{artist.biography}</p>}
+            <ArtistText texts={artist.media?.texts} biography={artist.biography} />
             {artist.origin && (
               <p>
                 <strong>{t("origin")}:</strong> {localizedCountryName(artist.origin, locale)}
