@@ -23,7 +23,7 @@ export const suites = {
   "ingestion-db": [...tsx, oneByOne],
   "ingestion-review-queue": [],
   integration: [oneByOne],
-  "logo-assets": tsx,
+  "logo-assets": [...tsx, oneByOne],
   "logo-serving": tsx,
   "logo-serving-db": tsx,
   "notifications:e2e": [...tsx, oneByOne],

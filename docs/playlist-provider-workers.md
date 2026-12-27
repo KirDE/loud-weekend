@@ -100,6 +100,46 @@ As documented by the providers on 24 December 2026:
 
 The decision about playlists per artist belongs to [#1115](https://github.com/KirDE/loud-weekend/issues/1115).
 
+## Covers
+
+A run without a playlist job gives at most one playlist its cover: a square image with the festival logo from the
+catalogue and the edition year. Only playlists that the worker has read back get one, and only for current editions of
+this year or later. The upload changes no title, link or track. A cover is sent once. Another logo, or a higher
+`design` number in `lib/catalog/playlist-covers.ts`, replaces it.
+
+Spotify accepts covers only with the scope `ugc-image-upload`. To add it, do steps 2 to 4 of the
+[token rotation](spotify-playlist-operations.md#credentials-and-rotation); the client secret can stay. YouTube uses the
+existing login, and an upload costs one modification of the quota.
+
+This query shows the result for every playlist:
+
+```sql
+SELECT state.key, state.payload->>'retryAt' AS "retryAt", cover.url, cover.result->>'status' AS status,
+  cover.result->>'reason' AS reason, cover.result->>'checkedAt' AS "checkedAt"
+FROM "OperationalState" state, jsonb_each(state.payload->'playlists') AS cover(url, result)
+WHERE state.key LIKE 'playlist-covers:v1:%' ORDER BY state.key, status, reason;
+```
+
+- `APPLIED`: after the upload Spotify showed another image than before, or YouTube listed the custom image.
+- `KEPT`: nothing more is sent until the logo changes. The reason is `logo_missing`, `logo_too_small` (both sides below
+  48 pixels), `cover_not_confirmed` (the provider accepted the image but did not show it within half a minute, so
+  look at the playlist) or `youtube_playlist_edition_mismatch` (the title or description on YouTube names another
+  year or none, so nothing was sent).
+- `SENT`: the upload has no clear answer, for example because the connection broke off. The next runs only read the
+  playlist, at most once an hour. If it shows another image, the state becomes `APPLIED`. If the upload got lost, it
+  becomes `FAILED` with the reason `cover_missing`. A replaced YouTube image keeps its ID, so there the state becomes
+  `KEPT` with `cover_not_confirmed`.
+- `FAILED`: the provider refused the cover or could not be read before the upload. The reason is
+  `spotify_scope_missing`, `<provider>_rejected_<HTTP status>` with the reason that YouTube names, `spotify_paused` or
+  `cover_failed` (for example no connection or a refused login). A refusal leaves the present artwork.
+  `youtube_rejected_403_forbidden` means that the channel may not use custom playlist images.
+  `youtube_rejected_403_quotaExceeded` also pauses the YouTube playlist jobs until the quota starts again.
+
+While an image is on its way, the festival cannot change to its next edition. So an archived playlist never gets one.
+
+After a failure the provider gets no cover until `retryAt`, 24 hours later. Then the playlist that waited longest is
+next. A failed cover never makes the run or a playlist job fail.
+
 ## Spotify failure reasons
 
 A failed run logs `playlist_worker_failed stage=<stage> reason=<reason>` and keeps the same text as

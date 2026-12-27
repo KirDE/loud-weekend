@@ -10,6 +10,7 @@ import {
 import { requestPlaylistRefresh } from "../lib/catalog/playlist-refresh-request.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
+import { readFreshnessEvidence } from "../lib/catalog/freshness.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
@@ -301,6 +302,47 @@ test("an operator cannot replace the older job that one provider has not finishe
   await decide(edition);
   const { request } = await operator(edition);
   assert.deepEqual(await request(), { status: "waiting", jobId });
+});
+
+test("an operator queues only the provider that the finished job left out", async () => {
+  const edition = await shell();
+  const { slug: festivalSlug } = edition.festival;
+  const lineup = await decide(edition, { evidence: { providers: ["spotify"] } });
+  const { request, receipts, finish } = await operator(edition);
+  await finish();
+  const soon = new Date(Date.now() + 60_000);
+  const before = await readFreshnessEvidence(db, soon);
+
+  const answers = await Promise.all([request(), request()]);
+  assert.deepEqual(answers.map(({ status }) => status).sort(), ["queued", "waiting"]);
+  assert.equal(answers[0].jobId, answers[1].jobId);
+  const { publication, ...job } = await db.catalogPlaylistRefresh.findUniqueOrThrow({
+    where: { id: answers[0].jobId },
+    include: { publication: true },
+  });
+  assert.equal(job.status, "PENDING");
+  assert.deepEqual(publication.fields, []);
+  assert.deepEqual(publication.evidence, {
+    kind: "playlist-request",
+    lineupPublicationId: lineup.id,
+    providers: ["youtube_music"],
+  });
+  assert.deepEqual(
+    (await receipts()).map(({ metadata }) => metadata),
+    [{ editionYear: 2027, publicationId: publication.id, jobId: job.id }],
+  );
+  // The request is no catalogue change: visitors see no new entry and no new date.
+  assert.deepEqual(await readFreshnessEvidence(db, soon), before);
+
+  await finish();
+  assert.equal((await request()).status, "finished");
+  const next = await decide(edition);
+  assert.equal((await request()).status, "queued");
+  assert.deepEqual(
+    (await queuedFor(edition)).map(({ publicationId }) => publicationId),
+    [lineup.id, publication.id, next.id],
+  );
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug } }), 3);
 });
 
 test("an operator request needs announced artists and a published lineup", async () => {

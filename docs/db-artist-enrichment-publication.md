@@ -4,17 +4,25 @@ The hourly `artist-enrichment` job (`scripts/enrich-artists.mjs`) looks up catal
 in MusicBrainz and fills missing identities, origins and genres. It never replaces a stored
 value. Then it checks the [official links](#official-links).
 
+If an artist has a verified Spotify identity and no MusicBrainz identity, the job asks MusicBrainz which
+artist the Spotify address belongs to. It accepts the answer only if it names one artist whose name or alias
+is the catalogue name. The job searches by name for all other artists, and when MusicBrainz knows no
+artist for the address.
+
 ## Batches
 
-Each run requests at most 100 artists, never-checked artists first, then the oldest check. The
+Each run checks at most 100 artists, never-checked artists first, then the oldest check. The
 order and the limit come from [`lib/catalog/artist-batch.ts`](artist-lineup-sorts-spotify-stats.md).
 The publication stores the check with each artist, so the next run continues with the others:
 
 - `Artist.enrichmentCheckedAt` is the time of the last completed check.
 - `Artist.enrichmentReason` says why it established no identity, for example `no_exact_match`,
   `multiple_exact_matches` or `truncated_provider_search`. It is empty for a resolved artist.
+  Three reasons concern the Spotify address: `multiple_spotify_address_artists`,
+  `spotify_address_other_name`, and `unknown_spotify_address` if the search by name did not help either.
 
-A resolved artist is checked again after 90 days, an unresolved one after 30. The artist page
+A resolved artist is checked again after 90 days, an unresolved one after 30. An artist that only the search
+by name has failed to resolve is due at once when it has a verified Spotify identity. The artist page
 names the interval and the date only for a resolved artist.
 
 Requests keep a distance of 1.1 seconds. A run waits up to 60 seconds if `Retry-After` asks for it.
@@ -35,7 +43,8 @@ bypasses review on its own.
 A leased publisher verifies canonical names, bounded provider searches, cross-
 provider identity evidence and policy before updating profiles. Homonyms and
 incomplete searches stay in review. An artist that the Spotify identity job has linked gets a
-MusicBrainz identity only if that link came through the same MusicBrainz artist. Result/cache/provenance
+MusicBrainz identity only if that link came through the same MusicBrainz artist, or if MusicBrainz names
+the artist for the Spotify address. The audit entry then has the address as `spotifyAddress`. Result/cache/provenance
 hashes invalidate a previous receipt when evidence changes.
 
 Bounds of one batch: 1000 profile/review entries, 10 MB serialized evidence, bounded object depth
