@@ -66,6 +66,29 @@ test("the cover shows the whole logo in its own proportions", async () => {
   }
 });
 
+test("a logo with an EXIF orientation looks as it does on the festival page", async () => {
+  const upright = await cornerLogo(300, 100);
+  // Orientation 6 tells a browser to turn the stored pixels by 90 degrees to the right.
+  const stored = await sharp(upright)
+    .rotate(-90)
+    .withMetadata({ orientation: 6 })
+    .webp({ lossless: true })
+    .toBuffer();
+  assert.equal((await sharp(stored).metadata()).orientation, 6);
+  const [expected, actual] = await Promise.all(
+    [upright, stored].map(async (logo) => pixels(await renderPlaylistCover(logo, 2027))),
+  );
+  for (const [x, y] of [
+    [2, 2],
+    [100, 200],
+    [540, 200],
+    [100, 320],
+    [540, 320],
+    [320, 90],
+  ])
+    assert.ok(near(actual(x, y), expected(x, y)), `${x},${y}: ${actual(x, y)}`);
+});
+
 test("the ground contrasts with a transparent logo and continues an opaque one", async () => {
   const shape = (fill, background) =>
     sharp(

@@ -29,10 +29,12 @@ async function coverColours(logo: Buffer) {
 }
 
 /** A square JPEG with the whole logo above the edition year. Null: the logo is too small to be recognized. */
-export async function renderPlaylistCover(logo: Buffer, year: number): Promise<Buffer | null> {
-  const { width, height } = await sharp(logo).metadata();
+export async function renderPlaylistCover(file: Buffer, year: number): Promise<Buffer | null> {
+  const { width, height, orientation = 1 } = await sharp(file).metadata();
   // Playlist lists show a cover at about this size.
   if (Math.max(width, height) < 48) return null;
+  // A browser turns the logo as its EXIF data says. The cover carries no such data.
+  const logo = orientation > 1 ? await sharp(file).autoOrient().png().toBuffer() : file;
   const { background, text } = await coverColours(logo);
   const mark = await sharp(logo)
     .resize({ ...logoBox, fit: "inside" })
