@@ -312,8 +312,29 @@ const otherTicket = new RegExp(
     `(?:${[...new Set(weekdays)].join("|")})\\b(?!.*${YEAR}))`,
 );
 
-/** Whether every product in the headings above the text is another ticket, as in "VIP and camping". */
-function belongsToOtherTicket(
+/** Words before "festival" that do not name one, as in "our festival 2027". */
+const generalWords = new Set(
+  [
+    YEAR,
+    "a an your dein euer ein un une een music musik rock metal",
+    ...languages.flatMap(({ all, of, article, event, ticket }) => [
+      all,
+      of,
+      article,
+      event,
+      ticket,
+    ]),
+  ].flatMap((words) => words.split(/[^a-z]+/iu)),
+);
+const eventName = new RegExp(`(\\p{L}+) (?:fest|festival|open air)(?: ${YEAR}|$)`, "gu");
+const namesOtherFestival = (title: string) =>
+  !title.includes(NAME) && title.matchAll(eventName).some(([, word]) => !generalWords.has(word));
+
+/**
+ * Whether the headings above the text name another festival, or only other tickets, as in
+ * "VIP and camping".
+ */
+function belongsToOtherOffer(
   html: ReturnType<typeof loadPage>,
   node: AnyNode,
   read: (text: string) => string,
@@ -330,6 +351,7 @@ function belongsToOtherTicket(
       const own = Number(("name" in heading ? heading.name : "h7").slice(1));
       if (own >= level) continue;
       level = own;
+      if (namesOtherFestival(read(title.text()))) return true;
       const products = title.text().split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/u);
       if (products.every((product) => otherTicket.test(read(product)))) return true;
     }
@@ -372,7 +394,7 @@ function soldOutSentence(
       if (
         found &&
         !tellsOfAnotherYear(html, node, editionYear) &&
-        !belongsToOtherTicket(html, node, read)
+        !belongsToOtherOffer(html, node, read)
       )
         return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
     }

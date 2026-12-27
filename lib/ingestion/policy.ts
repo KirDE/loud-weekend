@@ -108,8 +108,10 @@ export function evaluateCandidate(
   if (candidate.lineup && candidate.lineup.length === 0 && current.lineup.length > 0)
     reviewReasons.add("A non-empty lineup cannot be replaced by an empty lineup");
   // Other changes are published first. The next check finds none of them and asks for the review.
+  const contradictions: string[] = [];
   if (candidate.soldOutNotice && !changes.length && !passSoldOut(current.ticketStatus))
-    reviewReasons.add(soldOutReview(candidate.soldOutNotice));
+    contradictions.push(soldOutReview(candidate.soldOutNotice));
+  contradictions.forEach((reason) => reviewReasons.add(reason));
   changes
     .filter((change) => change.reviewRequired)
     .forEach((change) => reviewReasons.add(change.reason || `${change.kind} requires review`));
@@ -117,7 +119,10 @@ export function evaluateCandidate(
   // Keep the source billing intact, but omit absent fields just as JSON persistence does.
   const publicationCandidate = artists.length
     ? { ...candidate, headliners: observedCandidate.headliners, lineup: observedCandidate.lineup }
-    : candidate;
+    : { ...candidate };
+  // Some programs hand over only a check with a warning.
+  if (contradictions.length)
+    publicationCandidate.warnings = [...candidate.warnings, ...contradictions];
   if (artists.length) {
     if (publicationCandidate.headliners === undefined) delete publicationCandidate.headliners;
     if (publicationCandidate.lineup === undefined) delete publicationCandidate.lineup;

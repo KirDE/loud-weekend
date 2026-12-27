@@ -83,6 +83,8 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "<h2>Tickets &amp; Camping</h2><p>All tickets are sold out.</p>",
     "<h2>Friday, 5 March 2027</h2><p>All tickets are sold out.</p>",
     "<section><h2>VIP tickets</h2><p>On sale</p></section><p>All tickets are sold out.</p>",
+    "<h2>Our Festival 2027</h2><p>All tickets are sold out.</p>",
+    "<h2>Sample Fest 2027</h2><p>All tickets are sold out.</p>",
     "<h2>VIP tickets</h2><p>On sale</p><h2>Festival</h2><p>All tickets are sold out.</p>",
     '<article><time datetime="2026-12-10">10 December</time><p>All tickets are sold out.</p></article>',
   ])
@@ -123,6 +125,8 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<section><h2>VIP tickets</h2><p>All tickets are sold out.</p></section>",
     "<section><header><h2>VIP &amp; Camping</h2></header><div><p>All tickets are sold out.</p></div></section>",
     "<h2>Tagestickets</h2><h3>Info</h3><p>Alle Tickets sind ausverkauft.</p>",
+    "<article><h2>Another Fest 2027</h2><p>All tickets are sold out.</p></article>",
+    "<h2>News from the Other Open Air</h2><h3>Tickets</h3><p>All tickets are sold out.</p>",
     "<h3>Samstag</h3><p>Alle Tickets sind ausverkauft.</p>",
     "<p hidden>All tickets are sold out.</p>",
     '<div style="display:none"><p>All tickets are sold out.</p></div>',
@@ -175,6 +179,11 @@ test("other changes are published before the contradiction asks for a review", (
   assert.deepEqual(
     [second.publishable, second.changes, second.reviewReasons],
     [false, [], ['A page says that the festival is sold out: "All tickets are sold out."']],
+  );
+  // The handoff of a program without a complete candidate needs the warning.
+  assert.deepEqual(
+    [first.candidate.warnings, second.candidate.warnings],
+    [[], second.reviewReasons],
   );
   // The catalogue agrees with the notice already.
   for (const ticketStatus of ["sold_out", "day_tickets_only"] as const)

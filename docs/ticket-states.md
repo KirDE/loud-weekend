@@ -48,8 +48,9 @@ is withheld with this reason.
 The words of 13 languages are in `lib/ingestion/recipe-program/sold-out-notice.ts`. A sentence counts only as
 a whole statement. Questions, conditions, hidden text and sentences about VIP, camping, parking, day tickets,
 one price phase, one seller, another festival or another year do not match. The name of the festival comes
-from its address. The surroundings count too: under a heading that names only such other tickets, or beside
-the date of another season, a general sentence does not match. Text in pictures and unusual wording are not found, so a program must still check its offer.
+from its address. The surroundings count too: under a heading that names another festival or only such other
+tickets, or beside the date of another season, a general sentence does not match. Text in pictures and unusual
+wording are not found, so a program must still check its offer.
 
 ## Changing states
 

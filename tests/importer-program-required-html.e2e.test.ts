@@ -478,7 +478,7 @@ async function exerciseRequiredHtml(
     }),
   );
 
-  const run = async (warning = false, moved = false) => {
+  const run = async (warning = false, moved = false, notice = "") => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
     const claim = await claimRecipeSourceLease(db, {
       ...scope,
@@ -488,7 +488,11 @@ async function exerciseRequiredHtml(
     assert.equal(claim?.catalogueContext?.version, 4);
     assert(claim);
     // A worker can outgrow its original control without replacing the selected pair.
-    const liveAdmission = admission(warning, moved, !warning && !moved ? 10_485_760 : 2_097_153);
+    const liveAdmission = admission(
+      warning,
+      moved,
+      warning || moved || notice ? 2_097_153 : 10_485_760,
+    ).replace("</main>", `${notice}</main>`);
     const fetched: string[] = [];
     const result = await executeDueRecipe(
       db,
@@ -621,6 +625,23 @@ async function exerciseRequiredHtml(
     complete ? ["ticketStatus", "ticketsUrl"] : ["ticketStatus"],
   );
   assert.equal(publication.playlistRefresh, null);
+  if (!complete) {
+    // The page keeps its offer after the last ticket. The stale state needs a decision.
+    const soldOut = await run(false, false, "<p>All festival tickets are sold out.</p>");
+    assert.deepEqual(soldOut.result, { status: "reviewPending" });
+    const pending = await readRecipeImportEvent(db, soldOut.attemptId);
+    assert(pending?.profile === "candidate" && pending.decision === "admissionWarningHold");
+    const fresh = programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, pending)).event,
+    );
+    const contradiction = { operation: "inspectProgramCandidateEvent", event: fresh } as const;
+    const inspection = await reviewProgramCandidateHold(db, {
+      ...contradiction,
+      actorId: OPERATOR_ID,
+    });
+    assert.equal(inspection.status, "ready", JSON.stringify(inspection));
+    assert.match(JSON.stringify(inspection), /All festival tickets are sold out/);
+  }
   if (complete) {
     const updated = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
     assert.equal(updated.ticketsUrl, seller);
