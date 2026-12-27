@@ -393,7 +393,7 @@ function headingsBefore(html: ReturnType<typeof loadPage>, branch: AnyNode) {
 
 /** Whether a title names tickets, but not the ordinary pass, as in "VIP and camping". */
 function namesOtherTickets(title: string, read: (text: string) => string) {
-  const products = title.split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/u);
+  const products = title.split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/iu);
   return products.every((product) => otherTicket.test(read(product)));
 }
 

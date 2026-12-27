@@ -89,6 +89,7 @@ test("a notice in any supported language stops an offer that is on sale", () => 
   // A heading of the whole sale, a heading of another section, and a post from the autumn before.
   for (const markup of [
     "<h2>Tickets &amp; Camping</h2><p>All tickets are sold out.</p>",
+    "<h2>FESTIVAL PASSES AND CAMPING</h2><p>All tickets are sold out.</p>",
     "<h2>Friday, 5 March 2027</h2><p>All tickets are sold out.</p>",
     "<section><h2>VIP tickets</h2><p>On sale</p></section><p>All tickets are sold out.</p>",
     "<h2>Our Festival 2027</h2><p>All tickets are sold out.</p>",
@@ -159,6 +160,7 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     '<article><time datetime="2026-03-12">12 March</time><p>All tickets are sold out.</p></article>',
     "<section><h2>VIP tickets</h2><p>All tickets are sold out.</p></section>",
     "<section><header><h2>VIP &amp; Camping</h2></header><div><p>All tickets are sold out.</p></div></section>",
+    "<h2>VIP AND CAMPING</h2><p>All tickets are sold out.</p>",
     "<h2>2027</h2><p>Tickets on sale.</p><h2>2026</h2><p>All tickets are sold out.</p>",
     "<h2>2027</h2><p>On sale.</p><header><h2>2026</h2></header><h3>News</h3><p>All tickets are sold out.</p>",
     "<h2>Tagestickets</h2><h3>Info</h3><p>Alle Tickets sind ausverkauft.</p>",
