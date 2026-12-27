@@ -89,6 +89,50 @@ poster order, or another year's announcement cannot provide an allocation.
 Use calendar dates at the festival, not timestamps converted to the editor's
 timezone. An artist can appear on several published dates.
 
+### From the pages of a source
+
+A source can have two small programs that read the days from the pages that its recipe collects. After every
+successful check of the source the server runs both on the captured pages of that check. They request nothing, and
+their result never changes the result of the check. If both find the same days, the server publishes them as
+described below for the import. An administrator, also the [operator on the
+host](production-deployment.md#administrator-automation-on-the-host), manages the programs with three operations
+of `POST /api/admin/importer-recipes/`:
+
+- `previewLineupDays` with `sourceId`, `program` and `verification` runs new code on the newest captured pages. It
+  changes nothing and returns the acts of each day.
+- `storeLineupDays` with `sourceId`, `expectedRevision` (0 for the first one), `code` and `reason` does the same,
+  stores the code as the next revision and publishes the days. `code` has `program` and `verification`. With
+  `null` it switches the reading off, and the published days stay.
+- `inspectLineupDays` lists all sources with the time and the outcome of their last reading. With a `sourceId` it
+  also returns the code.
+
+Both programs define `parse(input)` like the program of a [recipe](ingestion-persistence.md#one-recipe-engine) and
+return this object. Write them independently of each other, for example one on the markup and one on the text.
+
+```json
+{
+  "editionYear": 2027,
+  "sourceUrl": "https://festival.example/2027/lineup-by-day",
+  "acts": [{ "artist": "Sample Act", "dates": ["2027-08-01"] }]
+}
+```
+
+`sourceUrl` is the captured page with the days. Leave out an act without a published day. An act may appear once
+for each of its days. Never take a day from the order of the names.
+
+The outcome is one of these:
+
+- `changed` or `unchanged`: the days are published. `unknown` lists names that the published line-up does not
+  have. They get their day with the first check after their publication. `withoutDay` lists the published acts
+  without a day.
+- `held`: the published days stay, because a day is outside the edition, the edition has no dates, the page is not on
+  the official site, or fewer than half of the acts with a day still have one.
+- `failed`: the published days stay, because a program failed or the two disagree. `reason` names the cause.
+
+An act whose day disappears from the page loses it. An act that a person has recorded as cancelled stays cancelled.
+
+### From a reviewed document
+
 Prepare an input document outside the repository. This example is synthetic:
 
 ```json
