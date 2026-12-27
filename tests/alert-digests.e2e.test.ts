@@ -43,6 +43,7 @@ async function publish(festival: string, artists: string[]) {
     await recordChange({ ...event, occurredAt: new Date(event.occurredAt) });
 }
 const link = (festival: string) => `https://loudweekend.eu/festivals/${prefix}-${festival}/2027/`;
+const settings = "\n\nChange or stop alerts: https://loudweekend.eu/notifications/";
 
 const deliveries = () =>
   db.notificationDelivery.findMany({ orderBy: { event: { createdAt: "asc" } } });
@@ -97,7 +98,7 @@ test("40 daily changes become one message that names the festival and the artist
       {
         to: email,
         subject: "Fixture one",
-        text: `40 artists added: ${artists.join(", ")}\n${link("one")}`,
+        text: `New artists (40): ${artists.join(", ")}\n${link("one")}${settings}`,
       },
     ],
   );
@@ -114,11 +115,11 @@ test("a retry repeats the message, and a change in between goes into the next on
   providerStatus = 503;
   await dispatch();
   const [first] = messages;
-  assert.equal(first.subject, "Loud Weekend: changes at 2 festivals");
+  assert.equal(first.subject, "Loud Weekend: news from 2 festivals");
   assert.equal(
     first.text,
-    `Fixture one\n2 artists added: Band 1, Band 2\n${link("one")}\n\n` +
-      `Fixture two\nartist added: Band 1\n${link("two")}`,
+    `Fixture one\nNew artists (2): Band 1, Band 2\n${link("one")}\n\n` +
+      `Fixture two\nNew artist: Band 1\n${link("two")}${settings}`,
   );
 
   await publish("one", ["Late band"]);
@@ -126,7 +127,7 @@ test("a retry repeats the message, and a change in between goes into the next on
   await dispatch();
   assert.equal(messages.length, 2);
   assert.deepEqual(messages[0], first);
-  assert.equal(messages[1].text, `artist added: Late band\n${link("one")}`);
+  assert.equal(messages[1].text, `New artist: Late band\n${link("one")}${settings}`);
   assert.notEqual(messages[1].key, first.key);
   await dispatch();
   assert.deepEqual(messages, []);
@@ -148,7 +149,7 @@ test("changes that are no longer followed are left out, and nothing is sent with
   providerStatus = 202;
   await dispatch();
   assert.equal(messages.length, 1);
-  assert.equal(messages[0].text, `2 artists added: Band 2, Band 3\n${link("two")}`);
+  assert.equal(messages[0].text, `New artists (2): Band 2, Band 3\n${link("two")}${settings}`);
   assert.notEqual(messages[0].key, key, "another content must not reuse the key");
   const states = (await deliveries()).map(({ status }) => status);
   assert.deepEqual(states, ["SKIPPED", "SENT", "SENT"]);
@@ -170,9 +171,21 @@ test("immediate alerts of one publication share a message, other festivals keep 
   assert.deepEqual(
     messages.map(({ subject, text }) => [subject, text.split(":")[0]]),
     [
-      ["Fixture one", "2 artists added"],
-      ["Fixture two", "3 artists added"],
+      ["Fixture one", "New artists (2)"],
+      ["Fixture two", "New artists (3)"],
     ],
+  );
+});
+
+test("a message is in the language of the account", async () => {
+  const { id } = await follow("german", "IMMEDIATE");
+  await db.user.update({ where: { id }, data: { language: "de" } });
+  await publish("one", ["Band 1"]);
+  await dispatch();
+  assert.equal(
+    messages[0].text,
+    `Neu im Line-up: Band 1\n${link("one")}\n\n` +
+      "Benachrichtigungen ändern oder beenden: https://loudweekend.eu/notifications/",
   );
 });
 
@@ -184,5 +197,5 @@ test("dispatchers that run at once neither repeat a change nor share out a messa
   await dispatch(4);
   assert.equal(new Set(messages.map(({ to }) => to)).size, names.length);
   assert.equal(messages.length, names.length);
-  for (const { text } of messages) assert.match(text, /^30 artists added: Band 1, .*, Band 30\n/);
+  for (const { text } of messages) assert.match(text, /^New artists \(30\): Band 1, .*, Band 30\n/);
 });

@@ -148,6 +148,7 @@ test("every enabled browser gets the message once, also when one of them needs a
     id: waiting.id,
     title: "Fixture",
     body: "Synthetic only",
+    settings: { label: "Change or stop alerts", url: "https://loudweekend.eu/notifications/" },
   });
 
   requests.clear();

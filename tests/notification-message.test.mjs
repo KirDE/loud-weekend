@@ -11,11 +11,59 @@ const added = (count) =>
 const moved = { kind: "date_changed", field: "startDate", before: "2027-07-01" };
 
 test("a single change keeps its own text", () => {
-  assert.deepEqual(composeMessage("EMAIL", events("one", added(1))), {
+  assert.deepEqual(composeMessage("EMAIL", events("one", added(1)), "en"), {
     title: "Fest one",
-    message: "artist added: Band 0",
+    message: "New artist: Band 0",
     url: url("one"),
+    settings: { label: "Change or stop alerts", url: "https://loudweekend.eu/notifications/" },
   });
+});
+
+test("every kind of change has a text without internal values in each language", () => {
+  const ticket = (before, after) => ({ kind: "ticket_status_changed", before, after });
+  const changes = [
+    { kind: "date_changed", field: "startDate", after: "2027-07-30" },
+    { kind: "date_changed", field: "endDate", after: "2027-08-01" },
+    ticket("unknown", "available"),
+    ticket("available", "low"),
+    ticket("low", "day_tickets_only"),
+    { kind: "timetable_published", after: "2027-07-30 to 2027-08-01" },
+    { kind: "headliner_added", after: "Motörhead" },
+    { kind: "artist_removed", before: "Old band" },
+  ];
+  const text = (language, list = changes) =>
+    composeMessage("EMAIL", events("one", list), language).message.replace(
+      /\s+(?=\p{Pd})|(?<=\p{Pd})\s+/gu,
+      " ",
+    );
+  assert.deepEqual(text("en").split("\n"), [
+    "Dates announced: 30 July – 1 August 2027",
+    "Tickets are on sale.",
+    "Only a few tickets are left.",
+    "The festival pass is sold out.",
+    "The timetable is published.",
+    "New artist: Motörhead",
+    "Cancelled: Old band",
+  ]);
+  assert.deepEqual(text("de").split("\n"), [
+    "Termin steht fest: 30. Juli – 1. August 2027",
+    "Tickets sind im Verkauf.",
+    "Es gibt nur noch wenige Tickets.",
+    "Der Festivalpass ist ausverkauft.",
+    "Der Zeitplan ist veröffentlicht.",
+    "Neu im Line-up: Motörhead",
+    "Abgesagt: Old band",
+  ]);
+  assert.deepEqual(text("ru").split("\n"), [
+    "Объявлены даты: 30 июля – 1 августа 2027 г.",
+    "Билеты в продаже.",
+    "Билеты заканчиваются.",
+    "Абонементы распроданы.",
+    "Расписание опубликовано.",
+    "Новый артист: Motörhead",
+    "Отменено выступление: Old band",
+  ]);
+  assert.equal(text("en", [{ ...moved, after: "2027-07-02" }]), "New dates: 2 July 2027");
 });
 
 test("artists are listed together, after the other changes of their festival", () => {
@@ -24,17 +72,17 @@ test("artists are listed together, after the other changes of their festival", (
     { kind: "artist_removed", before: "Old band" },
     { ...moved, after: "2027-07-02" },
   ];
-  const watched = { ...events("one", added(1))[0], message: "Band 7 — Fest one 2027" };
+  const watched = { ...events("one", added(1))[0], payload: {}, message: "Band 7 — Fest one 2027" };
   // The same event text from two sources counts once.
-  const { message } = composeMessage("EMAIL", [
-    watched,
-    ...events("one", changes),
-    ...events("one", changes),
-  ]);
+  const { message } = composeMessage(
+    "EMAIL",
+    [watched, ...events("one", changes), ...events("one", changes)],
+    "en",
+  );
   assert.equal(
     message,
-    "festival dates moved: 2027-07-02\nBand 7 — Fest one 2027\n" +
-      "2 artists added: Band 0, Band 1\nartist cancelled: Old band",
+    "New dates: 2 July 2027\nBand 7 — Fest one 2027\n" +
+      "New artists (2): Band 0, Band 1\nCancelled: Old band",
   );
 });
 
@@ -45,16 +93,17 @@ for (const [channel, limit] of [
 ])
   test(`${channel}: a long message is cut to the limit and says what is missing`, () => {
     const text = (changes) => {
-      const { title, message, url } = composeMessage(channel, changes);
+      const { title, message, url, settings } = composeMessage(channel, changes, "en");
       const text = [title, message, url].filter(Boolean).join("\n");
-      assert.ok(text.length <= limit, `${text.length} characters`);
-      assert.ok(text.length > limit - 150, `${text.length} characters`);
+      const { length } = `${text}\n${settings.label}\n${settings.url}`;
+      assert.ok(length <= limit, `${length} characters`);
+      assert.ok(length > limit - 150, `${length} characters`);
       return text;
     };
     // One festival: every change is either named or counted, and the link leads to the rest.
     const one = text(events("one", [...added(3000), { ...moved, after: "2027-07-02" }]));
     const [, shown, names, hidden, link] = one.match(
-      /^Fest one\nfestival dates moved: 2027-07-02\n(\d+) artists added: (.+)\nand (\d+) more changes\n(.+)$/,
+      /^Fest one\nNew dates: 2 July 2027\nNew artists \((\d+)\): (.+)\nand (\d+) more changes\n(.+)$/,
     );
     assert.equal(names.split(", ").length, Number(shown));
     assert.equal(Number(shown) + Number(hidden), 3000);
@@ -65,7 +114,9 @@ for (const [channel, limit] of [
     const several = text(slugs.flatMap((slug) => events(slug, added(2000))));
     for (const slug of slugs) {
       const section = several.split("\n\n").find((part) => part.includes(`Fest ${slug}\n`));
-      const [, shown, hidden] = section.match(/(\d+) artists added: .+\nand (\d+) more changes\n/);
+      const [, shown, hidden] = section.match(
+        /New artists \((\d+)\): .+\nand (\d+) more changes\n/,
+      );
       assert.equal(Number(shown) + Number(hidden), 2000);
       assert.ok(section.endsWith(url(slug)));
     }

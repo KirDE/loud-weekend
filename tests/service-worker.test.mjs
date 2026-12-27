@@ -758,13 +758,16 @@ test("a push always shows a notification, and a click opens only a page of this 
     ["Loud Weekend", undefined, undefined],
   ]);
 
-  const click = (url) => run("notificationclick", { notification: { close() {}, data: { url } } });
+  const settings = "https://festivals.test/notifications/";
+  const click = (url, action) =>
+    run("notificationclick", { action, notification: { close() {}, data: { url, settings } } });
   const festival = "https://festivals.test/festivals/a/2027/";
   await click(festival);
   await click("https://elsewhere.test/");
   await click(undefined);
+  await click(festival, "settings");
   const announcements = "https://festivals.test/announcements/";
-  assert.deepEqual(opened, [festival, announcements, announcements]);
+  assert.deepEqual(opened, [festival, announcements, announcements, settings]);
   windows.push({ url: festival, focus: async () => opened.push("focus") });
   await click(festival);
   assert.equal(opened.at(-1), "focus");
