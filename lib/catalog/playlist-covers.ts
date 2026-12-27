@@ -7,11 +7,19 @@ import { isProviderPaused, pauseProvider, pauseUntilQuotaReset } from "./provide
 const design = 1;
 const retryMs = 24 * 60 * 60_000;
 const checkMs = 60 * 60_000;
+/** Longer than the worker lets one upload run. */
+const sendingMs = 11 * 60_000;
 
 /** KEPT waits for another logo, FAILED is tried again. SENT has no clear answer yet and is only read. */
 type Outcome = { status: "APPLIED" | "KEPT" | "FAILED" | "SENT"; reason?: string };
 /** `cover` names the design and the logo that the outcome belongs to, `before` the images shown before the upload. */
-type Cover = Outcome & { cover?: string; before?: string[]; checkedAt: string };
+type Cover = Outcome & {
+  cover?: string;
+  before?: string[];
+  checkedAt: string;
+  /** Until then `openNextEdition` does not archive the edition, because the image is on its way. */
+  sendingUntil?: string;
+};
 type CoverState = { retryAt?: string; playlists: Record<string, Cover> };
 /** Without an image the playlist is only read. */
 type CoverRequest = { url: string; image?: string; before?: string[] };
@@ -91,9 +99,9 @@ export async function applyDuePlaylistCover(
   const [next] = waiting
     ? []
     : due.sort((a, b) => (a.last?.checkedAt ?? "").localeCompare(b.last?.checkedAt ?? ""));
-  const save = async () => {
+  const save = async (tx: Prisma.TransactionClient = db) => {
     const payload = state as unknown as Prisma.InputJsonValue;
-    await db.operationalState.upsert({
+    await tx.operationalState.upsert({
       where: { key },
       create: { key, payload },
       update: { payload },
@@ -130,11 +138,20 @@ export async function applyDuePlaylistCover(
         if (!shown) outcome = { status: "KEPT", reason: "logo_too_small" };
         else if (!shown.images) outcome.reason = shown.reason ?? "cover_failed";
         else {
-          // Stored before the upload: if its answer is lost, the next run reads and does not send again.
-          before = shown.images;
-          outcome = { status: "SENT", reason: "cover_unclear" };
-          record();
-          await save();
+          const images = shown.images;
+          await db.$transaction(async (tx) => {
+            // The lock that a playlist job and the change to the next edition take as well.
+            const { slug } = edition.festival;
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
+            const where = { provider, url, edition: { recordState: "CURRENT" as const } };
+            if (!(await tx.festivalPlaylist.count({ where }))) throw Error("Edition was archived");
+            // Stored before the upload: if its answer is lost, the next run reads and does not send again.
+            before = images;
+            outcome = { status: "SENT", reason: "cover_unclear" };
+            record();
+            state.playlists[url].sendingUntil = new Date(Date.now() + sendingMs).toISOString();
+            await save(tx);
+          });
           const reply = await request({ url, image: image.toString("base64"), before });
           const { reason, unclear } = reply;
           if (unclear) outcome.reason = reason;

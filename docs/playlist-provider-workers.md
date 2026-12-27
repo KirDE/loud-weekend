@@ -134,6 +134,8 @@ WHERE state.key LIKE 'playlist-covers:v1:%' ORDER BY state.key, status, reason;
   `youtube_rejected_403_forbidden` means that the channel may not use custom playlist images.
   `youtube_rejected_403_quotaExceeded` also pauses the YouTube playlist jobs until the quota starts again.
 
+While an image is on its way, the festival cannot change to its next edition. So an archived playlist never gets one.
+
 After a failure the provider gets no cover until `retryAt`, 24 hours later. Then the playlist that waited longest is
 next. A failed cover never makes the run or a playlist job fail.
 

@@ -20,7 +20,7 @@ const stateKey = "playlist-covers:v1:spotify";
 const archivesKey = "playlist-provider-archives-v1";
 const pauseKeys = ["spotify", "youtube_music"].map((name) => `playlist-provider-quota:${name}:v1`);
 
-type Entry = { status: string; reason?: string; checkedAt: string };
+type Entry = { status: string; reason?: string; checkedAt: string; sendingUntil?: string };
 type State = { retryAt?: string; playlists: Record<string, Entry> };
 const readState = async () =>
   (await db.operationalState.findUniqueOrThrow({ where: { key: stateKey } }))
@@ -241,6 +241,23 @@ test("the upload is stored before it is sent", async () => {
     return {};
   });
   assert.equal(stored?.playlists[url].status, "SENT");
+  assert.ok(Date.parse(stored.playlists[url].sendingUntil!) > Date.now() + 600_000);
+  assert.equal((await readState()).playlists[url].sendingUntil, undefined);
+});
+
+test("an edition that closes before the upload keeps its playlist as it is", async () => {
+  const { slug, url } = await playlist({ logo: await logo("#336699") });
+  const calls: boolean[] = [];
+  const result = await applyDuePlaylistCover(db, "spotify", async ({ image }) => {
+    calls.push(image !== undefined);
+    await db.festivalEdition.updateMany({
+      where: { festival: { slug } },
+      data: { recordState: "ARCHIVED" },
+    });
+    return { images: ["mosaic"] };
+  });
+  assert.deepEqual([calls, result?.status], [[false], "FAILED"]);
+  assert.equal("sendingUntil" in (await readState()).playlists[url], false);
 });
 
 test("a cover is sent again only after a read shows that the upload got lost", async () => {

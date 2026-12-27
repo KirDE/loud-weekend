@@ -79,6 +79,11 @@ export async function openNextEdition(tx: Prisma.TransactionClient, change: Edit
     ) OR EXISTS (
       SELECT 1 FROM "CatalogPlaylistRefresh" WHERE "festivalSlug" = ${slug} AND status = 'RUNNING'
         AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'
+    ) OR EXISTS (
+      SELECT 1 FROM "FestivalPlaylist" playlist
+      JOIN "OperationalState" covers ON covers.key = 'playlist-covers:v1:' || playlist.provider
+      WHERE playlist."editionId" = ${finishedId}
+        AND (covers.payload #>> ARRAY['playlists', playlist.url, 'sendingUntil'])::timestamptz > clock_timestamp()
     ) AS busy
   `;
   if (busy)
