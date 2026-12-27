@@ -1,5 +1,6 @@
 import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import { EditionHistory } from "@/components/EditionHistory";
+import { StructuredData } from "@/components/StructuredData";
 import { db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import type { Metadata } from "next";
@@ -68,12 +69,7 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
   const artistSlugs = Object.fromEntries(profiles.map(({ name, slug }) => [name, slug]));
   return (
     <>
-      {event && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(event).replace(/</g, "\\u003c") }}
-        />
-      )}
+      <StructuredData data={event} />
       <FestivalDetail
         overview={overview}
         item={item}

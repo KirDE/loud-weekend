@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import { ArtistDetail } from "@/components/ArtistDetail";
+import { StructuredData } from "@/components/StructuredData";
 import { artistMetadata, joinedArtistPath, readArtistPage } from "@/lib/artist-page";
 import { requestLanguage } from "@/lib/request-language";
+import { artistMusicGroup } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -24,11 +26,14 @@ export default async function ArtistPage({ params }: Props) {
     notFound();
   }
   return (
-    <ArtistDetail
-      artist={data.artist}
-      appearances={data.appearances}
-      pastAppearances={data.pastAppearances}
-      legacySlugs={data.legacySlugs}
-    />
+    <>
+      <StructuredData data={artistMusicGroup(data.artist, data.appearances)} />
+      <ArtistDetail
+        artist={data.artist}
+        appearances={data.appearances}
+        pastAppearances={data.pastAppearances}
+        legacySlugs={data.legacySlugs}
+      />
+    </>
   );
 }

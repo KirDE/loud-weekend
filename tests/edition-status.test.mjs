@@ -12,6 +12,7 @@ import { lineupDayProfileSlugs, lineupProfiles } from "../lib/festival-lineup.ts
 import { editionRecordCompleteness } from "../lib/edition-status.ts";
 import { readEditionHistory } from "../lib/catalog/public-history.ts";
 import { EditionHistory } from "../components/EditionHistory.tsx";
+import { StructuredData } from "../components/StructuredData.tsx";
 import { FestivalEditionContent } from "../components/PublicCatalogPages.tsx";
 import { parseSeasonYear, publicSeasonEditions } from "../lib/catalog/seasons.ts";
 import { canonicalPath, festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
@@ -124,6 +125,7 @@ function loadPage(
     "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent },
     "@/components/PublicCatalogPages": { FestivalEditionContent },
     "@/components/EditionHistory": { EditionHistory },
+    "@/components/StructuredData": { StructuredData },
     "@/lib/catalog/seasons": { parseSeasonYear, publicSeasonEditions },
     "@/lib/db": { db },
     "@/lib/catalog/public-history": {
