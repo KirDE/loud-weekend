@@ -61,6 +61,7 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "Thank you. We are now completely sold out.",
     "All tickets are sold out, but day tickets remain.",
     "All tickets are sold out, except VIP upgrades and camping.",
+    "All tickets are sold out, except VIP, camping, and parking.",
     "Alle Tickets sind ausverkauft, außer Tagestickets.",
     "Sample 2027 – sold out",
     "Update: the festival is sold out!",
@@ -120,6 +121,13 @@ test("years and headings beside the notice do not hide it", () => {
     "<div hidden>2026</div><p>All tickets are sold out.</p>",
     "<h2 hidden>VIP tickets</h2><p>All tickets are sold out.</p>",
     '<div style="display:none"><h2>2026</h2></div><p>All tickets are sold out.</p>',
+    // A date after the check is the date of the festival, not of the message.
+    '<article><time datetime="2027-10-30">30 October</time><p>All tickets are sold out.</p></article>',
+    '<article><time itemprop="startDate" datetime="2027-10-30">30.10.</time><p>All tickets are sold out.</p></article>',
+    "<style>.old{display:none}</style><h2 class=old>2026</h2><p>All tickets are sold out.</p>",
+    "<style>.tab{display:none}.tab.on{display:block}</style><p class='tab on'>All tickets are sold out.</p>",
+    "<style>@media print{p{display:none}}</style><p>All tickets are sold out.</p>",
+    "<style media=print>p{display:none}</style><p>All tickets are sold out.</p>",
   ])
     assert.equal(notice(markup), "All tickets are sold out.", markup);
   assert.equal(notice("<footer>2026<p>All tickets are sold out.</p></footer>"), undefined);
@@ -131,6 +139,9 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<p>All tickets are sold out, except festival passes.</p>",
     "<p>All tickets are sold out,<br>except for the weekend pass.</p>",
     "<p>All tickets are sold out, except VIP and festival passes.</p>",
+    "<p>All tickets are sold out, except VIP and weekend passes.</p>",
+    "<p>All tickets are sold out, except VIP, camping, and weekend passes.</p>",
+    "<p>Alle Tickets sind ausverkauft, außer VIP, Wochenendpässe.</p>",
     "<p>All tickets are sold out, but festival passes remain.</p>",
     "<p>Alle Tickets sind ausverkauft, außer den Festivaltickets.</p>",
     "<p>Tous les billets sont vendus, sauf les pass festival.</p>",
@@ -168,7 +179,11 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<article><h2>Another Fest 2027</h2><p>All tickets are sold out.</p></article>",
     "<h2>News from the Other Open Air</h2><h3>Tickets</h3><p>All tickets are sold out.</p>",
     "<h3>Samstag</h3><p>Alle Tickets sind ausverkauft.</p>",
+    '<article><time itemprop="startDate" datetime="2026-10-30">30.10.</time><p>All tickets are sold out.</p></article>',
     "<p hidden>All tickets are sold out.</p>",
+    "<style>.inactive { display: none }</style><p class=inactive>All tickets are sold out.</p>",
+    "<style>/* a */ @import 'x.css'; a:hover,b::after{display:none} .x p{color:red;visibility:hidden}</style>" +
+      "<div class=x><p>All tickets are sold out.</p></div>",
     '<div style="display:none"><p>All tickets are sold out.</p></div>',
     "<details><p>All tickets are sold out.</p></details>",
     "<details><summary>Tickets</summary><p>All tickets are sold out.</p></details>",

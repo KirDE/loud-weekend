@@ -43,10 +43,11 @@ stored program reports `available` or `low` against such a sentence, the ticket 
 and other facts are published as usual. When none of them changes any more, the check asks for a review that
 quotes the sentence, unless the catalogue already shows the pass as sold out. The way out is a program that
 reads the new state. A [linked announcement](ingestion-persistence.md) is one decision, so there the whole result
-is withheld with this reason. The same applies to a program that reads nothing but the offer.
+is withheld with this reason. The same applies to a program that reads nothing but the offer, and to one whose
+offer is bound directly to its ticket card.
 
 The words of 13 languages are in `lib/ingestion/recipe-program/sold-out-notice.ts`. A sentence counts only as
-a whole statement. Questions, conditions, hidden text and sentences about VIP, camping, parking, day tickets,
+a whole statement. Questions, conditions, text hidden by the page or its own stylesheet, and sentences about VIP, camping, parking, day tickets,
 one price phase, one seller, another festival or another year do not match. Neither does a sentence that leaves
 the ordinary pass on sale, such as "all tickets are sold out, except festival passes". The name of the festival
 comes from its address. The surroundings count too: under a heading that names another festival or only such other

@@ -51,7 +51,8 @@ import {
   verifyRoleBoundStoredCandidate,
   verifyStoredCandidate,
 } from "./stored-verification.ts";
-import { withoutContradictedTickets } from "./sold-out-notice.ts";
+import { contradictingNotice, soldOutReview } from "./sold-out-notice.ts";
+import { storedVerificationDiagnostic } from "./withheld-candidate.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 import { editionFactsAuthority, verifyEditionFactsEvidence } from "./edition-facts-evidence.ts";
 
@@ -834,17 +835,18 @@ export function verifyProgramCandidateEvidence(
       adapter: "recipe-program",
     });
   }
-  const kept = withoutContradictedTickets(
-    { status: "verified", candidate, fields, verifiedEvidence },
-    documents,
-    authority,
-  );
-  if (kept.status === "diagnostic") return kept;
+  // The review of this path knows only a result as a whole, so a contradiction withholds all of it.
+  const notice = contradictingNotice(candidate, documents, authority);
+  if (notice)
+    return storedVerificationDiagnostic({
+      ...candidate,
+      warnings: [...candidate.warnings, soldOutReview(notice)],
+    });
   return {
     status: "verified" as const,
-    candidate: kept.candidate,
-    fields: kept.fields,
-    verifiedEvidence: kept.verifiedEvidence,
+    candidate,
+    fields,
+    verifiedEvidence,
     ...(title && { catalogueTitleInterval: title.interval }),
   };
 }

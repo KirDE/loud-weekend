@@ -247,7 +247,6 @@ const rules = languages.map(
     return {
       sold: new RegExp(`\\b(?:${sold})\\b`),
       condition: new RegExp(`\\b(?:${condition})\\b`),
-      pass: new RegExp(`\\b(?:${pass})\\b`),
       except: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${except})\\b(.*)`),
       but: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${but})\\b.*\\b(?:${pass})\\b`),
       notice: new RegExp(
@@ -266,6 +265,52 @@ function festivalName(slug: string) {
 }
 
 const hidden = "dialog:not([open]),select,textarea";
+
+/** The rules of a stylesheet without comments and without blocks for one medium, such as print. */
+function styleRules(css: string) {
+  const rules: { selector: string; body: string }[] = [];
+  let depth = 0;
+  let selector = "";
+  for (const part of css.replace(/\/\*[\s\S]*?\*\//gu, "").split(/(?=[{}])/u)) {
+    const text = part.replace(/^[{}]/u, "");
+    if (part.startsWith("{")) {
+      if (depth === 0 && !selector.startsWith("@")) rules.push({ selector, body: text });
+      depth += 1;
+    } else {
+      if (part.startsWith("}")) depth = Math.max(0, depth - 1);
+      // A statement such as @import ends with a semicolon.
+      if (depth === 0) selector = text.slice(text.lastIndexOf(";") + 1).trim();
+    }
+  }
+  return rules;
+}
+
+/** Take away what the stylesheets inside the page hide. A later rule can show a part again. */
+function removeHiddenByStyle(html: ReturnType<typeof loadPage>) {
+  const css = html("style:not([media]),style[media=all],style[media=screen]");
+  const hiddenParts = new Set<AnyNode>();
+  for (const { selector, body } of styleRules(
+    css
+      .toArray()
+      .map((style) => html(style).text())
+      .join("\n"),
+  )) {
+    const [, value] = body.match(/(?:^|[;\s])(?:display|visibility)\s*:\s*([a-z-]+)/iu) ?? [];
+    if (!value) continue;
+    const hides = /^(?:none|hidden|collapse)$/iu.test(value);
+    if (!hides && !hiddenParts.size) continue;
+    try {
+      const scope = hides ? html(selector) : html([...hiddenParts]).filter(selector);
+      for (const part of scope.toArray()) {
+        if (hides) hiddenParts.add(part);
+        else hiddenParts.delete(part);
+      }
+    } catch {
+      // A state such as :hover has no place in a captured page.
+    }
+  }
+  html([...hiddenParts]).remove();
+}
 
 /** The visible text of each block, read once and in the order of the page. */
 function visibleBlocks(html: ReturnType<typeof loadPage>) {
@@ -306,10 +351,17 @@ function visibleBlocks(html: ReturnType<typeof loadPage>) {
 const MAX_NEARBY_TEXT = 1500;
 const headings = "h1,h2,h3,h4,h5,h6";
 
-/** Tickets go on sale after the last festival summer, so a post from autumn is about the next edition. */
-function seasonOf(datetime: string) {
+/**
+ * Tickets go on sale after the last festival summer, so a post from autumn is about the next edition.
+ * A date of the event itself, or one after the check, is no publication date and keeps its year.
+ */
+function seasonOf(time: ReturnType<ReturnType<typeof loadPage>>, checkedAt: string) {
+  const datetime = time.attr("datetime")!.trim();
   const [, year, month] = datetime.match(/^(20\d{2})-(\d{2})/u) ?? [];
-  return year ? String(Number(year) + (Number(month) >= 9 ? 1 : 0)) : datetime;
+  if (!year) return datetime;
+  const ofEvent = /\b(?:start|end)Date\b/iu.test(time.attr("itemprop") ?? "");
+  const published = !ofEvent && datetime.slice(0, 10) <= checkedAt.slice(0, 10);
+  return String(Number(year) + (published && Number(month) >= 9 ? 1 : 0));
 }
 
 const beside = "footer,nav,aside";
@@ -327,7 +379,7 @@ function contentOf(html: ReturnType<typeof loadPage>, node: AnyNode) {
 }
 
 /** The years in a text and its dates. A long article counts with its headings and dates only. */
-function yearsIn(html: ReturnType<typeof loadPage>, node: AnyNode) {
+function yearsIn(html: ReturnType<typeof loadPage>, node: AnyNode, checkedAt: string) {
   const nearby = contentOf(html, node);
   const text = nearby.text().replace(/\s+/gu, " ").replace(copyright, "");
   const long = text.length > MAX_NEARBY_TEXT;
@@ -336,7 +388,7 @@ function yearsIn(html: ReturnType<typeof loadPage>, node: AnyNode) {
     ...nearby
       .find("time[datetime]")
       .toArray()
-      .map((time) => seasonOf(html(time).attr("datetime")!.trim())),
+      .map((time) => seasonOf(html(time), checkedAt)),
     ...(long ? [] : [text]),
   ].join(" ");
   return named.match(/(?<!\d)20\d{2}(?!\d)/gu);
@@ -393,8 +445,11 @@ function headingsBefore(html: ReturnType<typeof loadPage>, branch: AnyNode) {
 
 /** Whether a title names tickets, but not the ordinary pass, as in "VIP and camping". */
 function namesOtherTickets(title: string, read: (text: string) => string) {
-  const products = title.split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/iu);
-  return products.every((product) => otherTicket.test(read(product)));
+  const products = title
+    .split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/iu)
+    .map(read)
+    .filter(Boolean);
+  return products.length > 0 && products.every((product) => otherTicket.test(product));
 }
 
 /**
@@ -405,14 +460,14 @@ function belongsToOtherOffer(
   html: ReturnType<typeof loadPage>,
   node: AnyNode,
   read: (text: string) => string,
-  editionYear: number,
+  { editionYear, checkedAt }: { editionYear: number; checkedAt: string },
 ) {
   // A notice in a heading belongs under the headings above its own level, not under its neighbour.
   const own = html(node).closest(headings).prop("tagName");
   let level = own ? Number(own.slice(1)) : 7;
   let years: string[] | null = null;
   const otherYear = (part: AnyNode) => {
-    years ??= yearsIn(html, part);
+    years ??= yearsIn(html, part, checkedAt);
     return years !== null && !years.includes(String(editionYear));
   };
   for (
@@ -463,11 +518,14 @@ function underOtherTitle(before: string, read: (text: string) => string) {
 }
 
 /** Whether the ordinary pass is left: "sold out, except festival passes", but not "sold out, except VIP". */
-function leavesPass(words: string, { pass, except, but }: (typeof rules)[number]) {
+function leavesPass(text: string, { except, but }: (typeof rules)[number]) {
+  // The commas stay, because every ticket of the list counts.
+  const words = text
+    .split(/[&,/+|]/u)
+    .map(plain)
+    .join(" , ");
   const others = except.exec(words)?.[1];
-  return (
-    but.test(words) || (others !== undefined && (pass.test(others) || !otherTicket.test(others)))
-  );
+  return but.test(words) || (others !== undefined && !namesOtherTickets(others, plain));
 }
 
 /** A visible sentence which says that the whole festival or its ordinary pass is sold out. */
@@ -476,6 +534,7 @@ function soldOutSentence(
   { festivalSlug, editionYear }: { festivalSlug: string; editionYear: number },
 ) {
   const html = loadPage(document.body);
+  removeHiddenByStyle(html);
   const name = festivalName(festivalSlug);
   const year = new RegExp(`\\b${editionYear}\\b`, "g");
   const read = (text: string) => plain(text).replace(year, YEAR).replace(name, NAME);
@@ -496,10 +555,10 @@ function soldOutSentence(
             !rule.condition.test(whole) &&
             statements(sentence, read).some((statement) => rule.notice.test(statement)) &&
             // An exception can stand on the next line.
-            !leavesPass(plain(wrapped.slice(start, start + 1000)), rule),
+            !leavesPass(wrapped.slice(start, start + 1000), rule),
         );
         if (!found || underOtherTitle(wrapped.slice(0, start), read)) continue;
-        if (!belongsToOtherOffer(html, node, read, editionYear))
+        if (!belongsToOtherOffer(html, node, read, { editionYear, checkedAt: document.observedAt }))
           return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
       }
     }
