@@ -56,7 +56,7 @@
       <p id="offline-help">
         Reconnect to refresh festival and timetable data. Saved data may be outdated.
       </p>
-      <p><a id="offline-home" href="/en/">Open the festival list</a></p>
+      <p><a id="offline-home" href="/">Open the festival list</a></p>
       <section id="trips" aria-labelledby="trips-title">
         <h2 id="trips-title"></h2>
         <div id="trip-list"></div>
@@ -80,19 +80,18 @@
         saveOfflineTrip,
         offlinePageCopy,
         showOfflineCatalog,
-      } = await import(`${base}offline-trips.mjs?shell=15`);
+      } = await import(`${base}offline-trips.mjs?shell=16`);
       const language = (() => {
-        const routeLocale = location.pathname.slice(base.length).split("/")[0];
-        if (routeLocale === "en" || routeLocale === "de" || routeLocale === "ru")
-          return routeLocale;
+        const languages = ["en", "de", "ru"];
         try {
-          const saved = localStorage.getItem("festival-radar-language");
-          if (saved === "en" || saved === "de" || saved === "ru") return saved;
+          // The website stores the language that it showed last.
+          const shown = localStorage.getItem("loud-weekend-offline-language");
+          if (languages.includes(shown)) return shown;
         } catch {
           /* Browser storage may be unavailable. */
         }
-        const locale = navigator.language.split("-")[0];
-        return locale === "de" || locale === "ru" ? locale : "en";
+        const accepted = navigator.languages.map((value) => value.toLowerCase().split("-")[0]);
+        return accepted.find((value) => languages.includes(value)) ?? "en";
       })();
       const shell = offlinePageCopy[language];
       document.documentElement.lang = language;
@@ -101,7 +100,7 @@
       document.getElementById("offline-help").textContent = shell.help;
       const home = document.getElementById("offline-home");
       home.textContent = shell.home;
-      home.href = `${base}${language}/`;
+      home.href = base;
       document.getElementById("catalog-status").textContent = shell.loading;
       document.getElementById("catalog").setAttribute("aria-label", shell.catalog);
       void showOfflineCatalog(document, fetch, base, language);

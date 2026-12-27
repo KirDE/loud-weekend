@@ -6,7 +6,7 @@ import { encrypt } from "@/lib/secrets";
 import { spotifyConfig, spotifyDeadline, spotifyEndpoints } from "@/lib/spotify";
 import { error } from "@/lib/api";
 
-import { spotifyPlannerLanguage, spotifyPlannerReturn } from "@/lib/spotify-planner-return";
+import { spotifyPlannerReturn } from "@/lib/spotify-planner-return";
 
 const tokenReply = z.object({
   access_token: z.string().min(1),
@@ -18,13 +18,13 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const jar = await cookies();
   const expectedState = jar.get("spotify_oauth_state")?.value;
-  const language = spotifyPlannerLanguage(jar.get("spotify_planner_language")?.value);
+  const planner = jar.has("spotify_planner");
   const base = process.env.APP_URL || url.origin;
   jar.delete("spotify_oauth_state");
-  jar.delete("spotify_planner_language");
+  jar.delete("spotify_planner");
   const user = await currentUser();
   if (!user) {
-    if (language) return spotifyPlannerReturn(language, "signin", base);
+    if (planner) return spotifyPlannerReturn("signin", base);
     return error("Authentication required.", 401);
   }
   if (
@@ -32,11 +32,11 @@ export async function GET(request: Request) {
     url.searchParams.get("state") !== expectedState ||
     !url.searchParams.get("code")
   ) {
-    if (language) return spotifyPlannerReturn(language, "failed", base);
+    if (planner) return spotifyPlannerReturn("failed", base);
     return error("Invalid Spotify OAuth response.", 400);
   }
   const failed = (message: string) =>
-    language ? spotifyPlannerReturn(language, "failed", base) : error(message, 502);
+    planner ? spotifyPlannerReturn("failed", base) : error(message, 502);
   try {
     const config = spotifyConfig();
     const endpoints = spotifyEndpoints();
@@ -80,6 +80,6 @@ export async function GET(request: Request) {
     });
     return failed("Spotify authorization failed.");
   }
-  if (language) return spotifyPlannerReturn(language, "connected", base);
+  if (planner) return spotifyPlannerReturn("connected", base);
   return Response.redirect(new URL("/?spotify=connected", base));
 }

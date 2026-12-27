@@ -12,12 +12,12 @@ import { renderSocialPreview } from "../lib/render-social-preview.ts";
 test("locale and edition are encoded in matching Open Graph and Twitter images", () => {
   const metadata = socialPreviewMetadata(
     { kind: "festivals", slug: "festival", name: "Test & Fest", year: 2028 },
-    "/de/festivals/festival/",
+    "/festivals/festival/",
     "de",
   );
   const image = metadata.openGraph.images[0];
   assert.match(image.url, /\/api\/social\/de\/festivals\/festival\/2028\/$/);
-  assert.equal(metadata.openGraph.url, "https://loudweekend.eu/de/festivals/festival/");
+  assert.equal(metadata.openGraph.url, "https://loudweekend.eu/festivals/festival/");
   assert.equal(image.alt, "Festival: Test & Fest · 2028");
   assert.equal(image.width, 1200);
   assert.equal(image.height, 630);
@@ -25,7 +25,7 @@ test("locale and edition are encoded in matching Open Graph and Twitter images",
   assert.equal(metadata.twitter.card, "summary_large_image");
   const artist = socialPreviewMetadata(
     { kind: "artists", slug: "act", name: "Акт" },
-    "/ru/artists/act/",
+    "/artists/act/",
     "ru",
   );
   assert.match(artist.openGraph.images[0].url, /\/api\/social\/ru\/artists\/act\/$/);

@@ -181,7 +181,7 @@ for (const language of ["en", "de", "ru"] as const) {
         </LanguageProvider>,
       );
     };
-    const href = `href="/${language}/festivals/${festival.slug}/2028`;
+    const href = `href="/festivals/${festival.slug}/2028`;
     const labels = {
       en: "Open 2028 edition",
       de: "Ausgabe 2028 öffnen",
@@ -189,10 +189,7 @@ for (const language of ["en", "de", "ru"] as const) {
     };
     const link = new RegExp(`<a\\b(?=[^>]*${href}/?")[^>]*>${labels[language]}</a>`);
     assert.match(render(2028), link);
-    assert.doesNotMatch(
-      render(),
-      new RegExp(`href="/${language}/festivals/${festival.slug}/[0-9]{4}/?"`),
-    );
+    assert.doesNotMatch(render(), new RegExp(`href="/festivals/${festival.slug}/[0-9]{4}/?"`));
   });
 }
 

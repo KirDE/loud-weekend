@@ -1,15 +1,15 @@
 import { publicSeasonEditions, seasonYears } from "@/lib/catalog/seasons";
 import { HomeCatalogue } from "@/components/HomeCatalogue";
 import { getHomeCatalog, homeMetadata } from "@/lib/home-metadata";
-import { localizedAlternates } from "@/lib/seo";
+import { requestLanguage } from "@/lib/request-language";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata() {
-  const { festivals } = await getHomeCatalog();
+  const [language, { festivals }] = await Promise.all([requestLanguage(), getHomeCatalog()]);
   return {
-    ...homeMetadata("en", festivals),
-    alternates: { canonical: "/", languages: localizedAlternates("/") },
+    ...homeMetadata(language, festivals),
+    alternates: { canonical: "/" },
   };
 }
 

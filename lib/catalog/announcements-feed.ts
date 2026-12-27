@@ -34,7 +34,7 @@ export function announcementsFeed(entries: Announcement[]) {
   <updated>${entries[0].publishedAt}</updated>
   <author><name>Loud Weekend</name></author>
   <link rel="self" type="application/atom+xml" href="${announcementsFeedUrl}"/>
-  <link href="${absolutePublicUrl("/en/announcements/")}"/>
+  <link href="${absolutePublicUrl("/announcements/")}"/>
 ${items.join("")}</feed>
 `;
 }

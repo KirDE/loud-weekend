@@ -6,6 +6,7 @@ const cookieAuthenticatedMutations = [
   "app/api/auth/email-verification/confirm/route.ts",
   "app/api/auth/email-verification/request/route.ts",
   "app/api/auth/google/route.ts",
+  "app/api/auth/language/route.ts",
   "app/api/auth/login/route.ts",
   "app/api/auth/logout/route.ts",
   "app/api/auth/passkey/route.ts",

@@ -348,7 +348,7 @@ export function PlannerPage({
   const [access, setAccess] = useState<SpotifyAccess>("checking");
   const [accessAttempt, setAccessAttempt] = useState(0);
   const [connectFailed, setConnectFailed] = useState(false);
-  const connectHref = `/api/spotify/connect/?planner=${language}`;
+  const connectHref = "/api/spotify/connect/?planner=1";
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -615,13 +615,13 @@ export function PlannerPage({
             {{ en: "Group trips", de: "Gruppenreisen", ru: "Групповые поездки" }[language]}
           </Link>
           {" · "}
-          <Link className="textLink" href={`/${language}/announcements/`}>
+          <Link className="textLink" href="/announcements/">
             {publicHistoryCopy[language].timeline}
           </Link>
           {alertsAvailable && (
             <>
               {" · "}
-              <Link className="textLink" href={`/${language}/notifications/`}>
+              <Link className="textLink" href="/notifications/">
                 {t.alerts}
               </Link>
             </>
@@ -893,7 +893,7 @@ export function PlannerPage({
             )}
           </section>
           <section className="plannerSection">
-            <Link className="outlineButton" href={`/${language}/planner/artists/`}>
+            <Link className="outlineButton" href="/planner/artists/">
               {t.favorites}
             </Link>
             {!!p.favoriteArtists.length && (

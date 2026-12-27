@@ -184,6 +184,8 @@ model User {
   updatedAt                 DateTime                   @updatedAt
   role                      UserRole                   @default(USER)
   emailVerifiedAt           DateTime?
+  /// A supported page language. NULL: no setting, the browser decides.
+  language                  String?
   sessions                  Session[]
   documents                 SyncDocument[]
   runningOrders             RunningOrder[]

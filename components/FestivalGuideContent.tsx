@@ -38,7 +38,6 @@ export function FestivalGuideContent({ topic, items }: { topic: GuideTopic; item
   const { language, locale } = useLanguage();
   const copy = festivalGuides[topic][language];
   const text = labels[language];
-  const prefix = `/${language}`;
   return (
     <article className="directoryPage" lang={language}>
       <h1>{copy.title}</h1>
@@ -58,10 +57,8 @@ export function FestivalGuideContent({ topic, items }: { topic: GuideTopic; item
           <ul>
             {items.map((item) => (
               <li key={`${item.slug}:${item.editionYear}`}>
-                <Link href={`${prefix}/festivals/${item.slug}/${item.editionYear}/`}>
-                  {item.name}
-                </Link>{" "}
-                — {formatFestivalDateRange(item, locale, "")}
+                <Link href={`/festivals/${item.slug}/${item.editionYear}/`}>{item.name}</Link> —{" "}
+                {formatFestivalDateRange(item, locale, "")}
               </li>
             ))}
           </ul>
@@ -69,7 +66,7 @@ export function FestivalGuideContent({ topic, items }: { topic: GuideTopic; item
           <p>{text.empty}</p>
         )}
       </section>
-      <Link href={`${prefix}/`}>{text.browse}</Link>
+      <Link href="/">{text.browse}</Link>
     </article>
   );
 }

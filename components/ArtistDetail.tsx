@@ -132,7 +132,7 @@ export function ArtistDetail({
         )}
       </section>
       <div className="artistActions">
-        <Link href={`/${language}/announcements/?artist=${encodeURIComponent(artist.slug)}`}>
+        <Link href={`/announcements/?artist=${encodeURIComponent(artist.slug)}`}>
           {publicHistoryCopy[language].artistTimeline}
         </Link>
         {artist.links

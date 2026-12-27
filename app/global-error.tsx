@@ -1,20 +1,20 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { ErrorPage } from "@/components/ErrorPage";
 import { LanguageProvider } from "@/components/LanguageProvider";
-import { isLanguage } from "@/lib/language-preference";
+import { chooseLanguage, isLanguage, savedChoice } from "@/lib/language-preference";
 import { fontVariables } from "./fonts";
 import "./globals.css";
 
 /** Replaces the root layout when the layout itself fails, so it uses as little of it as possible. */
 export default function GlobalError({ error }: { error: unknown }) {
-  // The language that proxy.ts gives this address. A saved choice still wins in the provider.
-  const prefix = usePathname()?.split("/")[1];
-  const language = isLanguage(prefix) ? prefix : "en";
   // Browser errors lead here, but a build may also render this file without a document.
-  const cookies = typeof document === "undefined" ? "" : document.cookie;
-  const theme = /(?:^|; )lw_theme=dark/.test(cookies) ? "dark" : "light";
+  const page = typeof document === "undefined" ? undefined : document;
+  const shown = page?.documentElement.lang;
+  const language = isLanguage(shown)
+    ? shown
+    : chooseLanguage(null, savedChoice(), page ? navigator.languages.join() : null);
+  const theme = /(?:^|; )lw_theme=dark/.test(page?.cookie ?? "") ? "dark" : "light";
   return (
     <html lang={language} data-theme={theme} className={fontVariables}>
       <body>

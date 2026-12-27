@@ -58,10 +58,8 @@ async function isPage(database: PrismaClient, page: string[]) {
 }
 
 /** Anyone can report any path. Paths that are not a page share one row, so the table stays bounded. */
-export async function countedPath(database: PrismaClient, path: string, locale: string) {
+export async function countedPath(database: PrismaClient, path: string) {
   const segments = path.split("/").filter(Boolean);
-  // The browser reports a language prefix as the locale too, so another prefix is not a real view.
-  const page = segments[0] === locale ? segments.slice(1) : segments;
-  const known = /^[a-z0-9/-]+$/.test(path) && (await isPage(database, page));
+  const known = /^[a-z0-9/-]+$/.test(path) && (await isPage(database, segments));
   return known ? ["", ...segments, ""].join("/") : "/other/";
 }

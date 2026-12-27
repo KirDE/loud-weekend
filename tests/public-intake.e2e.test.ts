@@ -144,36 +144,36 @@ test("page views get a row for every real page and one shared row for all other 
 
   const pages = [
     "/",
-    "/de/",
-    "/de/about/",
+    "/about/",
     "/planner/artists/",
-    `/de/festivals/${slug}/`,
+    `/festivals/${slug}/`,
     `/festivals/${slug}/2093/`,
-    `/de/artists/${slug}/`,
-    "/de/editions/2093/",
-    "/de/guides/germany/",
+    `/artists/${slug}/`,
+    "/editions/2093/",
+    "/guides/germany/",
     "/countries/qx/",
     "/months/07/",
     `/admin/sources/${source.id}/`,
   ];
   for (const path of pages) await view(path);
-  for (const spelling of ["/de/about", "/de/about//"]) await view(spelling);
+  for (const spelling of ["/about", "/about//"]) await view(spelling);
   const unknown = [
     `/${"z".repeat(480)}/`,
-    "/en/about/",
-    "/de/festivals/",
-    `/de/festivals/${slug}-unknown/`,
+    // Pages that were open during the change of the addresses can still report one with a language.
+    "/de/about/",
+    "/festivals/",
+    `/festivals/${slug}-unknown/`,
     `/festivals/${slug}/2094/`,
     `/festivals/${slug}/2093/extra/`,
-    `/de/artists/${slug}-unknown/`,
-    "/de/editions/2094/",
-    "/de/guides/unknown/",
+    `/artists/${slug}-unknown/`,
+    "/editions/2094/",
+    "/guides/unknown/",
     "/countries/QX/",
     "/countries/qy/",
     "/months/13/",
     "/admin/sources/",
     "/admin/sources/unknown/",
-    "/de/festivals/\0/",
+    "/festivals/\0/",
   ];
   await Promise.all(unknown.map(view));
 
@@ -182,7 +182,7 @@ test("page views get a row for every real page and one shared row for all other 
     select: { path: true, views: true },
   });
   assert.deepEqual(Object.fromEntries(rows.map(({ path, views }) => [path, views])), {
-    ...Object.fromEntries(pages.map((path) => [path, path === "/de/about/" ? 3 : 1])),
+    ...Object.fromEntries(pages.map((path) => [path, path === "/about/" ? 3 : 1])),
     "/other/": unknown.length,
   });
 });
@@ -190,12 +190,7 @@ test("page views get a row for every real page and one shared row for all other 
 test("the list of pages with their own row follows the routes of the application", () => {
   const routes = readdirSync("app", { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith("page.tsx"))
-    .map((file) =>
-      file
-        .replaceAll("\\", "/")
-        .replace(/^\[lang\]\//, "")
-        .replace(/\/?page\.tsx$/, ""),
-    );
+    .map((file) => file.replaceAll("\\", "/").replace(/\/?page\.tsx$/, ""));
   const unique = [...new Set(routes)].sort();
   assert.deepEqual(
     unique.filter((route) => !route.includes("[")),

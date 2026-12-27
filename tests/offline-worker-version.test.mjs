@@ -7,8 +7,8 @@ import vm from "node:vm";
 // The installed worker serves these files until its own version changes. After a change to one of them,
 // raise VERSION in public/sw.js and ?shell= in public/offline.html, then record the new pair here.
 const released = {
-  version: "15",
-  digest: "9cf840ef4daae05d2175a701ad299bed952ac73831625b9b801203ccb51507b2",
+  version: "16",
+  digest: "bcbae894b77458376be5443da092b76ccbe2d68a60deb9c426016a533f97e790",
 };
 
 const publicFile = (path) => readFile(new URL(`../public${path}`, import.meta.url), "latin1");

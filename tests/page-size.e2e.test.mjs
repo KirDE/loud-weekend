@@ -7,9 +7,9 @@ import "./support/seed-large-catalogue.mjs";
 
 // Uncompressed HTML of the production build. docs/performance/catalogue-mobile.md explains the limits.
 const budgets = {
-  "/en/": 600_000,
-  "/en/festivals/mobile-fest-1/": 50_000,
-  "/en/festivals/mobile-fest-100/": 530_000,
+  "/": 600_000,
+  "/festivals/mobile-fest-1/": 50_000,
+  "/festivals/mobile-fest-100/": 530_000,
   "/countries/de/": 290_000,
   "/months/07/": 290_000,
 };
@@ -24,7 +24,7 @@ test.before(async () => {
   );
   for (let attempt = 0; attempt < 120 && app.exitCode === null; attempt++) {
     try {
-      if ((await fetch(origin + "/en/about/", { signal: AbortSignal.timeout(1_000) })).ok) return;
+      if ((await fetch(origin + "/about/", { signal: AbortSignal.timeout(1_000) })).ok) return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250));
   }

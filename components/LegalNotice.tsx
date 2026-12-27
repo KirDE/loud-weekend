@@ -1,43 +1,25 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { isLanguage } from "@/lib/language-preference";
 import { legalNotices, type LegalPage } from "@/lib/legal-notices";
 import { legalLabels } from "@/lib/privacy-copy";
+import { requestLanguage } from "@/lib/request-language";
 
-export type LocalizedPageProps = { params: Promise<{ lang: string }> };
-
-export function localizedNoticeAlternates(lang: string, page: LegalPage | "account-data") {
+export async function noticeMetadata(page: LegalPage): Promise<Metadata> {
+  if (!legalNotices()) notFound();
   return {
-    canonical: `/${lang}/${page}/`,
-    languages: {
-      en: `/en/${page}/`,
-      de: `/de/${page}/`,
-      ru: `/ru/${page}/`,
-      "x-default": `/en/${page}/`,
-    },
+    title: legalLabels[await requestLanguage()][page],
+    alternates: { canonical: `/${page}/` },
   };
 }
 
-export async function noticeMetadata(
-  { params }: LocalizedPageProps,
-  page: LegalPage,
-): Promise<Metadata> {
-  const { lang } = await params;
-  if (!isLanguage(lang) || !legalNotices()) notFound();
-  return {
-    title: legalLabels[lang][page],
-    alternates: localizedNoticeAlternates(lang, page),
-  };
-}
-
-export async function LegalNotice({ params, page }: LocalizedPageProps & { page: LegalPage }) {
-  const { lang } = await params;
+export async function LegalNotice({ page }: { page: LegalPage }) {
   const notices = legalNotices();
-  if (!isLanguage(lang) || !notices) notFound();
-  const content = notices[lang];
+  if (!notices) notFound();
+  const language = await requestLanguage();
+  const content = notices[language];
   return (
-    <article className="siteInformation" lang={lang}>
-      <h1>{legalLabels[lang][page]}</h1>
+    <article className="siteInformation" lang={language}>
+      <h1>{legalLabels[language][page]}</h1>
       {page === "impressum"
         ? content.impressum.map((paragraph, index) => <p key={index}>{paragraph}</p>)
         : content.privacy.map((section, index) => (

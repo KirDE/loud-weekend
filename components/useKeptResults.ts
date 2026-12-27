@@ -44,8 +44,7 @@ export function clearKeptResults() {
 
 /** The comparison and the expanded list of one results page, kept until the tab is closed. */
 export function useKeptResults(festivals: readonly { slug: string }[]) {
-  const page = (usePathname() ?? "").replace(/^\/(?:en|de|ru)(?=\/|$)/, "");
-  const key = keyPrefix + page;
+  const key = keyPrefix + (usePathname() ?? "");
   const [selected, setSelected] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<Expanded>();
   const [restored, setRestored] = useState(false);

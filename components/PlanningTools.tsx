@@ -202,7 +202,7 @@ export function PlanningTools({
           <h3>{reasons.title}</h3>
           {similar.map(({ festival, shared, favoriteCount, sharedGenres, gapDays, distance }) => (
             <Link
-              href={`/${language}/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
+              href={`/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
               key={festival.slug}
             >
               <strong>{festival.name}</strong>

@@ -15,17 +15,17 @@ test("all indexable route classes define self-canonical metadata", async () => {
     "months/[month]",
     "archive",
     "submit",
-    "[lang]",
     "festivals/[slug]/[year]",
   ];
   for (const route of routes) {
     const source = await readFile(new URL(`../app/${route}/page.tsx`, import.meta.url), "utf8");
     assert.match(source, route.startsWith("artists") ? /artistMetadata/ : /canonical/);
   }
-  for (const route of ["editions/[year]", "[lang]/editions/[year]"]) {
-    const source = await readFile(new URL(`../app/${route}/page.tsx`, import.meta.url), "utf8");
-    assert.match(source, /seasonMetadata\(/);
-  }
+  const editions = await readFile(
+    new URL("../app/editions/[year]/page.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(editions, /seasonMetadata\(/);
   const seasonPage = await readFile(new URL("../lib/season-page.tsx", import.meta.url), "utf8");
   assert.match(seasonPage, /canonical:/);
 });
@@ -56,7 +56,7 @@ test("Dated MusicEvent never turns aggregate stock into a priced offer", () => {
   assert.equal(event.offers, undefined);
   assert.equal(event.location.address.addressLocality, festival.city);
   assert.deepEqual(event.performer, [{ "@type": "MusicGroup", name: "Sample Artist" }]);
-  assert.equal(event.url, "https://loudweekend.eu/de/festivals/synthetic-fest/");
+  assert.equal(event.url, "https://loudweekend.eu/festivals/synthetic-fest/");
   const soldOut = festivalMusicEvent({
     ...festival,
     ticketStatus: "sold_out",
@@ -119,7 +119,7 @@ test("festival descriptions do not invent missing edition, dates, locality or ac
 test("exact-edition schema preserves its year URL and unknown offers", () => {
   const path = `/festivals/${festival.slug}/2027`;
   const event = festivalMusicEvent(festival, "ru", path);
-  assert.equal(event.url, "https://loudweekend.eu/ru/festivals/synthetic-fest/2027/");
+  assert.equal(event.url, "https://loudweekend.eu/festivals/synthetic-fest/2027/");
   assert.deepEqual(event.performer, festivalMusicEvent(festival).performer);
   assert.equal(event.offers, undefined);
 });
@@ -149,10 +149,10 @@ test("event and social URLs share the configured deployment base path", () => {
       const event = festivalMusicEvent(festival, language, path);
       const social = socialPreviewMetadata(
         { kind: "festivals", slug: festival.slug, name: festival.name, year: 2027 },
-        `/${language}${path}`,
+        path,
         language,
       );
-      assert.equal(event.url, `https://loudweekend.eu/preview/${language}${path}`);
+      assert.equal(event.url, `https://loudweekend.eu/preview${path}`);
       assert.equal(event.url, social.openGraph.url);
       assert.deepEqual(event.image, [social.openGraph.images[0].url]);
       assert.match(social.openGraph.images[0].url, /\/preview\/api\/social\//);

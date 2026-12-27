@@ -36,14 +36,14 @@ for (const locale of ["en", "de", "ru"]) {
 
   test(`related festival links use the persisted edition year in ${locale}`, () => {
     const html = render(recommendation);
-    assert.ok(html.includes(`href="/${locale}/festivals/related/2028/"`));
-    assert.ok(!html.includes(`href="/${locale}/festivals/related"`));
+    assert.ok(html.includes('href="/festivals/related/2028/"'));
+    assert.ok(!html.includes('href="/festivals/related"'));
   });
 
   test(`related festivals must have a recorded matching edition in ${locale}`, () => {
     for (const editionYear of [undefined, 2027]) {
       const html = render({ ...recommendation, editionYear });
-      assert.ok(!html.includes(`href="/${locale}/festivals/related`));
+      assert.ok(!html.includes('href="/festivals/related'));
       assert.ok(!html.includes(recommendation.name));
     }
   });

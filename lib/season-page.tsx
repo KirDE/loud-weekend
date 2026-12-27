@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EditionYearContent } from "@/components/PublicCatalogPages";
 import { hasArchiveRecords } from "@/lib/catalog/browse";
-import type { SupportedLanguage } from "@/lib/catalog/public";
 import { parseSeasonYear, publicSeasonEditions, seasonYears } from "@/lib/catalog/seasons";
 import { getHomeCatalog } from "@/lib/home-metadata";
+import type { Language } from "@/lib/language-preference";
 
 async function readSeason(rawYear: string) {
   const year = parseSeasonYear(rawYear);
@@ -21,12 +21,8 @@ async function readSeason(rawYear: string) {
   };
 }
 
-export async function seasonMetadata(
-  rawYear: string,
-  language?: SupportedLanguage,
-): Promise<Metadata> {
+export async function seasonMetadata(rawYear: string, language: Language): Promise<Metadata> {
   const { year } = await readSeason(rawYear);
-  const path = `/editions/${year}/`;
   const title = {
     en: `${year} festival editions`,
     de: `Festivalausgaben ${year}`,
@@ -38,12 +34,9 @@ export async function seasonMetadata(
     ru: `Рок- и метал-фестивали Европы ${year} года: даты, лайнапы и официальные источники.`,
   };
   return {
-    title: title[language ?? "en"],
-    description: description[language ?? "en"],
-    alternates: {
-      canonical: language ? `/${language}${path}` : path,
-      languages: { "x-default": path, en: `/en${path}`, de: `/de${path}`, ru: `/ru${path}` },
-    },
+    title: title[language],
+    description: description[language],
+    alternates: { canonical: `/editions/${year}/` },
   };
 }
 

@@ -67,7 +67,7 @@ export function HomeContent({
         suggestionArtists={suggestionArtists}
       />
       <p className="dataQualityLink">
-        <Link className="textLink" href={`/${language}/data-quality/`}>
+        <Link className="textLink" href="/data-quality/">
           {t("dataQuality")}
         </Link>
       </p>

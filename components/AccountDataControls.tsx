@@ -2,35 +2,28 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Language } from "@/lib/language-preference";
 import { accountDataCopy } from "@/lib/privacy-copy";
+import { useLanguage } from "./LanguageProvider";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export function AccountDataControls({
-  lang,
   signedIn,
   deletionEnabled,
   canSelfDelete,
   children,
 }: {
-  lang: Language;
   signedIn: boolean;
   deletionEnabled: boolean;
   canSelfDelete: boolean;
   children?: ReactNode;
 }) {
-  const copy = accountDataCopy[lang];
+  const copy = accountDataCopy[useLanguage().language];
   const router = useRouter();
   const outcome = useRef<HTMLParagraphElement>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
-  useEffect(() => {
-    const refresh = () => router.refresh();
-    window.addEventListener("loud-weekend-authenticated", refresh);
-    return () => window.removeEventListener("loud-weekend-authenticated", refresh);
-  }, [router]);
   useEffect(() => {
     if (result === "DELETED") outcome.current?.focus();
   }, [result]);
