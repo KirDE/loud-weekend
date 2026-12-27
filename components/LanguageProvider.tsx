@@ -2,14 +2,10 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
-import {
-  isLanguage,
-  preferredLanguage,
-  LANGUAGE_PREFERENCE_KEY,
-  LANGUAGE_COOKIE_MAX_AGE,
-  type Language,
-} from "@/lib/language-preference";
+import { saveChoice, savedChoice, type Language } from "@/lib/language-preference";
 export type { Language } from "@/lib/language-preference";
+/** The signed-in account and its language setting, which can be missing. */
+type AccountLanguage = { id: string; language: Language | null };
 type TranslationKey = keyof typeof translations.en;
 type TranslationValues = Record<string, string | number>;
 export type AdminTranslationKey = keyof typeof adminTranslations.en;
@@ -68,6 +64,11 @@ export const adminTranslations = {
     lineupPageUnknown: "Not stated",
     lineupExcerptHelp:
       "These sources show only part of the official lineup. Announced acts can be missing.",
+    missingActs: "Published acts that the official pages no longer show",
+    missingActsHelp:
+      "Compare the page. If it shows the full lineup, remove the act in the festival editor and give this " +
+      "page as evidence. For another spelling, add an alias or join the two artists.",
+    actSpelledOnPage: "on the page: {name}",
     missingFacts: "Current editions without dates or lineup",
     datesMissing: "no dates",
     lineupMissing: "no lineup",
@@ -232,6 +233,12 @@ export const adminTranslations = {
     lineupPageUnknown: "Keine Angabe",
     lineupExcerptHelp:
       "Diese Quellen zeigen nur einen Teil des offiziellen Line-ups. Angekündigte Acts können fehlen.",
+    missingActs: "Veröffentlichte Acts, die auf den offiziellen Seiten fehlen",
+    missingActsHelp:
+      "Vergleiche die Seite. Zeigt sie das ganze Line-up, entferne den Act im Festival-Editor und gib " +
+      "diese Seite als Beleg an. Bei einer anderen Schreibweise ergänze einen Alias oder führe die beiden " +
+      "Einträge zusammen.",
+    actSpelledOnPage: "auf der Seite: {name}",
     missingFacts: "Aktuelle Ausgaben ohne Termin oder Line-up",
     datesMissing: "kein Termin",
     lineupMissing: "kein Line-up",
@@ -396,6 +403,11 @@ export const adminTranslations = {
     lineupPageUnknown: "Не указано",
     lineupExcerptHelp:
       "Эти источники показывают только часть официального лайнапа. Объявленных артистов может не хватать.",
+    missingActs: "Опубликованные артисты, которых больше нет на официальных страницах",
+    missingActsHelp:
+      "Сравните со страницей. Если на ней весь лайнап, удалите артиста в редакторе фестиваля и укажите эту " +
+      "страницу как подтверждение. Если это другое написание, добавьте псевдоним или объедините две записи.",
+    actSpelledOnPage: "на странице: {name}",
     missingFacts: "Текущие выпуски без дат или лайнапа",
     datesMissing: "нет дат",
     lineupMissing: "нет лайнапа",
@@ -1310,94 +1322,51 @@ const localeMap: Record<Language, string> = { en: "en-US", de: "de-DE", ru: "ru-
 const LanguageContext = createContext<{
   language: Language;
   locale: string;
+  account: AccountLanguage | null;
+  /** Changes this page only. The language control also saves the choice. */
   setLanguage: (language: Language) => void;
   t: (key: TranslationKey, values?: TranslationValues) => string;
   ta: (key: AdminTranslationKey, values?: TranslationValues) => string;
 } | null>(null);
 
-function browserLanguage(): Language {
-  for (const value of navigator.languages || [navigator.language]) {
-    const code = value.toLowerCase().split("-")[0];
-    if (code === "de" || code === "ru" || code === "en") return code;
-  }
-  return "en";
-}
-
-export function languageDestination(_pathname: string, _selected: Language) {
-  return null;
-}
-
-function savedLanguage() {
-  let stored: string | null = null;
-  let cookie: string | undefined;
-  try {
-    stored = localStorage.getItem(LANGUAGE_PREFERENCE_KEY);
-  } catch {
-    /* Storage may be blocked. */
-  }
-  try {
-    cookie = document.cookie
-      .split(";")
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${LANGUAGE_PREFERENCE_KEY}=`))
-      ?.slice(LANGUAGE_PREFERENCE_KEY.length + 1);
-  } catch {
-    /* Cookie access may also be blocked. */
-  }
-  return { stored, cookie };
-}
-
-function persistLanguage(language: Language) {
-  try {
-    localStorage.setItem(LANGUAGE_PREFERENCE_KEY, language);
-  } catch {
-    /* Cookie fallback remains available. */
-  }
-  try {
-    document.cookie =
-      `${LANGUAGE_PREFERENCE_KEY}` +
-      "=" +
-      `${language}` +
-      "; Path=/; Max-Age=" +
-      `${LANGUAGE_COOKIE_MAX_AGE}` +
-      "; SameSite=Lax" +
-      `${window.location.protocol === "https:" ? "; Secure" : ""}`;
-  } catch {
-    /* localStorage remains available when cookies are blocked. */
-  }
-}
-
 export function LanguageProvider({
   children,
-  initialLanguage,
+  initialLanguage = "en",
+  account = null,
 }: {
   children: React.ReactNode;
+  /** The language of the server's HTML, which follows the same rule. */
   initialLanguage?: Language;
+  account?: AccountLanguage | null;
 }) {
-  const [language, updateLanguage] = useState<Language>(initialLanguage ?? "en");
+  const [language, setLanguage] = useState<Language>(initialLanguage);
+  const { id, language: accountLanguage } = account ?? {};
   useEffect(() => {
-    const { stored, cookie } = savedLanguage();
-    const selected = preferredLanguage(stored, cookie, initialLanguage, browserLanguage());
-    updateLanguage(selected);
-    document.documentElement.lang = selected;
-    persistLanguage(selected);
-  }, [initialLanguage]);
-  const setLanguage = (selected: Language) => {
-    if (!isLanguage(selected)) return;
-    persistLanguage(selected);
-    updateLanguage(selected);
-    document.documentElement.lang = selected;
-  };
+    // Local storage and the cookie can differ when one of them is blocked or has expired.
+    const choice = savedChoice();
+    if (choice) saveChoice(choice);
+    setLanguage(accountLanguage ?? choice ?? initialLanguage);
+  }, [initialLanguage, id, accountLanguage]);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    try {
+      // offline.html cannot ask the server. This is the language shown last, not a choice.
+      localStorage.setItem("loud-weekend-offline-language", language);
+    } catch {
+      /* Storage may be blocked. */
+    }
+  }, [language]);
   const value = useMemo(
     () => ({
       language,
       locale: localeMap[language],
+      account,
       setLanguage,
       t: (key: TranslationKey, values?: TranslationValues) => translate(language, key, values),
       ta: (key: AdminTranslationKey, values?: TranslationValues) =>
         interpolate(adminTranslations[language][key], values),
     }),
-    [language],
+    [language, account],
   );
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }

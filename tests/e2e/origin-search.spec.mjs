@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -90,7 +91,8 @@ for (const [lang, labels] of Object.entries({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 760 });
-    await page.goto(`/${lang}/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/");
     await page.getByText(labels[0], { exact: true }).click();
     const input = page.getByRole("searchbox", { name: labels[1] });
     await expect
@@ -198,7 +200,7 @@ test("editing a pending search keeps keyboard focus and ignores the superseded r
     await held;
     await route.fulfill({ response });
   });
-  await page.goto("/en/");
+  await page.goto("/");
   const panel = page.locator(".originSearch");
   await panel.getByText("Find another origin", { exact: true }).click();
   const input = panel.getByRole("searchbox", { name: "City or postal code" });
@@ -239,7 +241,8 @@ for (const [lang, countryLabel] of Object.entries({
   }) => {
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 850 });
-      await page.goto(`/${lang}/`);
+      await chooseLanguage(page, lang);
+      await page.goto("/");
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
       const panel = page.locator(".originSearch");
       await panel.locator("summary").click();
@@ -311,7 +314,7 @@ test("country metadata is query-free, bounded and retryable without blocking glo
     if (++attempts === 1) return route.fulfill({ status: 503, json: { countries: [] } });
     return route.continue();
   });
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const panel = page.locator(".originSearch");
   await panel.locator("summary").click();
@@ -341,7 +344,7 @@ test("changing country cancels pending results and preserves keyboard focus", as
     await held;
     await route.fulfill({ response });
   });
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const panel = page.locator(".originSearch");
   await panel.locator("summary").click();
@@ -375,8 +378,8 @@ for (const [lang, prefix] of Object.entries({
   test(`${lang} origin status follows effective filters, including browser history`, async ({
     page,
   }) => {
-    const root = `/${lang}/`;
-    await page.goto(root);
+    await chooseLanguage(page, lang);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const finder = page.locator(".originSearch");
     const summary = finder.locator("summary");
@@ -425,6 +428,6 @@ for (const [lang, prefix] of Object.entries({
     await pick();
     await origin.selectOption("berlin");
     await expect(status).toBeEmpty();
-    await expect(page).toHaveURL(root);
+    await expect(page).toHaveURL("/");
   });
 }

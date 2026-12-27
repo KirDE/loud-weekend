@@ -1,5 +1,6 @@
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const db = createPrismaClient();
 const email = "notification-account-with-a-long-valid-address@example.test";
@@ -42,7 +43,7 @@ test("canonical event values persist and authenticated mobile layout does not ov
   expect(registration.status()).toBe(201);
   await db.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
 
-  await page.goto("/en/notifications/");
+  await page.goto("/notifications/");
   await expect(
     page.getByRole("heading", { name: "Notification settings", exact: true }).first(),
   ).toBeVisible();
@@ -128,9 +129,9 @@ test("operation feedback follows the selected German and Russian language", asyn
   expect(registration.status()).toBe(201);
   await db.user.update({ where: { email: localeEmail }, data: { emailVerifiedAt: new Date() } });
 
-  await page.goto("/en/notifications/");
+  await page.goto("/notifications/");
   await page.locator(".languagePicker select").selectOption("de");
-  await expect(page).toHaveURL(/\/en\/notifications\/$/);
+  await expect(page).toHaveURL(/\/notifications\/$/);
   await expect(
     page.getByRole("heading", { name: "Benachrichtigungen", exact: true }).first(),
   ).toBeVisible();
@@ -147,7 +148,7 @@ test("operation feedback follows the selected German and Russian language", asyn
   );
 
   await page.locator(".languagePicker select").selectOption("ru");
-  await expect(page).toHaveURL(/\/en\/notifications\/$/);
+  await expect(page).toHaveURL(/\/notifications\/$/);
   await expect(
     page.getByRole("heading", { name: "Настройки уведомлений", exact: true }).first(),
   ).toBeVisible();
@@ -230,7 +231,7 @@ test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow
   for (const [index, locale] of locales.entries()) {
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/${locale.lang}/notifications/`);
+      await page.goto("/notifications/");
       await page.locator(".languagePicker select").selectOption(locale.lang);
       const form = page.getByRole("form", { name: locale.title });
       await expect(form).toBeVisible();
@@ -326,7 +327,8 @@ test("a Telegram chat is connected through the bot link in EN/DE/RU", async ({ p
   ].entries()) {
     const width = index ? 320 : 1280;
     await page.setViewportSize({ width, height: 900 });
-    await page.goto(`/${lang}/notifications/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/notifications/");
     await page.locator(".languagePicker select").selectOption(lang);
     const button = page.getByRole("button", { name: connect, exact: true });
     await expect(button).toHaveAccessibleDescription(/10 .*\/stop/);

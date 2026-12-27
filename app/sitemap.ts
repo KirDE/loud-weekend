@@ -1,6 +1,5 @@
 import { hasArchiveRecords } from "@/lib/catalog/browse";
 import type { MetadataRoute } from "next";
-import { supportedLanguages } from "@/lib/catalog/public";
 import { catalogReadLimits } from "@/lib/catalog/read-limits";
 import { DatabaseCatalogRepository } from "@/lib/catalog/repository";
 import { editionKey, latestDate } from "@/lib/catalog/freshness";
@@ -10,7 +9,7 @@ import {
 } from "@/lib/catalog/sitemap-publications";
 import { guideTopics } from "@/lib/festival-guides";
 import { festivalOverlapsMonth } from "@/lib/festival-dates";
-import { localizedAlternates, SITE_ORIGIN } from "@/lib/seo";
+import { SITE_ORIGIN } from "@/lib/seo";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { publicSeasonEditions } from "@/lib/catalog/seasons";
 
@@ -40,20 +39,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       ? (publications.get(editionKey(slug, year))?.sharedName ?? undefined)
       : sharedNames.get(slug);
 
-  const add = (path: string, lastModified?: string, languages?: Record<string, string>) => {
+  const add = (path: string, lastModified?: string) => {
     const url = SITE_ORIGIN + path;
-    entries.set(url, {
-      url,
-      ...(lastModified && { lastModified }),
-      ...(languages && { alternates: { languages } }),
-    });
-  };
-  const addLocalized = (path: string, lastModified?: string) => {
-    const paths = localizedAlternates(path);
-    const languages = Object.fromEntries(
-      Object.entries(paths).map(([lang, href]) => [lang, SITE_ORIGIN + href]),
-    );
-    for (const href of Object.values(paths)) add(href, lastModified, languages);
+    entries.set(url, { url, ...(lastModified && { lastModified }) });
   };
 
   const homeDates: (string | undefined)[] = [];
@@ -80,7 +68,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const appearanceDate = latestDate([publication?.appearance ?? undefined, nameDate]);
     // The homepage map still renders persisted venue markers for paused editions.
     homeDates.push(lastModified, venueDate);
-    addLocalized(`/festivals/${slug}/`, lastModified);
+    add(`/festivals/${slug}/`, lastModified);
     for (const name of [...headliners, ...lineup]) {
       appearanceDates.set(name, latestDate([appearanceDates.get(name), appearanceDate]));
     }
@@ -96,13 +84,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   }
 
-  addLocalized("/", latestDate(homeDates));
+  add("/", latestDate(homeDates));
   for (const { name, slug } of [...artists, ...pastArtists]) {
     const pastDates = (pastAppearances[slug] ?? []).flatMap((edition) => [
       publications.get(editionKey(edition.slug, edition.editionYear))?.appearance ?? undefined,
       sharedNames.get(edition.slug),
     ]);
-    addLocalized(`/artists/${slug}/`, latestDate([appearanceDates.get(name), ...pastDates]));
+    add(`/artists/${slug}/`, latestDate([appearanceDates.get(name), ...pastDates]));
   }
   for (const [code, date] of countries) add(`/countries/${code.toLowerCase()}/`, date);
   for (const [month, date] of months) add(`/months/${String(month).padStart(2, "0")}/`, date);
@@ -115,7 +103,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const nameDate = editionNameDate(slug, editionYear, recordState);
     const validSnapshot =
       snapshotAt && Date.parse(snapshotAt) <= now.getTime() ? snapshotAt : undefined;
-    addLocalized(
+    add(
       `/festivals/${slug}/${editionYear}/`,
       latestDate([publication?.edition ?? undefined, nameDate, validSnapshot]),
     );
@@ -127,15 +115,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     years.set(editionYear, latestDate([years.get(editionYear), listingDate]));
     if (recordState === "archived" || recordState === "tracking") archiveDates.push(listingDate);
   }
-  for (const [year, date] of years) addLocalized(`/editions/${year}/`, date);
+  for (const [year, date] of years) add(`/editions/${year}/`, date);
   add("/browse/");
   if (hasArchiveRecords(publicEditions)) add("/archive/", latestDate(archiveDates));
   add("/submit/");
-  for (const topic of guideTopics) addLocalized(`/guides/${topic}/`);
-  for (const language of supportedLanguages) {
-    add(`/${language}/announcements/`);
-    add(`/${language}/about/`);
-    add(`/${language}/faq/`);
-  }
+  for (const topic of guideTopics) add(`/guides/${topic}/`);
+  for (const page of ["announcements", "about", "faq"]) add(`/${page}/`);
   return [...entries.values()];
 }

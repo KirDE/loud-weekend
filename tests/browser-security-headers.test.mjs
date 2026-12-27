@@ -9,14 +9,7 @@ async function configuredHeaders(path) {
 }
 
 test("pages, APIs and static files carry the browser security headers", async () => {
-  for (const path of [
-    "/",
-    "/en/",
-    "/de/planner/",
-    "/api/auth/me/",
-    "/sw.js",
-    "/share/plan1-example/",
-  ]) {
+  for (const path of ["/", "/planner/", "/api/auth/me/", "/sw.js", "/share/plan1-example/"]) {
     const headers = await configuredHeaders(path);
     const policy = headers.get("content-security-policy")?.split("; ") ?? [];
     assert.equal(headers.get("x-content-type-options"), "nosniff", path);

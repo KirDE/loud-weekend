@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const subscription = "/api/calendar/subscription/";
 const feed = "/api/calendar/feed/";
@@ -47,7 +48,8 @@ for (const [language, labels] of Object.entries({
       expect(registered.status()).toBe(201);
       await page.setViewportSize({ width: 320, height: 760 });
       const url = page.getByRole("textbox", { name: labels[3] });
-      await page.goto(`/${language}/planner/`);
+      await chooseLanguage(page, language);
+      await page.goto("/planner/");
       await page.getByRole("button", { name: labels[0], exact: true }).click();
       await expect(url).toBeVisible();
       const first = await url.inputValue();

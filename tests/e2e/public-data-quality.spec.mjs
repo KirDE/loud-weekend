@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -24,9 +25,10 @@ const labels = {
 for (const [lang, t] of Object.entries(labels))
   test(`${lang}: current catalogue coverage is readable at 320px`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto(`/${lang}/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/");
     await page.getByRole("link", { name: t.title }).click();
-    await expect(page).toHaveURL(new RegExp(`/${lang}/data-quality/$`));
+    await expect(page).toHaveURL(/\/data-quality\/$/);
     await expect(page.getByRole("heading", { level: 1, name: t.title })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: t.coverage })).toBeVisible();
     await expect(page.locator(".dataQualityCount dd").first()).toHaveText("4 / 4");
@@ -42,7 +44,7 @@ for (const [lang, t] of Object.entries(labels))
 test("changing the language on the quality page updates copy and document language together", async ({
   page,
 }) => {
-  await page.goto("/en/data-quality/");
+  await page.goto("/data-quality/");
   await page.locator("footer").getByRole("combobox", { name: "Language" }).selectOption("ru");
   await expect(page.getByRole("heading", { level: 1, name: labels.ru.title })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: labels.ru.coverage })).toBeVisible();
@@ -58,7 +60,8 @@ const lineupDayLabels = {
 for (const [lang, label] of Object.entries(lineupDayLabels))
   test(`${lang}: lineup-by-day coverage has a separate localized row`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto(`/${lang}/data-quality/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/data-quality/");
     const row = page.locator(".dataQualityCount").filter({ hasText: label });
     await expect(row.locator("dt")).toHaveText(label);
     await expect(row.locator("dd")).toHaveText(/^[0-4] \/ 4$/);

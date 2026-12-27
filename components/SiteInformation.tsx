@@ -13,7 +13,7 @@ export function SiteInformation({ page }: { page: InformationPage }) {
         <h1>{info.about}</h1>
         <p>{info.aboutDescription}</p>
         <p>{info.independence}</p>
-        <Link href={`/${lang}/faq/`}>{info.faq}</Link>
+        <Link href="/faq/">{info.faq}</Link>
       </article>
     );
   }
@@ -28,11 +28,11 @@ export function SiteInformation({ page }: { page: InformationPage }) {
             (action.path === "/issues/new" ? (
               <a href={projectRepository + action.path}>{action.label}</a>
             ) : (
-              <Link href={`/${lang}${action.path}`}>{action.label}</Link>
+              <Link href={action.path}>{action.label}</Link>
             ))}
         </details>
       ))}
-      <Link href={`/${lang}/about/`}>{info.about}</Link>
+      <Link href="/about/">{info.about}</Link>
     </article>
   );
 }

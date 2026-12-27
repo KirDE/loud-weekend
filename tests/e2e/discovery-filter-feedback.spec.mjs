@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const saveFilters = (page, savedFilters) =>
   page.addInitScript((planner) => {
@@ -12,7 +13,7 @@ async function openHome(page, path) {
 }
 
 test("the date panel stays open while its values are deleted and retyped", async ({ page }) => {
-  await openHome(page, "/en/");
+  await openHome(page, "/");
   const panel = page.locator(".discoveryDates").first();
   const from = panel.getByLabel("From", { exact: true });
   const maxDays = panel.getByLabel("Maximum festival days", { exact: true });
@@ -56,7 +57,7 @@ test("dates from a link or saved filters open the panel, which can still be clos
 }) => {
   await saveFilters(page, { weekendOnly: true });
   const panel = page.locator(".discoveryDates").first();
-  for (const path of ["/en/", "/en/?maxDays=3"]) {
+  for (const path of ["/", "/?maxDays=3"]) {
     await openHome(page, path);
     await expect(panel).toHaveAttribute("open");
     await panel.locator("summary").press("Enter");
@@ -74,7 +75,8 @@ for (const [locale, { none, one, all, other }] of Object.entries({
   test(`each filter change announces the number of results once (${locale})`, async ({ page }) => {
     await saveFilters(page, { country: "FR" });
     await page.clock.install();
-    await openHome(page, `/${locale}/?maxDays=2`);
+    await chooseLanguage(page, locale);
+    await openHome(page, "/?maxDays=2");
     await page.clock.pauseAt(new Date(Date.now() + 1000));
     const cards = page.locator(".festivalCard");
     const search = page.locator(".search input");

@@ -91,14 +91,14 @@ export function FavoriteArtistsPage({
   const artistLabel = artistLabels(artists);
 
   function artistLink(artist: Artist) {
-    return <Link href={`/${language}/artists/${artist.slug}/`}>{artistLabel(artist)}</Link>;
+    return <Link href={`/artists/${artist.slug}/`}>{artistLabel(artist)}</Link>;
   }
 
   return (
     <div className="plannerPage favoriteArtistsPage">
       <div className="plannerHero">
         <div>
-          <Link className="back" href={`/${language}/planner/`}>
+          <Link className="back" href="/planner/">
             {copy.plan}
           </Link>
           <h1>{copy.title}</h1>
@@ -129,7 +129,7 @@ export function FavoriteArtistsPage({
                                   href={
                                     festival.editionYear
                                       ? `/festivals/${festival.slug}/${festival.editionYear}/`
-                                      : `/${language}/festivals/${festival.slug}/`
+                                      : `/festivals/${festival.slug}/`
                                   }
                                 >
                                   {festival.name}

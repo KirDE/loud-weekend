@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { accountSecurityCopy } from "@/lib/account-security-copy";
 import { authErrorMessage } from "@/lib/auth-error-copy";
-import type { Language } from "@/lib/language-preference";
+import { useLanguage } from "./LanguageProvider";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
@@ -24,17 +24,16 @@ async function addPasskey() {
 }
 
 export function AccountSecurity({
-  lang,
   email,
   passkeys,
   googleLinked,
 }: {
-  lang: Language;
   email: string;
   passkeys: { id: string; createdAt: Date; lastUsedAt: Date | null }[];
   googleLinked: boolean;
 }) {
-  const copy = accountSecurityCopy[lang];
+  const { language } = useLanguage();
+  const copy = accountSecurityCopy[language];
   const router = useRouter();
   const outcome = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
@@ -43,7 +42,7 @@ export function AccountSecurity({
   useEffect(() => setPasskeySupported(Boolean(window.PublicKeyCredential)), []);
   useEffect(() => outcome.current?.focus(), [result]);
   const date = (value: Date) =>
-    new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UTC" }).format(value);
+    new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" }).format(value);
 
   async function run(change: () => Promise<Response>, doneText: string) {
     setBusy(true);
@@ -55,7 +54,7 @@ export function AccountSecurity({
         done: response.ok,
         text: response.ok
           ? doneText
-          : authErrorMessage(lang, (await response.json()).error, copy.failed),
+          : authErrorMessage(language, (await response.json()).error, copy.failed),
       });
       return response.ok;
     } catch (reason) {

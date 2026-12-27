@@ -18,11 +18,13 @@ test("public festival and artist URLs advertise distinct localized, cacheable pr
   const artistPath = "/api/social/ru/artists/sample-artist/";
   let fixtureFestival;
   try {
-    for (const [path, imagePath, alt] of [
-      ["/de/festivals/synthetic-fest/", festivalPath, "Festival: Synthetic Fest · 2027"],
-      ["/ru/artists/sample-artist/", artistPath, "Артист: Sample Artist"],
+    for (const [language, path, imagePath, alt] of [
+      ["de", "/festivals/synthetic-fest/", festivalPath, "Festival: Synthetic Fest · 2027"],
+      ["ru", "/artists/sample-artist/", artistPath, "Артист: Sample Artist"],
     ]) {
-      const page = await request.get(path, { headers: { "user-agent": "Twitterbot/1.0" } });
+      const page = await request.get(path, {
+        headers: { "user-agent": "Twitterbot/1.0", "accept-language": language },
+      });
       expect(page.status()).toBe(200);
       const html = await page.text();
       expect(html).toContain(`property="og:url" content="https://loudweekend.eu${path}"`);

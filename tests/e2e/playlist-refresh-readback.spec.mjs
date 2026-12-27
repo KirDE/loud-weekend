@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 test("only the latest requested-provider failure is shown without replacing the last verified playlist", async ({
   page,
@@ -128,7 +129,7 @@ test("only the latest requested-provider failure is shown without replacing the 
         "Подходящий трек уже добавлен",
       ],
     ];
-    await page.goto(`/en/festivals/${slug}/`);
+    await page.goto(`/festivals/${slug}/`);
     await expect(page.getByText(failed[0][1], { exact: true })).toHaveCount(0);
     const spotify = page.locator("a[href*='open.spotify.com/playlist']");
     await expect(spotify).toContainText("Artists matched: 103 / 110");
@@ -152,7 +153,8 @@ test("only the latest requested-provider failure is shown without replacing the 
       const localized = await browser.newContext({ viewport: { width: 320, height: 720 }, locale });
       try {
         const detail = await localized.newPage();
-        await detail.goto(`/${locale}/festivals/${slug}/`);
+        await chooseLanguage(detail, locale);
+        await detail.goto(`/festivals/${slug}/`);
         await expect(detail.getByText(status, { exact: true })).toHaveCount(1);
         const youtube = detail.locator("a[href*='music.youtube.com/playlist']");
         await expect(youtube.getByText(status, { exact: true })).toBeVisible();
@@ -186,7 +188,7 @@ test("only the latest requested-provider failure is shown without replacing the 
       "FAILED",
       "playlist_worker_failed stage=spotify_discovery reason=spotify_discovery_checkpoint",
     );
-    await page.goto(`/en/festivals/${slug}/`);
+    await page.goto(`/festivals/${slug}/`);
     await expect(page.getByText(failed[0][1], { exact: true })).toHaveCount(1);
 
     // A fresher verified provider checkpoint supersedes a stale failure state.

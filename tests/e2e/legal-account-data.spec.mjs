@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: ["Legal notice", "Privacy policy"],
@@ -11,24 +12,38 @@ for (const [locale, [impressum, privacy]] of Object.entries(labels)) {
     await page.setViewportSize(
       locale === "de" ? { width: 360, height: 800 } : { width: 1100, height: 900 },
     );
-    await page.goto(`/${locale}/about/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/about/");
     const footer = page.getByRole("contentinfo");
     await footer.getByRole("link", { name: impressum }).focus();
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`/${locale}/impressum/$`));
+    await expect(page).toHaveURL(/\/impressum\/$/);
     await expect(page.getByRole("heading", { name: impressum })).toBeVisible();
     await expect(page.getByText(`Synthetic operator (${locale})`)).toBeVisible();
     await footer.getByRole("link", { name: privacy }).click();
-    await expect(page).toHaveURL(new RegExp(`/${locale}/privacy/$`));
+    await expect(page).toHaveURL(/\/privacy\/$/);
     await expect(page.getByRole("heading", { name: privacy })).toBeVisible();
     await expect(page.getByText(`Synthetic disclosure (${locale})`)).toBeVisible();
   });
 }
 
+test("a notice follows a choice that only local storage holds", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(document, "cookie", { get: () => "", set: () => {} }),
+  );
+  await page.goto("/privacy/");
+  await expect(page.getByText("Synthetic disclosure (en)")).toBeVisible();
+  await page.locator(".languagePicker select").selectOption("de");
+  await expect(page.getByText("Synthetic disclosure (de)")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: labels.de[1] })).toBeVisible();
+  await expect(page.getByText("Synthetic disclosure (de)")).toBeVisible();
+});
+
 test("account settings require sign-in and explicit confirmation before erasure", async ({
   page,
 }) => {
-  await page.goto("/en/account-data/");
+  await page.goto("/account-data/");
   await expect(page.getByText("Sign in to manage your account data.")).toBeVisible();
   const email = `browser-erasure-${Date.now()}@example.test`;
   const account = await page.request.post("/api/auth/register/", {
@@ -36,7 +51,7 @@ test("account settings require sign-in and explicit confirmation before erasure"
     data: { email, password: "Disposable fixture password 430" },
   });
   expect(account.status()).toBe(201);
-  await page.goto("/en/about/");
+  await page.goto("/about/");
   await page.getByRole("button", { name: email, exact: true }).click();
   await page.getByRole("link", { name: "Account data" }).click();
   await expect(page.getByRole("heading", { name: "Account data" })).toBeVisible();
@@ -57,37 +72,30 @@ test("page-view analytics are off until enabled and stop on withdrawal", async (
     return route.fulfill({ status: 204 });
   });
   const choice = page.getByRole("checkbox", { name: "Allow optional analytics" });
-  await page.goto("/en/about/");
+  await page.goto("/about/");
   await expect(choice).toBeEnabled();
   await expect(choice).not.toBeChecked();
   expect(seen).toEqual([]);
 
   await choice.check();
-  await page.goto("/en/faq/");
-  await expect.poll(() => seen).toEqual(["/en/faq/"]);
+  await page.goto("/faq/");
+  await expect.poll(() => seen).toEqual(["/faq/"]);
   await expect(choice).toBeChecked();
   await choice.uncheck();
-  await page.goto("/en/about/");
+  await page.goto("/about/");
   await expect(choice).not.toBeChecked();
-  expect(seen).toEqual(["/en/faq/"]);
+  expect(seen).toEqual(["/faq/"]);
 });
 
-test("all account data locales declare reciprocal alternates without allowing indexing", async ({
-  page,
-}) => {
+test("the account data page has one address and is not indexed", async ({ page }) => {
   for (const locale of ["en", "de", "ru"]) {
-    await page.goto(`/${locale}/account-data/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/account-data/");
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
       "href",
-      new RegExp(`/${locale}/account-data/$`),
+      "https://loudweekend.eu/account-data/",
     );
-    for (const alternate of ["en", "de", "ru", "x-default"]) {
-      const language = alternate === "x-default" ? "en" : alternate;
-      await expect(page.locator(`link[rel="alternate"][hreflang="${alternate}"]`)).toHaveAttribute(
-        "href",
-        new RegExp(`/${language}/account-data/$`),
-      );
-    }
+    await expect(page.locator("link[hreflang]")).toHaveCount(0);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
       "content",
       "noindex, nofollow",
@@ -102,8 +110,8 @@ test("footer reflects analytics withdrawal and renewed consent across tabs", asy
   await context.route("**/api/analytics/page-view/", (route) => route.fulfill({ status: 204 }));
   const other = await context.newPage();
   const choice = (tab) => tab.getByRole("checkbox", { name: "Allow optional analytics" });
-  await page.goto("/en/about/");
-  await other.goto("/en/about/");
+  await page.goto("/about/");
+  await other.goto("/about/");
   await choice(page).check();
   await expect(choice(other)).toBeChecked();
   await choice(page).uncheck();

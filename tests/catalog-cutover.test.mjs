@@ -14,20 +14,17 @@ test("public catalogue routes resolve fresh data at request time", async () => {
       continue;
     catalogueRoutes.push(file);
     assert.match(source, /export const dynamic = "force-dynamic"/);
-    if (file !== "[lang]/page.tsx") assert.doesNotMatch(source, /generateStaticParams/);
+    assert.doesNotMatch(source, /generateStaticParams/);
   }
-  assert.ok(
-    catalogueRoutes.includes("[lang]/page.tsx"),
-    "localized homepage must remain in the freshness check",
-  );
   assert.ok(
     catalogueRoutes.includes("page.tsx"),
     "root homepage must remain in the freshness check",
   );
-  assert.ok(catalogueRoutes.length >= 16);
-  for (const file of ["artists/[slug]/page.tsx", "[lang]/artists/[slug]/page.tsx"]) {
-    assert.ok(catalogueRoutes.includes(file), "artist pages must remain in the freshness check");
-  }
+  assert.ok(catalogueRoutes.length >= 14, `${catalogueRoutes.length} routes`);
+  assert.ok(
+    catalogueRoutes.includes("artists/[slug]/page.tsx"),
+    "artist pages must remain in the freshness check",
+  );
   const artistLoader = await readFile("lib/artist-page.ts", "utf8");
   assert.match(artistLoader, /readArtistPage = cache\(async/);
   assert.match(artistLoader, /await getCatalog\(\)/);

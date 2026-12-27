@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { load } from "cheerio";
+import { loadRoute } from "./support/load-route.mjs";
 
 const newest = Date.UTC(2026, 9, 20, 8);
 const row = (index) => ({
@@ -26,15 +27,12 @@ const readFeed = async (headers) => {
 };
 
 test("the announcements page names its feed so that a feed reader finds it", async () => {
-  const { generateMetadata } = await import("../app/[lang]/announcements/page.tsx");
-  for (const lang of ["en", "de", "ru"]) {
-    const { alternates } = await generateMetadata({
-      params: Promise.resolve({ lang }),
-      searchParams: Promise.resolve({}),
-    });
-    assert.equal(alternates.canonical, `/${lang}/announcements/`);
-    assert.deepEqual(alternates.types, { "application/atom+xml": feedUrl });
-  }
+  const { generateMetadata } = await loadRoute("announcements/page.tsx", {
+    "@/lib/request-language": { requestLanguage: async () => "en" },
+  });
+  const { alternates } = await generateMetadata({ searchParams: Promise.resolve({}) });
+  assert.equal(alternates.canonical, "/announcements/");
+  assert.deepEqual(alternates.types, { "application/atom+xml": feedUrl });
 });
 
 test("the feed lists the newest public changes as valid Atom entries", async () => {

@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { db } from "@/lib/db";
 import { OPERATOR_ID } from "@/lib/admin-operator-identity";
+import { isLanguage, LANGUAGE_KEY } from "@/lib/language-preference";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "@/lib/session-token";
 
 export { SESSION_COOKIE };
@@ -21,7 +23,12 @@ export async function createSession(userId: string) {
     DELETE FROM "Session" WHERE "id" IN (SELECT "id" FROM expired)
   `;
   await db.session.create({ data: { userId, tokenHash: sessionTokenHash(token), expiresAt } });
-  (await cookies()).set(SESSION_COOKIE, token, {
+  const jar = await cookies();
+  const choice = jar.get(LANGUAGE_KEY)?.value;
+  // An account without a language setting takes over the choice made in this browser.
+  if (isLanguage(choice))
+    await db.user.updateMany({ where: { id: userId, language: null }, data: { language: choice } });
+  jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -30,7 +37,8 @@ export async function createSession(userId: string) {
   });
 }
 
-export async function currentSession() {
+/** The layout and the page of one request share this read. */
+export const currentSession = cache(async () => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const session = await db.session.findUnique({
@@ -39,7 +47,7 @@ export async function currentSession() {
   });
   if (!session || session.expiresAt <= new Date() || session.userId === OPERATOR_ID) return null;
   return session;
-}
+});
 
 export async function currentUser() {
   const session = await currentSession();

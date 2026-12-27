@@ -3,26 +3,47 @@ import { notFound } from "next/navigation";
 import { CountryContent } from "@/components/PublicCatalogPages";
 import { getCatalog } from "@/lib/catalog/repository";
 import { lineupsOfFestivals } from "@/lib/discovery-sort";
-import { pluralForm } from "@/lib/festival-count";
+import { localizedCountryName } from "@/lib/country-names";
+import { festivalNoun, pluralForm } from "@/lib/festival-count";
+import { requestLanguage } from "@/lib/request-language";
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
+const text = {
+  en: (country: string, count: number) => ({
+    title: `Rock and metal festivals in ${country}`,
+    description:
+      `Official sources and edition information for ${count} festival ` +
+      `${pluralForm("en", count, { one: "record", other: "records" })} in ${country}.`,
+  }),
+  de: (country: string, count: number) => ({
+    title: `Rock- und Metal-Festivals: ${country}`,
+    description:
+      `${country}: ${count} ${festivalNoun("de", count)} ` +
+      "mit offiziellen Quellen und Angaben zur Ausgabe.",
+  }),
+  ru: (country: string, count: number) => ({
+    title: `Рок- и метал-фестивали: ${country}`,
+    description:
+      `${country}: ${count} ${festivalNoun("ru", count)} ` +
+      "с официальными источниками и сведениями о выпусках.",
+  }),
+};
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ code: string }>;
 }): Promise<Metadata> {
   const code = (await params).code.toUpperCase();
-  const { festivals } = await getCatalog({ includeComparisonTripFacts: true });
+  const [language, { festivals }] = await Promise.all([
+    requestLanguage(),
+    getCatalog({ includeComparisonTripFacts: true }),
+  ]);
   const items = festivals.filter((item) => item.countryCode === code);
-  return items.length
-    ? {
-        title: `Rock and metal festivals in ${items[0].country}`,
-        description:
-          `Official sources and edition information for ${items.length} festival ` +
-          `${pluralForm("en", items.length, { one: "record", other: "records" })} in ${items[0].country}.`,
-        alternates: { canonical: `/countries/${code.toLowerCase()}/` },
-      }
-    : {};
+  if (!items.length) return {};
+  return {
+    ...text[language](localizedCountryName(items[0].country, language), items.length),
+    alternates: { canonical: `/countries/${code.toLowerCase()}/` },
+  };
 }
 export default async function CountryPage({ params }: { params: Promise<{ code: string }> }) {
   const code = (await params).code.toUpperCase();

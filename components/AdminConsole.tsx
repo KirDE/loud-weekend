@@ -7,6 +7,7 @@ import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
 import { AdminLineupPages } from "./AdminLineupPages";
+import { AdminMissingActs } from "./AdminMissingActs";
 import { AdminMissingFacts } from "./AdminMissingFacts";
 import { AdminPlaylistGaps } from "./AdminPlaylistGaps";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/admin-queue";
 import { holdDecisionFocus } from "@/lib/decision-focus";
 import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
+import type { MissingActDiagnostics } from "@/lib/ingestion/missing-acts";
 import type { MissingFactDiagnostics } from "@/lib/ingestion/missing-facts";
 import type { SourceHealth } from "@/lib/ingestion/source-detail";
 import {
@@ -36,7 +38,8 @@ import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
 import { SubmissionEditionLink } from "./SubmissionEditionLink";
 import type { SubmissionEditionLink as LinkedEdition } from "@/lib/submission-edition-link";
-import { useLanguage, type Language, type AdminTranslationKey } from "./LanguageProvider";
+import { LanguagePicker } from "./LanguagePicker";
+import { useLanguage, type AdminTranslationKey } from "./LanguageProvider";
 
 import { LifecycleReviewQueue } from "./LifecycleReviewQueue";
 
@@ -91,6 +94,7 @@ export function AdminConsole({
   lineupPages,
   playlistGaps = [],
   missingFacts = [],
+  missingActs = [],
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
@@ -114,6 +118,7 @@ export function AdminConsole({
   lineupPages?: LineupPageDiagnostics;
   playlistGaps?: PlaylistGap[];
   missingFacts?: MissingFactDiagnostics;
+  missingActs?: MissingActDiagnostics;
 }) {
   const [section, setSection] = useState<Section>(initialSection);
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
@@ -156,7 +161,7 @@ export function AdminConsole({
   const [playlistDraft, setPlaylistDraft] = useState<string | undefined>();
   const reviewedPlaylistUrl = selected?.reviewedPlaylistLinks?.[playlistProvider];
   const [openLog, setOpenLog] = useState<string | null>(null);
-  const { language, setLanguage, ta } = useLanguage();
+  const { language, ta } = useLanguage();
   const matchingArtists = useMemo(
     () =>
       artists
@@ -329,17 +334,7 @@ export function AdminConsole({
             </button>
           ),
         )}
-        <label className="adminLanguage">
-          <span>{ta("language")}</span>
-          <select
-            value={language}
-            onChange={(event) => setLanguage(event.target.value as Language)}
-          >
-            <option value="en">English</option>
-            <option value="de">Deutsch</option>
-            <option value="ru">Русский</option>
-          </select>
-        </label>
+        <LanguagePicker className="adminLanguage" />
         <Link href="/admin/corrections/">{correctionQueueLabel[language]}</Link>
         <a href="/">← {ta("publicSite")}</a>
       </nav>
@@ -890,6 +885,7 @@ export function AdminConsole({
             )}
             {sourceHealth.length > 0 && <AdminSourceList sources={sourceHealth} />}
             <AdminMissingFacts editions={missingFacts} />
+            <AdminMissingActs editions={missingActs} />
             {lineupPages && <AdminLineupPages {...lineupPages} />}
             <AdminPlaylistGaps gaps={playlistGaps} />
             {parserRuns.map((run) => {

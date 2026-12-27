@@ -75,7 +75,7 @@ export function DataQualityContent({ data }: { data?: ReturnType<typeof summariz
           <p>{t.detail}</p>
         </>
       )}
-      <Link className="textLink" href={`/${language}/`}>
+      <Link className="textLink" href="/">
         {t.more}
       </Link>
     </article>

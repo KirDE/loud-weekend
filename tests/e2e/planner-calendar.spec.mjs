@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -82,7 +83,8 @@ for (const [language, t] of Object.entries(copy)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto(`/${language}/planner/`);
+    await chooseLanguage(page, language);
+    await page.goto("/planner/");
     await expect(page.locator(".planList")).toBeAttached(); // Rendered only after hydration.
     const calendar = page.getByRole("region", { name: t.calendar, exact: true });
     const items = calendar.getByRole("listitem");

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: {
@@ -40,20 +41,17 @@ const copy = {
 for (const [lang, t] of Object.entries(copy)) {
   test(`${lang}: find, compare, save and export a festival without account sync`, async ({
     page,
-    baseURL,
   }) => {
     const width = lang === "de" ? 390 : 320;
     await page.setViewportSize({ width, height: 780 });
-    await page
-      .context()
-      .addCookies([{ name: "festival-radar-language", value: lang, url: baseURL }]);
+    await chooseLanguage(page, lang);
     const syncWrites = [];
     page.on("request", (request) => {
       if (new URL(request.url()).pathname.startsWith("/api/sync/") && request.method() !== "GET") {
         syncWrites.push(request.method());
       }
     });
-    await page.goto(`/${lang}/`);
+    await page.goto("/");
     const search = page.getByRole("textbox", { name: t.search });
     const grid = page.locator(".festivalGrid");
     await expect(search.locator("..")).toHaveAttribute("data-ready", "true");

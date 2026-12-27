@@ -351,7 +351,7 @@ commit, and repair or revert the commit if it fails.
 
 After each deployment, the job `public-pages` requests a few pages of each type in every language and all links of
 the navigation and footer. Start the workflow **Public pages** by hand for the complete check. It requests every
-sitemap address in English and up to ten pages of each type in the other languages. With 1,400 English addresses it
+sitemap address in English and up to ten pages of each type in the other languages. With 1,400 addresses it
 takes about ten minutes. `node scripts/check-public-pages.mjs` does the same from a checkout and only prints the
 result; `--short` selects the short check.
 
@@ -371,7 +371,7 @@ pages fail the page check". Its body lists the failing pages; a comment names ne
 request the listed pages again, also the short one. When no page is left, the workflow closes the issue, and it opens
 the same issue again for the next failure. A page that a run did not request stays listed.
 
-There is no scheduled run. The [indexing check](indexing.md) covers robots rules, redirects and language links.
+There is no scheduled run. The [indexing check](indexing.md) covers robots rules, redirects and canonical links.
 
 ## Failed and repeated deployments
 

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -82,7 +83,8 @@ async function measure(hero) {
 
 for (const lang of ["en", "de", "ru"]) {
   test(`${lang} place of a show does not cover its setlist link`, async ({ page }) => {
-    await page.goto(`/${lang}/artists/${fixtures[0].slug}/`);
+    await chooseLanguage(page, lang);
+    await page.goto(`/artists/${fixtures[0].slug}/`);
     const show = page.locator(".artistSetlists li");
     await expect(show).toContainText(venue);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -110,7 +112,8 @@ for (const lang of ["en", "de", "ru"]) {
       page,
     }, info) => {
       await page.setViewportSize({ width: 340, height: 850 });
-      await page.goto(`/${lang}/artists/${slug}/`);
+      await chooseLanguage(page, lang);
+      await page.goto(`/artists/${slug}/`);
       await expect(page.locator("html")).toHaveAttribute("lang", lang);
       const hero = page.locator(".artistHero");
       await expect(hero.getByRole("heading", { name, exact: true })).toBeVisible();

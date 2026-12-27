@@ -101,6 +101,19 @@ test("a notice in any supported language stops an offer that is on sale", () => 
   );
 });
 
+test("years and headings beside the notice do not hide it", () => {
+  for (const markup of [
+    "<p>All tickets are sold out.</p><footer>Copyright 2026</footer>",
+    "</main><footer>Festival 2026</footer><div>© Sample Events 2019 – 2026</div><main><p>All tickets are sold out.</p>",
+    "</main><aside><h2>Recap 2026</h2></aside><main><p>All tickets are sold out.</p>",
+    "<div hidden>2026</div><p>All tickets are sold out.</p>",
+    "<h2 hidden>VIP tickets</h2><p>All tickets are sold out.</p>",
+    '<div style="display:none"><h2>2026</h2></div><p>All tickets are sold out.</p>',
+  ])
+    assert.equal(notice(markup), "All tickets are sold out.", markup);
+  assert.equal(notice("<footer>2026<p>All tickets are sold out.</p></footer>"), undefined);
+});
+
 test("other sentences about sold-out tickets do not stop the offer", () => {
   for (const markup of [
     "<p>Is the festival sold out?</p>",

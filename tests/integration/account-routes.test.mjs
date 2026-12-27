@@ -2,6 +2,7 @@
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../../lib/admin-operator-identity.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { TRACK_POLICY_MIGRATION_KEY } from "../../lib/catalog/spotify-repertoire.ts";
+import { LANGUAGE_KEY } from "../../lib/language-preference.ts";
 import { accountExportExclusions } from "../support/account-export-exclusions.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { Prisma } from "@prisma/client";
@@ -1385,6 +1386,65 @@ test("account export is a private download scoped to the current session", async
   );
   assert.equal((await client.json("/api/auth/logout", "POST")).status, 204);
   assert.equal((await client.json(path, "POST")).status, 401);
+});
+
+test("the language setting belongs to the account and never overwrites a change from elsewhere", async () => {
+  const path = "/api/auth/language/";
+  const credentials = {
+    email: "synthetic-language@example.test",
+    password: "synthetic disposable password",
+  };
+  const chosen = (language) => {
+    const client = new Client();
+    client.cookies.set(LANGUAGE_KEY, language);
+    return client;
+  };
+  const pageLanguage = async (client) =>
+    (await (await client.request("/faq/")).text()).match(/<html lang="(..)"/)[1];
+  const stored = async (id) => (await db.user.findUniqueOrThrow({ where: { id } })).language;
+
+  const first = new Client();
+  const registration = await first.json("/api/auth/register", "POST", credentials);
+  assert.equal(registration.status, 201);
+  const { id: accountId } = (await registration.json()).user;
+  assert.equal(await stored(accountId), null, "a language that nobody chose is not saved");
+  assert.equal(await pageLanguage(first), "en");
+
+  const second = chosen("de");
+  assert.equal((await second.json("/api/auth/login", "POST", credentials)).status, 200);
+  assert.equal(await stored(accountId), "de", "the first sign-in with a choice saves it");
+  assert.equal(await pageLanguage(first), "de", "every device follows the account");
+
+  const third = chosen("ru");
+  assert.equal(await pageLanguage(third), "ru");
+  assert.equal((await third.json("/api/auth/login", "POST", credentials)).status, 200);
+  assert.equal(await stored(accountId), "de", "a sign-in never replaces the setting");
+  assert.equal(await pageLanguage(third), "de");
+
+  const save = (client, body) => client.json(path, "PUT", { previous: "de", accountId, ...body });
+  assert.equal((await save(chosen("ru"), { language: "ru" })).status, 401);
+  assert.equal((await save(first, { language: "fr" })).status, 400);
+  assert.equal((await save(first, { language: "ru", previous: undefined })).status, 400);
+  assert.equal((await save(first, { language: "ru", accountId: "another-account" })).status, 409);
+  const foreign = await first.request(path, {
+    method: "PUT",
+    headers: { origin: "https://attacker.example.test" },
+    body: JSON.stringify({ language: "ru", previous: "de", accountId }),
+  });
+  assert.equal(foreign.status, 403);
+  assert.equal(await stored(accountId), "de");
+
+  const saved = await save(first, { language: "ru" });
+  assert.equal(saved.status, 204);
+  assert.match(saved.headers.get("cache-control"), /private.*no-store/);
+  assert.equal(await pageLanguage(second), "ru");
+  assert.equal((await save(second, { language: "en" })).status, 409, "de is out of date");
+  assert.equal(await stored(accountId), "ru");
+
+  const { account } = await (await first.json("/api/auth/export", "POST")).json();
+  assert.equal(account.language, "ru");
+  assert.equal((await second.json("/api/auth/logout", "POST")).status, 204);
+  assert.equal(await pageLanguage(second), "de", "signing out keeps the choice of the browser");
 });
 
 test("account deletion is confirmed, recent and atomic; all sessions lose access", async () => {

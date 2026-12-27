@@ -1,12 +1,12 @@
 import type { PrismaClient } from "@prisma/client";
 import type { Festival } from "../domain/festival.ts";
 import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
-import type { SupportedLanguage } from "./public.ts";
+import type { Language } from "../language-preference.ts";
 
 export type PublicFestivalOverview = {
   checkedOn: string;
   sources: string[];
-  summary: Record<SupportedLanguage, string>;
+  summary: Record<Language, string>;
 };
 
 export async function readFestivalOverview(

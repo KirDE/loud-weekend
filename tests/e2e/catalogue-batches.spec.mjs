@@ -36,7 +36,7 @@ test("large catalogue keeps comparison and search across rendered batches", asyn
     ]);
     inserted = true;
     await page.setViewportSize({ width: 320, height: 720 });
-    await page.goto("/en/");
+    await page.goto("/");
     const grid = page.locator(".festivalGrid");
     const headers = grid.getByRole("heading");
     const resultCount = page.locator(".resultMeta > span").first();
@@ -72,7 +72,7 @@ test("large catalogue keeps comparison and search across rendered batches", asyn
     await expect(headers).toHaveCount(48);
     await expect(page.getByRole("button", { name: "Show more festivals (2)" })).toBeVisible();
 
-    await page.goto("/en/?filters=1");
+    await page.goto("/?filters=1");
     await expect(headers).toHaveCount(48);
     await page.getByRole("button", { name: "Show more festivals (2)" }).click();
     await expect(headers).toHaveCount(50);

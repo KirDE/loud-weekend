@@ -21,7 +21,7 @@ function plannerLink(language, alertsAvailable) {
       h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, planner)),
     ),
   );
-  return $(`a[href^="/${language}/notifications"]`).text();
+  return $(`a[href^="/notifications"]`).text();
 }
 
 test("the planner links the alerts for saved festivals only while a channel is available", () => {

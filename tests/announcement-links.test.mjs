@@ -8,12 +8,15 @@ import { LanguageProvider, translate } from "../components/LanguageProvider.tsx"
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { PlannerPage } from "../components/PlannerPage.tsx";
 import { SiteFooter } from "../components/SiteChrome.tsx";
+import { withAppRouter } from "./support/app-router.mjs";
 import { festival } from "./support/catalog.ts";
 
 const render = (language, element) =>
   load(
     renderToStaticMarkup(
-      h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, element)),
+      withAppRouter(
+        h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, element)),
+      ),
     ),
   );
 
@@ -30,7 +33,7 @@ for (const [language, label] of [
       lineups: { artistSlugsByFestival: {}, legacyFavoriteSlugs: {} },
     });
     for (const element of [h(SiteFooter, { showLegalLinks: false }), planner]) {
-      const link = render(language, element)(`a[href^="/${language}/announcements"]`);
+      const link = render(language, element)(`a[href^="/announcements"]`);
       assert.equal(link.length, 1);
       assert.equal(link.text(), label);
     }

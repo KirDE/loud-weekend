@@ -20,7 +20,7 @@ export function SeasonNavigation({
       {years.map((year) => (
         <Link
           key={year}
-          href={`/${language}/editions/${year}/`}
+          href={`/editions/${year}/`}
           aria-current={year === selectedYear ? "page" : undefined}
         >
           {year}

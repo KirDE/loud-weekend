@@ -281,10 +281,24 @@ function seasonOf(datetime: string) {
   return year ? String(Number(year) + (Number(month) >= 9 ? 1 : 0)) : datetime;
 }
 
+const beside = "footer,nav,aside";
+const copyright = /(?:©|\(c\)|copyright)\D{0,40}(?:20\d{2}\s*[-–]\s*)?20\d{2}/giu;
+
+/** What a visitor reads as the content of this part. A footer or sidebar inside it has years of its own. */
+function contentOf(html: ReturnType<typeof loadPage>, node: AnyNode) {
+  const content = html(node).clone();
+  content.find(`${beside},${hidden},details:not([open]) > :not(summary)`).remove();
+  content
+    .find("*")
+    .filter((_index, part) => !admissionVisible(html, html(part)))
+    .remove();
+  return content;
+}
+
 /** The years in a text and its dates. A long article counts with its headings and dates only. */
 function yearsIn(html: ReturnType<typeof loadPage>, node: AnyNode) {
-  const nearby = html(node);
-  const text = nearby.text().replace(/\s+/gu, " ");
+  const nearby = contentOf(html, node);
+  const text = nearby.text().replace(/\s+/gu, " ").replace(copyright, "");
   const long = text.length > MAX_NEARBY_TEXT;
   const named = [
     ...(long ? nearby.find(`${headings},time`).toArray() : []).map((title) => html(title).text()),
@@ -335,10 +349,12 @@ function headingsBefore(html: ReturnType<typeof loadPage>, branch: AnyNode) {
   for (let before = branch.prev; before; before = before.prev) {
     if (!("children" in before)) continue;
     const element = html(before);
+    if (element.is(`${beside},${hidden}`)) continue;
     const title = element.is(headings) ? element : element.find(headings).last();
     const [node] = title.toArray();
     // A section before the text keeps its headings. A wrapper around the title alone does not.
     if (!node || !("name" in node) || element.text().trim() !== title.text().trim()) continue;
+    if (!admissionVisible(html, title)) continue;
     titles.push({ node, level: Number(node.name.slice(1)), text: title.text() });
   }
   return titles;

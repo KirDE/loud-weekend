@@ -124,19 +124,18 @@ test("the sitemap includes only public festival editions and seasons", async () 
       inserted.push(id);
     }
     const paths = new Set((await sitemap()).map(({ url }) => new URL(url).pathname));
-    for (const language of ["en", "de", "ru"]) assert.ok(paths.has(`/${language}/announcements/`));
+    assert.ok(paths.has("/announcements/"));
     for (const year of [2026, 2027, 2028]) {
       assert.ok(paths.has(`/festivals/synthetic-fest/${year}/`));
-      for (const prefix of ["", "/en", "/de", "/ru"]) {
-        assert.ok(paths.has(`${prefix}/editions/${year}/`));
-        assert.ok(paths.has(`${prefix}/festivals/synthetic-fest/${year}/`));
-      }
+      assert.ok(paths.has(`/editions/${year}/`));
     }
     assert.ok(!paths.has("/festivals/synthetic-fest/2029/"));
-    for (const prefix of ["", "/en", "/de", "/ru"]) {
-      assert.ok(!paths.has(`${prefix}/editions/2029/`));
-      assert.ok(!paths.has(`${prefix}/festivals/synthetic-fest/2029/`));
-    }
+    assert.ok(!paths.has("/editions/2029/"));
+    assert.deepEqual(
+      [...paths].filter((path) => /^\/(?:en|de|ru)\//.test(path)),
+      [],
+      "each page has one address",
+    );
   } finally {
     await db.festivalEdition.deleteMany({ where: { id: { in: inserted } } });
   }
@@ -237,11 +236,8 @@ test("an act of finished editions keeps its page, but not its place in search an
     assert.equal("constructor" in (await readCatalog()).pastAppearances, false);
 
     const urls = new Map((await sitemap()).map((entry) => [new URL(entry.url).pathname, entry]));
-    for (const prefix of ["", "/en", "/de", "/ru"]) {
-      const { lastModified } = urls.get(`${prefix}/artists/past-act/`)!;
-      assert.equal(lastModified, moved.createdAt.toISOString());
-      assert.ok(urls.has(`${prefix}/artists/sample-artist/`));
-    }
+    assert.equal(urls.get("/artists/past-act/")!.lastModified, moved.createdAt.toISOString());
+    assert.ok(urls.has("/artists/sample-artist/"));
     assert.ok(await readSocialPreview("artists", "past-act", "en"));
     assert.equal(await correct("past-act"), "accepted");
 
@@ -1161,17 +1157,10 @@ test("public freshness separates edition-bound checks, publication and source fa
     );
     const dates = await sitemapDates();
     assert.equal(dates["/"], published);
-    assert.equal(dates["/de/"], published);
     assert.equal(dates[`/festivals/${slug}/`], published);
     // A city change is visible on the current festival, country/month cards
     // and the appearing artist's page, but not on the edition dossier or listing.
-    for (const path of [
-      `/de/festivals/${slug}/`,
-      "/artists/sample-artist/",
-      "/ru/artists/sample-artist/",
-      "/countries/de/",
-      "/months/06/",
-    ]) {
+    for (const path of ["/artists/sample-artist/", "/countries/de/", "/months/06/"]) {
       assert.equal(dates[path], published, path);
     }
     assert.equal(dates[`/festivals/${slug}/2027/`], undefined);
@@ -1245,7 +1234,6 @@ test("public freshness separates edition-bound checks, publication and source fa
     const finalDates = await sitemapDates();
     for (const path of [
       "/",
-      "/de/",
       `/festivals/${slug}/`,
       `/festivals/${slug}/2027/`,
       "/countries/de/",
@@ -1268,13 +1256,7 @@ test("public freshness separates edition-bound checks, publication and source fa
       },
     });
     const overviewDates = await sitemapDates();
-    for (const path of [
-      "/",
-      "/de/",
-      `/festivals/${slug}/`,
-      `/ru/festivals/${slug}/`,
-      `/festivals/${slug}/2027/`,
-    ]) {
+    for (const path of ["/", `/festivals/${slug}/`, `/festivals/${slug}/2027/`]) {
       assert.equal(overviewDates[path], overview.createdAt.toISOString(), path);
     }
     for (const path of [
@@ -1355,15 +1337,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
     where: { festivalSlug: slug, editionYear: 2027, fields: { has: "venue" } },
   });
   const lastModified = receipt.createdAt.toISOString();
-  const expected = (date: string) => ({
-    ...before,
-    ...Object.fromEntries(
-      ["", "/en", "/de", "/ru"].flatMap((prefix) => [
-        [`${prefix}/`, date],
-        [`${prefix}/festivals/${slug}/`, date],
-      ]),
-    ),
-  });
+  const expected = (date: string) => ({ ...before, "/": date, [`/festivals/${slug}/`]: date });
   const published = await sitemapDates();
   assert.deepEqual(published, expected(lastModified));
 

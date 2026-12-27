@@ -42,7 +42,7 @@ async function searchablePage(name, props) {
       h(LanguageProvider, { initialLanguage: "en" }, h(page.exports[name], props)),
     );
     return {
-      found: [...html.matchAll(/href="(?:\/en)?\/artists\/([^/"]+)/g)].map(([, slug]) => slug),
+      found: [...html.matchAll(/href="\/artists\/([^/"]+)/g)].map(([, slug]) => slug),
       status: html.match(/<p role="status">(.*?)<\/p>/)[1],
     };
   };

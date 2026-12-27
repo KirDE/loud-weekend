@@ -77,5 +77,5 @@ for (const [channel, limit] of [
     const sections = all.split("\n\n");
     const [count, announcements] = sections.pop().split(" more changes at other festivals\n");
     assert.equal(count, `and ${400 - sections.length}`);
-    assert.equal(announcements, "https://loudweekend.eu/en/announcements/");
+    assert.equal(announcements, "https://loudweekend.eu/announcements/");
   });

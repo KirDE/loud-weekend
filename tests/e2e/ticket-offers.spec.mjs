@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { storeTicketOffers } from "../support/stored-proposals.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -119,7 +120,7 @@ test("real session review publishes independent tiers and resale information; EN
   baseURL,
 }, testInfo) => {
   test.setTimeout(180_000);
-  await page.goto("/en/festivals/tier-fixture/");
+  await page.goto("/festivals/tier-fixture/");
   await expect(
     page.getByRole("heading", { level: 1, name: "Synthetic Tier Festival" }),
   ).toBeVisible();
@@ -170,7 +171,8 @@ test("real session review publishes independent tiers and resale information; EN
     (await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } })).ticketStatus,
   ).toBe("UNKNOWN");
   for (const locale of ["en", "de", "ru"]) {
-    await page.goto(`/${locale}/festivals/tier-fixture/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/festivals/tier-fixture/");
     // Saved UI language intentionally wins over the URL after hydration.
     // Exercise the real picker rather than racing the server-rendered locale.
     const picker = page.locator(".languagePicker select");

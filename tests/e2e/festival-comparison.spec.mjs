@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -35,7 +36,8 @@ for (const [locale, t] of Object.entries(labels)) {
       if (!localStorage.getItem(key))
         localStorage.setItem(key, JSON.stringify({ favoriteArtists: ["artist:second-artist"] }));
     });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     for (const name of ["Synthetic Alpine", "Synthetic Fest", "Synthetic West"]) {
       await page
@@ -152,7 +154,8 @@ test("comparison displays only matching public trip facts in every locale", asyn
     for (const [locale, t] of Object.entries(labels)) {
       const page = await browser.newPage({ viewport: { width: 320, height: 850 } });
       try {
-        await page.goto(`/${locale}/`);
+        await chooseLanguage(page, locale);
+        await page.goto("/");
         await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
         for (const name of ["Synthetic Fest", "Synthetic West"]) {
           await page

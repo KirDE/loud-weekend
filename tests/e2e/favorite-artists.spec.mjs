@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const localized = {
   en: ["My artists", "Find an artist to save", "No favorite artists yet."],
@@ -17,13 +18,14 @@ for (const [locale, [title, search, empty]] of Object.entries(localized)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto(`/${locale}/planner/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/planner/");
     await page.getByRole("link", { name: title, exact: true }).click();
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await expect(page.getByText(empty)).toBeVisible();
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
       "href",
-      new RegExp("/" + locale + "/planner/artists/$"),
+      "https://loudweekend.eu/planner/artists/",
     );
     await page
       .getByRole("searchbox", { name: search })
@@ -42,7 +44,7 @@ for (const [locale, [title, search, empty]] of Object.entries(localized)) {
     await expect(saved.getByRole("link", { name: /Synthetic Alpine/ })).toHaveCount(0);
     await expect(saved.getByRole("link", { name: "Second Artist" })).toHaveAttribute(
       "href",
-      `/${locale}/artists/second-artist/`,
+      "/artists/second-artist/",
     );
     await page.reload();
     await expect(saved).toBeVisible();
@@ -86,7 +88,7 @@ test("legacy names and canonical favorites read back once from explicit account 
       },
     }),
   );
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("button", { name: "Use account data on this device" }).click();
   await page.getByRole("link", { name: "My artists", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Second Artist", exact: true })).toHaveCount(1);
@@ -130,7 +132,7 @@ test("cancelled entries are not current favorite appearances", async ({ page }) 
             }),
           );
       });
-      await page.goto("/en/planner/artists/");
+      await page.goto("/planner/artists/");
       const saved = page
         .locator("article")
         .filter({ has: page.getByRole("heading", { name: "Second Artist" }) });

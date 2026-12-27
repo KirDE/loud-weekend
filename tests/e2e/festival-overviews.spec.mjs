@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -66,7 +67,7 @@ test.afterAll(async () => {
 
 test("a stored overview is shown only while the catalogue city matches it", async ({ page }) => {
   const region = page.getByRole("region", { name: "About this festival" });
-  await page.goto(`/en/festivals/${slug}/`);
+  await page.goto(`/festivals/${slug}/`);
   await expect(region.getByText(summary.en, { exact: true })).toBeVisible();
   await db.festival.update({ where: { id: festivalId }, data: { city: "Other City" } });
   try {
@@ -86,7 +87,8 @@ for (const [lang, heading] of Object.entries({
   test(`${lang} shows the localized reviewed observation and provenance`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     const region = page.getByRole("region", { name: heading });
-    for (const path of [`/${lang}/festivals/${slug}/`, `/festivals/${slug}/${year}/`]) {
+    await chooseLanguage(page, lang);
+    for (const path of [`/festivals/${slug}/`, `/festivals/${slug}/${year}/`]) {
       await page.goto(path);
       await expect(region.getByText(summary[lang], { exact: true })).toBeVisible();
       await expect(region.locator(`a[href="${sourceUrl}"]`)).toBeVisible();
@@ -95,10 +97,10 @@ for (const [lang, heading] of Object.entries({
         320,
       );
     }
-    await page.goto(`/festivals/synthetic-fest/2027/`);
+    await page.goto("/festivals/synthetic-fest/2027/");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("2027");
     await expect(region).toHaveCount(0);
-    await page.goto(`/${lang}/festivals/synthetic-fest/`);
+    await page.goto("/festivals/synthetic-fest/");
     await expect(region).toHaveCount(0);
   });
 }

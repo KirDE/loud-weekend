@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -45,7 +46,8 @@ for (const [locale, t] of Object.entries(labels)) {
   }) => {
     await page.setViewportSize({ width: 375, height: 850 });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const cards = page.locator(".festivalCard");
     const initialCount = await cards.count();
@@ -84,6 +86,7 @@ for (const [locale, t] of Object.entries(labels)) {
     const clean = await browser.newContext({ baseURL });
     try {
       const recipient = await clean.newPage();
+      await chooseLanguage(recipient, locale);
       await recipient.goto(link);
       await expect(recipient.locator(".festivalCard")).toHaveCount(initialCount);
       await expect(
@@ -100,7 +103,7 @@ for (const [locale, t] of Object.entries(labels)) {
         )
         .toBe("");
       await recipient.getByRole("button", { name: t.reset, exact: true }).click();
-      await expect(recipient).toHaveURL(new URL(link).origin + `/${locale}/`);
+      await expect(recipient).toHaveURL(new URL(link).origin + "/");
     } finally {
       await clean.close();
     }
@@ -131,7 +134,8 @@ for (const [locale, t] of Object.entries(labels)) {
         },
       });
     });
-    const linkedUrl = `/${locale}/?dateFrom=2027-06-12&ref=festival-guide`;
+    const linkedUrl = "/?dateFrom=2027-06-12&ref=festival-guide";
+    await chooseLanguage(page, locale);
     await page.goto(linkedUrl);
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const search = page.locator(".search input");
@@ -149,7 +153,7 @@ for (const [locale, t] of Object.entries(labels)) {
     await expect(fallback).toHaveValue(/\?dateFrom=2027-07-01$/);
 
     await page.getByRole("button", { name: t.reset, exact: true }).click();
-    await expect(page).toHaveURL(`/${locale}/?ref=festival-guide`);
+    await expect(page).toHaveURL("/?ref=festival-guide");
     await expect(search).toHaveValue(saved.query);
     await expect(from).toHaveValue(saved.dateFrom);
     await expect(search).toBeFocused();

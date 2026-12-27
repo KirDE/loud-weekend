@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const targets = [
   {
@@ -57,7 +58,8 @@ for (const [locale, [free, paid]] of Object.entries(copy)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     for (const festival of ["Synthetic West", "Synthetic South"]) {
       const button = page

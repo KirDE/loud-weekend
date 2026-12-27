@@ -16,7 +16,7 @@ export default defineConfig({
   },
   webServer: {
     command: "node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3246",
-    url: "http://127.0.0.1:3246/en/submit/",
+    url: "http://127.0.0.1:3246/submit/",
     env: { DATABASE_URL: "" },
     reuseExistingServer: false,
   },

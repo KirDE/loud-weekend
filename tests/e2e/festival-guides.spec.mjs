@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
-test("curated guides publish reciprocal locale metadata and display editions with published dates", async ({
+test("curated guides have one address in every language and display editions with published dates", async ({
   request,
   page,
 }) => {
@@ -30,25 +31,17 @@ test("curated guides publish reciprocal locale metadata and display editions wit
       select: { id: true },
     });
     for (const topic of ["germany", "multi-day"]) {
-      const variants = ["", "/en", "/de", "/ru"].map((prefix) => `${prefix}/guides/${topic}/`);
       const titles = [];
-      for (const path of variants) {
-        const response = await request.get(path, { headers: { "user-agent": "Twitterbot/1.0" } });
+      for (const language of ["en", "de", "ru"]) {
+        const response = await request.get(`/guides/${topic}/`, {
+          headers: { "user-agent": "Twitterbot/1.0", "accept-language": language },
+        });
         expect(response.status()).toBe(200);
         const html = await response.text();
-        expect(html).toContain(`rel="canonical" href="https://loudweekend.eu${path}"`);
-        expect(html).toContain(
-          `hrefLang="x-default" href="https://loudweekend.eu/guides/${topic}/"`,
-        );
-        for (const lang of ["en", "de", "ru"]) {
-          expect(html).toContain(
-            `hrefLang="${lang}" href="https://loudweekend.eu/${lang}/guides/${topic}/"`,
-          );
-        }
-        const language = path.match(/^\/(en|de|ru)\//)?.[1] ?? "en";
-        expect(html).toContain(
-          `href="/${language}/festivals/synthetic-fest/2027/">Synthetic Fest</a>`,
-        );
+        expect(html).toContain(`<html lang="${language}"`);
+        expect(html).toContain(`rel="canonical" href="https://loudweekend.eu/guides/${topic}/"`);
+        expect(html).not.toMatch(/hreflang/i);
+        expect(html).toContain('href="/festivals/synthetic-fest/2027/">Synthetic Fest</a>');
         // The Austrian edition has the same dates and no stored date evidence.
         expect(html.includes("Synthetic Alpine")).toBe(topic === "multi-day");
         titles.push(html.match(/<title>([^<]*)<\/title>/)?.[1]);
@@ -57,23 +50,22 @@ test("curated guides publish reciprocal locale metadata and display editions wit
     }
     const sitemap = await (await request.get("/sitemap.xml")).text();
     for (const topic of ["germany", "multi-day"])
-      for (const prefix of ["", "/en", "/de", "/ru"]) {
-        expect(sitemap).toContain(`<loc>https://loudweekend.eu${prefix}/guides/${topic}/</loc>`);
-      }
-    expect((await request.get("/de/guides/unrecognized/")).status()).toBe(404);
+      expect(sitemap).toContain(`<loc>https://loudweekend.eu/guides/${topic}/</loc>`);
+    expect((await request.get("/guides/unrecognized/")).status()).toBe(404);
     await page.setViewportSize({ width: 320, height: 700 });
-    await page.goto("/ru/");
+    await chooseLanguage(page, "ru");
+    await page.goto("/");
     await page
       .getByRole("navigation", { name: "Гиды по фестивалям" })
       .getByRole("link", { name: "Как спланировать многодневный фестиваль" })
       .click();
-    await expect(page).toHaveURL(/\/ru\/guides\/multi-day\/$/);
+    await expect(page).toHaveURL(/\/guides\/multi-day\/$/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Как спланировать многодневный фестиваль" }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Synthetic Fest" })).toHaveAttribute(
       "href",
-      "/ru/festivals/synthetic-fest/2027/",
+      "/festivals/synthetic-fest/2027/",
     );
     const originalUrl = page.url();
     await page.getByLabel("Язык", { exact: true }).selectOption("de");
@@ -82,12 +74,12 @@ test("curated guides publish reciprocal locale metadata and display editions wit
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Synthetic Fest" })).toHaveAttribute(
       "href",
-      "/de/festivals/synthetic-fest/2027/",
+      "/festivals/synthetic-fest/2027/",
     );
     expect(page.url()).toBe(originalUrl);
     await expect(page.getByRole("link", { name: "Zum Festivalkatalog" })).toHaveAttribute(
       "href",
-      "/de/",
+      "/",
     );
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
@@ -99,7 +91,7 @@ test("curated guides publish reciprocal locale metadata and display editions wit
       window.__editionSourceDocument = true;
     });
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/de\/festivals\/synthetic-fest\/2027\/$/);
+    await expect(page).toHaveURL(/\/festivals\/synthetic-fest\/2027\/$/);
     await expect(page.locator("html")).toHaveAttribute("lang", "de");
     expect(await page.evaluate(() => window.__editionSourceDocument)).toBeUndefined();
     // Exact edition navigation replaces the document rather than retaining streamed metadata.
@@ -110,7 +102,7 @@ test("curated guides publish reciprocal locale metadata and display editions wit
           .locator('link[rel="canonical"]')
           .evaluateAll((links) => links.map((link) => link.href)),
       )
-      .toEqual(["https://loudweekend.eu/de/festivals/synthetic-fest/2027/"]);
+      .toEqual(["https://loudweekend.eu/festivals/synthetic-fest/2027/"]);
   } finally {
     if (proof) await db.editionProvenance.delete({ where: { id: proof.id } });
     await db.$disconnect();

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -31,11 +32,12 @@ for (const [locale, t] of Object.entries(labels)) {
       if (!localStorage.getItem(key))
         localStorage.setItem(key, JSON.stringify({ favoriteArtists: ["artist:second-artist"] }));
     });
-    await page.goto(`/${locale}/festivals/synthetic-alpine/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/festivals/synthetic-alpine/");
     const section = page.locator(".recommendations");
     await expect(section.getByRole("heading", { name: t.heading })).toBeVisible();
     const link = section.getByRole("link").first();
-    await expect(link).toHaveAttribute("href", `/${locale}/festivals/synthetic-fest/2027/`);
+    await expect(link).toHaveAttribute("href", "/festivals/synthetic-fest/2027/");
     await expect(link).toContainText(t.genres);
     await expect(link).toContainText(t.favorite);
     await expect(link).toContainText(t.overlap);
@@ -44,6 +46,6 @@ for (const [locale, t] of Object.entries(labels)) {
       .toBeLessThanOrEqual(320);
     await link.focus();
     await link.press("Enter");
-    await expect(page).toHaveURL(`/${locale}/festivals/synthetic-fest/2027/`);
+    await expect(page).toHaveURL("/festivals/synthetic-fest/2027/");
   });
 }

@@ -3,24 +3,20 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getCatalog } from "./catalog/repository";
 import { festivalGuides, isGuideTopic, selectGuideEditions } from "./festival-guides";
-import { isLanguage } from "./language-preference";
-import { localizedAlternates } from "./seo";
+import type { Language } from "./language-preference";
 
-type Params = { topic: string; lang?: string };
-
-export function festivalGuideMetadata({ topic, lang }: Params): Metadata {
-  if (!isGuideTopic(topic) || (lang !== undefined && !isLanguage(lang))) return {};
-  const copy = festivalGuides[topic][lang ?? "en"];
-  const languages = localizedAlternates(`/guides/${topic}/`);
+export function festivalGuideMetadata(topic: string, language: Language): Metadata {
+  if (!isGuideTopic(topic)) return {};
+  const copy = festivalGuides[topic][language];
   return {
     title: copy.title,
     description: copy.intro,
-    alternates: { canonical: languages[lang ?? "x-default"], languages },
+    alternates: { canonical: `/guides/${topic}/` },
   };
 }
 
-export async function FestivalGuide({ topic, lang }: Params) {
-  if (!isGuideTopic(topic) || (lang !== undefined && !isLanguage(lang))) notFound();
+export async function FestivalGuide({ topic }: { topic: string }) {
+  if (!isGuideTopic(topic)) notFound();
   const { editions } = await getCatalog();
   const items = selectGuideEditions(topic, editions).map(
     ({ slug, editionYear, name, startDate, endDate }) => ({

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -41,7 +42,8 @@ for (const [lang, t] of Object.entries(labels)) {
           }),
         );
     });
-    await page.goto(`/${lang}/planner/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/planner/");
     const calendar = page.getByRole("region", { name: t.title, exact: true });
     const conflict = calendar.locator(".personalCalendarConflicts");
     await expect(conflict.getByRole("heading", { name: t.conflicts })).toBeVisible();

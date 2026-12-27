@@ -59,7 +59,7 @@ for (const language of ["en", "de", "ru"]) {
     const links = [...html.matchAll(/href="([^"]+)"[^>]*>([0-9]{4})<\/a>/g)];
     assert.deepEqual(
       links.map(([, url]) => url.replace(/\/$/, "")),
-      data.years.map((year) => `/${language}/editions/${year}`),
+      data.years.map((year) => `/editions/${year}`),
     );
     assert.match(html, /href="\/archive\/?"/);
   });

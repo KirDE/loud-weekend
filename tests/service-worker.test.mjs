@@ -124,7 +124,7 @@ test("asset eviction keeps the installed trip shell, module and public catalogue
 
 test("worker activation removes only obsolete caches for its scope", async () => {
   const obsolete = "festival-radar-public-v9";
-  const current = "festival-radar-public-v15";
+  const current = "festival-radar-public-v16";
   const keys = new Set([obsolete, current, obsolete + ":%2Fradar", "unrelated-app-cache"]);
   const { listeners } = await loadWorker({
     cachesImpl: {
@@ -634,12 +634,12 @@ test("the offline page opens from the device first, other pages and a missing co
   };
   assert.equal(await open("/offline.html"), "saved shell");
   assert.deepEqual(requested, []);
-  assert.equal(await open("/en/"), "network page");
+  assert.equal(await open("/planner/"), "network page");
   await cache.delete("/offline.html");
   assert.equal(await open("/offline.html"), "network page");
   caches.open = () => Promise.reject(new Error("storage unavailable"));
   assert.equal(await open("/offline.html"), "network page");
-  assert.deepEqual(requested, ["/en/", "/offline.html", "/offline.html"]);
+  assert.deepEqual(requested, ["/planner/", "/offline.html", "/offline.html"]);
 });
 
 test("navigation fallback cannot read another cache's private response", async () => {

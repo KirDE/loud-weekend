@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import test from "node:test";
-import { transform } from "esbuild";
 import { festival } from "./support/catalog.ts";
+import { loadRoute } from "./support/load-route.mjs";
 
-const require = createRequire(import.meta.url);
 const item = {
   ...festival,
   headliners: ["Sample Artist"],
@@ -52,7 +49,6 @@ const catalogue = {
 };
 const routes = {
   festival: ["festivals/[slug]", { slug: item.slug }],
-  localizedFestival: ["[lang]/festivals/[slug]", { lang: "de", slug: item.slug }],
   edition: ["festivals/[slug]/[year]", { slug: item.slug, year: "2027" }],
   country: ["countries/[code]", { code: "de" }],
   month: ["months/[month]", { month: "06" }],
@@ -65,6 +61,7 @@ async function openRoute([route, params]) {
   const content = () => null;
   const stubs = {
     "@/lib/db": { db: {} },
+    "@/lib/request-language": { requestLanguage: async () => "en" },
     "@/lib/catalog/repository": {
       getCatalog: async (options = {}) => {
         reads.push(options);
@@ -85,28 +82,20 @@ async function openRoute([route, params]) {
       MonthContent: content,
     },
   };
-  const source = await readFile(new URL(`../app/${route}/page.tsx`, import.meta.url), "utf8");
-  const { code } = await transform(source, { loader: "tsx", jsx: "automatic", format: "cjs" });
-  const module = { exports: {} };
-  new Function("require", "module", "exports", code)(
-    (id) => stubs[id] ?? require(id.replace("@/", "../")),
-    module,
-    module.exports,
-  );
+  const page = await loadRoute(`${route}/page.tsx`, stubs);
   const request = { params: Promise.resolve(params) };
-  const metadata = await module.exports.generateMetadata(request);
+  const metadata = await page.generateMetadata(request);
   const visit = (node) => {
     if (Array.isArray(node)) node.forEach(visit);
     else if (node?.type === content) Object.assign(props, node.props);
     else if (node?.props) visit(node.props.children);
   };
-  visit(await module.exports.default(request));
+  visit(await page.default(request));
   return { metadata, props, reads };
 }
 
 for (const [name, options] of Object.entries({
   festival: { includeFreshness: true },
-  localizedFestival: { includeFreshness: true },
   edition: {},
   country: { includeComparisonTripFacts: true },
 })) {
@@ -118,7 +107,7 @@ for (const [name, options] of Object.entries({
   });
 }
 
-for (const name of ["festival", "localizedFestival", "edition"]) {
+for (const name of ["festival", "edition"]) {
   test(`${name} page: the browser receives only the artists of the shown line-up`, async () => {
     const { props } = await openRoute(routes[name]);
     assert.deepEqual(props.artistSlugs, {

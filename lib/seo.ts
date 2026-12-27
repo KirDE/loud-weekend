@@ -6,22 +6,13 @@ import type { FestivalEdition } from "./domain/edition";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { leadingNames } from "./festival-count.ts";
-import { supportedLanguages } from "./catalog/public.ts";
 import type { Language } from "./language-preference.ts";
-import { absolutePublicUrl, canonicalPath } from "./public-url.ts";
+import { absolutePublicUrl } from "./public-url.ts";
 import { socialPreviewImageUrl } from "./social-preview.ts";
 
 type SeoFestival = Festival | FestivalEdition;
 
 export { absolutePublicUrl, canonicalPath, SITE_ORIGIN } from "./public-url.ts";
-
-export function localizedAlternates(path: string): Record<string, string> {
-  const canonical = canonicalPath(path);
-  return Object.fromEntries([
-    ["x-default", canonical],
-    ...supportedLanguages.map((lang) => [lang, `/${lang}${canonical}`]),
-  ]);
-}
 
 function confirmedActs(item: SeoFestival) {
   const cancelled = cancelledNames(item.lineupDays);
@@ -83,7 +74,7 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
         ...(organizer.url && { url: organizer.url }),
       },
     }),
-    url: absolutePublicUrl(`${language ? `/${language}` : ""}${path ?? `/festivals/${item.slug}`}`),
+    url: absolutePublicUrl(path ?? `/festivals/${item.slug}`),
     sameAs: item.officialUrl,
     ...(currentTickets && item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),
   };

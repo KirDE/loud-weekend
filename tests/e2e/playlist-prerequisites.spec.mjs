@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: [
@@ -68,14 +69,15 @@ for (const [lang, [signin, action, connect, disconnected, unavailable, fallback]
           : { status: 409, json: { code: "spotify_connection_required" } },
       );
     });
-    await page.route(`**/api/spotify/connect/?planner=${lang}`, (route) => {
+    await page.route("**/api/spotify/connect/?planner=1", (route) => {
       access = "unavailable";
       return route.fulfill({
         status: 302,
-        headers: { location: `/${lang}/planner/?spotify=unavailable` },
+        headers: { location: "/planner/?spotify=unavailable" },
       });
     });
-    await page.goto(`/${lang}/planner/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/planner/");
     const status = page.locator(".playlistStatus");
     const panel = status.locator("..");
     const depth = panel.getByRole("combobox");
@@ -136,7 +138,7 @@ for (const authenticate of [false, true]) {
     await page.route("**/api/spotify/status/", (route) =>
       route.fulfill(signedIn ? { json: { connected: true } } : { status: 401, json: {} }),
     );
-    await page.goto("/en/planner/");
+    await page.goto("/planner/");
     const panel = page.locator(".playlistStatus").locator("..");
     const depth = panel.getByRole("combobox");
     await depth.selectOption("deep");
@@ -177,12 +179,12 @@ test("Google form navigation preserves the selected depth for its return", async
   await page.route("**/api/auth/google/start/?mode=login", (route) => {
     expect(route.request().method()).toBe("POST");
     signedIn = true;
-    return route.fulfill({ status: 303, headers: { location: "/en/planner/?google=connected" } });
+    return route.fulfill({ status: 303, headers: { location: "/planner/?google=connected" } });
   });
   await page.route("**/api/spotify/status/", (route) =>
     route.fulfill(signedIn ? { json: { connected: true } } : { status: 401, json: {} }),
   );
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const panel = page.locator(".playlistStatus").locator("..");
   const depth = panel.getByRole("combobox");
   await depth.selectOption("deep");

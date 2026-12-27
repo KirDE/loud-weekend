@@ -335,8 +335,9 @@ async function loadAdminConsole(hooks, refresh, fetcher, ta = (key) => key) {
     "next/navigation": { useRouter: () => ({ refresh }) },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "./LanguageProvider": {
-      useLanguage: () => ({ language: "ru", setLanguage() {}, ta }),
+      useLanguage: () => ({ language: "ru", ta }),
     },
+    "./LanguagePicker": { LanguagePicker: () => null },
     "./AdminQueuePager": { AdminQueuePager: () => null },
     "./LifecycleReviewQueue": {
       LifecycleReviewQueue: (props) =>

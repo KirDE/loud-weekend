@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 const copy = {
   en: {
     clear: "Clear local data",
@@ -198,7 +199,8 @@ for (const [locale, t] of Object.entries(copy))
             }),
           );
       });
-      await page.goto("/" + locale + "/planner/");
+      await chooseLanguage(page, locale);
+      await page.goto("/planner/");
       const panel = page.locator(".accountSync"),
         link = panel.getByRole("link", { name: "Synthetic retained playlist" });
       await panel.getByRole("button", { name: t.import, exact: true }).click();
@@ -232,7 +234,7 @@ for (const [locale, t] of Object.entries(copy))
         )
         .toEqual(["graspop", "wacken-open-air"]);
       const other = await context.newPage();
-      await other.goto("/" + locale + "/planner/");
+      await other.goto("/planner/");
       await expect(
         other.locator(".accountSync").getByRole("link", { name: "Synthetic retained playlist" }),
       ).toBeVisible();
@@ -402,7 +404,7 @@ test("Spotify import does not restore a selection removed while account sync is 
     }),
   );
 
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const choice = page.locator(".playlistFestivalGrid input").first();
   await choice.click();
   await expect(choice).toBeChecked();
@@ -494,7 +496,7 @@ test("sync waits for a successful account baseline before saving", async ({ page
     };
     return route.fulfill({ json: { document: docs[kind] } });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await readStarted;
   const panel = page.locator(".accountSync");
   const sync = panel.getByRole("button", { name: copy.en.sync, exact: true });
@@ -560,7 +562,7 @@ test("signing out removes the private account view but keeps device choices", as
         : null;
     return route.fulfill({ json: { document } });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const panel = page.locator(".accountSync");
   await expect(panel.getByRole("link", { name: "Synthetic private playlist" })).toBeVisible();
   const choice = page.locator(".playlistFestivalGrid input").first();
@@ -634,7 +636,7 @@ test("a failed account baseline can be retried without starting any writes", asy
     docs.set(kind, document);
     return route.fulfill({ json: { document } });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const panel = page.locator(".accountSync");
   const sync = panel.getByRole("button", { name: copy.en.sync, exact: true });
   await expect(panel.getByText("Sync failed. Reconnect and try again.")).toBeVisible();
@@ -666,7 +668,7 @@ test("session lookup errors are retryable and never start account sync", async (
     syncRequests.push([request.method(), kind]);
     return route.fulfill({ json: { document: null } });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const panel = page.locator(".accountSync");
   const retry = panel.getByRole("button", { name: "Retry account sync setup" });
   const login = panel.getByText("Sign in from the Account menu to enable cross-device sync.");
@@ -792,7 +794,7 @@ for (const [operation, [method, path, button]] of accountOperations) {
       });
     });
 
-    await page.goto("/en/planner/");
+    await page.goto("/planner/");
     const panel = page.locator(".accountSync");
     const sync = panel.getByRole("button", { name: copy.en.sync, exact: true });
     await expect(sync).toBeEnabled();

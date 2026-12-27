@@ -93,7 +93,7 @@ for (const language of ["de", "ru"] as const) {
     assert.ok(
       !archive.includes("Archived and future records") && !archive.includes("Open edition"),
     );
-    assert.match(archive, new RegExp(`href="/${language}/editions/2027/?"`));
+    assert.match(archive, /href="\/editions\/2027\/?"/);
 
     const year = render(
       language,
@@ -149,10 +149,7 @@ for (const language of ["en", "de", "ru"] as const) {
   test("the edition back link preserves its season and selected language: " + language, () => {
     for (const item of [archived, current, tracking]) {
       const detail = render(language, <FestivalEditionContent item={item} />);
-      assert.match(
-        detail,
-        new RegExp(`class="back" href="/${language}/editions/${item.editionYear}/?"`),
-      );
+      assert.match(detail, new RegExp(`class="back" href="/editions/${item.editionYear}/?"`));
     }
   });
 }
@@ -200,9 +197,7 @@ for (const [language, t] of Object.entries(editionPlace) as [Language, typeof ed
   });
 
   test("every edition page leads to the main page and the correction form: " + language, () => {
-    const mainPage = new RegExp(
-      `<a [^>]*href="/${language}/festivals/synthetic-fest/?"[^>]*>${t.main}</a>`,
-    );
+    const mainPage = new RegExp(`<a [^>]*href="/festivals/synthetic-fest/?"[^>]*>${t.main}</a>`);
     for (const item of [archived, current, tracking]) {
       assert.match(edition(item, true), mainPage);
       assert.doesNotMatch(edition(item), mainPage);

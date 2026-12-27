@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -73,7 +74,8 @@ for (const [language, copy] of Object.entries(locales)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto(`/${language}/planner/`);
+    await chooseLanguage(page, language);
+    await page.goto("/planner/");
     const section = page
       .locator(".plannerSection")
       .filter({ has: page.locator(".playlistFestivalGrid") });

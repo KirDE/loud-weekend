@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const messages = {
   en: "Artists from this link ignored because no announced lineup includes them: 1.",
@@ -14,7 +15,8 @@ for (const [locale, message] of Object.entries(messages)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 850 });
-    const response = await page.goto(`/${locale}/?${missing}`);
+    await chooseLanguage(page, locale);
+    const response = await page.goto(`/?${missing}`);
     // Screen readers announce only text that enters an existing live region.
     const served = await response.text();
     expect(served).toContain('<div aria-live="polite"></div>');
@@ -25,7 +27,7 @@ for (const [locale, message] of Object.entries(messages)) {
     expect(pageWidth).toBeLessThanOrEqual(320);
 
     await page.locator(".clearFilters").press("Enter");
-    await expect(page).toHaveURL(`/${locale}/`);
+    await expect(page).toHaveURL("/");
     await expect(notice(page, message)).toHaveCount(0);
     await expect(page.locator(".search input")).toBeFocused();
   });
@@ -35,13 +37,13 @@ test("a link keeps its known artist, and other pages show no message", async ({ 
   const cards = page.locator(".festivalCard h2");
   const chosen = page.locator(".discoveryArtistPicker ul").first().getByRole("button");
   for (const mode of ["all", "any"]) {
-    await page.goto(`/en/?${missing}&matchArtist=second-artist&artistMatch=${mode}`);
+    await page.goto(`/?${missing}&matchArtist=second-artist&artistMatch=${mode}`);
     await expect(notice(page, messages.en)).toBeVisible();
     await expect(cards).toHaveText(["Synthetic Fest"]);
     await expect(chosen).toHaveText(["Second Artist ×"]);
   }
   for (const query of ["?filters=1&matchArtist=second-artist", ""]) {
-    await page.goto(`/en/${query}`);
+    await page.goto(`/${query}`);
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     await expect(page.locator(".explorer")).not.toContainText("Artists from this link ignored");
   }

@@ -38,7 +38,7 @@ test("opt-in analytics send only aggregate data and honor DNT and GPC", async ({
     try {
       await context.addCookies([{ url: baseURL, name: "test-privacy-cookie", value: "synthetic" }]);
       const page = await context.newPage();
-      await page.goto("/en/");
+      await page.goto("/");
       const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
       const preference = page.getByRole("checkbox", { name: "Allow optional analytics" });

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -38,12 +39,13 @@ for (const [locale, t] of Object.entries(labels)) {
       if (!localStorage.getItem(key))
         localStorage.setItem(key, JSON.stringify({ favoriteArtists: ["artist:second-artist"] }));
     }, storageKey);
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     const search = page.locator(".search input");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     await search.fill("Synthetic Fest");
     await page.locator(".discoveryOrder select").selectOption("favorites");
-    await expect(page).toHaveURL(`/${locale}/`);
+    await expect(page).toHaveURL("/");
     const share = page.locator("details").filter({ has: page.getByText(t.share, { exact: true }) });
     await share.getByText(t.share, { exact: true }).press("Enter");
     await share.getByRole("button", { name: t.copy }).click();
@@ -77,10 +79,7 @@ for (const [locale, t] of Object.entries(labels)) {
       const recipientSearch = recipient.locator(".search input");
       await expect(recipientSearch).toHaveValue("Synthetic Fest");
       await expect(recipient.locator(".festivalCard h2")).toHaveText(["Synthetic Fest"]);
-      await expect(recipient.locator("link[rel=canonical]")).toHaveAttribute(
-        "href",
-        new RegExp(`/${locale}/$`),
-      );
+      await expect(recipient.locator("link[rel=canonical]")).toHaveAttribute("href", /\/$/);
       await recipientSearch.fill("Synthetic West");
       await expect(recipient).toHaveURL(attributedLink.href);
       await expect
@@ -108,7 +107,7 @@ for (const [locale, t] of Object.entries(labels)) {
       await expect(recipientSearch).toHaveValue("Synthetic Fest");
 
       await recipient.locator(".clearFilters").click();
-      await expect(recipient).toHaveURL(`/${locale}/?ref=festival-guide`);
+      await expect(recipient).toHaveURL("/?ref=festival-guide");
       await expect(recipientSearch).toHaveValue("Synthetic Alpine");
       await recipient.goBack();
       await expect(recipientSearch).toHaveValue("Synthetic Fest");
@@ -130,11 +129,12 @@ for (const locale of Object.keys(labels)) {
     const filters = "filters=1&q=fixture-stage+name&matchArtist=second-artist";
     const search = page.locator(".search input");
     const cards = page.locator(".festivalCard h2");
-    await page.goto(`/${locale}/?${filters}`);
+    await chooseLanguage(page, locale);
+    await page.goto(`/?${filters}`);
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     await expect(search).toHaveValue("fixture-stage name");
     await expect(cards).toHaveText(["Synthetic Fest"]);
-    await page.goto(`/${locale}/?${filters}&country=FR`);
+    await page.goto(`/?${filters}&country=FR`);
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     await expect(search).toHaveValue("fixture-stage name");
     await expect(cards).toHaveCount(0);

@@ -13,7 +13,7 @@ export function AnnouncementsTimeline({
 }: { filters: AnnouncementFilters } & Awaited<ReturnType<typeof readPublicAnnouncements>>) {
   const { language } = useLanguage();
   const copy = publicHistoryCopy[language];
-  const path = `/${language}/announcements/`;
+  const path = "/announcements/";
   const displayRegion = new Intl.DisplayNames([language], { type: "region" });
   const dateFormat = new Intl.DateTimeFormat(language, {
     dateStyle: "medium",

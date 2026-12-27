@@ -1,6 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { mapLoad } from "../support/map-load.mjs";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: { region: "Festival map", list: "Festivals by country (list)" },
@@ -17,7 +18,8 @@ for (const [lang, t] of Object.entries(labels))
       height: 844,
     });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(`/${lang}/planner/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/planner/");
     const region = page.getByRole("region", { name: t.region });
     const map = region.getByRole("group", { name: /Europe|Europa|Европы/i });
     const marker = map.locator(".festivalLocationMarker").first();
@@ -87,7 +89,8 @@ const panLabels = {
 for (const [lang, [left, right, up, down, fit]] of Object.entries(panLabels)) {
   test(`${lang}: move the map without dragging at 320px`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto(`/${lang}/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/");
     const countryFilter = page
       .locator("select")
       .filter({ has: page.locator('option[value="AT"]') });

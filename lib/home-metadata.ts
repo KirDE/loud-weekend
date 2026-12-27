@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import type { Festival } from "./domain/festival";
 import { cache } from "react";
 import { getCatalog } from "./catalog/repository";
-import type { SupportedLanguage } from "./catalog/public";
 import { sharedSeasonYear } from "./catalog/seasons";
 import { festivalNoun } from "./festival-count";
 import { packHomeCatalogue } from "./home-payload";
+import type { Language } from "./language-preference";
 
 // Share one request-scoped catalogue snapshot between metadata and visible stats.
 export const getHomeCatalog = cache(async () => {
@@ -14,13 +14,13 @@ export const getHomeCatalog = cache(async () => {
 });
 
 export function homeMetadata(
-  language: SupportedLanguage,
+  language: Language,
   festivals: readonly Pick<Festival, "editionYear">[],
 ): Metadata {
   const count = festivals.length;
   const year = sharedSeasonYear(festivals);
   const title = year ? `Loud Weekend ${year}` : "Loud Weekend";
-  const descriptions: Record<SupportedLanguage, string> = {
+  const descriptions: Record<Language, string> = {
     en:
       `${count}` +
       " European rock and metal " +

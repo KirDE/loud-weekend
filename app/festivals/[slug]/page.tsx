@@ -12,12 +12,8 @@ import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
 import { readArrivalFacts } from "@/lib/catalog/arrival-facts";
 import { getCatalog } from "@/lib/catalog/repository";
 import { relatedFestivalData } from "@/lib/planning";
-import {
-  canonicalPath,
-  festivalDescription,
-  festivalMusicEvent,
-  localizedAlternates,
-} from "@/lib/seo";
+import { requestLanguage } from "@/lib/request-language";
+import { canonicalPath, festivalDescription, festivalMusicEvent } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -27,7 +23,10 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { festivals } = await getCatalog({ includeFreshness: true });
+  const [language, { festivals }] = await Promise.all([
+    requestLanguage(),
+    getCatalog({ includeFreshness: true }),
+  ]);
   const requestedSlug = (await params).slug;
   const festival = festivals.find(({ slug }) => slug === requestedSlug);
   if (!festival) return {};
@@ -37,10 +36,11 @@ export async function generateMetadata({
       socialPreviewMetadata(
         { kind: "festivals", name: festival.name, slug: festival.slug, year: festival.editionYear },
         canonical,
+        language,
       )),
     title: festival.name,
-    description: festivalDescription(festival),
-    alternates: { canonical, languages: localizedAlternates(canonical) },
+    description: festivalDescription(festival, language),
+    alternates: { canonical },
   };
 }
 
@@ -63,7 +63,7 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
     item.editionYear === undefined
       ? []
       : await readEditionHistory(db, item.slug, item.editionYear, item.officialUrl);
-  const event = festivalMusicEvent(item);
+  const event = festivalMusicEvent(item, await requestLanguage());
   const profiles = lineupProfiles(item, artists);
   const artistSlugs = Object.fromEntries(profiles.map(({ name, slug }) => [name, slug]));
   return (

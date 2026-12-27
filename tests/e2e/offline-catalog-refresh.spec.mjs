@@ -36,12 +36,12 @@ test("the offline catalogue survives compression and tells a failed refresh from
   const trip = page.locator("#trips").getByRole("heading", { name: "Independent Trip 2027" });
   const open = async (language) => {
     await page.evaluate((value) => {
-      localStorage.setItem("festival-radar-language", value);
+      localStorage.setItem("loud-weekend-offline-language", value);
     }, language);
     await page.goto("/offline.html");
   };
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.goto("/en/");
+  await page.goto("/");
   await page.evaluate(() => navigator.serviceWorker.ready);
   await expect
     .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))

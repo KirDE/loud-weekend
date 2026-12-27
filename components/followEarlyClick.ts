@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 
 /**
- * React hydrates the title, canonical and language links of a document a moment after its visible part. A client
+ * React hydrates the title and canonical link of a document a moment after its visible part. A client
  * navigation before that moment leaves them in the head for good, next to those of the new page. This capture
  * handler therefore hides such an early click on a link within the site from `next/link` and other handlers of the
  * link: the browser loads the page, as before hydration. Links to other sites and to generated files keep theirs.
