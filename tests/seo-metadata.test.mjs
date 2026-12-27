@@ -157,7 +157,7 @@ test("an artist is described with known facts and dated, confirmed appearances o
         { label: "Website", url: "https://sample.example/", source: "wikidata", verified: true },
         { label: "Website", url: "https://other.example/", source: "wikidata", verified: false },
       ],
-      media: { picture: { url: "https://pictures.example/sample.jpg" }, texts: {} },
+      media: { picture: { url: "/api/artist-pictures/sample.webp" }, texts: {} },
     },
     [festival, undated],
   );
@@ -166,7 +166,7 @@ test("an artist is described with known facts and dated, confirmed appearances o
     ...base,
     alternateName: ["The Sample"],
     genre: ["Doom"],
-    image: "https://pictures.example/sample.jpg",
+    image: "https://loudweekend.eu/api/artist-pictures/sample.webp",
     sameAs: ["https://sample.example/"],
   });
   const { name, startDate, endDate, location } = festivalMusicEvent(festival);
@@ -199,6 +199,10 @@ test("event and social URLs share the configured deployment base path", () => {
       assert.deepEqual(event.image, [social.openGraph.images[0].url]);
       assert.match(social.openGraph.images[0].url, /\/preview\/api\/social\//);
     }
+    const picture = { url: "/api/artist-pictures/sample.webp" };
+    const artist = { slug: "sample", name: "Sample", aliases: [], genres: [], links: [] };
+    const { image } = artistMusicGroup({ ...artist, media: { picture, texts: {} } }, []);
+    assert.equal(image, "https://loudweekend.eu/preview/api/artist-pictures/sample.webp");
   } finally {
     if (prior === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
     else process.env.NEXT_PUBLIC_BASE_PATH = prior;

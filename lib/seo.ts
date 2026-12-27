@@ -8,7 +8,7 @@ import type { FestivalEdition } from "./domain/edition";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { leadingNames } from "./festival-count.ts";
 import type { Language } from "./language-preference.ts";
-import { absolutePublicUrl } from "./public-url.ts";
+import { absoluteFileUrl, absolutePublicUrl } from "./public-url.ts";
 import { socialPreviewImageUrl } from "./social-preview.ts";
 
 type SeoFestival = Festival | FestivalEdition;
@@ -85,7 +85,7 @@ export function artistMusicGroup(
     url: absolutePublicUrl(`/artists/${artist.slug}`),
     ...(artist.aliases.length && { alternateName: artist.aliases }),
     ...(artist.genres.length && { genre: artist.genres }),
-    ...(artist.media?.picture && { image: artist.media.picture.url }),
+    ...(artist.media?.picture && { image: absoluteFileUrl(artist.media.picture.url) }),
     ...(links.length && { sameAs: links }),
     ...(events.length && { event: events }),
   };

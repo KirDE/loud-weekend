@@ -5,6 +5,11 @@ export function canonicalPath(path: string) {
   return normalized.endsWith("/") ? normalized : `${normalized}/`;
 }
 
+/** The address of a file, which has no slash at its end. */
+export function absoluteFileUrl(path: string) {
+  return `${SITE_ORIGIN}${process.env.NEXT_PUBLIC_BASE_PATH || ""}${path}`;
+}
+
 export function absolutePublicUrl(path: string) {
-  return `${SITE_ORIGIN}${process.env.NEXT_PUBLIC_BASE_PATH || ""}${canonicalPath(path)}`;
+  return absoluteFileUrl(canonicalPath(path));
 }
