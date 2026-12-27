@@ -100,6 +100,34 @@ editor. Correct a wrong automatic profile in MusicBrainz or Wikidata.
 
 Each change has the audit entry `ARTIST_LINK_PUBLICATION` with the addresses of both sources and the answers.
 
+## Pictures and biographies
+
+After the links the job reads a picture and the first sentences of the Wikipedia articles for up to 20 artists.
+An artist is due again after 14 days (`Artist.mediaCheckedAt`). The identity rule is that of the
+[official links](#official-links): MusicBrainz must confirm the Spotify artist and link exactly one Wikidata item,
+and this item must state exactly this MusicBrainz ID. An artist that loses this identity also loses the media.
+
+- **Picture:** the image of the Wikidata item from Wikimedia Commons, only under a public-domain, CC0, CC BY,
+  CC BY-SA or attribution licence that is known completely: licence, address of a CC licence and, unless it is in
+  the public domain, the author. A file with a doubt about its licence is refused. The page serves its own copy
+  with at most 640 pixels, so the browser of a visitor does not contact Wikimedia. The caption names the author,
+  the licence, the source and that the picture was resized.
+- **Text:** at most about 480 characters in complete sentences from the English, German and Russian article,
+  under CC BY-SA 4.0 with a link to the exact revision. The page shows the text in its language, else the
+  biography of the editors, else the English text with a note.
+
+Everybody can edit these sources. Therefore nothing younger than 24 hours is copied: a changed Wikidata item or
+file waits, and an article gives its newest revision that stood for a day and was not reverted. A failed request
+changes nothing.
+
+Each change has the audit entry `ARTIST_MEDIA_PUBLICATION`. After a complaint, take the picture and the texts of an
+artist off the site with the command below. The job then leaves this artist alone until somebody runs it with
+`--allow` instead of `--reason`. Browsers can keep a picture for one day.
+
+```sh
+npm run artists:withhold-media -- --artist=<slug> --actor=<name> --reason="<why>"
+```
+
 ## Operation
 
 `festival-radar-collection-artist-enrichment.timer` starts the job at minute 47. A deployment switches
@@ -112,7 +140,9 @@ the timer off and on by the same rules as the
 - `catalogue`: all artists, how many are checked and resolved, the unresolved ones by reason, and how
   many have genres and an origin;
 - `links`: `checked`, `failed` and `deferred` artists, those with a `changed` link, and how many artists have
-  a public website (`withWebsite`) and a public social profile (`withSocialProfile`).
+  a public website (`withWebsite`) and a public social profile (`withSocialProfile`);
+- `media`: the same counts for pictures and texts, and how many artists have a picture (`withPicture`) and a text
+  in each language (`withText`). `deferred` also counts artists whose Wikidata item changed in the last day.
 
 A failed run writes its reason to the journal and keeps the previous file:
 `journalctl -u festival-radar-collection@artist-enrichment.service`.
