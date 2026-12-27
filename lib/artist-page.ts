@@ -7,7 +7,6 @@ import { readArtistSetlists } from "./catalog/artist-setlists";
 import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
-import { favoriteArtistKey, favoriteArtistSlug } from "./favorite-artists";
 import { festivalEnded } from "./festival-dates";
 import { isCancelledAct } from "./festival-lineup";
 import type { Festival } from "./domain/festival";
@@ -75,9 +74,14 @@ export const readArtistPage = cache(async (slug: string) => {
 
 /** The present address of a record that was joined into another artist. */
 export async function joinedArtistPath(slug: string) {
-  const { legacyFavoriteSlugs } = (await getCatalog()).discoveryLineups;
-  const present = favoriteArtistSlug(favoriteArtistKey(slug), legacyFavoriteSlugs);
-  return present === slug ? null : `/artists/${present}/`;
+  const { db } = await import("./db");
+  const former = await db.formerArtist.findUnique({
+    where: { slug },
+    select: { artist: { select: { slug: true } } },
+  });
+  return former && (await readArtistPage(former.artist.slug))
+    ? `/artists/${former.artist.slug}/`
+    : null;
 }
 
 export function artistMetadata(

@@ -10,6 +10,12 @@ export function favoriteArtistSlug(key: string, legacySlugs: Readonly<Record<str
   return key.startsWith(prefix) ? key.slice(prefix.length) : undefined;
 }
 
+/** Chosen artists under their present address, each of them once. */
+export const presentArtistSlugs = (
+  slugs: readonly string[],
+  legacySlugs: Readonly<Record<string, string>>,
+) => [...new Set(slugs.map((slug) => favoriteArtistSlug(favoriteArtistKey(slug), legacySlugs)!))];
+
 export const isFavoriteArtistKey = (key: string) => key.startsWith(prefix);
 
 type NamedArtist = { slug: string; name: string };

@@ -354,8 +354,8 @@ This only shows what would change. Add `--apply` to do it. One transaction then
 - writes the audit entry `artist.join` with everything both records had before.
 
 It creates no alert and no playlist job. The command refuses two records with different
-IDs at one provider, a name that a third artist owns, different reviewed song rules for the
-same scope, and open changes in the admin console. Settle these first.
+IDs at one provider, a name that a third artist owns, different days at one festival, different
+reviewed song rules for the same scope, and open changes in the admin console. Settle these first.
 
 A line-up that is reviewed by [official act paths](docs/openclaw-lineup-review.md#openclaw-host)
 needs a second step. It stays blocked with `rosterIdentityNotEstablished` until the

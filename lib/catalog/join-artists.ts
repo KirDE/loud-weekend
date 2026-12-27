@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { type ArtistIdentityState, Prisma, type PrismaClient } from "@prisma/client";
 import { artistAliasIndex } from "./artist-aliases.ts";
+import { setlistKeyPrefix } from "./artist-setlists.ts";
 import { linkKind } from "./artist-link-publication.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import {
@@ -15,7 +16,18 @@ const records = {
   provenance: { orderBy: { position: "asc" } },
   repertoires: true,
   formerArtists: true,
-  lineupDays: true,
+  lineupDays: {
+    include: {
+      edition: {
+        select: {
+          startDate: true,
+          endDate: true,
+          year: true,
+          festival: { select: { slug: true } },
+        },
+      },
+    },
+  },
   artistWatches: true,
   appearances: {
     include: {
@@ -136,10 +148,54 @@ async function moveFollows(tx: Prisma.TransactionClient, from: StoredArtist, int
   const present = keyed(into.artistWatches, follow);
   for (const watch of from.artistWatches) {
     const other = present.get(follow(watch));
-    // Someone who follows either spelling still follows the act.
-    if (other && (other.enabled || !watch.enabled)) continue;
+    // Someone who follows either spelling still follows the act, since the earlier of the two dates:
+    // an alert that waits for its digest is only sent to those who followed before it.
+    const earlier = !other?.enabled || watch.activatedAt < other.activatedAt;
+    if (other && !(watch.enabled && earlier)) continue;
     if (other) await tx.artistWatch.delete({ where: { id: other.id } });
-    await tx.artistWatch.update({ where: { id: watch.id }, data: { artistId: into.id } });
+    const frequency = other?.enabled ? other.frequency : watch.frequency;
+    await tx.artistWatch.update({
+      where: { id: watch.id },
+      data: { artistId: into.id, frequency },
+    });
+  }
+}
+
+type StoredDay = StoredArtist["lineupDays"][number];
+/** The catalogue shows a day only while the edition still has the dates that it was read for. */
+const currentDay = ({ startDate, endDate, edition }: StoredDay) =>
+  isDeepStrictEqual([startDate, endDate], [edition.startDate, edition.endDate]);
+
+async function moveDays(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
+  const present = keyed(into.lineupDays, ({ editionId }) => editionId);
+  const at = (day: StoredDay) => ({
+    editionId_artistId: { editionId: day.editionId, artistId: day.artistId },
+  });
+  for (const day of from.lineupDays) {
+    const other = present.get(day.editionId);
+    if (other && !currentDay(day)) continue;
+    if (other && currentDay(other)) {
+      if (isDeepStrictEqual([day.dates, day.status], [other.dates, other.status])) continue;
+      const { festival, year } = day.edition;
+      throw new Error(`Both artists have different days at ${festival.slug} ${year}`);
+    }
+    if (other) await tx.editionLineupDayAllocation.delete({ where: at(other) });
+    await tx.editionLineupDayAllocation.update({
+      where: at(day),
+      data: { artistId: into.id },
+    });
+  }
+}
+
+/** The key of recent set lists has the artist and the MusicBrainz ID, which moves with them. */
+async function moveSetlists(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
+  const prefix = `${setlistKeyPrefix}${from.id}:`;
+  const rows = await tx.operationalState.findMany({ where: { key: { startsWith: prefix } } });
+  for (const { key: old, updatedAt } of rows) {
+    const key = `${setlistKeyPrefix}${into.id}:${old.slice(prefix.length)}`;
+    if (await tx.operationalState.findUnique({ where: { key } })) continue;
+    // The time of the check stays: it decides when the copy has to go.
+    await tx.operationalState.update({ where: { key: old }, data: { key, updatedAt } });
   }
 }
 
@@ -176,11 +232,6 @@ async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, int
       where: { id },
       data: { ...data, position: nextPosition(into.provenance) + index },
     });
-  const editions = into.lineupDays.map(({ editionId }) => editionId);
-  await tx.editionLineupDayAllocation.updateMany({
-    where: { artistId: from.id, editionId: { notIn: editions } },
-    data,
-  });
   const lists = into.repertoires.map(({ provider }) => provider);
   await tx.artistRepertoire.updateMany({
     where: { artistId: from.id, provider: { notIn: lists } },
@@ -266,6 +317,8 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
       await moveAppearances(tx, from, into);
       await moveSongRules(tx, from, into);
       await moveFollows(tx, from, into);
+      await moveDays(tx, from, into);
+      await moveSetlists(tx, from, into);
       const details = await moveDetails(tx, from, into);
       const states: ArtistIdentityState[] = [from.identityState, into.identityState];
       await tx.artist.update({

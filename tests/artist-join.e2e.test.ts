@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { joinedArtistPath } from "../lib/artist-page.ts";
+import { setlistKey } from "../lib/catalog/artist-setlists.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 import { rosterFingerprint } from "../lib/catalog/lineup-proof.ts";
 import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
@@ -51,6 +52,7 @@ const stored = async () =>
         appearances: true,
         artistWatches: true,
         formerArtists: true,
+        lineupDays: true,
       },
       orderBy: { slug: "asc" },
     }),
@@ -142,14 +144,35 @@ test("two records of one act become one, and nothing that names the old one is l
       start: "20:00",
     },
   });
-  const users = ["both", "only-old"].map((name) => slug(name));
+  // The days of the record that stays were read for earlier dates of the festival, so no page shows them.
+  const day = { status: "ANNOUNCED" as const, sourceUrl: "https://official.example.test/days" };
+  const dates = { startDate: current.startDate!, endDate: current.endDate! };
+  const stale = new Date(dates.startDate.getTime() - 7 * 86_400_000);
+  await db.editionLineupDayAllocation.createMany({
+    data: [
+      { ...day, ...dates, dates: [dates.startDate], artistId: from.id },
+      { ...day, startDate: stale, endDate: stale, dates: [stale], artistId: into.id },
+    ].map((row) => ({ ...row, editionId: current.id, observedAt: checkedAt })),
+  });
+  const setlists = { payload: { run }, updatedAt: checkedAt };
+  await db.operationalState.create({ data: { key: setlistKey(from.id, run), ...setlists } });
+  const users = ["both", "earlier", "only-old"].map((name) => slug(name));
   for (const id of users) await db.user.create({ data: { id, email: `${id}@example.test` } });
   await db.artistWatch.createMany({
     data: [
       { userId: users[0], artistId: from.id, channel: "EMAIL" },
       { userId: users[0], artistId: into.id, channel: "EMAIL", enabled: false },
       { userId: users[1], artistId: from.id, channel: "EMAIL" },
+      { userId: users[2], artistId: from.id, channel: "EMAIL" },
     ],
+  });
+  // This user followed the other spelling as well, after the old one had been announced.
+  const { activatedAt: since } = await db.artistWatch.findFirstOrThrow({
+    where: { userId: users[1] },
+  });
+  const watch = { userId: users[1], artistId: into.id, channel: "EMAIL" as const };
+  await db.artistWatch.create({
+    data: { ...watch, frequency: "WEEKLY", activatedAt: new Date(since.getTime() + 60_000) },
   });
   const policy = { schemaVersion: 1, excluded: true, reviewedOriginal: false };
   const rule = { ...policy, blockedPrimaryNames: [], blockedVersionHints: [] };
@@ -207,6 +230,7 @@ test("two records of one act become one, and nothing that names the old one is l
       timetable: true,
       repertoires: true,
       artistWatches: { orderBy: { userId: "asc" } },
+      lineupDays: true,
     },
   });
   assert.deepEqual([artist.origin, artist.genres], ["Norway", ["doom metal"]]);
@@ -236,6 +260,16 @@ test("two records of one act become one, and nothing that names the old one is l
     artist.artistWatches.map(({ userId, enabled }) => [userId, enabled]),
     users.map((id) => [id, true]),
   );
+  const { activatedAt, frequency } = artist.artistWatches[1];
+  assert.deepEqual([activatedAt, frequency], [since, "WEEKLY"]);
+  assert.deepEqual(
+    artist.lineupDays.map((row) => row.dates),
+    [[dates.startDate]],
+  );
+  const moved = await db.operationalState.findUniqueOrThrow({
+    where: { key: setlistKey(into.id, run) },
+  });
+  assert.deepEqual([moved.payload, moved.updatedAt], [setlists.payload, checkedAt]);
   const key = trackPolicyKey(into.slug);
   assert.deepEqual((await db.operationalState.findUniqueOrThrow({ where: { key } })).payload, rule);
 
@@ -279,7 +313,8 @@ test("a join chain leads every old address to the last record", async () => {
   await createArtist("old");
   await createArtist("middle");
   const last = await createArtist("new");
-  const { id: editionId } = await editionOf(2027);
+  // An artist who only played in past years has a page as well.
+  const { id: editionId } = await editionOf(2026);
   await db.lineupEntry.create({
     data: { editionId, artistId: last.id, billing: "LINEUP", position: 904 },
   });
@@ -331,6 +366,17 @@ test("doubtful joins are refused and change nothing", async () => {
   });
   await refuse(/different reviewed song rule/);
   await db.operationalState.deleteMany({ where: { key: { contains: run } } });
+
+  const { id: editionId, startDate, endDate } = await editionOf(2027);
+  const days = { editionId, startDate: startDate!, endDate: endDate!, observedAt: new Date() };
+  await db.editionLineupDayAllocation.createMany({
+    data: [
+      { ...days, artistId: from.id, dates: [startDate!] },
+      { ...days, artistId: into.id, dates: [endDate!] },
+    ].map((row) => ({ ...row, status: "ANNOUNCED" as const, sourceUrl: review.evidence })),
+  });
+  await refuse(/different days at synthetic-fest 2027/);
+  await db.editionLineupDayAllocation.deleteMany({ where: { artistId: from.id } });
 
   // The profile of the old record does not name the other one.
   await db.operationalState.create({
