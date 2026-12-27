@@ -78,6 +78,15 @@ test("a notice in any supported language stops an offer that is on sale", () => 
   assert.ok(
     notice(`<article><h2>News</h2><p>${long}</p><p>All tickets are sold out.</p></article>`),
   );
+  // A heading of the whole sale, a heading of another section, and a post from the autumn before.
+  for (const markup of [
+    "<h2>Tickets &amp; Camping</h2><p>All tickets are sold out.</p>",
+    "<h2>Friday, 5 March 2027</h2><p>All tickets are sold out.</p>",
+    "<section><h2>VIP tickets</h2><p>On sale</p></section><p>All tickets are sold out.</p>",
+    "<h2>VIP tickets</h2><p>On sale</p><h2>Festival</h2><p>All tickets are sold out.</p>",
+    '<article><time datetime="2026-12-10">10 December</time><p>All tickets are sold out.</p></article>',
+  ])
+    assert.ok(notice(markup), markup);
   assert.equal(
     notice("<div>News<br><strong>All tickets</strong> are\n sold out.</div>"),
     "All tickets are sold out.",
@@ -109,6 +118,12 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<article><h3>12 May 2025</h3><p>All tickets are sold out.</p></article>",
     `<article><h2>Recap 2025</h2><p>${long}</p><p>All tickets are sold out.</p></article>`,
     `<article><time datetime="2025-05-12">12 May</time><p>${long}</p>The festival is sold out.</article>`,
+    '<article><time datetime="2025-05-12">12 May</time><p>All tickets are sold out.</p></article>',
+    '<article><time datetime="2026-03-12">12 March</time><p>All tickets are sold out.</p></article>',
+    "<section><h2>VIP tickets</h2><p>All tickets are sold out.</p></section>",
+    "<section><header><h2>VIP &amp; Camping</h2></header><div><p>All tickets are sold out.</p></div></section>",
+    "<h2>Tagestickets</h2><h3>Info</h3><p>Alle Tickets sind ausverkauft.</p>",
+    "<h3>Samstag</h3><p>Alle Tickets sind ausverkauft.</p>",
     "<p hidden>All tickets are sold out.</p>",
     '<div style="display:none"><p>All tickets are sold out.</p></div>',
     "<details><p>All tickets are sold out.</p></details>",

@@ -267,7 +267,13 @@ function visibleBlocks(html: ReturnType<typeof loadPage>) {
 }
 
 const MAX_NEARBY_TEXT = 1500;
-const titles = "h1,h2,h3,h4,h5,h6,time";
+const headings = "h1,h2,h3,h4,h5,h6";
+
+/** Tickets go on sale after the last festival summer, so a post from autumn is about the next edition. */
+function seasonOf(datetime: string) {
+  const [, year, month] = datetime.match(/^(20\d{2})-(\d{2})/u) ?? [];
+  return year ? String(Number(year) + (Number(month) >= 9 ? 1 : 0)) : datetime;
+}
 
 /**
  * An old notice stands beside its own year. The closest text with a year decides, not the whole page.
@@ -275,17 +281,58 @@ const titles = "h1,h2,h3,h4,h5,h6,time";
  */
 function tellsOfAnotherYear(html: ReturnType<typeof loadPage>, node: AnyNode, editionYear: number) {
   for (let branch = node; branch.type !== "root" && branch.parent; branch = branch.parent) {
-    const text = html(branch).text().replace(/\s+/gu, " ");
-    const named =
-      text.length > MAX_NEARBY_TEXT
-        ? html(branch)
-            .find(titles)
-            .toArray()
-            .map((title) => `${html(title).text()} ${html(title).attr("datetime") ?? ""}`)
-            .join(" ")
-        : text;
+    const nearby = html(branch);
+    const text = nearby.text().replace(/\s+/gu, " ");
+    const long = text.length > MAX_NEARBY_TEXT;
+    const named = [
+      ...(long ? nearby.find(`${headings},time`).toArray() : []).map((title) => html(title).text()),
+      ...nearby
+        .find("time[datetime]")
+        .toArray()
+        .map((time) => seasonOf(html(time).attr("datetime")!.trim())),
+      ...(long ? [] : [text]),
+    ].join(" ");
     const years = named.match(/(?<!\d)20\d{2}(?!\d)/gu);
     if (years) return !years.includes(String(editionYear));
+  }
+  return false;
+}
+
+const locales = ["en", "de", "fr", "es", "it", "nl", "pl", "fi", "sv", "da", "nb", "cs", "pt"];
+const weekdays = locales.flatMap((locale) => {
+  const { format } = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
+  return Array.from({ length: 7 }, (_day, index) => plain(format(Date.UTC(2027, 0, 1 + index))));
+});
+/** The start of a word for a ticket that is not the ordinary pass: an extra, one day or one price step. */
+const otherTicket = new RegExp(
+  "\\b(?:vip|premium|upgrade|early|fruhbucher|phase|tier|resale|glamping|camp(?!us|ag|aig)|caravan|motorhome|" +
+    "wohnmobil|zelt|hotel|parking|parken|park(?:t|p|k|eer)|estacionamiento|aparcamiento|parcheggi|parkov|pysakoin|" +
+    "shuttle|bus(?:se|es)?\\b|bustick|travel|reise|locker|merch|day|tages|dag|jour(?:nee)?s?\\b|" +
+    "dia(?:ri[oa]s?)?\\b|giorn|paiva|jednodn|dzien|" +
+    `(?:${[...new Set(weekdays)].join("|")})\\b(?!.*${YEAR}))`,
+);
+
+/** Whether every product in the headings above the text is another ticket, as in "VIP and camping". */
+function belongsToOtherTicket(
+  html: ReturnType<typeof loadPage>,
+  node: AnyNode,
+  read: (text: string) => string,
+) {
+  let level = 7;
+  for (let branch: AnyNode = node; branch.parent; branch = branch.parent) {
+    for (let before = branch.prev; before; before = before.prev) {
+      if (!("children" in before)) continue;
+      const element = html(before);
+      const title = element.is(headings) ? element : element.find(headings).last();
+      const [heading] = title.toArray();
+      // A section before the text keeps its headings. A wrapper around the title alone does not.
+      if (!heading || element.text().trim() !== title.text().trim()) continue;
+      const own = Number(("name" in heading ? heading.name : "h7").slice(1));
+      if (own >= level) continue;
+      level = own;
+      const products = title.text().split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/u);
+      if (products.every((product) => otherTicket.test(read(product)))) return true;
+    }
   }
   return false;
 }
@@ -322,7 +369,11 @@ function soldOutSentence(
           !condition.test(words) &&
           statements(sentence, read).some((statement) => notice.test(statement)),
       );
-      if (found && !tellsOfAnotherYear(html, node, editionYear))
+      if (
+        found &&
+        !tellsOfAnotherYear(html, node, editionYear) &&
+        !belongsToOtherTicket(html, node, read)
+      )
         return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
     }
   }
