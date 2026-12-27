@@ -55,6 +55,11 @@ with a snapshot, announces the act. Archived editions and current editions whose
 listed in a separate section with past appearances. Search, matching, playlists and "My artists" use current
 editions only.
 
+The title names the festival appearances and their year if all of them share one. The description names the next three
+festivals with place and dates, and up to three genres. The page also carries a `MusicGroup` for search engines with
+the known aliases, genres, public links and licensed picture, and a `MusicEvent` for every announced appearance with
+valid dates. Unknown facts, cancelled appearances and past festivals stay out.
+
 ## Directories
 
 `/artists/`, `/countries/` and `/months/` list the catalogue, and `/browse/` leads to all of them. The sitemap names

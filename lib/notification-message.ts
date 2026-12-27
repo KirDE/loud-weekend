@@ -1,7 +1,14 @@
 import type { NotificationChannel, NotificationEvent } from "@prisma/client";
+import type { FestivalChange } from "./ingestion/types.ts";
+import type { Language } from "./language-preference.ts";
+import { alertCopy } from "./notification-copy.ts";
 import { absolutePublicUrl } from "./public-url.ts";
 
-type Change = Pick<NotificationEvent, "festivalId" | "type" | "title" | "message" | "url">;
+type Event = Pick<
+  NotificationEvent,
+  "festivalId" | "type" | "title" | "message" | "url" | "payload"
+>;
+type Line = { artists?: "added" | "cancelled"; text: string };
 
 /** Telegram refuses longer texts, a push message has 4 KB for everything, and a mail stays readable. */
 const maxLength: Record<NotificationChannel, number> = {
@@ -9,19 +16,40 @@ const maxLength: Record<NotificationChannel, number> = {
   WEB_PUSH: 1000,
   EMAIL: 20_000,
 };
-const artistLabel = /^artist \w+(?=: )/;
-const artistsLast = (a: Change, b: Change) =>
+const artistsLast = (a: Event, b: Event) =>
   Number(a.type.startsWith("ARTIST_")) - Number(b.type.startsWith("ARTIST_"));
-const more = (count: number) => `and ${count} more ${count === 1 ? "change" : "changes"}`;
 
-/** "artist added: A" and "artist added: B" become "2 artists added: A, B". */
-function mergeArtists(messages: string[]) {
-  const groups = Map.groupBy(messages, (message) => message.match(artistLabel)?.[0] ?? message);
-  return [...groups].map(([label, group]) => {
-    if (group.length === 1) return group[0];
-    const names = group.map((message) => message.slice(label.length + 2));
-    return `${group.length} artists${label.slice("artist".length)}: ${names.join(", ")}`;
-  });
+function dateRange(dates: string[], language: Language) {
+  const [first, last] = dates.map((date) => new Date(date)).sort((a, b) => Number(a) - Number(b));
+  return new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).formatRange(first, last ?? first);
+}
+
+/** The change of one event. The message of an artist alert has only names, and a channel test has no change. */
+function describe({ type, message, payload }: Event, language: Language): Line {
+  const copy = alertCopy[language];
+  const { change, dates } = (payload ?? {}) as { change?: FestivalChange; dates?: string[] };
+  if (!change) return { text: message };
+  const artist = change.after ?? change.before ?? change.field;
+  if (type === "ARTIST_ADDED") return { artists: "added", text: artist };
+  if (type === "ARTIST_CANCELLED") return { artists: "cancelled", text: artist };
+  if (type === "FESTIVAL_DATE_MOVED")
+    // Events recorded before December 2026 have their dates only in the English message.
+    return {
+      text: copy[message.includes("moved") ? "datesMoved" : "datesAnnounced"](
+        dateRange(dates ?? message.match(/\d{4}-\d{2}-\d{2}/g) ?? [], language),
+      ),
+    };
+  return {
+    text: {
+      TICKETS_ON_SALE: copy.onSale,
+      TICKETS_LOW: copy.low,
+      TICKETS_SOLD_OUT: copy.soldOut,
+      TIMETABLE_PUBLISHED: copy.timetable,
+    }[type],
+  };
 }
 
 /** The largest count up to `max` that fits, at least 1. */
@@ -36,38 +64,49 @@ function largestFit(max: number, fits: (count: number) => boolean) {
   return low;
 }
 
-/** One message for all these changes. The same changes always give the same message. */
-export function composeMessage(channel: NotificationChannel, changes: Change[]) {
-  const festivals = [...Map.groupBy(changes, (change) => change.festivalId).values()].map(
-    (group) => ({
+/** One message for all these changes. The same changes always give the same message in one language. */
+export function composeMessage(channel: NotificationChannel, events: Event[], language: Language) {
+  const copy = alertCopy[language];
+  const festivals = [...Map.groupBy(events, (event) => event.festivalId).values()].map((group) => {
+    // Long artist lists come last, so that a shortened message still names a moved date.
+    const lines = group.toSorted(artistsLast).map((event) => describe(event, language));
+    return {
       name: group[0].title,
       url: group[0].url ?? undefined,
-      // Long artist lists come last, so that a shortened message still names a moved date.
-      messages: [...new Set(group.toSorted(artistsLast).map((change) => change.message))],
-    }),
-  );
+      changes: [...new Map(lines.map((line) => [JSON.stringify(line), line])).values()],
+    };
+  });
   const single = festivals.length === 1;
-  const title = single
-    ? festivals[0].name
-    : `Loud Weekend: changes at ${festivals.length} festivals`;
+  const title = single ? festivals[0].name : copy.severalFestivals(festivals.length);
   const url = single ? festivals[0].url : undefined;
+  const settings = { label: copy.settings, url: absolutePublicUrl("/notifications/") };
+  /** Artists with the same news share one line. */
+  const mergeArtists = (changes: Line[]) =>
+    [...Map.groupBy(changes, (change) => change.artists ?? change)].map(([, [first, ...others]]) =>
+      first.artists ? copy[first.artists]([first, ...others].map(({ text }) => text)) : first.text,
+    );
   const render = (festivalCount: number, changeCount: number) => {
     const sections = festivals.slice(0, festivalCount).map((festival) => {
-      const hidden = festival.messages.length - changeCount;
-      const lines = mergeArtists(festival.messages.slice(0, changeCount));
-      if (hidden > 0) lines.push(more(hidden));
+      const hidden = festival.changes.length - changeCount;
+      const lines = mergeArtists(festival.changes.slice(0, changeCount));
+      if (hidden > 0) lines.push(copy.more(hidden));
       return (single ? lines : [festival.name, ...lines, festival.url]).filter(Boolean).join("\n");
     });
-    const hidden = festivals.slice(festivalCount).flatMap((festival) => festival.messages).length;
+    const hidden = festivals.slice(festivalCount).flatMap(({ changes }) => changes).length;
     if (hidden)
-      sections.push(`${more(hidden)} at other festivals\n${absolutePublicUrl("/announcements/")}`);
+      sections.push(`${copy.moreElsewhere(hidden)}\n${absolutePublicUrl("/announcements/")}`);
     return sections.join("\n\n");
   };
-  const fits = (message: string) =>
-    [title, message, url].filter(Boolean).join("\n").length <= maxLength[channel];
+  const asText = (message: string) =>
+    [message, url, "", `${settings.label}: ${settings.url}`]
+      .filter((line) => line !== undefined)
+      .join("\n");
+  const fits = (message: string) => `${title}\n${asText(message)}`.length <= maxLength[channel];
   // Rather one change of each festival than all changes of the first ones.
   const festivalCount = largestFit(festivals.length, (count) => fits(render(count, 1)));
-  const longest = Math.max(...festivals.map((festival) => festival.messages.length));
+  const longest = Math.max(...festivals.map(({ changes }) => changes.length));
   const changeCount = largestFit(longest, (count) => fits(render(festivalCount, count)));
-  return { title, message: render(festivalCount, changeCount), url };
+  const message = render(festivalCount, changeCount);
+  // Email and Telegram send the text, and a browser shows the parts.
+  return { title, text: asText(message), message, url, settings };
 }

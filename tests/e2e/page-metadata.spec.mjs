@@ -61,7 +61,7 @@ test.describe("page metadata", { tag: "@smoke" }, () => {
   for (const [language, path, title] of [
     ["en", "/festivals/synthetic-fest/2027/", "Synthetic Fest 2027"],
     ["ru", "/festivals/synthetic-fest/2027/", "Synthetic Fest 2027"],
-    ["de", "/artists/sample-artist/", "Sample Artist"],
+    ["de", "/artists/sample-artist/", "Sample Artist: Festivalauftritte 2027"],
   ]) {
     test(`a preview with its own image repeats the page title (${language}, ${path})`, async ({
       request,

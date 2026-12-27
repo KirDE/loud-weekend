@@ -28,6 +28,17 @@ for (const [language, phrase] of Object.entries(expected)) {
     const canonical = page.locator('link[rel="canonical"]');
     await expect(canonical).toHaveAttribute("href", `${site}/artists/sample-artist/`);
     await expect(page.locator("link[hreflang]")).toHaveCount(0);
+    const group = JSON.parse(
+      await page.locator('script[type="application/ld+json"]').textContent(),
+    );
+    expect(group).toMatchObject({
+      "@type": "MusicGroup",
+      name: "Sample Artist",
+      url: `${site}/artists/sample-artist/`,
+    });
+    expect(group.event).toContainEqual(
+      expect.objectContaining({ url: `${site}/festivals/synthetic-fest/2027/` }),
+    );
     await page.goto("/artists/second-artist/");
     const second = await page.locator('meta[name="description"]').getAttribute("content");
     expect(second).toContain("Second Artist");

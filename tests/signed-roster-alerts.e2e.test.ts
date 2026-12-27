@@ -132,7 +132,7 @@ test("a large first line-up from a signed decision is one message", async () => 
   );
   const [text, ...others] = await deliver();
   assert.deepEqual(others, []);
-  const [, listed, link] = text.match(/^90 artists added: (.*)\n(.*)$/) ?? [];
+  const [, listed, link] = text.match(/^New artists \(90\): (.*)\n(.*)\n/) ?? [];
   assert.deepEqual(listed?.split(", ").sort(), names.toSorted());
   assert.equal(link, `https://loudweekend.eu/festivals/${festival.festivalSlug}/2027/`);
 });

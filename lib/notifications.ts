@@ -10,6 +10,7 @@ import {
   type NotificationSubscription,
 } from "@prisma/client";
 import { db } from "./db.ts";
+import { chooseLanguage } from "./language-preference.ts";
 import { composeMessage } from "./notification-message.ts";
 import { telegramBot, webhookUrl } from "./notification-providers.ts";
 import { ProviderError, retryPlan } from "./notification-retry.ts";
@@ -163,9 +164,7 @@ async function send(
   deliveryId: string,
   channel: NotificationChannel,
   { endpoint, metadata }: Recipient,
-  title: string,
-  message: string,
-  url?: string,
+  { title, text, message, url, settings }: ReturnType<typeof composeMessage>,
 ) {
   const headers = { "content-type": "application/json", "idempotency-key": deliveryId };
   const signal = AbortSignal.timeout(10_000);
@@ -180,7 +179,7 @@ async function send(
         deliveryId,
         to: endpoint,
         subject: title,
-        text: `${message}${url ? `\n${url}` : ""}`,
+        text,
       }),
     });
   }
@@ -193,7 +192,7 @@ async function send(
       signal,
       body: JSON.stringify({
         chat_id: endpoint,
-        text: `${title}\n${message}${url ? `\n${url}` : ""}`,
+        text: `${title}\n${text}`,
       }),
     });
   }
@@ -202,7 +201,7 @@ async function send(
   const push = webPushRequest(
     keys,
     { endpoint, metadata },
-    { id: deliveryId, title, body: message, url },
+    { id: deliveryId, title, body: message, url, settings },
   );
   // An address outside the known push services is as final as a subscription that the browser ended.
   if (!push) return new Response(null, { status: 410 });
@@ -290,8 +289,8 @@ async function dispatchChannel(
     const deliveries = await db.notificationDelivery.findMany({
       where: { id: { in: claimed }, claimToken },
       include: {
-        event: { omit: { payload: true } },
-        user: { select: { email: true, emailVerifiedAt: true } },
+        event: true,
+        user: { select: { email: true, emailVerifiedAt: true, language: true } },
       },
       orderBy: [{ event: { createdAt: "asc" } }, { id: "asc" }],
     });
@@ -347,9 +346,11 @@ async function dispatchChannel(
       continue;
     }
     const messageId = messageKey(ids);
-    const { title, message, url } = composeMessage(
+    const language = chooseLanguage(followed[0].language ?? user.language, null, null);
+    const message = composeMessage(
       channel,
       followed.map((delivery) => delivery.event),
+      language,
     );
     const deliver = async (recipient: Recipient) => {
       // After a partial failure, a browser that has the message does not get it again.
@@ -365,10 +366,10 @@ async function dispatchChannel(
             ? { notificationSubscriptions: { some: { id: recipient.id, enabled: true } } }
             : undefined,
         },
-        data: { messageId },
+        data: { messageId, language },
       });
       if (current.count !== ids.length) return "lost";
-      const response = await send(messageId, channel, recipient, title, message, url);
+      const response = await send(messageId, channel, recipient, message);
       if (channel === NotificationChannel.WEB_PUSH && [404, 410].includes(response.status)) {
         // The browser ended this subscription. It never becomes valid again.
         await db.notificationSubscription.deleteMany({ where: { id: recipient.id } });

@@ -132,7 +132,7 @@ redirect and does not read the answer.
 
 **Content.** Title, text and link are encrypted for the browser, so its push service cannot read them. They name only
 published changes at festivals and artists, because a locked screen may show them. A click opens the festival or, if
-there is no single one, the announcements. The page appears in the language of the browser, as everywhere.
+there is no single one, the announcements.
 
 **Delivery.** `deliveredTo` stores which browsers have received a message. A retry goes only to the others. `404` and
 `410` remove the subscription. The message is `SENT` when one browser has it and no other needs a retry, and `SKIPPED`
@@ -187,15 +187,20 @@ A run combines the due changes of one user, channel and frequency. A daily or we
 festival. Immediate alerts are combined for each festival edition, so the changes of one publication arrive together.
 A change that is queued after a run has claimed the message goes into the next one.
 
-Artists of a festival alert share a line, for example "12 artists added: …". An alert for a followed artist keeps its
+Artists of a festival alert share a line, for example "New artists (12): …". An alert for a followed artist keeps its
 own line. Artists come after the other changes of their festival, and every festival keeps its link.
 
 The text has at most 4096 characters for Telegram, 1000 for web push and 20,000 for email. A longer message names as many
 changes of each festival as fit and counts the others, for example "and 12 more changes". Festivals without room for
-one change are counted at the end, with a link to the announcements. The texts are English, like those of the events.
+one change are counted at the end, with a link to the announcements.
+
+The text is in the language of the account and in English if it has none. `lib/notification-copy.ts` holds the wording.
+It is built from the change in the event; the English `message` of an event is for operators. Every message has a link
+to the alert settings, a browser push message has it as a button where the browser supports that.
 
 The deliveries of a message get the same `messageId` before the first attempt: the delivery ID for a single change,
-otherwise a hash of all delivery IDs. A retry takes these deliveries only and sends the same text. If the user stopped
+otherwise a hash of all delivery IDs. They also keep the language of this attempt, so that a changed account
+language does not change the message. A retry takes these deliveries only and sends the same text. If the user stopped
 following one of the changes in the meantime, the rest becomes a different message with another ID. Status, attempts
 and errors stay on the delivery of each change.
 

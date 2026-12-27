@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 
-import { festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
+import { artistMusicGroup, festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
 import { festival } from "./support/catalog.ts";
 import { socialPreviewMetadata } from "../lib/social-preview.ts";
 const sitemapSource = await readFile(new URL("../app/sitemap.ts", import.meta.url), "utf8");
@@ -140,6 +140,48 @@ test("MusicEvent reuses localized descriptions and exact-edition preview images"
   ]);
 });
 
+test("an artist is described with known facts and dated, confirmed appearances only", () => {
+  const artist = { slug: "sample", name: "Sample", aliases: [], genres: [], links: [] };
+  const url = "https://loudweekend.eu/artists/sample/";
+  const base = { "@context": "https://schema.org", "@type": "MusicGroup", name: "Sample", url };
+  const undated = { ...festival, startDate: undefined };
+  const cancelled = { ...festival, cancelled: true };
+  assert.deepEqual(artistMusicGroup(artist, [undated, cancelled]), base);
+
+  const group = artistMusicGroup(
+    {
+      ...artist,
+      aliases: ["The Sample"],
+      genres: ["Doom"],
+      links: [
+        { label: "Website", url: "https://sample.example/", source: "wikidata", verified: true },
+        { label: "Website", url: "https://other.example/", source: "wikidata", verified: false },
+      ],
+      media: { picture: { url: "/api/artist-pictures/sample.webp" }, texts: {} },
+    },
+    [festival, undated],
+  );
+  const { event, ...facts } = group;
+  assert.deepEqual(facts, {
+    ...base,
+    alternateName: ["The Sample"],
+    genre: ["Doom"],
+    image: "https://loudweekend.eu/api/artist-pictures/sample.webp",
+    sameAs: ["https://sample.example/"],
+  });
+  const { name, startDate, endDate, location } = festivalMusicEvent(festival);
+  assert.deepEqual(event, [
+    {
+      "@type": "MusicEvent",
+      name,
+      startDate,
+      endDate,
+      location,
+      url: "https://loudweekend.eu/festivals/synthetic-fest/2027/",
+    },
+  ]);
+});
+
 test("event and social URLs share the configured deployment base path", () => {
   const prior = process.env.NEXT_PUBLIC_BASE_PATH;
   try {
@@ -157,6 +199,10 @@ test("event and social URLs share the configured deployment base path", () => {
       assert.deepEqual(event.image, [social.openGraph.images[0].url]);
       assert.match(social.openGraph.images[0].url, /\/preview\/api\/social\//);
     }
+    const picture = { url: "/api/artist-pictures/sample.webp" };
+    const artist = { slug: "sample", name: "Sample", aliases: [], genres: [], links: [] };
+    const { image } = artistMusicGroup({ ...artist, media: { picture, texts: {} } }, []);
+    assert.equal(image, "https://loudweekend.eu/preview/api/artist-pictures/sample.webp");
   } finally {
     if (prior === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
     else process.env.NEXT_PUBLIC_BASE_PATH = prior;

@@ -508,7 +508,7 @@ test("a short Retry-After on every attempt delays the next artist but does not e
   let requests = 0;
   t.mock.method(globalThis, "fetch", async () =>
     ++requests <= 4
-      ? new Response(null, { status: 503, headers: { "retry-after": "5" } })
+      ? new Response(null, { status: 503, headers: { "retry-after": "6" } })
       : Response.json({ count: 0, artists: [] }),
   );
   const pauses = [];
@@ -517,7 +517,7 @@ test("a short Retry-After on every attempt delays the next artist but does not e
     pause: async (ms) => pauses.push(ms),
   });
   assert.equal(requests, 5);
-  assert.deepEqual(pauses, [5000, 5000, 8000, 5000]);
+  assert.deepEqual(pauses, [6000, 6000, 8000, 6000]);
   assert.deepEqual(
     [summary.checked, summary.failed, summary.deferred, summary.pausedUntil],
     [1, 1, 0, null],
