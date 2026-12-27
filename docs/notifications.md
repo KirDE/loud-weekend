@@ -7,7 +7,7 @@ Returned tickets therefore alert again. The same ticket state of a festival reac
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
-Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email or web-push endpoints at `/api/notifications/subscriptions`. A Telegram chat [connects itself](#connect-telegram). Preferences support immediate, daily, and weekly delivery. An account keeps at most ten subscriptions per channel, disabled ones included; a further enrollment removes the one that was updated longest ago. Subscription metadata is limited to 4096 characters. Each message goes to the most recently updated enabled subscription of its channel, read right before sending. The channel test (`POST /api/notifications/status`) requires a configured provider and is accepted once a minute per account and channel.
+Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email or web-push endpoints at `/api/notifications/subscriptions`. A Telegram chat [connects itself](#connect-telegram). Preferences support immediate, daily, and weekly delivery. An account keeps at most ten subscriptions per channel, disabled ones included; a further enrollment removes the one that was updated longest ago. Subscription metadata is limited to 4096 characters. A message goes to [every enabled browser](#browser-push) and to the connected Telegram chat, read right before sending. The channel test (`POST /api/notifications/status`) requires a configured provider and is accepted once a minute per account and channel.
 
 A festival preference stores the festival slug and covers every edition; published events carry `slug:year`.
 A preference stored with an exact `slug:year` applies to that edition only. An enabled preference for a festival or edition that does not exist is refused. When several enabled preferences
@@ -110,9 +110,33 @@ and a consenting recipient; isolated tests use mocked or loopback transports.
 
 Production systemd owns dispatch scheduling. `festival-radar-notifications.timer` calls the application on its loopback port every ten minutes with a non-overlapping file lock. It does not use the public `APP_URL`. Immediate notifications are due at creation, daily digests at the next 08:00 UTC, and weekly digests at the next Monday 08:00 UTC.
 
-Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, the three values for [Telegram](#connect-telegram), or the pair `WEB_PUSH_WEBHOOK_URL` plus `NEXT_PUBLIC_WEB_PUSH_VAPID_KEY`. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
+Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, the three values for [Telegram](#connect-telegram), or `AUTH_SECRET` for [browser push](#browser-push), which needs no other configuration. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
 
-Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. The link opens `/notifications/confirm-email/` and carries the token in the fragment, which browsers do not send, so it does not reach access logs. Only the button on that page confirms the address, with a `POST` that passes the origin check; opening or prefetching the link changes nothing. The request to the provider ends after ten seconds. After that or any other provider error the link stays valid until it expires, because the mail may still arrive, and a new mail can be requested one minute after the last one. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Web push needs the browser's own permission, and Telegram needs the confirmation below.
+Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. The link opens `/notifications/confirm-email/` and carries the token in the fragment, which browsers do not send, so it does not reach access logs. Only the button on that page confirms the address, with a `POST` that passes the origin check; opening or prefetching the link changes nothing. The request to the provider ends after ten seconds. After that or any other provider error the link stays valid until it expires, because the mail may still arrive, and a new mail can be requested one minute after the last one. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Browser push needs the browser's own permission, and Telegram needs the confirmation below.
+
+## Browser push
+
+The site sends standard Web Push messages itself, without a provider account. The browser asks for permission only
+after a click on **Enable browser push**. On an iPhone or iPad the site must first be on the home screen; the settings
+say so there. Every browser is enabled on its own, up to ten for each account. A browser belongs to the account
+that enabled it last.
+
+**Keys.** The key pair of the site (VAPID) is derived from `AUTH_SECRET`, see `lib/web-push.ts`. No other secret is
+stored, and the settings page gets the public key from the server. A new `AUTH_SECRET` also changes this pair: the
+push services then refuse the old subscriptions, and every user has to enable push again. The settings page
+replaces the old subscription of the browser.
+
+**Addresses.** The server sends only to the push services of Chrome, Firefox, Safari and Edge over HTTPS. Another
+address is refused with `422` when a browser enrolls. The dispatcher checks a stored address again, follows no
+redirect and does not read the answer.
+
+**Content.** Title, text and link are encrypted for the browser, so its push service cannot read them. They name only
+published changes at festivals and artists, because a locked screen may show them. A click opens the festival or, if
+there is no single one, the announcements. The page appears in the language of the browser, as everywhere.
+
+**Delivery.** `deliveredTo` stores which browsers have received a message. A retry goes only to the others. `404` and
+`410` remove the subscription. The message is `SENT` when one browser has it and no other needs a retry, and `SKIPPED`
+when no browser is left. The push service keeps a message for up to seven days for a browser that is offline.
 
 ## Connect Telegram
 
@@ -177,7 +201,7 @@ and errors stay on the delivery of each change.
 
 ## Claiming, retries, and observability
 
-Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED` and a unique claim token before provider access. This prevents overlapping workers from selecting the same delivery. The claims of a channel take turns, so that two workers do not share out the changes of one message. Email and web-push requests include the message ID as `Idempotency-Key` and as `deliveryId` in the JSON body. Successful rows become `SENT`; failures return to `PENDING` with exponential backoff capped at one hour. Claims abandoned for more than 15 minutes are recoverable by a later run.
+Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED` and a unique claim token before provider access. This prevents overlapping workers from selecting the same delivery. The claims of a channel take turns, so that two workers do not share out the changes of one message. Email requests include the message ID as `Idempotency-Key` and as `deliveryId` in the JSON body. A push message carries it as well, so that a browser shows a repeated message only once. Successful rows become `SENT`; failures return to `PENDING` with exponential backoff capped at one hour. Claims abandoned for more than 15 minutes are recoverable by a later run.
 
 A network error, no answer within ten seconds, missing configuration, `408`, `425`, `429` and `5xx` count as an outage:
 the delivery becomes `FAILED` only after 29 attempts, about 24 hours after the first. Any other error status refuses the

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+// @ts-expect-error The library that web-push encrypts with has no types.
+import ece from "http_ece";
 import { db } from "../lib/db.ts";
 import { dispatchDue } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
+process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
 const fixture = `dispatch-memory-${randomUUID()}`;
 const email = `${fixture}@example.test`;
 let userId: string;
@@ -69,7 +72,7 @@ test("a full batch for one user with many stored subscriptions fits into a small
   const run = spawnSync(
     process.execPath,
     ["--max-old-space-size=160", "--import", "tsx", "--input-type=module", "-e", script],
-    { encoding: "utf8", env: { ...process.env, WEB_PUSH_WEBHOOK_URL: "" } },
+    { encoding: "utf8", env: { ...process.env, AUTH_SECRET: "" } },
   );
   assert.equal(run.status, 0, run.stderr.slice(0, 2000));
   assert.match(run.stdout, /processed 500/);
@@ -78,31 +81,98 @@ test("a full batch for one user with many stored subscriptions fits into a small
   assert.deepEqual([...states], ["PENDING 1"]);
 });
 
-test("a message goes to the newest enabled subscription of its own channel", async () => {
-  const enrolled = [
-    { channel: "WEB_PUSH", endpoint: "old browser", enabled: true },
-    { channel: "WEB_PUSH", endpoint: "new browser", enabled: true },
-    { channel: "WEB_PUSH", endpoint: "disabled browser", enabled: false },
-    { channel: "TELEGRAM", endpoint: "chat", enabled: true },
-  ] as const;
-  for (const [index, item] of enrolled.entries())
+/** A browser subscription with its private half, which stays in the browser. */
+function browser(host: string) {
+  const pair = createECDH("prime256v1");
+  const p256dh = pair.generateKeys("base64url");
+  const auth = randomBytes(16).toString("base64url");
+  return { pair, endpoint: `https://${host}/${randomUUID()}`, keys: { p256dh, auth } };
+}
+
+test("every enabled browser gets the message once, also when one of them needs a retry", async (t) => {
+  const phone = browser("fcm.googleapis.com");
+  const laptop = browser("updates.push.services.mozilla.com");
+  const ended = browser("web.push.apple.com");
+  const disabled = browser("fcm.googleapis.com");
+  const internal = browser("127.0.0.1");
+  for (const { endpoint, keys } of [phone, laptop, ended, disabled, internal])
     await db.notificationSubscription.create({
-      data: { ...item, userId, updatedAt: new Date(Date.UTC(2027, 0, index + 1)) },
+      data: {
+        userId,
+        channel: "WEB_PUSH",
+        endpoint,
+        metadata: { endpoint, keys },
+        enabled: endpoint !== disabled.endpoint,
+      },
     });
+  await db.notificationSubscription.create({
+    data: { userId, channel: "TELEGRAM", endpoint: "chat", confirmedAt: new Date() },
+  });
   await queue(1);
-  const originalFetch = globalThis.fetch;
-  const endpoints: string[] = [];
-  process.env.WEB_PUSH_WEBHOOK_URL = "https://provider.example.test/push";
-  globalThis.fetch = async (_input, init) => {
-    endpoints.push(JSON.parse(String(init?.body)).endpoint);
-    return new Response("fixture receiver", { status: 202 });
-  };
-  try {
-    await dispatchDue();
-  } finally {
-    globalThis.fetch = originalFetch;
-    delete process.env.WEB_PUSH_WEBHOOK_URL;
-  }
-  assert.deepEqual(endpoints, ["new browser"]);
-  assert.equal((await deliveries())[0].status, "SENT");
+
+  let laptopStatus = 503;
+  const requests = new Map<string, RequestInit>();
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.set(url, init);
+    if (url === ended.endpoint) return new Response(null, { status: 410 });
+    return new Response(null, { status: url === laptop.endpoint ? laptopStatus : 201 });
+  });
+  await dispatchDue();
+  assert.deepEqual(
+    [...requests.keys()].sort(),
+    [phone, laptop, ended].map(({ endpoint }) => endpoint).sort(),
+  );
+  const [waiting] = await deliveries();
+  assert.deepEqual([waiting.status, waiting.attempts], ["PENDING", 1]);
+  const left = await db.notificationSubscription.findMany({
+    where: { userId, channel: "WEB_PUSH" },
+    select: { endpoint: true },
+  });
+  // The ended one and the address that is no push service are gone.
+  assert.deepEqual(
+    left.map(({ endpoint }) => endpoint).sort(),
+    [phone, laptop, disabled].map(({ endpoint }) => endpoint).sort(),
+  );
+
+  const { headers, body, redirect } = requests.get(phone.endpoint)!;
+  assert.equal(redirect, "manual");
+  assert.match((headers as Record<string, string>).Authorization, /^vapid t=[^,]+, k=[\w-]{87}$/);
+  const message = ece
+    .decrypt(Buffer.from(body as Uint8Array), {
+      version: "aes128gcm",
+      privateKey: phone.pair,
+      authSecret: phone.keys.auth,
+    })
+    .toString();
+  assert.deepEqual(JSON.parse(message), {
+    id: waiting.id,
+    title: "Fixture",
+    body: "Synthetic only",
+  });
+
+  requests.clear();
+  laptopStatus = 201;
+  await db.notificationDelivery.updateMany({
+    where: { userId },
+    data: { nextAttemptAt: new Date(0) },
+  });
+  await dispatchDue();
+  assert.deepEqual([...requests.keys()], [laptop.endpoint]);
+  const [sent] = await deliveries();
+  assert.deepEqual([sent.status, sent.deliveredTo.length, sent.lastError], ["SENT", 2, null]);
+});
+
+test("a message without a remaining browser is left out", async (t) => {
+  const { endpoint, keys } = browser("fcm.googleapis.com");
+  await db.notificationSubscription.create({
+    data: { userId, channel: "WEB_PUSH", endpoint, metadata: { endpoint, keys } },
+  });
+  await queue(1);
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+  await dispatchDue();
+  const [delivery] = await deliveries();
+  assert.deepEqual(
+    [delivery.status, delivery.lastError],
+    ["SKIPPED", "No active channel subscription"],
+  );
 });
