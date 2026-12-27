@@ -139,12 +139,14 @@ test("a festival draft stores the catalogue values and the edition that it repla
 type Newer = { festival?: Prisma.FestivalUpdateInput; edition?: Prisma.FestivalEditionUpdateInput };
 const link = "https://draft.example.test/";
 const newerLink = "https://newer.example.test/";
+const setlistPage = (name: string) => `https://www.setlist.fm/festivals/${name}-1a2b3c4d.html`;
 const cases: [field: string, draft: string, newer: Newer, resourceKind?: string][] = [
   ["name", "Draft Fest", { festival: { name: "Newer Fest" } }],
   ["city", "Draft City", { festival: { city: "Newer City" } }],
   ["country", "AT", { festival: { country: "France", countryCode: "FR" } }],
   ["officialUrl", link, { festival: { officialUrl: newerLink } }, "link"],
   ["ticketsUrl", link, { edition: { ticketsUrl: newerLink } }, "link"],
+  ["setlistUrl", setlistPage("draft"), { festival: { setlistUrl: setlistPage("newer") } }, "link"],
   ["startDate", "2027-06-11", { edition: { startDate: new Date("2027-06-09") } }],
   ["endDate", "2027-06-13", { edition: { endDate: new Date("2027-06-14") } }],
   ["status", "tba", { edition: { status: "CONFIRMED" } }],
@@ -250,6 +252,28 @@ test("an empty ticket link removes the link, but the official link is required",
   const [change] = await queue(slug, { ticketsUrl: "" }, "link");
   await approve(change);
   assert.equal((await readFestival(slug)).editions[0].ticketsUrl, null);
+});
+
+test("an editor adds, corrects and removes the set list page without changing the edition", async () => {
+  const { slug } = await createFestival("setlist");
+  const { editions } = await readFestival(slug);
+  await assert.rejects(queue(slug, { setlistUrl: link }, "link"), { code: "invalid_values" });
+  for (const page of [setlistPage("first"), setlistPage("second"), ""]) {
+    const { revision } = (await db.adminResourceState.findUnique({
+      where: { resourceKind_resourceKey: { resourceKind: "LINK", resourceKey: slug } },
+    })) ?? { revision: 0 };
+    const input = { resourceKind: "link", resourceKey: slug, baseRevision: revision };
+    const { id: draftId } = await saveDraft({ ...input, values: { setlistUrl: page } }, actor);
+    const change = await db.adminChange.findFirstOrThrow({ where: { draftId } });
+    await approve(change);
+    const stored = await readFestival(slug);
+    assert.equal(stored.setlistUrl, page || null);
+    assert.deepEqual(stored.editions, editions);
+    const publication = await db.catalogPublication.findFirstOrThrow({
+      where: { sourceId: `admin:${change.id}` },
+    });
+    assert.deepEqual(publication.fields, ["setlistUrl"]);
+  }
 });
 
 async function readPlace(slug: string) {

@@ -70,6 +70,8 @@ export type Festival = {
   /** A reviewed logo is stored; without one the page must not request the image. */
   hasLogo?: true;
   ticketsUrl?: string;
+  /** The page of the festival series on setlist.fm. */
+  setlistUrl?: string;
   ticketOffers?: PublicTicketOffers;
   playlistUrl?: string;
   reviewedPlaylistLinks?: { spotify?: string; youtube_music?: string };

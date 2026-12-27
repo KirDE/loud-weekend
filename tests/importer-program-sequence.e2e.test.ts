@@ -35,7 +35,10 @@ import {
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { scheduleFirstCheck } from "../lib/ingestion/recipes/early-observation.ts";
+import {
+  recheckRecipeSource,
+  scheduleFirstCheck,
+} from "../lib/ingestion/recipes/early-observation.ts";
 import {
   programCandidateReviewEvent,
   programRepairEvent,
@@ -1918,6 +1921,57 @@ test("a previous claim consumes the first check even after the review pin clears
     await assert.rejects(scheduleFirstCheck(db, firstCheckCommand(scope), actorId), /first check/i);
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
   }
+});
+
+test("a healthy source can be checked again without another selection", async (t) => {
+  const { scope, actorId, where } = await activateRoster(t);
+  const hour = 3600_000;
+  const checkedAt = new Date(Date.now() - hour);
+  const nextRunAt = new Date(checkedAt.getTime() + 86400_000);
+  await db.recipeAttemptPin.create({
+    data: {
+      id: randomUUID(),
+      sourceId: scope.sourceId,
+      revision: 1,
+      generation: 1,
+      claimedAt: checkedAt,
+    },
+  });
+  const healthy = { lastAttemptAt: checkedAt, lastSuccessAt: checkedAt, nextRunAt };
+  const ask = () =>
+    recheckRecipeSource(
+      db,
+      { operation: "recheckSource", sourceId: scope.sourceId, reason: "A new artist alias" },
+      actorId,
+    );
+  const justNow = new Date();
+  for (const refused of [
+    { lastAttemptAt: justNow, lastSuccessAt: justNow },
+    { lastError: "fetch_error", failureStartedAt: checkedAt, consecutiveFailures: 1 },
+    { leaseOwner: "other", leaseExpiresAt: nextRunAt },
+  ]) {
+    await db.festivalSource.update({ where, data: { ...healthy, ...refused } });
+    await assert.rejects(ask(), RecipeSelectionConflictError);
+    await db.festivalSource.update({
+      where,
+      data: {
+        ...healthy,
+        lastError: null,
+        failureStartedAt: null,
+        consecutiveFailures: 0,
+        leaseOwner: null,
+        leaseExpiresAt: null,
+      },
+    });
+  }
+  const receipt = await ask();
+  assert.equal(receipt.originalNextRunAt, nextRunAt.toISOString());
+  assert.deepEqual([receipt.revision, receipt.generation], [1, 1]);
+  const due = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(due.nextRunAt?.toISOString(), receipt.scheduledAt);
+  assert.equal(await db.adminAuditEntry.count({ where: { id: receipt.auditId } }), 1);
+  // The source is due now, so there is nothing more to request.
+  await assert.rejects(ask(), RecipeSelectionConflictError);
 });
 
 for (const billed of ["headliners", "lineup"] as const) {

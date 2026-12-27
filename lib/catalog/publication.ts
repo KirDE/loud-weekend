@@ -99,8 +99,7 @@ const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? nul
 const same = (left: unknown, right: unknown) =>
   JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 const trimFact = (value: unknown) => (typeof value === "string" ? value.trim() : value);
-const normalizeTicketLink = (value: unknown) =>
-  typeof value === "string" ? value.trim() || null : value;
+const optionalLink = (value: unknown) => (typeof value === "string" ? value.trim() || null : value);
 
 export const storedCoordinates = ({ latitude, longitude }: Festival) =>
   latitude === null || longitude === null ? null : { latitude, longitude };
@@ -514,22 +513,26 @@ async function applyFestivalChanges(
         changed = !same(current, next);
         break;
       }
-      case "ticketsUrl": {
-        current = normalizeTicketLink(edition.ticketsUrl);
-        const next = normalizeTicketLink(change.after);
-        if ((next !== null && typeof next !== "string") || !isFestivalLink("ticketsUrl", next))
-          throw invalidValues("Invalid ticketsUrl");
+      case "ticketsUrl":
+      case "setlistUrl": {
+        const { field } = change;
+        current = optionalLink(field === "ticketsUrl" ? edition.ticketsUrl : festival.setlistUrl);
+        const next = optionalLink(change.after);
+        if ((next !== null && typeof next !== "string") || !isFestivalLink(field, next))
+          throw invalidValues(`Invalid ${field}`);
         if (
           input.strictBefore &&
-          !same(current, normalizeTicketLink(change.before)) &&
+          !same(current, optionalLink(change.before)) &&
           !same(current, next)
         )
-          throw new CanonicalReviewConflict(`Stale ticketsUrl value for ${input.festivalSlug}`);
+          throw new CanonicalReviewConflict(`Stale ${field} value for ${input.festivalSlug}`);
         if (!same(current, next)) {
-          await db.festivalEdition.update({
-            where: { id: edition.id },
-            data: { ticketsUrl: next },
-          });
+          if (field === "ticketsUrl")
+            await db.festivalEdition.update({
+              where: { id: edition.id },
+              data: { ticketsUrl: next },
+            });
+          else await db.festival.update({ where: { id: festival.id }, data: { setlistUrl: next } });
           changed = true;
         }
         break;

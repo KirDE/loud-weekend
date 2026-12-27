@@ -37,6 +37,8 @@ import {
 import {
   earlyObservationInput,
   observeRecipeEarly,
+  recheckRecipeSource,
+  recheckSourceInput,
   scheduleFirstCheck,
   scheduleFirstCheckInput,
 } from "@/lib/ingestion/recipes/early-observation";
@@ -203,6 +205,7 @@ const input = z.discriminatedUnion("operation", [
   }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,
+  recheckSourceInput,
   scheduleFirstCheckInput,
   moveSourceInput,
   retireSourceInput,
@@ -466,6 +469,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     case "shadow":
       return reply(await inspectRecipeShadow(db, { ...command, actorId }));
+    case "recheckSource":
+      return reply(await recheckRecipeSource(db, command, actorId));
     case "scheduleFirstCheck":
       return reply(await scheduleFirstCheck(db, command, actorId));
     case "moveSource":
