@@ -12,6 +12,7 @@ import {
 import { artistBatch } from "../lib/catalog/artist-batch.ts";
 import { runArtistLinks } from "../lib/catalog/artist-link-job.ts";
 import { jobFailureReason } from "../lib/catalog/job-failure.ts";
+import { verifiedSpotifyArtistId } from "../lib/artist-spotify-identity.ts";
 import { profileCheckDays } from "../lib/domain/artist.ts";
 import { retryAfterMs } from "../lib/notification-retry.ts";
 const userAgent =
@@ -25,14 +26,52 @@ const longestWaitMs = 60_000;
 const maxRunMs = 15 * 60_000;
 // MusicBrainz gets new artists and aliases, so a check without a single match is repeated earlier.
 const unresolvedCheckDays = 30;
+const nameSearchReasons = ["truncated_provider_search", "multiple_exact_matches", "no_exact_match"];
 
-function isDue({ enrichmentCheckedAt, enrichmentReason }, now) {
+/** The verified Spotify address of an artist that has no MusicBrainz identity yet. */
+function spotifyAddress(artist) {
+  if (artist.identities.some(({ provider }) => provider === "musicbrainz")) return null;
+  const spotifyId = verifiedSpotifyArtistId(artist);
+  return spotifyId && `https://open.spotify.com/artist/${spotifyId}`;
+}
+
+function isDue(artist, now) {
+  const { enrichmentCheckedAt, enrichmentReason } = artist;
+  // So far only the search by name has failed. The Spotify address was not looked up.
+  if (nameSearchReasons.includes(enrichmentReason) && spotifyAddress(artist)) return true;
   const days = enrichmentReason ? unresolvedCheckDays : profileCheckDays;
   return !enrichmentCheckedAt || enrichmentCheckedAt.getTime() + days * 86_400_000 <= now.getTime();
 }
 
 function normalized(value) {
   return exactArtistName(value);
+}
+
+/**
+ * The artist that MusicBrainz names for a Spotify address, in the shape of a search result.
+ * Returns null if MusicBrainz knows no artist for the address.
+ */
+async function readSpotifyAddress(resource, { fetchAddress, fetchArtist }) {
+  const answer = await fetchAddress(resource);
+  if (!answer) return null;
+  const linked = (answer.relations ?? []).flatMap(({ artist, ended }) =>
+    artist && !ended ? [{ id: artist.id, name: artist.name }] : [],
+  );
+  // One artist can name the address twice, for example for streams with and without a fee.
+  const artists = [...new Map(linked.map((artist) => [artist.id, artist])).values()];
+  if (!artists.length) return null;
+  if (artists.length > 1) return { resource, count: artists.length, artists };
+  const { id, name, aliases, tags, ...places } = await fetchArtist(artists[0].id);
+  const named = (place) => (places[place] ? { [place]: { name: places[place].name } } : {});
+  const artist = {
+    id,
+    name,
+    aliases: (aliases ?? []).map((alias) => ({ name: alias.name })),
+    ...named("area"),
+    ...named("begin-area"),
+    tags: (tags ?? []).map((tag) => ({ name: tag.name, count: tag.count })),
+  };
+  return { resource, count: 1, artists: [artist] };
 }
 
 function chooseExact(name, artists) {
@@ -86,10 +125,21 @@ export async function runEnrichment({
       )}&fmt=json&limit=10`,
       pause,
     ),
+  fetchAddress = (resource) =>
+    request(
+      `https://musicbrainz.org/ws/2/url?resource=${encodeURIComponent(resource)}&inc=artist-rels&fmt=json`,
+      pause,
+    ).catch((error) => {
+      // MusicBrainz does not know the address. That is an answer, not an outage.
+      if (error.message === "musicbrainz_http_404") return null;
+      throw error;
+    }),
+  fetchArtist = (id) =>
+    request(`https://musicbrainz.org/ws/2/artist/${id}?inc=aliases+tags&fmt=json`, pause),
   publish: publishArtistEnrichment = publishPersistedEnrichment,
   now = () => new Date(),
   // Hourly runs work through 1200 artists in half a day.
-  maxRequests = 100,
+  maxArtists = 100,
 }) {
   // First publish what an interrupted run has checked. A published batch is kept in its
   // audit entry, so the next batch can replace it here.
@@ -105,12 +155,15 @@ export async function runEnrichment({
         name: true,
         enrichmentCheckedAt: true,
         enrichmentReason: true,
+        identityState: true,
+        identities: { select: { provider: true, externalId: true } },
+        links: { select: { source: true, url: true, verified: true } },
       },
       orderBy: { slug: "asc" },
     }),
     checkedAt: (artist) => artist.enrichmentCheckedAt,
     failedChecks: state.enrichmentRun?.failedChecks,
-    maxRequests,
+    maxRequests: maxArtists,
   });
   const cache = {};
   const profiles = {};
@@ -135,6 +188,25 @@ export async function runEnrichment({
     });
   };
   let nextRequestAt = 0;
+  const paced =
+    (send) =>
+    async (...values) => {
+      const wait = nextRequestAt - now().getTime();
+      if (wait > 0) await pause(wait);
+      let requestedWait = 0;
+      try {
+        return await send(...values);
+      } catch (error) {
+        requestedWait = error.cause?.requestedWait ?? 0;
+        if (requestedWait > longestWaitMs)
+          run.pausedUntil = new Date(now().getTime() + requestedWait).toISOString();
+        throw error;
+      } finally {
+        nextRequestAt = now().getTime() + Math.max(requestIntervalMs, requestedWait);
+      }
+    };
+  const searchName = paced(fetchSearch);
+  const addressSources = { fetchAddress: paced(fetchAddress), fetchArtist: paced(fetchArtist) };
   for (const artist of batch.artists) {
     if (!isDue(artist, startedAt)) continue;
     const stopped = Date.parse(run.pausedUntil) > now().getTime() || now() - startedAt >= maxRunMs;
@@ -143,21 +215,15 @@ export async function runEnrichment({
       continue;
     }
     const { name, slug: key } = artist;
-    const wait = nextRequestAt - now().getTime();
-    if (wait > 0) await pause(wait);
+    const address = spotifyAddress(artist);
     let search;
-    let requestedWait = 0;
     try {
-      search = await fetchSearch(name);
-    } catch (error) {
+      search = address && (await readSpotifyAddress(address, addressSources));
+      search ??= await searchName(name);
+    } catch {
       // Never persist provider exception text: it can contain credentials.
       run.failed += 1;
-      requestedWait = error.cause?.requestedWait ?? 0;
-      if (requestedWait > longestWaitMs)
-        run.pausedUntil = new Date(now().getTime() + requestedWait).toISOString();
       continue;
-    } finally {
-      nextRequestAt = now().getTime() + Math.max(requestIntervalMs, requestedWait);
     }
     let profile;
     let reason;
@@ -200,6 +266,10 @@ export async function runEnrichment({
     } catch {
       reason = "invalid_provider_evidence";
     }
+    if (search.resource && reason === "multiple_exact_matches")
+      reason = "multiple_spotify_address_artists";
+    else if (search.resource && reason === "no_exact_match") reason = "spotify_address_other_name";
+    else if (address && nameSearchReasons.includes(reason)) reason = "unknown_spotify_address";
     if (reason) manualReview.push({ name, slug: key, reason });
     else profiles[key] = profile;
     run.checked += 1;

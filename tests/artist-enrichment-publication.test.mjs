@@ -543,6 +543,168 @@ test("a link from the Spotify identity job counts only for the same MusicBrainz 
   }
 });
 
+const spotifyId = "0123456789abcdefABCDEF";
+const spotifyUrl = `https://open.spotify.com/artist/${spotifyId}`;
+/** A linked artist whose search by name has failed one day before the run. */
+function linkedDatabase(enrichmentReason = "multiple_exact_matches") {
+  const db = database();
+  db.state.payload = {};
+  Object.assign(db.state.artists[0], {
+    identityState: "LINKED",
+    identities: [{ provider: "spotify", externalId: spotifyId, position: 0 }],
+    links: [{ label: "Spotify", source: "spotify", url: spotifyUrl, verified: true, position: 0 }],
+  });
+  db.state.checks.synthetic = {
+    enrichmentCheckedAt: new Date("2026-10-05T00:00:00.000Z"),
+    enrichmentReason,
+  };
+  return db;
+}
+const relation = (artistId, name, ended = false) => ({
+  type: "free streaming",
+  ended,
+  artist: { id: artistId, name },
+});
+const musicBrainzArtist = {
+  id,
+  name: "Synthetic Artist",
+  aliases: [{ name: "Synthetic", locale: null }],
+  area: { name: "Germany", "sort-name": "Germany" },
+  "begin-area": null,
+  tags: [{ name: "metal", count: 2 }],
+};
+const storedIdentity = (db) =>
+  db.state.artists[0].identities.find(({ provider }) => provider === "musicbrainz")?.externalId;
+
+test("the verified Spotify address finds the MusicBrainz artist without a search by name", async () => {
+  for (const reason of ["truncated_provider_search", "multiple_exact_matches", "no_exact_match"]) {
+    const db = linkedDatabase(reason);
+    const requests = [];
+    const pauses = [];
+    const summary = await runEnrichment({
+      ...workerOptions(db, unexpectedFetch),
+      pause: async (ms) => pauses.push(ms),
+      fetchAddress: async (address) => {
+        requests.push(address);
+        const other = relation(otherId, "Former owner", true);
+        const paid = { ...relation(id, "Synthetic Artist"), type: "streaming" };
+        return { relations: [other, paid, relation(id, "Synthetic Artist")] };
+      },
+      fetchArtist: async (artistId) => {
+        requests.push(artistId);
+        return musicBrainzArtist;
+      },
+    });
+    assert.deepEqual(requests, [spotifyUrl, id]);
+    assert.deepEqual(pauses, [1100]);
+    assert.equal(summary.changed, 3);
+    assert.equal(storedIdentity(db), id);
+    assert.equal(db.state.artists[0].origin, "Germany");
+    assert.deepEqual(db.state.artists[0].genres, ["metal"]);
+    assert.equal(db.state.checks.synthetic.enrichmentReason, null);
+    assert.deepEqual(db.state.audits[0].metadata.applied, [
+      { slug: "synthetic", fields: ["identity", "origin", "genres"], spotifyAddress: spotifyUrl },
+    ]);
+  }
+});
+
+test("a doubtful answer for the Spotify address leaves the artist unresolved with its reason", async () => {
+  for (const [relations, artist, reason] of [
+    [
+      [relation(id, "Synthetic Artist"), relation(otherId, "Synthetic Artist")],
+      null,
+      "multiple_spotify_address_artists",
+    ],
+    [
+      [relation(id, "Someone Else")],
+      { ...musicBrainzArtist, name: "Someone Else", aliases: [] },
+      "spotify_address_other_name",
+    ],
+  ]) {
+    const db = linkedDatabase();
+    const answers = {
+      fetchAddress: async () => ({ relations }),
+      fetchArtist: async () => artist ?? unexpectedFetch(),
+    };
+    await runEnrichment({ ...workerOptions(db, unexpectedFetch), ...answers });
+    assert.equal(storedIdentity(db), undefined);
+    assert.equal(db.state.checks.synthetic.enrichmentReason, reason);
+    assert.equal(db.state.audits[0].evidence.reviewSearches.synthetic.resource, spotifyUrl);
+    // The answer counts for 30 days.
+    const next = await runEnrichment({
+      ...workerOptions(db, unexpectedFetch),
+      fetchAddress: unexpectedFetch,
+    });
+    assert.equal(next.failed, 0);
+  }
+});
+
+test("MusicBrainz does not know the Spotify address: the search by name runs once", async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (requested) => {
+    urls.push(String(requested));
+    return String(requested).includes("/ws/2/url")
+      ? new Response("{}", { status: 404 })
+      : Response.json({ count: 200, artists: [] });
+  });
+  const db = linkedDatabase();
+  const { fetchSearch: _, ...options } = workerOptions(db);
+  const summary = await runEnrichment(options);
+  assert.equal(summary.failed, 0);
+  assert.deepEqual(
+    urls.map((requested) => new URL(requested).pathname),
+    ["/ws/2/url", "/ws/2/artist/"],
+  );
+  assert.equal(new URL(urls[0]).searchParams.get("resource"), spotifyUrl);
+  assert.equal(db.state.checks.synthetic.enrichmentReason, "unknown_spotify_address");
+  const { fetchSearch: __, ...later } = workerOptions(db);
+  await runEnrichment(later);
+  assert.equal(urls.length, 2);
+});
+
+test("an outage of the address lookup is no check, and the artist stays due", async () => {
+  const db = linkedDatabase();
+  const outage = { fetchAddress: unexpectedFetch };
+  const summary = await runEnrichment({ ...workerOptions(db, unexpectedFetch), ...outage });
+  assert.deepEqual([summary.failed, summary.checked], [1, 0]);
+  assert.equal(db.state.checks.synthetic.enrichmentReason, "multiple_exact_matches");
+  assert.ok(db.state.payload.enrichmentRun.failedChecks.canonical);
+});
+
+test("the address counts only for the present Spotify identity and a free MusicBrainz artist", async () => {
+  const answers = {
+    fetchAddress: async () => ({ relations: [relation(id, "Synthetic Artist")] }),
+    fetchArtist: async () => musicBrainzArtist,
+  };
+  for (const [change, reason] of [
+    [
+      ([artist]) => {
+        artist.identities[0].externalId = "F".repeat(22);
+        artist.links[0].url = `https://open.spotify.com/artist/${"F".repeat(22)}`;
+      },
+      "spotify_identity_changed",
+    ],
+    [
+      (artists) =>
+        artists.push({
+          ...fixture().artist,
+          id: "other",
+          slug: "other",
+          name: "Other",
+          identities: [{ provider: "musicbrainz", externalId: id }],
+        }),
+      "identity_conflict",
+    ],
+  ]) {
+    const db = linkedDatabase();
+    // The catalogue changes between the lookup and the publication.
+    const save = () => change(db.state.artists);
+    await runEnrichment({ ...workerOptions(db, unexpectedFetch, save), ...answers });
+    assert.equal(storedIdentity(db), undefined);
+    assert.equal(db.state.checks.synthetic.enrichmentReason, reason);
+  }
+});
+
 test("imported evidence leaves the state only after its publication", async () => {
   const db = database();
   const evidence = { ...db.state.payload.result, profiles: {} };
