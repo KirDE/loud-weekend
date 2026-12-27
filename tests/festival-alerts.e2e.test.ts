@@ -52,6 +52,31 @@ test.after(async () => {
   await db.$disconnect();
 });
 
+const publishTickets = async (editionId: string, before: string, after: string) => {
+  const observedAt = new Date(Date.now() - 1000).toISOString();
+  await db.$transaction((tx) =>
+    publishReviewedLinkedAdmission(tx, {
+      sourceId: randomUUID(),
+      editionId,
+      festivalSlug: slug,
+      editionYear: 2027,
+      changes: [
+        {
+          kind: "ticket_status_changed",
+          field: "ticketStatus",
+          before,
+          after,
+          reviewRequired: false,
+          evidence: { url: "https://official.example.test/", observedAt, excerpt: after },
+        },
+      ],
+      observedAt,
+      reviewedAt: new Date().toISOString(),
+      evidence: {},
+    }),
+  );
+};
+
 test("a published change reaches the followers of its festival once, by their closest scope", async () => {
   const festival = await db.festival.create({
     data: {
@@ -81,31 +106,7 @@ test("a published change reaches the followers of its festival once, by their cl
   await follow("other-festival", [`${slug}-two`, "IMMEDIATE"], [slug.slice(0, -1), "IMMEDIATE"]);
   await follow("other-edition", [`${slug}:2028`, "IMMEDIATE"]);
 
-  const observedAt = new Date(Date.now() - 1000).toISOString();
-  // Spread below, so that this compiles whether or not the reviewed input has a stock field.
-  const stock = { observedStock: "available" as const };
-  await db.$transaction((tx) =>
-    publishReviewedLinkedAdmission(tx, {
-      sourceId: randomUUID(),
-      editionId: festival.editions[0].id,
-      festivalSlug: slug,
-      editionYear: 2027,
-      changes: [
-        {
-          kind: "ticket_status_changed",
-          field: "ticketStatus",
-          before: "unknown",
-          after: "available",
-          reviewRequired: false,
-          evidence: { url: "https://official.example.test/", observedAt, excerpt: "On sale" },
-        },
-      ],
-      observedAt,
-      ...stock,
-      reviewedAt: new Date().toISOString(),
-      evidence: {},
-    }),
-  );
+  await publishTickets(festival.editions[0].id, "unknown", "available");
   await drainIngestionNotificationOutbox(db);
 
   const deliveries = await db.notificationDelivery.findMany({
@@ -175,4 +176,48 @@ test("a queued alert is sent only while a matching preference is still enabled",
       user: { email: address(name) },
     })),
   );
+});
+
+test("tickets that return alert again, the same state at most once in 24 hours", async () => {
+  const { id: editionId } = await db.festivalEdition.findFirstOrThrow({
+    where: { festival: { slug } },
+  });
+  await db.notificationEvent.deleteMany({ where: { festivalId: edition } });
+  await db.user.create({
+    data: {
+      email: address("returning"),
+      emailVerifiedAt: new Date(),
+      notificationPreferences: {
+        create: (["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"] as const).map((eventType) => ({
+          festivalId: slug,
+          eventType,
+          channel: "EMAIL",
+        })),
+      },
+    },
+  });
+  const alerts = async () => {
+    await drainIngestionNotificationOutbox(db);
+    const deliveries = await db.notificationDelivery.findMany({
+      where: { event: { festivalId: edition } },
+      select: { event: { select: { type: true } } },
+      orderBy: { event: { createdAt: "asc" } },
+    });
+    return deliveries.map(({ event }) => event.type);
+  };
+  const [onSale, soldOut] = ["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"];
+  // The first test left the edition on sale.
+  await publishTickets(editionId, "available", "sold_out");
+  await publishTickets(editionId, "sold_out", "available");
+  assert.deepEqual(await alerts(), [soldOut, onSale]);
+  await drainIngestionNotificationOutbox(db);
+  assert.deepEqual(await alerts(), [soldOut, onSale], "a repeated run adds nothing");
+
+  await publishTickets(editionId, "available", "sold_out");
+  assert.deepEqual(await alerts(), [soldOut, onSale], "sold out was reported a moment ago");
+  await db.$executeRaw`UPDATE "NotificationEvent" SET "createdAt" = "createdAt" - INTERVAL '25 hours'
+    WHERE "festivalId" = ${edition}`;
+  await publishTickets(editionId, "sold_out", "available");
+  assert.equal((await alerts()).filter((type) => type === onSale).length, 2);
+  assert.equal(await db.notificationEvent.count({ where: { festivalId: edition } }), 4);
 });

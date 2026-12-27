@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { diffFestival } from "../lib/ingestion/diff.ts";
 import {
+  eventOfPublication,
   notificationEventsForChanges,
   uniqueNotificationEvents,
 } from "../lib/ingestion/notification-events.ts";
@@ -96,4 +97,16 @@ test("a pass sellout alerts once and day tickets never announce a sale", () => {
     assert.equal(sellouts.length, 2);
     assert.equal(uniqueNotificationEvents(sellouts).length, 1);
   }
+});
+
+test("only dates and ticket states are news again when they return", () => {
+  const [sale] = eventsFor({ ticketStatus: "sold_out" }, { ticketStatus: "available" });
+  const [act] = eventsFor({}, { lineup: ["One"] });
+  assert.notEqual(
+    eventOfPublication(sale, "publication-1").dedupeKey,
+    eventOfPublication(sale, "publication-2").dedupeKey,
+  );
+  assert.deepEqual(eventOfPublication(act, "publication-1"), act);
+  // Few tickets left means that they were on sale before.
+  assert.deepEqual(alerts({ ticketStatus: "low" }, { ticketStatus: "available" }), []);
 });

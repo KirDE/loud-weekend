@@ -24,7 +24,8 @@ const eventType = (change: FestivalChange): NotificationEventType | undefined =>
   if (change.kind === "timetable_published") return "TIMETABLE_PUBLISHED";
   // A changed ticket link alone does not establish that ordinary admission went on sale.
   if (change.kind === "ticket_status_changed") {
-    if (change.after === "available") return "TICKETS_ON_SALE";
+    // The last tickets were on sale already.
+    if (change.after === "available" && change.before !== "low") return "TICKETS_ON_SALE";
     // Day tickets beside a sold-out pass are neither a new sale nor a second sellout.
     if (passSoldOut(change.after) && !passSoldOut(change.before)) return "TICKETS_SOLD_OUT";
   }
@@ -60,7 +61,7 @@ export function notificationEventsForChanges(
     let type = eventType(change);
     if (change.kind === "ticket_status_changed" && change.after === "low") type = "TICKETS_LOW";
     if (!type) return [];
-    // Both sold-out states share one key, so a later change of the state cannot repeat the alert.
+    // Both sold-out states share one key: they are the same news.
     const isSellout = type === "TICKETS_SOLD_OUT";
     const subject = isDate
       ? interval
@@ -95,6 +96,18 @@ export function uniqueNotificationEvents(
     if (!firstByKey.has(event.dedupeKey)) firstByKey.set(event.dedupeKey, event);
   return [...firstByKey.values()];
 }
+
+/** A date or a ticket state can return, so every publication of it is a change of its own. */
+const returning = new Set<NotificationEventType>([
+  "FESTIVAL_DATE_MOVED",
+  "TICKETS_ON_SALE",
+  "TICKETS_LOW",
+  "TICKETS_SOLD_OUT",
+]);
+export const eventOfPublication = (event: PublishedNotificationEvent, publicationId: string) =>
+  returning.has(event.type)
+    ? { ...event, dedupeKey: `${event.dedupeKey}:${publicationId}` }
+    : event;
 
 /** Use the same admission effects for protected publication and offline comparison. */
 export function reviewedAdmissionEffects(

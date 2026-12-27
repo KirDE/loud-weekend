@@ -75,6 +75,8 @@ async function waitForApp() {
   throw new Error("Next.js integration server did not start");
 }
 
+const followedFestivals = ["festival-a", "festival-b", "festival-c"];
+
 async function clearRows() {
   await db.notificationDelivery.deleteMany();
   await db.notificationEvent.deleteMany();
@@ -83,10 +85,21 @@ async function clearRows() {
   await db.session.deleteMany();
   await db.user.deleteMany({ where: { adminAuditEntries: { none: {} } } });
   await db.artist.deleteMany({ where: { slug: { startsWith: "canonical453-" } } });
+  await db.festival.deleteMany({ where: { slug: { in: followedFestivals } } });
 }
 
 test.before(async () => {
   await clearRows();
+  await db.festival.createMany({
+    data: followedFestivals.map((slug) => ({
+      slug,
+      name: slug,
+      country: "Germany",
+      countryCode: "DE",
+      officialUrl: `https://${slug}.example.test/`,
+      genres: [],
+    })),
+  });
   provider = http
     .createServer(async (request, response) => {
       let body = "";
@@ -313,6 +326,18 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   );
   assert.equal(await db.notificationPreference.count({ where: { userId: user.id } }), 2);
   assert.equal((await client.json("/api/notifications/preferences")).status, 200);
+  for (const festivalId of ["festival-misspelled", "festival-a:2031"]) {
+    const save = (enabled) =>
+      client.json("/api/notifications/preferences", "PUT", { ...global, festivalId, enabled });
+    assert.equal((await save(true)).status, 400);
+    assert.equal(await db.notificationPreference.count({ where: { festivalId } }), 0);
+    assert.equal(
+      (await save(false)).status,
+      200,
+      "an alert of a deleted festival can be turned off",
+    );
+    await db.notificationPreference.deleteMany({ where: { festivalId } });
+  }
 
   // Preferences hold the festival slug; published events carry its edition.
   const event = {
