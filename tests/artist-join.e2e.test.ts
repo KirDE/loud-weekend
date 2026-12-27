@@ -7,7 +7,7 @@ import { joinedArtistPath } from "../lib/artist-page.ts";
 import { setlistKey } from "../lib/catalog/artist-setlists.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 import { rosterFingerprint } from "../lib/catalog/lineup-proof.ts";
-import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
+import { addSeparateArtist, freeArtistSlug } from "../lib/catalog/new-artist.ts";
 import { publishedChangeReader } from "../lib/catalog/public-history-changes.ts";
 import { readPublicAnnouncements } from "../lib/catalog/public-history.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
@@ -93,7 +93,8 @@ test("two records of one act become one, and nothing that names the old one is l
       create: [
         { label: "Spotify", source: "spotify", url: spotifyUrl, verified: true },
         { label: "Official site", source: "official", url: "https://old.example/", verified: true },
-      ],
+        { label: "Instagram", source: "official", url: "https://www.instagram.com/works/" },
+      ].map((link) => ({ ...link, verified: true })),
     },
     provenance: {
       create: [
@@ -116,6 +117,14 @@ test("two records of one act become one, and nothing that names the old one is l
       create: [
         { label: "Official site", source: "official", url: "https://new.example/", verified: true },
         { label: "Spotify", source: "musicbrainz", url: spotifyUrl, position: 1 },
+        {
+          label: "Instagram",
+          source: "official",
+          url: "https://www.instagram.com/gone/",
+          verified: true,
+          withdrawnReason: "gone",
+          position: 2,
+        },
       ],
     },
     repertoires: {
@@ -182,18 +191,6 @@ test("two records of one act become one, and nothing that names the old one is l
   const watch = { userId: users[1], artistId: into.id, channel: "EMAIL" as const };
   await db.artistWatch.create({
     data: { ...watch, frequency: "WEEKLY", activatedAt: new Date(since.getTime() + 60_000) },
-  });
-  const policy = { schemaVersion: 1, excluded: true, reviewedOriginal: false };
-  const rule = { ...policy, blockedPrimaryNames: [], blockedVersionHints: [] };
-  await db.operationalState.create({ data: { key: trackPolicyKey(from.slug), payload: rule } });
-  // The rule of an edition stays when the act leaves its bill.
-  const { festival: elsewhere, year: editionYear } = await db.festivalEdition.findFirstOrThrow({
-    where: { festival: { slug: { not: festivalSlug } } },
-    include: { festival: true },
-  });
-  const scope = { festivalSlug: elsewhere.slug, editionYear };
-  await db.operationalState.create({
-    data: { key: trackPolicyKey(from.slug, scope), payload: rule },
   });
   const publication = {
     source: "INGESTION" as const,
@@ -263,6 +260,7 @@ test("two records of one act become one, and nothing that names the old one is l
     [
       ["https://new.example/", true],
       [spotifyUrl, true],
+      ["https://www.instagram.com/works/", true],
     ],
   );
   assert.deepEqual(artist.provenance.map(({ field }) => field).sort(), [
@@ -295,12 +293,6 @@ test("two records of one act become one, and nothing that names the old one is l
     where: { key: setlistKey(into.id, run) },
   });
   assert.deepEqual([moved.payload, moved.updatedAt], [setlists.payload, checkedAt]);
-  const key = trackPolicyKey(into.slug);
-  for (const at of [key, trackPolicyKey(into.slug, scope)])
-    assert.deepEqual(
-      (await db.operationalState.findUniqueOrThrow({ where: { key: at } })).payload,
-      rule,
-    );
 
   const catalog = await readCatalog({ database: db });
   const edition = catalog.editions.filter(({ slug }) => slug === festivalSlug);
@@ -336,6 +328,53 @@ test("two records of one act become one, and nothing that names the old one is l
   await db.artist.update({ where: { id: into.id }, data: { aliases: [] } });
   const separate = await addSeparateArtist(db, { name: from.name, separateFrom: [], ...review });
   assert.equal(separate.slug, `${from.slug}-2`);
+});
+
+test("a song list survives a join only if it was made under all rules", async () => {
+  const [ruledAt, before, after] = [2, 1, 3].map((day) => new Date(Date.UTC(2026, 11, day)));
+  const songs = (checkedAt: Date) => ({
+    repertoires: { create: { provider: "spotify", songs: [], checkedAt } },
+  });
+  const rule = (excluded: boolean) => ({
+    schemaVersion: 1,
+    excluded,
+    reviewedOriginal: false,
+    blockedPrimaryNames: [],
+    blockedVersionHints: [],
+  });
+  // Neither act is on the bill of this edition. Its rule stays all the same.
+  const edition = { festivalSlug, editionYear: 2026 };
+  for (const { scope, excluded, old, stays } of [
+    { scope: undefined, excluded: false, old: after, stays: after },
+    { scope: undefined, excluded: false, old: before, stays: null },
+    { scope: undefined, excluded: true, old: after, stays: null },
+    { scope: edition, excluded: true, old: after, stays: after },
+  ]) {
+    const from = await createArtist("old", songs(old));
+    const into = await createArtist("new", songs(new Date("2026-12-04T00:00:00.000Z")));
+    await db.operationalState.create({
+      data: { key: trackPolicyKey(from.slug, scope), payload: rule(excluded), updatedAt: ruledAt },
+    });
+    await joinArtists(db, input, true);
+    const moved = await db.operationalState.findUniqueOrThrow({
+      where: { key: trackPolicyKey(into.slug, scope) },
+    });
+    assert.deepEqual([moved.payload, moved.updatedAt], [rule(excluded), ruledAt]);
+    const lists = await db.artistRepertoire.findMany({ where: { artistId: into.id } });
+    assert.deepEqual(
+      lists.map(({ checkedAt }) => checkedAt),
+      stays ? [stays] : [],
+    );
+    await removeFixtures();
+  }
+});
+
+test("an import does not give the address of a joined record to a new act", async () => {
+  await createArtist("old");
+  await createArtist("new");
+  await joinArtists(db, input, true);
+  assert.equal(await freeArtistSlug(db, input.from), `${input.from}-2`);
+  assert.equal(await freeArtistSlug(db, slug("other")), slug("other"));
 });
 
 test("a join chain leads every old address to the last record", async () => {

@@ -17,7 +17,7 @@ import type { OrganizerObservation } from "./edition-organizer.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { nearArtistIndex, nearNameReason } from "./artist-near-names.ts";
 import { artistSlug } from "./artist-slug.ts";
-import { createArtist } from "./new-artist.ts";
+import { createArtist, freeArtistSlug } from "./new-artist.ts";
 import {
   createPublication,
   type PublicationEffects,
@@ -198,7 +198,11 @@ function artistResolver(db: Database, observedAt: Date) {
     const rivals = near(name);
     if (rivals.length) throw catalogueConflict(nearNameReason(name, rivals));
     if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
-    const created = await createArtist(db, { slug, name, observedAt });
+    const created = await createArtist(db, {
+      slug: await freeArtistSlug(db, slug),
+      name,
+      observedAt,
+    });
     lookup.add(created);
     near.add(created);
     return created;

@@ -27,6 +27,22 @@ export function createArtist(
   });
 }
 
+/** An address that led to another act before a join still leads there. A new act gets the next free one. */
+export async function freeArtistSlug(
+  db: PrismaClient | Prisma.TransactionClient,
+  address: string,
+  artists: { slug: string }[] = [],
+) {
+  const former = await db.formerArtist.findMany({
+    where: { slug: { startsWith: address } },
+    select: { slug: true },
+  });
+  const taken = new Set([...artists, ...former].map((artist) => artist.slug));
+  let slug = address;
+  for (let number = 2; taken.has(slug); number++) slug = `${address}-${number}`;
+  return slug;
+}
+
 /** Give a reviewed name its own artist although it nearly matches others. Every one of them must be named. */
 export async function addSeparateArtist(
   db: PrismaClient,
@@ -52,10 +68,7 @@ export async function addSeparateArtist(
       const near = nearArtistIndex(artists)(name).map((artist) => artist.slug);
       if (!isDeepStrictEqual(new Set(near), new Set(separateFrom)))
         throw new Error(`Near matches to confirm for "${name}": ${near.join(", ") || "none"}`);
-      const formerArtists = await tx.formerArtist.findMany({ select: { slug: true } });
-      const taken = new Set([...artists, ...formerArtists].map((artist) => artist.slug));
-      let slug = address;
-      for (let number = 2; taken.has(slug); number++) slug = `${address}-${number}`;
+      const slug = await freeArtistSlug(tx, address, artists);
       const artist = await createArtist(tx, { slug, name, observedAt: new Date() });
       await tx.adminAuditEntry.create({
         data: {
