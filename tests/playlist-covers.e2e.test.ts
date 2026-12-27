@@ -1,3 +1,4 @@
+// test-suite: logo-assets
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -6,6 +7,8 @@ import sharp from "sharp";
 import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import { applyDuePlaylistCover } from "../lib/catalog/playlist-covers.ts";
 import type { PlaylistProvider } from "../lib/catalog/playlist-provider-scope.ts";
+import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
+import { isProviderPaused } from "../lib/catalog/provider-pause.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";
 
@@ -15,7 +18,7 @@ const prefix = "cover-test-";
 const year = new Date().getUTCFullYear() + 1;
 const stateKey = "playlist-covers:v1:spotify";
 const archivesKey = "playlist-provider-archives-v1";
-const pauseKey = "playlist-provider-quota:spotify:v1";
+const pauseKeys = ["spotify", "youtube_music"].map((name) => `playlist-provider-quota:${name}:v1`);
 
 type Entry = { status: string; reason?: string; checkedAt: string };
 type State = { retryAt?: string; playlists: Record<string, Entry> };
@@ -27,7 +30,7 @@ async function cleanUp() {
   await removePlaylistFixtures(db, prefix);
   const covers = { startsWith: "playlist-covers:v1:" };
   await db.operationalState.deleteMany({
-    where: { OR: [{ key: covers }, { key: { in: [pauseKey, archivesKey] } }] },
+    where: { OR: [{ key: covers }, { key: { in: [...pauseKeys, archivesKey] } }] },
   });
 }
 test.beforeEach(cleanUp);
@@ -91,18 +94,35 @@ async function playlist(
   return { slug, url };
 }
 
-/** Records the uploads of one pass and answers each with the given reply. */
+type Reply = { reason?: string; unclear?: boolean; retryAfterSeconds?: number };
+
+/** Records the uploads of one pass and answers each with the given reply. A read shows the given images. */
 async function pass(
-  reply: { reason?: string; retryAfterSeconds?: number } | Error = {},
+  reply: Reply | Error = {},
   provider: PlaylistProvider = "spotify",
+  images: string[] | Error = ["mosaic"],
 ) {
-  const uploads: { url: string; image: string }[] = [];
-  const result = await applyDuePlaylistCover(db, provider, async (value) => {
-    uploads.push(value);
-    if (reply instanceof Error) throw reply;
-    return reply;
+  const uploads: { url: string; image: string; before?: string[] }[] = [];
+  let reads = 0;
+  const result = await applyDuePlaylistCover(db, provider, async ({ url, image, before }) => {
+    const answer = image ? reply : images;
+    if (image) uploads.push({ url, image, before });
+    else reads++;
+    if (answer instanceof Error) throw answer;
+    return Array.isArray(answer) ? { images: answer } : answer;
   });
-  return { result, uploads };
+  return { result, uploads, reads };
+}
+const nothing = { result: null, uploads: [], reads: 0 };
+
+/** Lets the stored wait of the covers end. */
+async function endWait(key = stateKey) {
+  const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key } });
+  const retryAt = new Date(Date.now() - 1000).toISOString();
+  await db.operationalState.update({
+    where: { key },
+    data: { payload: { ...(payload as object), retryAt } },
+  });
 }
 
 test("a playlist gets one cover, and only another logo replaces it", async () => {
@@ -118,7 +138,7 @@ test("a playlist gets one cover, and only another logo replaces it", async () =>
   const { format, width, height } = await image.metadata();
   assert.deepEqual({ format, width, height }, { format: "jpeg", width: 640, height: 640 });
 
-  for (let run = 0; run < 2; run++) assert.deepEqual(await pass(), { result: null, uploads: [] });
+  for (let run = 0; run < 2; run++) assert.deepEqual(await pass(), nothing);
 
   await saveFestivalLogo(db, slug, await logo("#884422"), "image/png");
   const next = await pass();
@@ -133,11 +153,12 @@ test("playlists without a usable logo keep their artwork and name the reason", a
   assert.deepEqual(await pass(), {
     result: { festivalSlug: small.slug, status: "KEPT", reason: "logo_too_small" },
     uploads: [],
+    reads: 0,
   });
   const state = await readState();
   assert.equal(state.playlists[missing.url].reason, "logo_missing");
   assert.equal(state.playlists[small.url].reason, "logo_too_small");
-  assert.deepEqual(await pass(), { result: null, uploads: [] });
+  assert.deepEqual(await pass(), nothing);
   assert.deepEqual(await readState(), state);
 
   await saveFestivalLogo(db, missing.slug, await logo("#336699"), "image/png");
@@ -158,7 +179,7 @@ test("archived, past, unsynced and protected playlists are never touched", async
     });
   await protect([url.split("=")[1]]);
   for (const provider of ["spotify", "youtube_music"] as const)
-    assert.deepEqual(await pass({}, provider), { result: null, uploads: [] });
+    assert.deepEqual(await pass({}, provider), nothing);
   await protect([]);
   assert.equal((await pass({}, "youtube_music")).uploads[0].url, url);
 });
@@ -172,33 +193,106 @@ test("a refused cover waits for a day and does not hold back the next playlist",
     reason: "spotify_scope_missing",
   });
   const other = await playlist({ logo: image });
-  assert.deepEqual(await pass(), { result: null, uploads: [] });
+  assert.deepEqual(await pass(), nothing);
   const state = await readState();
   assert.equal(state.playlists[url].reason, "spotify_scope_missing");
   const wait = Date.parse(state.retryAt!) - Date.parse(state.playlists[url].checkedAt);
   assert.equal(wait, 24 * 60 * 60_000);
 
-  await db.operationalState.update({
-    where: { key: stateKey },
-    data: { payload: { ...state, retryAt: new Date(Date.now() - 1000).toISOString() } },
-  });
+  await endWait();
   assert.equal((await pass()).uploads[0].url, other.url);
-  assert.equal((await pass(new Error("connection lost"))).result?.reason, "cover_failed");
-  assert.deepEqual(await pass(), { result: null, uploads: [] });
+  const unread = await pass({}, "spotify", new Error("connection lost"));
+  assert.deepEqual(unread.uploads, []);
+  assert.deepEqual(unread.result, { festivalSlug: slug, status: "FAILED", reason: "cover_failed" });
+  assert.deepEqual(await pass(), nothing);
+});
+
+test("after an unclear upload the playlist is only read until the result is known", async () => {
+  const { url } = await playlist({ logo: await logo("#336699") });
+  for (const answer of [
+    new Error("worker stopped"),
+    { reason: "spotify_rejected_503", unclear: true },
+    { reason: "spotify_paused", unclear: true, retryAfterSeconds: 1 },
+  ]) {
+    await db.operationalState.deleteMany({ where: { key: { in: [stateKey, ...pauseKeys] } } });
+    const sent = await pass(answer);
+    assert.deepEqual(sent.uploads[0].before, ["mosaic"]);
+    assert.equal(sent.result?.status, "SENT");
+    assert.deepEqual(await pass(), nothing);
+    await db.operationalState.deleteMany({ where: { key: { in: pauseKeys } } });
+
+    await endWait();
+    const unread = await pass({}, "spotify", new Error("connection lost"));
+    assert.deepEqual([unread.result?.status, unread.uploads, unread.reads], ["SENT", [], 1]);
+    await endWait();
+    const shown = await pass({}, "spotify", ["cover"]);
+    assert.deepEqual([shown.result?.status, shown.uploads, shown.reads], ["APPLIED", [], 1]);
+    assert.deepEqual(await pass(), nothing);
+  }
+  assert.equal("before" in (await readState()).playlists[url], false);
+});
+
+test("the upload is stored before it is sent", async () => {
+  const { url } = await playlist({ logo: await logo("#336699") });
+  let stored: State | undefined;
+  await applyDuePlaylistCover(db, "spotify", async ({ image }) => {
+    if (!image) return { images: ["mosaic"] };
+    stored = await readState();
+    return {};
+  });
+  assert.equal(stored?.playlists[url].status, "SENT");
+});
+
+test("a cover is sent again only after a read shows that the upload got lost", async () => {
+  const unclear = { reason: "cover_failed", unclear: true };
+  await playlist({ logo: await logo("#336699") });
+  await pass(unclear);
+  await endWait();
+  const lost = await pass();
+  assert.deepEqual([lost.result?.reason, lost.uploads], ["cover_missing", []]);
+  await endWait();
+  assert.equal((await pass()).uploads.length, 1);
+
+  // YouTube keeps the ID of a replaced image, so only a missing image proves that the upload got lost.
+  const youtube = async (before: string[], reason: string) => {
+    await cleanUp();
+    await playlist({ logo: await logo("#336699"), provider: "youtube_music" });
+    await pass(unclear, "youtube_music", before);
+    await endWait("playlist-covers:v1:youtube_music");
+    assert.equal((await pass({}, "youtube_music", before)).result?.reason, reason);
+  };
+  await youtube([], "cover_missing");
+  await youtube(["hero"], "cover_not_confirmed");
+});
+
+test("an exhausted YouTube quota also stops the playlist jobs", async () => {
+  const { url } = await playlist({ logo: await logo("#336699"), provider: "youtube_music" });
+  const refusal = { reason: "youtube_rejected_403_quotaExceeded" };
+  const { result, uploads } = await pass(refusal, "youtube_music", []);
+  assert.deepEqual([result?.status, uploads[0].url], ["FAILED", url]);
+  assert.equal(await isProviderPaused(db, "youtube_music"), true);
+  assert.equal(await isProviderPaused(db, "spotify"), false);
+  const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: pauseKeys[1] } });
+  const reset = new Date((payload as { resetAt: string }).resetAt);
+  assert.equal(reset.toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" }), "00:00:00");
+  const job = await runProviderWorker(db, "youtube_music", async () => {
+    throw Error("No job may start");
+  });
+  assert.equal(job.status, "IDLE");
 });
 
 test("an accepted cover that the provider does not show is not sent again", async () => {
   await playlist({ logo: await logo("#336699") });
   const { result } = await pass({ reason: "cover_not_confirmed" });
   assert.equal(result?.status, "KEPT");
-  assert.deepEqual(await pass(), { result: null, uploads: [] });
+  assert.deepEqual(await pass(), nothing);
 });
 
 test("covers store the wait that Spotify asks for and respect a stored one", async () => {
   await playlist({ logo: await logo("#336699") });
   await pass({ reason: "spotify_paused", retryAfterSeconds: 7200 });
-  const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: pauseKey } });
+  const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: pauseKeys[0] } });
   assert.ok(Date.parse((payload as { resetAt: string }).resetAt) > Date.now() + 7_000_000);
   await db.operationalState.delete({ where: { key: stateKey } });
-  assert.deepEqual(await pass(), { result: null, uploads: [] });
+  assert.deepEqual(await pass(), nothing);
 });

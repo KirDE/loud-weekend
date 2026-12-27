@@ -1,4 +1,4 @@
-"""Upload one rendered cover and confirm it. A refusal keeps the artwork and names its reason."""
+"""Read the images of a playlist, or upload one rendered cover and confirm it."""
 
 import base64
 import json
@@ -16,7 +16,11 @@ BOUNDARY = "loud-weekend-cover"
 
 
 class CoverRefused(RuntimeError):
-    pass
+    """`unclear` means that the provider may have accepted the request nevertheless."""
+
+    def __init__(self, reason, unclear=False):
+        super().__init__(reason)
+        self.unclear = unclear
 
 
 def call(provider, method, url, headers, **kwargs):
@@ -33,19 +37,10 @@ def call(provider, method, url, headers, **kwargs):
                 reason += f"_{detail}"
         except (KeyError, IndexError, TypeError, ValueError):
             pass
-    raise CoverRefused(reason)
+    raise CoverRefused(reason, response.status_code == 408 or response.status_code >= 500)
 
 
-def confirm(read, matches):
-    # A provider may accept an upload before it lists the image. Only the read is repeated.
-    for delay in (1, 2, 4, 8, 16):
-        time.sleep(delay)
-        if matches(read()):
-            return
-    raise CoverRefused("cover_not_confirmed")
-
-
-def upload_spotify(playlist_id, image):
+def spotify_images(playlist_id):
     headers = auth_headers()
     if "ugc-image-upload" not in load_tokens().get("scope", "").split():
         raise CoverRefused("spotify_scope_missing")
@@ -54,13 +49,14 @@ def upload_spotify(playlist_id, image):
     def read():
         return [item["url"] for item in call("spotify", "GET", url, headers)]
 
-    before = read()
-    body = base64.b64encode(image)
-    call("spotify", "PUT", url, {**headers, "Content-Type": "image/jpeg"}, data=body)
-    confirm(read, lambda images: images and images != before)
+    def write(image, before):
+        body = base64.b64encode(image)
+        call("spotify", "PUT", url, {**headers, "Content-Type": "image/jpeg"}, data=body)
+
+    return read, write
 
 
-def upload_youtube(playlist_id, image):
+def youtube_images(playlist_id):
     from youtube_music_transfer import youtube_data_api_headers
 
     headers = youtube_data_api_headers(
@@ -73,40 +69,69 @@ def upload_youtube(playlist_id, image):
         page = call("youtube", "GET", YOUTUBE_API, headers, params=params)
         return [item["id"] for item in page.get("items", []) if item["snippet"]["type"] == "hero"]
 
-    # A playlist has one image of this type. A second insert would be refused.
-    current = read()
-    if current:
-        method, metadata, params = "PUT", {"id": current[0]}, {}
-    else:
-        method, params = "POST", {"part": "snippet"}
-        metadata = {"snippet": {"playlistId": playlist_id, "type": "hero"}}
-    body = b"\r\n".join(
-        [
-            f"--{BOUNDARY}\r\nContent-Type: application/json; charset=UTF-8\r\n".encode(),
-            json.dumps(metadata).encode(),
-            f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\n".encode(),
-            image,
-            f"--{BOUNDARY}--\r\n".encode(),
-        ]
-    )
-    call(
-        "youtube",
-        method,
-        YOUTUBE_UPLOAD,
-        {**headers, "Content-Type": f"multipart/related; boundary={BOUNDARY}"},
-        params={"uploadType": "multipart", **params},
-        data=body,
-    )
-    confirm(read, bool)
+    def write(image, before):
+        # A playlist has one image of this type. A second insert would be refused.
+        if before:
+            method, metadata, params = "PUT", {"id": before[0]}, {}
+        else:
+            method, params = "POST", {"part": "snippet"}
+            metadata = {"snippet": {"playlistId": playlist_id, "type": "hero"}}
+        body = b"\r\n".join(
+            [
+                f"--{BOUNDARY}\r\nContent-Type: application/json; charset=UTF-8\r\n".encode(),
+                json.dumps(metadata).encode(),
+                f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\n".encode(),
+                image,
+                f"--{BOUNDARY}--\r\n".encode(),
+            ]
+        )
+        call(
+            "youtube",
+            method,
+            YOUTUBE_UPLOAD,
+            {**headers, "Content-Type": f"multipart/related; boundary={BOUNDARY}"},
+            params={"uploadType": "multipart", **params},
+            data=body,
+        )
+
+    return read, write
 
 
-def upload_cover(provider, value):
-    playlist_id = re.split(r"[/=]", value["url"])[-1]
-    image = base64.b64decode(value["image"], validate=True)
+def confirm(read, shown):
+    # A provider may accept an upload before it lists the image. Only the read is repeated.
+    for delay in (1, 2, 4, 8, 16):
+        time.sleep(delay)
+        if shown(read()):
+            return {}
+    return {"reason": "cover_not_confirmed"}
+
+
+def attempt(action):
+    """The result of the action, or why there is none."""
     try:
-        (upload_spotify if provider == "spotify" else upload_youtube)(playlist_id, image)
+        return action()
     except CoverRefused as refusal:
-        return {"reason": str(refusal)}
+        return {"reason": str(refusal), "unclear": refusal.unclear}
     except SpotifyPaused as pause:
         return {"reason": "spotify_paused", "retryAfterSeconds": pause.seconds}
-    return {}
+    except requests.RequestException:
+        return {"reason": "cover_failed", "unclear": True}
+
+
+def cover(provider, value):
+    """Without an image only read which images the playlist shows. Otherwise upload the image and confirm it."""
+    playlist_id = re.split(r"[/=]", value["url"])[-1]
+
+    def run():
+        read, write = (spotify_images if provider == "spotify" else youtube_images)(playlist_id)
+        if "image" not in value:
+            return {"images": read()}
+        before = value["before"]
+        write(base64.b64decode(value["image"], validate=True), before)
+        # From here on the image is accepted, so a failed read must not look like a refused upload.
+        shown = bool if provider == "youtube" else lambda images: images and images != before
+        reply = attempt(lambda: confirm(read, shown))
+        accepted = not reply or reply["reason"] == "cover_not_confirmed"
+        return reply if accepted else {**reply, "unclear": True}
+
+    return attempt(run)

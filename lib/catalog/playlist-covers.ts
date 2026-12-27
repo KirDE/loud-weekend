@@ -1,19 +1,39 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { renderPlaylistCover } from "../render-playlist-cover.ts";
 import type { PlaylistProvider } from "./playlist-provider-scope.ts";
-import { isProviderPaused, pauseProvider } from "./provider-pause.ts";
+import { isProviderPaused, pauseProvider, pauseUntilQuotaReset } from "./provider-pause.ts";
 
 /** Increase this after a visible change of the design: every playlist then gets a new cover. */
 const design = 1;
 const retryMs = 24 * 60 * 60_000;
+const checkMs = 60 * 60_000;
 
-/** KEPT waits for another logo, FAILED is tried again. */
-type Outcome = { status: "APPLIED" | "KEPT" | "FAILED"; reason?: string };
-/** `cover` names the design and the logo that the outcome belongs to. */
-type Cover = Outcome & { cover?: string; checkedAt: string };
+/** KEPT waits for another logo, FAILED is tried again. SENT has no clear answer yet and is only read. */
+type Outcome = { status: "APPLIED" | "KEPT" | "FAILED" | "SENT"; reason?: string };
+/** `cover` names the design and the logo that the outcome belongs to, `before` the images shown before the upload. */
+type Cover = Outcome & { cover?: string; before?: string[]; checkedAt: string };
 type CoverState = { retryAt?: string; playlists: Record<string, Cover> };
-/** No reason means that the provider confirmed the cover. */
-type CoverReply = { reason?: string; retryAfterSeconds?: number };
+/** Without an image the playlist is only read. */
+type CoverRequest = { url: string; image?: string; before?: string[] };
+/**
+ * A read returns `images`. An upload without a reason is confirmed. `unclear` means that the provider may have accepted
+ * the image.
+ */
+type CoverReply = {
+  images?: string[];
+  reason?: string;
+  unclear?: boolean;
+  retryAfterSeconds?: number;
+};
+
+/** Decides from a later read what became of an upload without a clear answer. */
+function settle(provider: PlaylistProvider, before: string[], images: string[]): Outcome {
+  if (images.length && images.join() !== before.join()) return { status: "APPLIED" };
+  // YouTube keeps the ID of a replaced image, so the same ID proves nothing.
+  if (images.length && provider === "youtube_music")
+    return { status: "KEPT", reason: "cover_not_confirmed" };
+  return { status: "FAILED", reason: "cover_missing" };
+}
 
 /**
  * Gives at most one playlist the cover of its festival edition. It never changes a playlist, its link or its tracks.
@@ -22,7 +42,7 @@ type CoverReply = { reason?: string; retryAfterSeconds?: number };
 export async function applyDuePlaylistCover(
   db: PrismaClient,
   provider: PlaylistProvider,
-  upload: (value: { url: string; image: string }) => Promise<CoverReply>,
+  send: (value: CoverRequest) => Promise<CoverReply>,
 ) {
   if (await isProviderPaused(db, provider)) return null;
   const now = new Date();
@@ -61,45 +81,75 @@ export async function applyDuePlaylistCover(
     if (!sha256) {
       if (last?.reason !== "logo_missing")
         state.playlists[url] = { status: "KEPT", reason: "logo_missing", checkedAt };
-    } else if (last?.cover !== cover || last?.status === "FAILED")
-      due.push({ url, sha256, cover, edition, last: last?.checkedAt ?? "" });
+    } else if (last?.cover !== cover || last?.status === "FAILED" || last?.status === "SENT")
+      due.push({ url, sha256, cover, edition, last });
   }
 
   const waiting = stored?.retryAt && new Date(stored.retryAt) > now;
   if (waiting) state.retryAt = stored.retryAt;
   // The playlist that waited longest comes first, so a refused one cannot hold back the others.
-  const [next] = waiting ? [] : due.sort((a, b) => a.last.localeCompare(b.last));
+  const [next] = waiting
+    ? []
+    : due.sort((a, b) => (a.last?.checkedAt ?? "").localeCompare(b.last?.checkedAt ?? ""));
+  const save = async () => {
+    const payload = state as unknown as Prisma.InputJsonValue;
+    await db.operationalState.upsert({
+      where: { key },
+      create: { key, payload },
+      update: { payload },
+    });
+  };
+  const request = async (value: CoverRequest) => {
+    const reply = await send(value);
+    if (reply.retryAfterSeconds) await pauseProvider(db, provider, reply.retryAfterSeconds * 1000);
+    if (reply.reason === "youtube_rejected_403_quotaExceeded") await pauseUntilQuotaReset(db);
+    return reply;
+  };
   let result: (Outcome & { festivalSlug: string }) | null = null;
   if (next) {
-    const { url, sha256, cover, edition } = next;
+    const { url, sha256, cover, edition, last } = next;
     let outcome: Outcome = { status: "FAILED", reason: "cover_failed" };
+    let before: string[] | undefined;
+    const record = () => {
+      state.playlists[url] = { ...outcome, cover, ...(before && { before }), checkedAt };
+      const wait = { FAILED: retryMs, SENT: checkMs, APPLIED: 0, KEPT: 0 }[outcome.status];
+      if (wait) state.retryAt = new Date(now.getTime() + wait).toISOString();
+      else delete state.retryAt;
+    };
     try {
-      const { bytes } = await db.assetBlob.findUniqueOrThrow({ where: { sha256 } });
-      const image = await renderPlaylistCover(Buffer.from(bytes), edition.year);
-      if (!image) outcome = { status: "KEPT", reason: "logo_too_small" };
-      else {
-        const { reason, retryAfterSeconds } = await upload({
-          url,
-          image: image.toString("base64"),
-        });
-        if (retryAfterSeconds) await pauseProvider(db, provider, retryAfterSeconds * 1000);
-        // An accepted image that the provider does not show yet is never sent again.
-        const status = reason === "cover_not_confirmed" ? "KEPT" : "FAILED";
-        outcome = reason ? { status, reason } : { status: "APPLIED" };
+      if (last?.status === "SENT" && last.cover === cover) {
+        before = last.before ?? [];
+        outcome = { status: "SENT", reason: "cover_unclear" };
+        const { images, reason } = await request({ url });
+        if (images) outcome = settle(provider, before, images);
+        else if (reason) outcome.reason = reason;
+      } else {
+        const { bytes } = await db.assetBlob.findUniqueOrThrow({ where: { sha256 } });
+        const image = await renderPlaylistCover(Buffer.from(bytes), edition.year);
+        const shown = image && (await request({ url }));
+        if (!shown) outcome = { status: "KEPT", reason: "logo_too_small" };
+        else if (!shown.images) outcome.reason = shown.reason ?? "cover_failed";
+        else {
+          // Stored before the upload: if its answer is lost, the next run reads and does not send again.
+          before = shown.images;
+          outcome = { status: "SENT", reason: "cover_unclear" };
+          record();
+          await save();
+          const reply = await request({ url, image: image.toString("base64"), before });
+          const { reason, unclear } = reply;
+          if (unclear) outcome.reason = reason;
+          else if (!reason) outcome = { status: "APPLIED" };
+          // An accepted image that the provider does not show yet is never sent again.
+          else outcome = { status: reason === "cover_not_confirmed" ? "KEPT" : "FAILED", reason };
+        }
       }
     } catch {
       // A cover never makes the run of the playlist worker fail. The stored reason reports it.
     }
-    state.playlists[url] = { ...outcome, cover, checkedAt };
-    if (outcome.status === "FAILED")
-      state.retryAt = new Date(now.getTime() + retryMs).toISOString();
+    if (outcome.status !== "SENT") before = undefined;
+    record();
     result = { festivalSlug: edition.festival.slug, ...outcome };
   }
-  const payload = state as unknown as Prisma.InputJsonValue;
-  await db.operationalState.upsert({
-    where: { key },
-    create: { key, payload },
-    update: { payload },
-  });
+  await save();
   return result;
 }

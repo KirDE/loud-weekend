@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PlaylistProvider } from "./playlist-provider-scope.ts";
 
 const longestPauseMs = 24 * 60 * 60_000;
@@ -25,4 +25,28 @@ export async function pauseProvider(db: PrismaClient, provider: PlaylistProvider
     VALUES (${pauseKey(provider)}, ${payload}::jsonb, clock_timestamp() AT TIME ZONE 'UTC')
     ON CONFLICT (key) DO UPDATE SET payload = EXCLUDED.payload, "updatedAt" = EXCLUDED."updatedAt"
     WHERE "OperationalState".payload->>'resetAt' < EXCLUDED.payload->>'resetAt'`;
+}
+
+/** Stops all YouTube requests until the daily quota starts again, at midnight in Los Angeles. */
+export async function pauseUntilQuotaReset(db: Prisma.TransactionClient, jobId?: string) {
+  // Convert to UTC in SQL: the Prisma adapter drops the offset of a timestamptz value.
+  const [{ resetAt }] = await db.$queryRaw<
+    { resetAt: Date }[]
+  >`SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'America/Los_Angeles')::date +
+1)::timestamp AT TIME ZONE 'America/Los_Angeles' AT TIME ZONE 'UTC' AS "resetAt"`;
+  const key = pauseKey("youtube_music");
+  const payload = {
+    provider: "youtube_music",
+    reason: "quotaExceeded",
+    status: 403,
+    reportedAt: new Date().toISOString(),
+    resetAt: resetAt.toISOString(),
+    ...(jobId && { jobId }),
+  };
+  await db.operationalState.upsert({
+    where: { key },
+    create: { key, payload },
+    update: { payload },
+  });
+  return payload.resetAt;
 }

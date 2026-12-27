@@ -68,9 +68,9 @@ def execute(operation, value):
 
         return run_plan(operation.split("-")[0], value)
     if operation in ("cover-spotify", "cover-youtube"):
-        from playlist_cover import upload_cover
+        from playlist_cover import cover
 
-        return upload_cover(operation.split("-")[1], value)
+        return cover(operation.split("-")[1], value)
     raise ValueError("Unknown playlist operation")
 
 

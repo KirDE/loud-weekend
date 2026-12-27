@@ -43,6 +43,7 @@ class PlaylistCoverTests(unittest.TestCase):
         self.images = {"spotify": ["https://image.test/mosaic"], "youtube": []}
         self.writes = []
         self.refusal = None
+        self.unreadable = None
         self.shown = True
         self.waits = []
 
@@ -50,12 +51,18 @@ class PlaylistCoverTests(unittest.TestCase):
         self.assertEqual(headers["Authorization"], "Bearer synthetic")
         spotify = url == SPOTIFY_IMAGES
         if method == "GET":
+            if self.writes and self.unreadable is not None:
+                if isinstance(self.unreadable, Exception):
+                    raise self.unreadable
+                return self.unreadable
             if spotify:
                 return reply([{"url": image} for image in self.images["spotify"]])
             self.assertEqual(url, playlist_cover.YOUTUBE_API)
             self.assertEqual(params, {"part": "snippet", "parent": YOUTUBE_ID})
             return reply({"items": self.images["youtube"]})
         self.writes.append((method, url, headers["Content-Type"], params, data))
+        if isinstance(self.refusal, Exception):
+            raise self.refusal
         if self.refusal is not None:
             return self.refusal
         if spotify:
@@ -70,7 +77,8 @@ class PlaylistCoverTests(unittest.TestCase):
 
     def upload(self, provider, scope="playlist-modify-public ugc-image-upload"):
         login = {"Authorization": "Bearer synthetic"}
-        value = {"url": URLS[provider], "image": base64.b64encode(IMAGE).decode()}
+        value = {"url": URLS[provider]}
+        image = base64.b64encode(IMAGE).decode()
         with (
             patch.object(requests, "request", side_effect=self.provider),
             patch.object(playlist_cover, "auth_headers", return_value=login),
@@ -80,6 +88,10 @@ class PlaylistCoverTests(unittest.TestCase):
             patch.dict(os.environ, YOUTUBE_MUSIC_OAUTH_FILE="token"),
             patch("time.sleep", side_effect=self.waits.append),
         ):
+            before = rpc.execute("cover-" + provider, value)
+            if "images" not in before:
+                return before
+            value.update(image=image, before=before["images"])
             return rpc.execute("cover-" + provider, value)
 
     def test_spotify_receives_one_base64_jpeg_and_shows_a_new_image(self):
@@ -91,7 +103,7 @@ class PlaylistCoverTests(unittest.TestCase):
     def test_spotify_login_without_the_image_scope_sends_nothing(self):
         with patch.object(self, "provider", side_effect=AssertionError("No request expected")):
             result = self.upload("spotify", scope="playlist-modify-public playlist-modify-private")
-        self.assertEqual(result, {"reason": "spotify_scope_missing"})
+        self.assertEqual(result, {"reason": "spotify_scope_missing", "unclear": False})
 
     def test_youtube_inserts_the_first_cover_and_replaces_the_next_one(self):
         self.assertEqual(self.upload("youtube"), {})
@@ -128,7 +140,33 @@ class PlaylistCoverTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.writes.clear()
                 self.refusal = refusal
-                self.assertEqual(self.upload(provider), {"reason": reason})
+                unclear = refusal.status_code == 500
+                self.assertEqual(self.upload(provider), {"reason": reason, "unclear": unclear})
+                self.assertEqual(len(self.writes), 1)
+
+    def test_lost_answer_to_an_upload_is_unclear(self):
+        self.refusal = requests.Timeout(PRIVATE)
+        for provider in URLS:
+            with self.subTest(provider=provider):
+                self.assertEqual(self.upload(provider), {"reason": "cover_failed", "unclear": True})
+
+    def test_failed_read_after_an_accepted_upload_is_unclear(self):
+        paused = {"reason": "spotify_paused", "retryAfterSeconds": 7200, "unclear": True}
+        for provider, failure, expected in [
+            ("spotify", requests.Timeout(PRIVATE), {"reason": "cover_failed", "unclear": True}),
+            ("spotify", reply({}, 503), {"reason": "spotify_rejected_503", "unclear": True}),
+            ("spotify", reply({}, 401), {"reason": "spotify_rejected_401", "unclear": True}),
+            ("spotify", reply({}, 429, {"Retry-After": "7200"}), paused),
+            (
+                "youtube",
+                google_error(403, "quotaExceeded"),
+                {"reason": "youtube_rejected_403_quotaExceeded", "unclear": True},
+            ),
+        ]:
+            with self.subTest(expected=expected):
+                self.writes.clear()
+                self.unreadable = failure
+                self.assertEqual(self.upload(provider), expected)
                 self.assertEqual(len(self.writes), 1)
 
     def test_long_spotify_wait_is_reported(self):

@@ -124,10 +124,15 @@ WHERE state.key LIKE 'playlist-covers:v1:%' ORDER BY state.key, status, reason;
 - `KEPT`: nothing more is sent until the logo changes. The reason is `logo_missing`, `logo_too_small` (both sides below
   48 pixels) or `cover_not_confirmed` (the provider accepted the image but did not show it within half a minute, so
   look at the playlist).
-- `FAILED`: the provider refused the cover or the upload broke off. The reason is `spotify_scope_missing`,
-  `<provider>_rejected_<HTTP status>` with the reason that YouTube names, `spotify_paused` or `cover_failed` (for
-  example no connection or a refused login). A refusal leaves the present artwork.
+- `SENT`: the upload has no clear answer, for example because the connection broke off. The next runs only read the
+  playlist, at most once an hour. If it shows another image, the state becomes `APPLIED`. If the upload got lost, it
+  becomes `FAILED` with the reason `cover_missing`. A replaced YouTube image keeps its ID, so there the state becomes
+  `KEPT` with `cover_not_confirmed`.
+- `FAILED`: the provider refused the cover or could not be read before the upload. The reason is
+  `spotify_scope_missing`, `<provider>_rejected_<HTTP status>` with the reason that YouTube names, `spotify_paused` or
+  `cover_failed` (for example no connection or a refused login). A refusal leaves the present artwork.
   `youtube_rejected_403_forbidden` means that the channel may not use custom playlist images.
+  `youtube_rejected_403_quotaExceeded` also pauses the YouTube playlist jobs until the quota starts again.
 
 After a failure the provider gets no cover until `retryAt`, 24 hours later. Then the playlist that waited longest is
 next. A failed cover never makes the run or a playlist job fail.
