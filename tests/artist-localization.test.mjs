@@ -97,6 +97,28 @@ test("artist metadata identifies the actual published editions without inferring
   }
 });
 
+test("artist metadata names the next festivals with place and dates, and the genres", () => {
+  const artist = { name: "Example", slug: "example", genres: ["Doom", "Sludge", "Drone", "Folk"] };
+  const appearances = [
+    { ...festival, name: "Undated Fest", startDate: undefined, endDate: undefined, city: "" },
+    { ...festival, name: "Later Fest", startDate: "2027-07-01", endDate: "2027-07-01" },
+    festival,
+    { ...festival, name: "Lost Fest", cancelled: true },
+  ];
+  const { title, description } = artistMetadata(artist, appearances, "en");
+  assert.equal(title, "Example: festival appearances 2027");
+  assert.equal(
+    description.replace(/[\u2009\u202f]/g, " "),
+    "Example · Announced festival appearances: Synthetic Fest (Sample City, Jun 10 – 12, 2027), " +
+      "Later Fest (Sample City, Jul 1, 2027), and Undated Fest 2027 · Doom, Sludge, Drone.",
+  );
+  const seasons = [festival, { ...festival, editionYear: 2028 }];
+  assert.equal(artistMetadata(artist, seasons, "de").title, "Example: Festivalauftritte");
+  const unknown = artistMetadata({ name: "Example", slug: "example" }, [], "ru");
+  assert.equal(unknown.title, "Example");
+  assert.equal(unknown.description, "Example · Узнайте об артисте на Loud Weekend.");
+});
+
 test("artist enrichment UI renders all labels through LanguageProvider", () => {
   for (const key of [
     "alsoKnownAs",

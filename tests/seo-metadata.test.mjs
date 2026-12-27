@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 
-import { festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
+import { artistMusicGroup, festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
 import { festival } from "./support/catalog.ts";
 import { socialPreviewMetadata } from "../lib/social-preview.ts";
 const sitemapSource = await readFile(new URL("../app/sitemap.ts", import.meta.url), "utf8");
@@ -137,6 +137,48 @@ test("MusicEvent reuses localized descriptions and exact-edition preview images"
   assert.equal(festivalMusicEvent({ ...festival, recordState: "tracking" }).image, undefined);
   assert.deepEqual(festivalMusicEvent({ ...festival, recordState: "archived" }).image, [
     "https://loudweekend.eu/api/social/en/festivals/synthetic-fest/2027/",
+  ]);
+});
+
+test("an artist is described with known facts and dated, confirmed appearances only", () => {
+  const artist = { slug: "sample", name: "Sample", aliases: [], genres: [], links: [] };
+  const url = "https://loudweekend.eu/artists/sample/";
+  const base = { "@context": "https://schema.org", "@type": "MusicGroup", name: "Sample", url };
+  const undated = { ...festival, startDate: undefined };
+  const cancelled = { ...festival, cancelled: true };
+  assert.deepEqual(artistMusicGroup(artist, [undated, cancelled]), base);
+
+  const group = artistMusicGroup(
+    {
+      ...artist,
+      aliases: ["The Sample"],
+      genres: ["Doom"],
+      links: [
+        { label: "Website", url: "https://sample.example/", source: "wikidata", verified: true },
+        { label: "Website", url: "https://other.example/", source: "wikidata", verified: false },
+      ],
+      media: { picture: { url: "https://pictures.example/sample.jpg" }, texts: {} },
+    },
+    [festival, undated],
+  );
+  const { event, ...facts } = group;
+  assert.deepEqual(facts, {
+    ...base,
+    alternateName: ["The Sample"],
+    genre: ["Doom"],
+    image: "https://pictures.example/sample.jpg",
+    sameAs: ["https://sample.example/"],
+  });
+  const { name, startDate, endDate, location } = festivalMusicEvent(festival);
+  assert.deepEqual(event, [
+    {
+      "@type": "MusicEvent",
+      name,
+      startDate,
+      endDate,
+      location,
+      url: "https://loudweekend.eu/festivals/synthetic-fest/2027/",
+    },
   ]);
 });
 

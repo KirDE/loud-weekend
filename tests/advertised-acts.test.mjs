@@ -35,7 +35,7 @@ test("a reviewed cancellation removes the act from event data and descriptions",
     const cancelled = describe({ slug: "sample-artist", name: "Sample Artist" });
     assert.doesNotMatch(cancelled.description, /Synthetic Fest/);
     const announced = describe({ slug: "twin-west", name: "Twin Act" });
-    assert.match(announced.description, /Synthetic Fest 2027/);
+    assert.match(announced.description, /Synthetic Fest \(Sample City, /);
   }
   const onlyCancelled = { ...item, lineup: [], lineupDays: [item.lineupDays[0]] };
   assert.equal(festivalMusicEvent(onlyCancelled).performer, undefined);
@@ -54,7 +54,8 @@ test("descriptions say how many announced names they leave out", () => {
     assert.ok(describe(acts).endsWith(one));
     assert.ok(describe([...acts, "Act E", "Act A"]).endsWith(two));
 
-    const appearances = acts.map((name) => ({ ...festival, name, editionYear: undefined }));
+    const undated = { ...festival, startDate: undefined, city: "", editionYear: undefined };
+    const appearances = acts.map((name) => ({ ...undated, name }));
     const artist = { slug: "sample-artist", name: "Sample Artist" };
     assert.ok(artistMetadata(artist, appearances, language).description.endsWith(one));
   }

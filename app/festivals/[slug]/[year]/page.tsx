@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { socialPreviewMetadata } from "@/lib/social-preview";
 import { EditionHistory } from "@/components/EditionHistory";
+import { StructuredData } from "@/components/StructuredData";
 import { db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import { notFound } from "next/navigation";
@@ -69,12 +70,7 @@ export default async function FestivalEditionPage({ params }: { params: Params }
   );
   return (
     <>
-      {event && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(event).replace(/</g, "\\u003c") }}
-        />
-      )}
+      <StructuredData data={event} />
       <FestivalEditionContent
         item={item}
         hasCurrentEdition={editions.some(

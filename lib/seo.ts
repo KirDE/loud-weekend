@@ -2,6 +2,7 @@ import { festivalDateInterval, formatFestivalDateRange } from "./festival-dates.
 import { announcedArtists, cancelledNames } from "./festival-lineup.ts";
 import { festivalPlace } from "./festival-place.ts";
 import type { Festival } from "@/lib/domain/festival";
+import type { ArtistProfile } from "./domain/artist";
 import type { FestivalEdition } from "./domain/edition";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
@@ -20,34 +21,30 @@ function confirmedActs(item: SeoFestival) {
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))];
 }
 
-export function festivalMusicEvent(item: SeoFestival, language?: Language, path?: string) {
-  if (editionOnHiatus(item)) return null;
-  const { startDate, venue } = item;
-  if (!startDate || !festivalDateInterval(item)) return null;
-  const performers = confirmedActs(item).map((name) => ({ "@type": "MusicGroup", name }));
-  const image =
-    item.editionYear && (!("recordState" in item) || item.recordState !== "tracking")
-      ? socialPreviewImageUrl(
-          { kind: "festivals", slug: item.slug, year: item.editionYear },
-          language,
-        )
-      : undefined;
-  const currentTickets = !("recordState" in item) || item.recordState === "current";
-  const organizer =
-    item.organizer?.editionYear === item.editionYear &&
-    (!("recordState" in item) || item.recordState !== "tracking")
-      ? item.organizer
-      : undefined;
+type DatedEvent = Pick<
+  SeoFestival,
+  | "slug"
+  | "name"
+  | "editionYear"
+  | "editionLifecycle"
+  | "officialUrl"
+  | "startDate"
+  | "endDate"
+  | "venue"
+  | "city"
+  | "country"
+  | "countryCode"
+>;
 
+/** When and where an edition takes place, or null for a pause or without a valid date. */
+function datedEvent(item: DatedEvent, path = `/festivals/${item.slug}`) {
+  const { startDate, venue } = item;
+  if (editionOnHiatus(item) || !startDate || !festivalDateInterval(item)) return null;
   return {
-    "@context": "https://schema.org",
     "@type": "MusicEvent",
     name: item.name,
-    description: festivalDescription(item, language),
-    ...(image ? { image: [image] } : {}),
     startDate,
     ...(item.endDate ? { endDate: item.endDate } : {}),
-    ...(item.status !== "tba" ? { eventStatus: "https://schema.org/EventScheduled" } : {}),
     location: {
       "@type": "Place",
       name: venue?.name || item.city || item.country,
@@ -66,6 +63,58 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
         ...(item.city ? { addressLocality: item.city } : {}),
       },
     },
+    url: absolutePublicUrl(path),
+  };
+}
+
+/** An artist with the public links and the confirmed, dated appearances. */
+export function artistMusicGroup(
+  artist: Pick<ArtistProfile, "slug" | "name" | "aliases" | "genres" | "links" | "media">,
+  appearances: readonly (DatedEvent & { cancelled?: boolean })[],
+) {
+  const events = appearances.flatMap((item) => {
+    const year = item.editionYear ? `/${item.editionYear}` : "";
+    const event = item.cancelled ? null : datedEvent(item, `/festivals/${item.slug}${year}`);
+    return event ?? [];
+  });
+  const links = artist.links.filter(({ verified }) => verified).map(({ url }) => url);
+  return {
+    "@context": "https://schema.org",
+    "@type": "MusicGroup",
+    name: artist.name,
+    url: absolutePublicUrl(`/artists/${artist.slug}`),
+    ...(artist.aliases.length && { alternateName: artist.aliases }),
+    ...(artist.genres.length && { genre: artist.genres }),
+    ...(artist.media?.picture && { image: artist.media.picture.url }),
+    ...(links.length && { sameAs: links }),
+    ...(events.length && { event: events }),
+  };
+}
+
+export function festivalMusicEvent(item: SeoFestival, language?: Language, path?: string) {
+  const event = datedEvent(item, path);
+  if (!event) return null;
+  const performers = confirmedActs(item).map((name) => ({ "@type": "MusicGroup", name }));
+  const image =
+    item.editionYear && (!("recordState" in item) || item.recordState !== "tracking")
+      ? socialPreviewImageUrl(
+          { kind: "festivals", slug: item.slug, year: item.editionYear },
+          language,
+        )
+      : undefined;
+  const currentTickets = !("recordState" in item) || item.recordState === "current";
+  const organizer =
+    item.organizer?.editionYear === item.editionYear &&
+    (!("recordState" in item) || item.recordState !== "tracking")
+      ? item.organizer
+      : undefined;
+
+  return {
+    "@context": "https://schema.org",
+    ...event,
+    description: festivalDescription(item, language),
+    ...(image ? { image: [image] } : {}),
+    ...(item.status !== "tba" ? { eventStatus: "https://schema.org/EventScheduled" } : {}),
     ...(performers.length ? { performer: performers } : {}),
     ...(organizer && {
       organizer: {
@@ -74,7 +123,6 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
         ...(organizer.url && { url: organizer.url }),
       },
     }),
-    url: absolutePublicUrl(path ?? `/festivals/${item.slug}`),
     sameAs: item.officialUrl,
     ...(currentTickets && item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),
   };
