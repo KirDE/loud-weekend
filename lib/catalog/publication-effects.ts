@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { CatalogPublication, CatalogPublicationSource, Prisma } from "@prisma/client";
 import {
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
+import type { PlaylistProvider } from "./playlist-provider-scope.ts";
 
 /** The writer leaves the effect out; the receipt keeps the reason. */
 type NoEffect = { none: string };
@@ -86,6 +88,42 @@ export async function createPublication(
     });
   if (Array.isArray(festivalAlert)) await stageFestivalAlert(db, publication, festivalAlert);
   return { ...publication, playlistRefreshRequested: playlist === "refresh" };
+}
+
+/**
+ * Queue the providers that no job of a published line-up includes. A job reads its providers from its own
+ * receipt, so the request needs one. The receipt names no field: the catalogue does not change.
+ */
+export async function createPlaylistRequest(
+  db: Prisma.TransactionClient,
+  input: {
+    lineupPublicationId: string;
+    festivalSlug: string;
+    editionYear: number;
+    actorLabel: string;
+    providers: PlaylistProvider[];
+  },
+) {
+  const { lineupPublicationId, festivalSlug, editionYear, actorLabel, providers } = input;
+  const none = "Only the playlist work is requested";
+  return db.catalogPlaylistRefresh.create({
+    data: {
+      festivalSlug,
+      publication: {
+        create: {
+          source: "ADMIN",
+          sourceId: `playlist-request:${randomUUID()}`,
+          festivalSlug,
+          editionYear,
+          actorLabel,
+          fields: [],
+          lineupChanged: true,
+          evidence: { kind: "playlist-request", lineupPublicationId, providers },
+          omittedEffects: { sourceNote: none, sourceClock: none, festivalAlert: none },
+        },
+      },
+    },
+  });
 }
 
 export async function stageFestivalAlert(

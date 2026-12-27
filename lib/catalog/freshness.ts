@@ -18,7 +18,8 @@ export async function readFreshnessEvidence(db: Prisma.TransactionClient, now: D
   const publications = await db.catalogPublication.groupBy({
     by: ["festivalSlug", "editionYear"],
     _max: { createdAt: true },
-    where: { createdAt: { lte: now } },
+    // A playlist request has a receipt without fields and changes nothing in the catalogue.
+    where: { createdAt: { lte: now }, fields: { isEmpty: false } },
   });
   // Lease success also covers review-only and empty extractions. Require persisted,
   // unambiguous proof for this edition: docs/ingestion-health.md#public-source-checks.
