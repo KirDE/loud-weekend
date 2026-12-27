@@ -1377,7 +1377,7 @@ async function fixture(
 }
 
 for (const kind of editionFactKinds)
-  test(`${kind} stays review-only through signed approval, unchanged replay and parser repair`, (t) =>
+  test(`${kind} needs signed approval for each change, renews itself unchanged and survives a parser repair`, (t) =>
     reviewsEditionFacts(t, kind));
 
 async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
@@ -1532,18 +1532,6 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   ]);
   const firstEnd = first.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
-  const next = await f.observe();
-  assert(next.event?.profile === "candidate" && next.event.decision === decision);
-  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
-  const replay = {
-    ...input,
-    event: programCandidateReviewEvent.parse(
-      (await prepareRecipeImportEvent(db, next.event)).event,
-    ),
-  };
-  const same = await reviewProgramFactsEvent(db, replay);
-  assert(same.status === "ready", JSON.stringify(same));
-  const confirm = { ...replay, decisionSha256: same.intent.decisionSha256 };
   const checkedOn = new Date(observation.checkedOn);
   const store = (guidance: { day: number; checkedOn: Date }) =>
     camping
@@ -1582,23 +1570,52 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
                   checkedOn: guidance.checkedOn,
                 },
               });
+  // The same facts need no new decision. Only their check date moves.
+  await store({ day: 6, checkedOn: new Date(checkedOn.getTime() - 3 * 86_400_000) });
+  const renewed = await f.observe();
+  assert.deepEqual(renewed.result, { status: "unchanged" });
+  assert.equal(renewed.event, null);
+  assert.deepEqual(
+    (await read()).map((fact) => fact?.checkedOn),
+    [observation.checkedOn],
+  );
+  const renewedEnd = renewed.capture.stagedAttempt?.endedAt;
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), renewedEnd);
+  assert.equal((await f.publications()).length, 1);
+  // Any difference from the approved facts waits for a decision and publishes nothing.
+  await store({ day: 5, checkedOn });
+  const approvedBefore = await read();
+  const next = await f.observe();
+  assert.deepEqual(next.result, { status: "reviewPending" });
+  assert(next.event?.profile === "candidate" && next.event.decision === decision);
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), renewedEnd);
+  assert.deepEqual(await read(), approvedBefore);
+  const replay = {
+    ...input,
+    event: programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, next.event)).event,
+    ),
+  };
+  const same = await reviewProgramFactsEvent(db, replay);
+  assert(same.status === "ready", JSON.stringify(same));
+  const confirm = { ...replay, decisionSha256: same.intent.decisionSha256 };
   for (const [guidance, reason] of [
-    [{ day: 5, checkedOn }, "intentMismatch"],
+    [{ day: 4, checkedOn }, "intentMismatch"],
     [
-      { day: 6, checkedOn: new Date(checkedOn.getTime() + 2 * 86_400_000) },
+      { day: 5, checkedOn: new Date(checkedOn.getTime() + 2 * 86_400_000) },
       "candidateDecisionUnproven",
     ],
   ] as const) {
     await store(guidance);
     assert.deepEqual(await reviewProgramFactsEvent(db, confirm), { status: "blocked", reason });
   }
-  await store({ day: 6, checkedOn });
-  const unchanged = await reviewProgramFactsEvent(db, confirm);
-  assert(unchanged.status === "approved");
-  assert.equal(unchanged.publicationId, null);
+  await store({ day: 5, checkedOn });
+  const corrected = await reviewProgramFactsEvent(db, confirm);
+  assert(corrected.status === "approved");
+  assert(corrected.publicationId);
   const nextEnd = next.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), nextEnd);
-  assert.deepEqual(await reviewProgramFactsEvent(db, confirm), unchanged);
+  assert.deepEqual(await reviewProgramFactsEvent(db, confirm), corrected);
   assert.equal(
     (
       await inspectStagedRecipeReview(db, {
@@ -1629,7 +1646,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
   const fixed = await f.observe({ movedDateLocator: true });
-  assert.deepEqual(fixed.result, { status: "reviewPending" });
+  assert.deepEqual(fixed.result, { status: "unchanged" });
   const contradictory = await f.observe({ contradictoryEdition: true });
   assert.deepEqual(contradictory.result, { status: "failed", reason: "parser_error" });
   assert.equal(contradictory.capture.stagedAttempt, null);
@@ -1650,13 +1667,15 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const restored = await f.observe();
   assert.equal(restored.lease.pin.revision, 1);
   assert.equal(restored.lease.pin.generation, 3);
-  assert.equal(restored.event?.profile, "candidate");
+  assert.deepEqual(restored.result, { status: "unchanged" });
   assert.deepEqual(await reviewProgramFactsEvent(db, { ...input, decisionSha256 }), approved);
   const publications = await f.publications();
-  assert.equal(publications.length, 1);
-  assert.deepEqual(publications[0].fields, [kind]);
-  assert.equal(publications[0].playlistRefresh, null);
-  assert.deepEqual(publications[0].notificationOutbox, []);
+  assert.equal(publications.length, 2);
+  for (const publication of publications) {
+    assert.deepEqual(publication.fields, [kind]);
+    assert.equal(publication.playlistRefresh, null);
+    assert.deepEqual(publication.notificationOutbox, []);
+  }
   assert.deepEqual(await f.lineup(), before);
 }
 

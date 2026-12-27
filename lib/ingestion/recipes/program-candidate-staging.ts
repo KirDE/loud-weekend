@@ -1,5 +1,9 @@
 import type { Prisma } from "@prisma/client";
-import { publishLockedProgramCandidate } from "../../catalog/publication.ts";
+import {
+  publishAgentEditionFacts,
+  publishLockedProgramCandidate,
+} from "../../catalog/publication.ts";
+import { editionFactsIn } from "../edition-facts.ts";
 import { type AdminRecipeRefresh, completeRecipeSourceLease } from "../lease.ts";
 import { createIngestionRun, finishIngestionRun, recordIngestionCandidate } from "../repository.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
@@ -125,6 +129,13 @@ export async function stageProgramCandidate(
         notificationEvents: plan.notificationEvents,
       })
     : null;
+  // The plan accepts only facts that are approved already, so this moves nothing but their check date.
+  const facts = editionFactsIn(result.candidate);
+  if (
+    facts &&
+    (await publishAgentEditionFacts(tx, { ...facts, sourceId: candidate.id, evidence: {} }))
+  )
+    throw new Error("A renewal cannot change approved facts");
   const completion = {
     id: attempt.sourceId,
     owner: worker.owner,

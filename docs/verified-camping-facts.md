@@ -6,8 +6,11 @@ ticket sale start from the matching festival edition in PostgreSQL. It does not 
 A selected recipe stages a review-only observation. Publication needs the signed decision described in
 [Camping and arrival guidance](openclaw-lineup-review.md#camping-guidance). It checks the current edition,
 location, source and observation age again. The transaction updates only the evidenced facts and records the
-provenance and approval. Replaying the same approval does not create another publication. A later check of
-unchanged facts moves their check date only, and an older check cannot replace a newer one.
+provenance and approval. Replaying the same approval does not create another publication.
+
+A later check that finds exactly the approved facts on the same page needs no new decision. It moves their check
+date only and creates no publication. Any difference in the facts, the page address, the place or the organizer
+waits for a decision again. An older check cannot replace a newer one.
 
 ## Executable recipes
 

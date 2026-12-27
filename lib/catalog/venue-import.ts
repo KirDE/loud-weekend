@@ -20,13 +20,10 @@ export const venueObservation = z.strictObject({
 
 export type VenueObservation = z.infer<typeof venueObservation>;
 
-export async function publishVenueObservation(
-  tx: Prisma.TransactionClient,
-  record: VenueObservation,
-) {
-  await readReviewedEdition(tx, record);
+export const venueRow = (record: VenueObservation) => {
   const { editionId, editionYear, city, countryCode, organizerHost, sourceUrl } = record;
-  const reviewed = {
+  return {
+    editionId,
     editionYear,
     city,
     countryCode,
@@ -35,10 +32,17 @@ export async function publishVenueObservation(
     ...record.facts[0],
     checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
   };
-  const where = { editionId };
+};
+
+export async function publishVenueObservation(
+  tx: Prisma.TransactionClient,
+  record: VenueObservation,
+) {
+  await readReviewedEdition(tx, record);
+  const reviewed = venueRow(record);
+  const where = { editionId: record.editionId };
   const stored = await tx.editionVenue.findUnique({ where });
   const change = reviewedRowChange(stored ?? undefined, reviewed);
-  if (change)
-    await tx.editionVenue.upsert({ where, create: { editionId, ...reviewed }, update: reviewed });
+  if (change) await tx.editionVenue.upsert({ where, create: reviewed, update: reviewed });
   return change === "guidance";
 }

@@ -21,32 +21,31 @@ export const saleStartObservation = z.strictObject({
 
 export type SaleStartObservation = z.infer<typeof saleStartObservation>;
 
-export async function publishSaleStartObservation(
-  tx: Prisma.TransactionClient,
-  record: SaleStartObservation,
-) {
-  await readReviewedEdition(tx, record);
+export const saleStartRow = (record: SaleStartObservation) => {
   const { editionId, editionYear, city, countryCode, organizerHost, sourceUrl } = record;
   const [{ opensOn, opensAt = null }] = record.facts;
-  const day = (value: string) => new Date(value + "T00:00:00Z");
-  const reviewed = {
+  return {
+    editionId,
     editionYear,
     city,
     countryCode,
     organizerHost,
     sourceUrl,
-    opensOn: day(opensOn),
+    opensOn: new Date(opensOn + "T00:00:00Z"),
     opensAt,
-    checkedOn: day(record.checkedOn),
+    checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
   };
-  const where = { editionId };
+};
+
+export async function publishSaleStartObservation(
+  tx: Prisma.TransactionClient,
+  record: SaleStartObservation,
+) {
+  await readReviewedEdition(tx, record);
+  const reviewed = saleStartRow(record);
+  const where = { editionId: record.editionId };
   const stored = await tx.editionSaleStart.findUnique({ where });
   const change = reviewedRowChange(stored ?? undefined, reviewed);
-  if (change)
-    await tx.editionSaleStart.upsert({
-      where,
-      create: { editionId, ...reviewed },
-      update: reviewed,
-    });
+  if (change) await tx.editionSaleStart.upsert({ where, create: reviewed, update: reviewed });
   return change === "guidance";
 }
