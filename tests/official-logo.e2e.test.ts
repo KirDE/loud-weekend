@@ -2,8 +2,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setTimeout } from "node:timers/promises";
+import type { AdminChange } from "@prisma/client";
 import sharp from "sharp";
 import { AdminRequestError } from "../lib/admin-request-error.ts";
+import { publishAdminLogoChange } from "../lib/catalog/admin-logo-publication.ts";
 import { readFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import {
   officialLogoInput,
@@ -137,4 +140,37 @@ test("a foreign page, an unreadable file and an unknown festival are refused", a
   ] as const)
     await assert.rejects(publishOfficialLogo(db, request(image, change), actor), refused(code));
   assert.equal(await db.adminAuditEntry.count({ where: { resourceKey: slug } }), 2);
+});
+
+test("a replacement does not overwrite a draft that is approved at the same time", async () => {
+  const { id: festivalId } = await db.festival.findUniqueOrThrow({ where: { slug } });
+  const hashes = [];
+  for (const colour of ["#aa2222", "#22aa22"]) {
+    const current = (await readFestivalLogo(db, slug))?.sha256;
+    const image = await logo(colour, { ground: "#ffffff" });
+    hashes.push(
+      (await publishOfficialLogo(db, request(image, { replaces: current }), actor)).sha256,
+    );
+  }
+  const [draft, current] = hashes;
+  const change = {
+    field: "logoAssetHash",
+    resourceKey: slug,
+    beforeValue: current,
+    afterValue: draft,
+    sourceEvidence: { kind: "logo-draft", festivalId },
+  } as unknown as AdminChange;
+  const image = await logo("#2222aa", { ground: "#ffffff" });
+  let replacement: Promise<unknown> | undefined;
+  await db.$transaction(async (tx) => {
+    assert.equal(await publishAdminLogoChange(tx, change), "published");
+    replacement = assert.rejects(
+      publishOfficialLogo(db, request(image, { replaces: current }), actor),
+      refused("catalogue_conflict"),
+    );
+    // Give the replacement the time to reach the comparison.
+    await setTimeout(500);
+  });
+  await replacement;
+  assert.equal((await readFestivalLogo(db, slug))?.sha256, draft);
 });

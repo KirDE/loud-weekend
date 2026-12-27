@@ -80,6 +80,10 @@ export async function saveFestivalLogo(
 }
 
 /** The hash of the current logo, without its image bytes. */
+/** Every publisher takes this lock before it compares the current logo and replaces it. */
+export const lockFestivalLogo = (tx: Prisma.TransactionClient, slug: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`festival-logo:${slug}`}, 0))`;
+
 export async function readFestivalLogoHash(db: Prisma.TransactionClient, slug: string) {
   const logo = await db.festivalLogo.findFirst({
     where: { festival: { slug } },

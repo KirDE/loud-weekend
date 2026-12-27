@@ -5,6 +5,7 @@ import { AdminRequestError, catalogueConflict, invalidValues } from "../admin-re
 import { isOnOfficialSite } from "../official-site.ts";
 import {
   MAX_LOGO_BYTES,
+  lockFestivalLogo,
   readFestivalLogoHash,
   saveFestivalLogo,
   validateLogo,
@@ -133,8 +134,7 @@ export async function publishOfficialLogo(
   const { sha256 } = validateLogo(prepared.bytes, "image/png");
   const result = { sha256, ground: prepared.ground };
   return db.$transaction(async (tx) => {
-    await tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtextextended(${`festival-logo:${festivalSlug}`}, 0))`;
+    await lockFestivalLogo(tx, festivalSlug);
     const current = await readFestivalLogoHash(tx, festivalSlug);
     if (current === sha256) return { status: "unchanged" as const, ...result };
     if (current !== replaces)
