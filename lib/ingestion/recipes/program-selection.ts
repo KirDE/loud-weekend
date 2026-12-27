@@ -14,12 +14,11 @@ import {
 } from "../recipe-program/candidate-evidence.ts";
 import {
   programCardWitnessRef,
-  readProgramCardLineupProposal,
   verifyProgramCardLineupEvidence,
   type ProgramCardLineupAuthority,
-  type ProgramCardPair,
   type ProgramCardWitnessRef,
 } from "../recipe-program/card-lineup-evidence.ts";
+import { readProgramCardPair, type ProgramCardPair } from "../recipe-program/card-witness.ts";
 import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
 import {
   verifyProgramLineupEvidence,
@@ -72,7 +71,7 @@ import {
 } from "./program-html-links.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
-import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
+import { prepareProgramCaptureSet } from "./sealed-replay.ts";
 import {
   readRecipeSourceAuthority,
   recipeSourceAuthorityKey,
@@ -84,7 +83,6 @@ import {
   followProgramHtmlChild,
   optionalProgramHtml,
   selectedProgramLink,
-  recipeEntryFetchUrl,
   recipeRevision,
 } from "./schema.ts";
 import { importedEditionWhere } from "../../catalog/new-edition.ts";
@@ -316,10 +314,7 @@ export const programSelectionTarget = z
     });
   });
 
-export type StoredProgramDraft = Extract<
-  Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
-  { kind: "program" }
->;
+export type StoredProgramDraft = Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>;
 
 const proofFields = {
   ...evidence,
@@ -347,11 +342,6 @@ const candidateAuthority = z
   ProgramCandidateAuthority & { profile: "candidate" }
 >;
 const cardAuthority = z.strictObject({ ...directSource, ...cardScope });
-export const programArchivePredecessor = z.strictObject({
-  revision: recipeRevision,
-  pairSha256: digest,
-});
-export type ProgramArchivePredecessor = z.infer<typeof programArchivePredecessor>;
 const selectionProof = z.union([
   z.object({ ...proofFields, authority: lineupAuthority }),
   z.object({ ...proofFields, authority: cardAuthority }),
@@ -363,13 +353,11 @@ const selectionProof = z.union([
       authorityAuditId: id,
       initialDiagnostic: z.literal(true).optional(),
       optionalHtml: programHtmlDiscovery.optional(),
-      archivePredecessor: programArchivePredecessor.optional(),
     })
     .refine(
-      ({ authority, controlCapture, initialDiagnostic, archivePredecessor }) =>
+      ({ authority, controlCapture, initialDiagnostic }) =>
         (!initialDiagnostic || (isArchiveProgramScope(authority) && !controlCapture)) &&
-        (!authority.evidenceAuthority.storedVerification?.diagnosticOnly || !!controlCapture) &&
-        (!archivePredecessor || isArchiveProgramScope(authority)),
+        (!authority.evidenceAuthority.storedVerification?.diagnosticOnly || !!controlCapture),
     ),
 ]);
 export type ProgramAuthority =
@@ -509,6 +497,7 @@ export function programPairSha256(draft: StoredProgramDraft) {
   return sha256Text(JSON.stringify({ binding: draft.binding, recipe: draft.recipe }));
 }
 
+/** Read the approved card locators of a card authority. Nothing else reads a retired draft for a run. */
 export async function readProgramCardWitness(
   tx: Prisma.TransactionClient,
   sourceId: string,
@@ -521,17 +510,12 @@ export async function readProgramCardWitness(
     select: { editionId: true, binding: true, recipe: true },
   });
   if (!draft || draft.editionId !== program.editionId) return null;
-  const pair = readSealedRecipePair(draft.binding, draft.recipe, reference.pairSha256);
-  if (
-    !pair ||
-    pair.binding.origin !== program.binding.origin ||
-    pair.binding.entryPath !== program.binding.entryPath ||
-    pair.binding.editionYear !== program.binding.editionYear ||
-    pair.binding.documentPaths.length !== 1 ||
-    pair.recipe.steps[0].lineupCardInterval?.reviewPolicy !== "additive"
-  )
-    return null;
-  return pair;
+  const pair = readProgramCardPair(draft.binding, draft.recipe, reference.pairSha256);
+  return pair?.binding.origin === program.binding.origin &&
+    pair.binding.entryPath === program.binding.entryPath &&
+    pair.binding.editionYear === program.binding.editionYear
+    ? pair
+    : null;
 }
 
 export async function readProgramSelectionSource(
@@ -729,7 +713,6 @@ export async function prepareProgramSelection(
   baseline: RecipeCatalogueContext,
   checkedAt: string,
   cardPair?: ProgramCardPair | null,
-  initialCardSelection = false,
 ) {
   const chain = draft.binding.linkedHtmlChain;
   if (chain && (!approval || !isChainedHtmlProgramScope(approval)))
@@ -895,13 +878,6 @@ export async function prepareProgramSelection(
   }
   if (baseline.version !== 3 || (!("artistPathPrefix" in approval) && !("cardWitness" in approval)))
     return blocked("Executable recipe selection has an invalid publication scope");
-  if (
-    "cardWitness" in approval &&
-    initialCardSelection &&
-    readProgramCardLineupProposal(result.value)?.sourceProof.locators
-  )
-    return blocked("Executable recipe changed the reviewed card locators");
-
   const { allowedFields, acquisition: _acquisition, ...submitted } = approval;
   const {
     version,
@@ -1045,21 +1021,6 @@ export async function readProgramSelectionProof(
     !(await matchesProgramRegistration(tx, sourceId, draft, programProof.registrationAuditId))
   )
     return null;
-  if ("archivePredecessor" in programProof && programProof.archivePredecessor) {
-    const predecessor = programProof.archivePredecessor;
-    const prior = await tx.importerRecipeDraft.findUnique({
-      where: { sourceId_revision: { sourceId, revision: predecessor.revision } },
-      select: { editionId: true, binding: true, recipe: true },
-    });
-    const pair = prior && readSealedRecipePair(prior.binding, prior.recipe, predecessor.pairSha256);
-    if (
-      predecessor.revision === draft.revision ||
-      prior?.editionId !== draft.editionId ||
-      !pair?.recipe.steps[0].archiveWatch ||
-      recipeEntryFetchUrl(pair.binding) !== recipeEntryFetchUrl(draft.binding)
-    )
-      return null;
-  }
   const capture = {
     selectionAuditId: audit.id,
     documentSha256: document.sha256,

@@ -8,7 +8,11 @@ import {
   publishReviewedLineupAdditions,
 } from "../../catalog/publication.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
-import { RecipeNotApplicableError, requireRecipeAdministrator } from "./drafts.ts";
+import {
+  isDeclarativeRecipe,
+  RecipeNotApplicableError,
+  requireRecipeAdministrator,
+} from "./drafts.ts";
 import type { LineupReviewEvent } from "./import-event.ts";
 import {
   projectLineupEventProof,
@@ -20,14 +24,11 @@ import {
   type NewLineupCredit,
 } from "./review-lineup-event.ts";
 import {
-  finalLineupBlocksAdditions,
-  hasRosterOnlyIdentityProof,
   MAX_ROSTER_PROOF_ARTISTS,
   planLineupReview,
   proposePartialLineupArtists,
   prepareLineupReview,
   scopedLineupOrderEvidence,
-  type ScopedLineupReviewPolicy,
 } from "./review-lineup-plan.ts";
 import { lockLinkedRecipeIdentities, readLinkedRecipeIdentities } from "./review-identities.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
@@ -39,7 +40,7 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
-import { MAX_FIELD_VALUES } from "./schema.ts";
+import { MAX_FIELD_VALUES, recipeBinding } from "./schema.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
@@ -104,19 +105,20 @@ async function matchesScopedLineupCapture(
     run.manifestSha256 !== intent.manifestSha256
   )
     return false;
+  if (isDeclarativeRecipe(run.draft.recipe)) {
+    // The first program of a source continues the order that its declarative predecessor published.
+    const binding = recipeBinding.safeParse(run.draft.binding);
+    return (
+      binding.success &&
+      binding.data.editionYear === evidence.expectedYear &&
+      binding.data.origin + binding.data.entryPath === order.sourceUrl
+    );
+  }
   const manifest = readSealedRecipeManifest(run.manifest, intent.manifestSha256);
-  if (!manifest || manifest.documents.length !== 1) return false;
+  if (!run.pin || !manifest || manifest.documents.length !== 1) return false;
   const [document] = manifest.documents;
-  const profile =
-    manifest.version === 3 && !run.pin
-      ? null
-      : await readSealedLineupBinding(
-          tx,
-          run.sourceId,
-          run.draft,
-          run.pin?.generation ?? 0,
-          manifest,
-        );
+  const { generation } = run.pin;
+  const profile = await readSealedLineupBinding(tx, run.sourceId, run.draft, generation, manifest);
   return (
     !!profile &&
     profile.coverage === order.coverage &&
@@ -265,54 +267,30 @@ async function readLineupPlan(
     reviewScope,
     lineupCoverage,
   } = match;
+  const observation = preview.observations.lineup;
+  if (!reviewScope || !observation) return blocked("unsupportedClaims");
   const { batch } = observationPreview;
   const prepared = prepareLineupReview(batch, artists, established?.pendingNames);
   if (prepared.status === "blocked") return prepared;
 
   const identities =
     established?.identities ?? (await lockLinkedRecipeIdentities(tx, prepared.ids));
-  let policy: ScopedLineupReviewPolicy | undefined;
-  if (reviewScope) {
-    const globalArtists = established?.globalArtists ?? (await readRosterIdentityIndex(tx));
-    if (reviewScope === "scopedLineupAdditions") {
-      const prior = await readScopedLineupOrder(tx, {
-        sourceId: attempt.sourceId,
-        editionId: attempt.editionId,
-        festivalSlug,
-        editionYear: baseline.year,
-      });
-      if (prior.status === "invalid") return blocked("scopedLineupOrderEvidenceInvalid");
-      policy = {
-        scope: reviewScope,
-        globalArtists,
-        coverage: lineupCoverage,
-        createdArtistIds: established?.createdArtistIds,
-        editionStatus: baseline.status,
-        finality: await readLineupFinality(tx, attempt.editionId),
-        priorOrder: prior.status === "verified" ? prior.order : undefined,
-      };
-    } else policy = { scope: reviewScope, globalArtists };
-  }
-  const plan = planLineupReview(
-    prepared,
-    baseline.lineup,
-    identities,
-    preview.observations.lineup,
-    policy,
-  );
-  if (plan.status === "blocked") return plan;
-  const rosterOnly = artists.filter(({ identitySha256 }) => identitySha256 === null);
-  if (
-    !policy &&
-    rosterOnly.length &&
-    !hasRosterOnlyIdentityProof(rosterOnly, await readRosterIdentityIndex(tx))
-  )
-    return blocked("rosterIdentityNotEstablished");
-  if (!policy && plan.additions.length) {
-    if (finalLineupBlocksAdditions(await readLineupFinality(tx, attempt.editionId)))
-      return blocked("finalLineupRequiresReview");
-  }
-  return plan;
+  const globalArtists = established?.globalArtists ?? (await readRosterIdentityIndex(tx));
+  const prior = await readScopedLineupOrder(tx, {
+    sourceId: attempt.sourceId,
+    editionId: attempt.editionId,
+    festivalSlug,
+    editionYear: baseline.year,
+  });
+  if (prior.status === "invalid") return blocked("scopedLineupOrderEvidenceInvalid");
+  return planLineupReview(prepared, baseline.lineup, identities, observation, {
+    globalArtists,
+    coverage: lineupCoverage,
+    createdArtistIds: established?.createdArtistIds,
+    editionStatus: baseline.status,
+    finality: await readLineupFinality(tx, attempt.editionId),
+    priorOrder: prior.status === "verified" ? prior.order : undefined,
+  });
 }
 
 async function applyLineupPlan(
@@ -343,31 +321,26 @@ async function applyLineupPlan(
     ...batch.context,
     lineup: resolved.batch.observations,
     captures: batch.steps,
-    ...(reviewScope && {
-      reviewScope,
-      lineupInterval: match.lineupInterval,
-    }),
+    reviewScope,
+    lineupInterval: match.lineupInterval,
     ...(match.lineupCoverage && { lineupCoverage: match.lineupCoverage }),
     ...(plan.scopedLineupOrder && { scopedLineupOrder: plan.scopedLineupOrder }),
     ...(lineupEvent && { lineupEvent }),
   };
   const lineupSource = preview.observations.lineup?.evidence;
   if (!lineupSource) return blocked("unsupportedClaims");
-  const publication =
-    reviewScope && !additions.length
-      ? null
-      : await publishReviewedLineupAdditions(tx, {
-          sourceId: recipeReviewPublicationKey(candidateId),
-          editionId: attempt.editionId,
-          festivalSlug,
-          editionYear: baseline.year,
-          artistIds: additions,
-          lineupSource,
-          evidence,
-          ...(reviewScope === "scopedLineupAdditions" && {
-            effects: { created },
-          }),
-        });
+  const publication = !additions.length
+    ? null
+    : await publishReviewedLineupAdditions(tx, {
+        sourceId: recipeReviewPublicationKey(candidateId),
+        editionId: attempt.editionId,
+        festivalSlug,
+        editionYear: baseline.year,
+        artistIds: additions,
+        lineupSource,
+        evidence,
+        effects: { created },
+      });
   if (lineupEvent && additions.length && !publication)
     throw new RecipeNotApplicableError("Lineup event addition did not create its publication");
   return recordRecipeApproval(tx, {
@@ -501,7 +474,7 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
     });
     if (match.status !== "applicationMatch") return blocked(match.reason);
     if (
-      match.reviewScope !== "scopedLineupAdditions" ||
+      !match.reviewScope ||
       match.lineupCoverage !== binding.coverage ||
       match.completedAt !== completedAt ||
       match.attempt.id !== event.attemptId ||

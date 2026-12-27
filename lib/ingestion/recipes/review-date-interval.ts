@@ -203,7 +203,7 @@ export async function approveDateIntervalReview(
       reviewedAt: match.checkedAt,
       evidence: { intent, changes, observation, confirmedDateCorrection: confirmDateCorrection },
     });
-    if (applied.status === "blocked") return blocked("dateFreshnessStale");
+    if (applied.status === "blocked") return applied;
     if (applied.status !== "published") throw new Error("Missing reviewed date publication");
     const receipt = await recordRecipeApproval(tx, {
       actorId,

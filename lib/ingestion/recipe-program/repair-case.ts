@@ -142,7 +142,7 @@ export async function readRepairCapture(
     select: { manifest: true },
   });
   const manifest = readSealedRecipeManifest(row.manifest, capture.manifestSha256);
-  const document = manifest?.version === 3 && manifest.documents[0];
+  const document = manifest?.documents[0];
   if (
     !document ||
     manifest.documents.length !== capture.captures.length ||
@@ -319,7 +319,7 @@ async function readHealthyCapture(
     const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
     const manifest = readSealedRecipeManifest(recipeCapture.manifest, manifestSha256);
     if (
-      manifest?.version !== 3 ||
+      !manifest ||
       manifest.pairSha256 !== programPairSha256(draft) ||
       manifest.programSha256 !== key.programSha256 ||
       manifest.expiresAt !== recipeCapture.expiresAt.toISOString() ||
@@ -572,7 +572,6 @@ export async function readCurrentRepairFailure(tx: Prisma.TransactionClient, key
     return repairBlocked("failureNotCurrent");
 
   const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-  if (draft.kind !== "program") return repairBlocked("selectionChanged");
   const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
   const registered = await readProgramSelectionSource(tx, sourceId, draft);
   if (

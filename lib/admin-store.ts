@@ -1031,11 +1031,11 @@ async function refreshSelectedRecipe(
     return { status: "failed" as const };
   });
   const finishedAt = new Date();
-  const queued = result.status === "reviewPending" || result.status === "partialReview" ? 1 : 0;
+  const queued = result.status === "reviewPending" ? 1 : 0;
   const status =
     result.status === "failed"
       ? AdminRunStatus.FAILED
-      : result.status === "deferred" || result.status === "partialReview"
+      : result.status === "deferred"
         ? AdminRunStatus.PARTIAL
         : AdminRunStatus.SUCCEEDED;
   await db.adminParserRun.update({

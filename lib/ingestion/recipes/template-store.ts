@@ -106,9 +106,8 @@ export async function expandRecipeTemplate(
   actorId: string,
 ) {
   const { source, draft, provenance } = await expand(db, command, actorId);
-  const { kind: _kind, ...pair } = draft;
   return {
-    ...pair,
+    ...draft,
     ...recipeSourceAuthorityKey(source, draft.revision, draft),
     template: provenance,
   };

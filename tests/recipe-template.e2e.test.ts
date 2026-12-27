@@ -278,7 +278,7 @@ async function select(item: typeof coast, revision: number, expectedGeneration: 
     where: { sourceId_revision: key },
   });
   const draft = validateStoredRecipeDraft(stored.binding, stored.recipe, revision);
-  assert(draft.kind === "program" && draft.recipe.verification);
+  assert(draft.recipe.verification);
   const { drafts: made } = await api("inspectTemplate", { templateId, revision });
   const registered = made.find((entry: { sourceId: string }) => entry.sourceId === sourceId);
   const { status: _status, ...digests } = await api("expandTemplate", {

@@ -14,6 +14,7 @@ import {
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 import { FAILURE_INTERVALS_SECONDS } from "../lib/ingestion/failure-policy.ts";
+import { selectArchiveProgram } from "./support/archive-program.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
@@ -112,7 +113,6 @@ test.after(() => Promise.all([first.$disconnect(), second.$disconnect()]));
 
 test("a due source is claimable only after a recipe was selected for it", async () => {
   assert.equal(await claimNextDueSource(first, options(ownerA)), null);
-  const edition = { kind: "html", selector: "#year" };
   await registerRecipeDraft(
     first,
     scope,
@@ -126,24 +126,15 @@ test("a due source is claimable only after a recipe was selected for it", async 
       documentPaths: ["/edition"],
     },
     {
-      version: 1,
+      version: 2,
       recipeId: "fixture",
       revision: 1,
-      steps: [
-        {
-          id: "page",
-          access: { kind: "entry" },
-          format: "html",
-          edition,
-          fields: { lineup: { kind: "html", selector: ".act" } },
-        },
-      ],
+      engine: "quickjs-wasm-v1",
+      source: "function parse() { return {}; }",
     },
   );
   assert.equal(await claimNextDueSource(first, options(ownerA)), null, "a draft is not selected");
-  await first.importerRecipeActivation.create({
-    data: { sourceId: id, revision: 1, generation: 1 },
-  });
+  await selectArchiveProgram(first, scope, 2);
   for (const data of [{ enabled: false }, { parserKey: null }]) {
     await configure(data);
     assert.equal(await claimNextDueSource(first, options(ownerA)), null);
@@ -153,7 +144,7 @@ test("a due source is claimable only after a recipe was selected for it", async 
   const row = await read();
   assert.deepEqual(
     [row.leaseOwner, row.updatedAt, row.leaseRecipeAttemptId, row.leaseRecipeRevision],
-    [ownerA, lease.updatedAt, pin.attemptId, 1],
+    [ownerA, lease.updatedAt, pin.attemptId, 2],
   );
   assert.equal(await releaseOwnedSourceLease(first, lease), true);
   await first.importerRecipeActivation.update({
@@ -162,7 +153,7 @@ test("a due source is claimable only after a recipe was selected for it", async 
   });
   await configure();
   assert.equal(await claimNextDueSource(first, options(ownerA)), null, "deselection stops claims");
-  await first.importerRecipeActivation.update({ where: { sourceId: id }, data: { revision: 1 } });
+  await first.importerRecipeActivation.update({ where: { sourceId: id }, data: { revision: 2 } });
 });
 
 test("atomic claim excludes concurrent workers and fenced completion schedules the next run", async () => {

@@ -100,7 +100,6 @@ export async function registerReplacement(
     const revision = marker.data.revision;
     const saved = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
     if (
-      saved.kind === "program" &&
       saved.editionId === editionId &&
       isDeepStrictEqual(saved.binding, binding) &&
       saved.recipe.recipeId === recipe.recipeId &&
@@ -118,15 +117,12 @@ export async function registerReplacement(
     )) AS highest FROM "ImporterRecipeDraft" WHERE "sourceId" = ${sourceId}
   `;
   const revision = highest + 1;
-  const registered = await registerRecipeDraft(
+  return registerRecipeDraft(
     db,
     { sourceId, editionId, actorId: OPERATOR_ID, draftRevision: revision },
     binding,
     { ...recipe, revision, source, ...(verification && { verification }) },
   );
-  if (!("auditId" in registered))
-    throw new RecipeSelectionConflictError("Program repair registration is incomplete");
-  return registered;
 }
 
 function matchesSubmission(
@@ -219,8 +215,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     sourceId,
     revision: context.program.revision,
   });
-  if (previous.kind !== "program" || previous.programSha256 !== context.program.sha256)
-    return blocked("selectionChanged");
+  if (previous.programSha256 !== context.program.sha256) return blocked("selectionChanged");
   if (previous.recipe.source === source) return blocked("replacementUnchanged");
   if (
     verification !== undefined &&

@@ -11,32 +11,25 @@ import {
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
 import { importedEditionSql } from "../../catalog/new-edition.ts";
-import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
-import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
+import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   captureAcquisition,
   captureTimestamp,
-  findSharedOriginDenial,
   sha256Text,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   type Capture,
   type CaptureAcquisition,
-  type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
 import { validNativeProgramCount, type ProgramHtmlChainProof } from "./program-captures.ts";
 import type { StoredProgramDraft } from "./program-selection.ts";
 import {
-  acquisitionFailureList,
   captureStorageManifest,
   readSealedRecipeManifest,
-  replaySealedRecipe,
   prepareProgramCaptureSet,
-  prepareRecipeCaptureSet,
   verifyRetainedProgramCaptures,
   type ProgramCaptureOutcome,
-  type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
@@ -52,29 +45,9 @@ type ProgramCapture = {
   verification?: RecipeProgramResult;
 };
 
-type ReplayReader = Pick<
-  Prisma.TransactionClient,
-  "user" | "importerRecipeCaptureRun" | "importerRecipeCaptureBody"
->;
-
 export type CaptureAttempt = { id: string; owner: string; updatedAt: Date };
 
 export const RECIPE_WORKER_LABEL = "runtime:recipe-importer";
-type CaptureAuthority = { actorId: string; attempt?: CaptureAttempt } | { worker: CaptureAttempt };
-type HistoricalAttempt = {
-  id: string;
-  sourceId: string;
-  editionId: string;
-  revision: number;
-  generation: number;
-  claimedAt: string;
-  catalogueContext: RecipeCatalogueContext | null;
-  comparison: ReturnType<typeof compareRecipeCatalogue> | null;
-};
-type Replayed = Extract<SealedRecipeReplayResult, { status: "replayed" }>;
-type StoredRecipeReplayResult =
-  Exclude<SealedRecipeReplayResult, Replayed> | (Replayed & { attempt?: HistoricalAttempt });
-
 async function lockCaptureAttempt(
   tx: Prisma.TransactionClient,
   scope: { sourceId: string; revision: number; editionId: string },
@@ -114,27 +87,7 @@ async function lockCaptureAttempt(
 }
 
 /** Resolve the immutable pair from the live claim before spending any origin budget. */
-export async function readWorkerRecipeDraft(
-  db: PrismaClient,
-  scope: { sourceId: string; revision: number },
-  attempt: CaptureAttempt,
-) {
-  const draft = await readClaimedStoredRecipeDraft(db, scope, attempt);
-  if (draft.kind !== "declarative") throw new Error("Claim does not authorize a declarative draft");
-  return draft;
-}
-
 export async function readWorkerProgramDraft(
-  db: PrismaClient,
-  scope: { sourceId: string; revision: number },
-  attempt: CaptureAttempt,
-) {
-  const draft = await readClaimedStoredRecipeDraft(db, scope, attempt);
-  if (draft.kind !== "program") throw new Error("Claim does not authorize an executable draft");
-  return draft;
-}
-
-async function readClaimedStoredRecipeDraft(
   db: PrismaClient,
   scope: { sourceId: string; revision: number },
   attempt: CaptureAttempt,
@@ -158,60 +111,13 @@ async function readClaimedStoredRecipeDraft(
   );
 }
 
-/**
- * Internal capability. Only accept exact parser inputs from an approved public acquisition;
- * this store verifies binding and integrity, not whether the input is safe to retain.
- */
-export async function storeRecipeCaptures(
-  db: PrismaClient,
-  scope: { sourceId: string; revision: number; actorId: string },
-  captures: readonly Capture[],
-  clock: { now: string; expiresAt: string },
-  attempt?: CaptureAttempt,
-) {
-  const { sourceId, revision, actorId } = scope;
-  return persistCaptures(db, { sourceId, revision }, captures, clock, { actorId, attempt });
-}
-
-/** Only a worker holding the exact live claim may retain its own acquisition. */
-export async function storeWorkerRecipeCaptures(
-  db: PrismaClient,
-  scope: { sourceId: string; revision: number },
-  captures: readonly Capture[],
-  attempt: CaptureAttempt,
-  acquisition: readonly CaptureAcquisition[],
-  failures?: readonly CaptureFailure[],
-  program?: ProgramCapture,
-  chainProof?: ProgramHtmlChainProof,
-) {
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + MAX_RECIPE_CAPTURE_RETENTION_MS - 60 * 60_000);
-  return persistCaptures(
-    db,
-    scope,
-    captures,
-    { now: now.toISOString(), expiresAt: expiresAt.toISOString() },
-    { worker: attempt },
-    acquisition,
-    failures,
-    program,
-    chainProof,
-  );
-}
-
 async function isVerifiedProgramControl(
   tx: Prisma.TransactionClient,
   scope: { sourceId: string; revision: number; editionId: string },
-  attemptId: string | undefined,
-  program: ProgramCapture | undefined,
+  attemptId: string,
+  program: ProgramCapture,
 ) {
-  if (
-    !attemptId ||
-    !program ||
-    program.outcome.status === "failed" ||
-    program.result.status !== "parsed"
-  )
-    return false;
+  if (program.outcome.status === "failed" || program.result.status !== "parsed") return false;
   const pin = await tx.recipeAttemptPin.findUnique({
     where: { id: attemptId, sourceId: scope.sourceId, revision: scope.revision },
     select: { catalogueContext: true },
@@ -231,81 +137,62 @@ async function isVerifiedProgramControl(
   );
 }
 
-async function persistCaptures(
+/** Only a worker holding the exact live claim may retain its own acquisition and program result. */
+export async function storeWorkerRecipeCaptures(
   db: PrismaClient,
   { sourceId, revision }: { sourceId: string; revision: number },
   captures: readonly Capture[],
-  clock: { now: string; expiresAt: string },
-  authority: CaptureAuthority,
-  acquisition?: readonly CaptureAcquisition[],
-  failures?: readonly CaptureFailure[],
-  program?: ProgramCapture,
+  attempt: CaptureAttempt,
+  acquisition: readonly CaptureAcquisition[],
+  program: ProgramCapture,
   chainProof?: ProgramHtmlChainProof,
 ) {
-  const receipts = acquisition && captureAcquisition.array().parse(acquisition);
-  const failedSteps = failures && acquisitionFailureList.parse(failures);
-  const attempt = "worker" in authority ? authority.worker : authority.attempt;
-  const lease = attempt && {
-    id: attempt.id,
-    owner: attempt.owner,
-    updatedAt: attempt.updatedAt.toISOString(),
-  };
-  const now = captureTimestamp.parse(clock.now);
-  const recordedAt = new Date(now);
-  const ordinaryExpiry = captureTimestamp.parse(clock.expiresAt);
-  if (new Date(ordinaryExpiry) <= recordedAt)
-    throw new Error("Capture expiry must be in the future");
+  const receipts = captureAcquisition.array().parse(acquisition);
+  const lease = { ...attempt, updatedAt: attempt.updatedAt.toISOString() };
+  const recordedAt = new Date();
+  const now = recordedAt.toISOString();
 
   return db.$transaction(
     async (tx) => {
-      if ("actorId" in authority) await requireRecipeAdministrator(tx, authority.actorId);
-      else if (!lease) throw new Error("Recipe worker capture requires a claim");
-      const draft = await loadApplicableStoredRecipeDraft(tx, {
+      const { binding, recipe, editionId } = await loadApplicableStoredRecipeDraft(tx, {
         sourceId,
         revision,
       });
-      if (
-        draft.kind === "program" &&
-        ("actorId" in authority || !receipts || failedSteps?.length || !program)
-      )
-        throw new Error("Executable capture requires a completed direct native acquisition");
-      if (draft.kind !== "program" && program)
-        throw new Error("Only executable captures can include a program result");
-      const { binding, recipe, editionId } = draft;
-      const serialized = program && serializeCapturedProgramResult(program);
-      if (serialized === null)
-        throw new Error("Executable capture result exceeds its storage limit");
-      const payload =
-        program && serialized ? { payload: serialized, outcome: program.outcome } : undefined;
+      const payload = serializeCapturedProgramResult(program);
+      if (payload === null) throw new Error("Executable capture result exceeds its storage limit");
       // A verified observation may be the next repair control after protected review.
       const control = await isVerifiedProgramControl(
         tx,
         { sourceId, revision, editionId },
-        lease?.id,
+        lease.id,
         program,
       );
       const maxRetention = control
         ? MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS
         : MAX_RECIPE_CAPTURE_RETENTION_MS;
-      const expiry = control
-        ? new Date(
-            Math.min(
+      const expiresAt = new Date(
+        control
+          ? Math.min(
               recordedAt.getTime(),
               ...captures.map(({ observedAt }) => Date.parse(captureTimestamp.parse(observedAt))),
-            ) + maxRetention,
-          ).toISOString()
-        : ordinaryExpiry;
-      const expiresAt = new Date(expiry);
+            ) + maxRetention
+          : recordedAt.getTime() + maxRetention - 60 * 60_000,
+      );
       if (expiresAt <= recordedAt) throw new Error("Capture expiry must be in the future");
       const {
         manifest,
         sha256,
         captures: validated,
-      } = draft.kind === "program" && receipts && payload
-        ? prepareProgramCaptureSet(binding, recipe, captures, expiry, receipts, payload, chainProof)
-        : prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts, failedSteps);
+      } = prepareProgramCaptureSet(
+        binding,
+        recipe,
+        captures,
+        expiresAt.toISOString(),
+        receipts,
+        { payload, outcome: program.outcome },
+        chainProof,
+      );
       if (
-        manifest.documents.length === 0 ||
         manifest.documents.some(
           ({ observedAt }) =>
             observedAt > now || expiresAt.getTime() - Date.parse(observedAt) > maxRetention,
@@ -313,16 +200,9 @@ async function persistCaptures(
       ) {
         throw new Error("Capture timestamps are outside the retention window");
       }
-      if (lease) {
-        const claimedAt = await lockCaptureAttempt(
-          tx,
-          { sourceId, revision, editionId },
-          lease,
-          now,
-        );
-        if (manifest.documents.some(({ observedAt }) => observedAt < claimedAt)) {
-          throw new Error("Capture inputs predate the recipe claim");
-        }
+      const claimedAt = await lockCaptureAttempt(tx, { sourceId, revision, editionId }, lease, now);
+      if (manifest.documents.some(({ observedAt }) => observedAt < claimedAt)) {
+        throw new Error("Capture inputs predate the recipe claim");
       }
       return insertCapturePayload(
         tx,
@@ -330,14 +210,14 @@ async function persistCaptures(
           sourceId,
           revision,
           recordedAt,
-          pinId: lease?.id,
-          recordedBy: "actorId" in authority ? authority.actorId : RECIPE_WORKER_LABEL,
+          pinId: lease.id,
+          recordedBy: RECIPE_WORKER_LABEL,
           expiresAt,
           manifest,
           manifestSha256: sha256,
         },
         validated,
-        payload?.payload,
+        payload,
       );
     },
     {
@@ -396,13 +276,10 @@ function packPages(captures: readonly Capture[], lengths: readonly number[]) {
 
 export class CaptureQuotaError extends Error {
   readonly quota: "source" | "global";
-  readonly originRetryAt?: number;
 
-  constructor(quota: "source" | "global", failures: readonly CaptureFailure[] = []) {
+  constructor(quota: "source" | "global") {
     super("Recipe capture storage quota exceeded");
     this.quota = quota;
-    const denial = findSharedOriginDenial(failures);
-    if (denial?.reason === "originPaused") this.originRetryAt = denial.retryAt;
   }
 }
 
@@ -442,14 +319,13 @@ async function checkCaptureQuota(
   `;
   if (!usage || typeof usage.charged !== "bigint" || typeof usage.sourceCharged !== "bigint")
     throw new Error("Missing recipe capture usage");
-  const failures = run.manifest.version === 2 ? run.manifest.acquisitionFailures : undefined;
   if (usage.charged + BigInt(charge) > BigInt(CAPTURE_QUOTA_BYTES))
-    throw new CaptureQuotaError("global", failures);
-  // Only storeApprovedProgramControl can supply an unpinned V3 run. Count all prior revisions.
-  const control = run.manifest.version === 3 && run.pinId == null && !run.manifest.programResult;
+    throw new CaptureQuotaError("global");
+  // Only storeApprovedProgramControl can supply an unpinned run. Count all prior revisions.
+  const control = run.pinId == null && !run.manifest.programResult;
   const sourceLimit = SOURCE_CAPTURE_BYTES + (control ? SOURCE_CONTROL_RESERVE_BYTES : 0);
   if (usage.sourceCharged + BigInt(charge) > BigInt(sourceLimit))
-    throw new CaptureQuotaError("source", failures);
+    throw new CaptureQuotaError("source");
 }
 
 async function insertCapturePayload(
@@ -458,7 +334,7 @@ async function insertCapturePayload(
   captures: readonly Capture[],
   programPayload?: string,
 ) {
-  const sequence = run.manifest.version === 3 && run.manifest.pageSequence;
+  const sequence = run.manifest.pageSequence;
   const lengths = captures.map(({ body }) => Buffer.byteLength(body));
   const bodies = sequence
     ? packPages(captures, lengths)
@@ -523,26 +399,6 @@ export async function storeApprovedProgramControl(
     },
     sealed.captures,
   );
-}
-
-/** Read-only replay. No transport, current binding lookup or ingestion writer is passed to the interpreter. */
-export async function replayStoredRecipeCaptures(
-  db: ReplayReader,
-  key: { id: string; actorId: string },
-  now: string,
-): Promise<StoredRecipeReplayResult> {
-  await requireRecipeAdministrator(db, key.actorId);
-  return readRecipeCaptures(db, { id: key.id }, now);
-}
-
-/** For transactional staging only; the staging guard must still lock and verify the worker's lease. */
-export async function readWorkerRecipeCaptures(
-  tx: Prisma.TransactionClient,
-  id: string,
-  worker: CaptureAttempt,
-  now: string,
-) {
-  return readRecipeCaptures(tx, workerCaptures(id, worker, now), now);
 }
 
 /** Read the worker's immutable input for executable replay outside the transaction. */
@@ -629,7 +485,6 @@ export async function readApprovedProgramControl(
     stored.status !== "loaded" ||
     stored.run.pin !== null ||
     stored.run.expiresAt.toISOString() !== expiresAt ||
-    stored.manifest.version !== 3 ||
     stored.manifest.programResult ||
     !validNativeProgramCount(draft.binding, stored.manifest.documents.length)
   )
@@ -668,42 +523,8 @@ function workerCaptures(id: string, worker: CaptureAttempt, now: string) {
   };
 }
 
-async function readRecipeCaptures(
-  db: ReplayReader,
-  where: Prisma.ImporterRecipeCaptureRunWhereUniqueInput,
-  now: string,
-): Promise<StoredRecipeReplayResult> {
-  const stored = await loadCaptureEnvelope(db, where, now);
-  if (stored.status !== "loaded") return stored;
-  const { run, manifest, captures, catalogueContext } = stored;
-  const replay = replaySealedRecipe(
-    run.draft.binding,
-    run.draft.recipe,
-    run.manifestSha256,
-    manifest,
-    captures,
-    now,
-  );
-  if (replay.status !== "replayed" || !run.pin) return replay;
-  if (catalogueContext && catalogueContext.year !== replay.preview.editionYear) {
-    return { status: "invalid" };
-  }
-  return {
-    ...replay,
-    attempt: {
-      ...run.pin,
-      editionId: run.draft.editionId,
-      claimedAt: run.pin.claimedAt.toISOString(),
-      catalogueContext,
-      comparison: catalogueContext
-        ? compareRecipeCatalogue(replay.preview.observations, catalogueContext)
-        : null,
-    },
-  };
-}
-
 async function loadCaptureEnvelope(
-  db: ReplayReader,
+  db: Pick<Prisma.TransactionClient, "importerRecipeCaptureRun" | "importerRecipeCaptureBody">,
   where: Prisma.ImporterRecipeCaptureRunWhereUniqueInput,
   now: string,
 ) {
@@ -755,7 +576,7 @@ async function loadCaptureEnvelope(
 
 type PayloadRow = { position: number; body: Uint8Array };
 
-function decodePages(manifest: Extract<Manifest, { version: 3 }>, rows: readonly PayloadRow[]) {
+function decodePages(manifest: Manifest, rows: readonly PayloadRow[]) {
   const { documents, programResult } = manifest;
   const total = documents.reduce((sum, { bytes }) => sum + bytes, 0);
   const slot = sequenceSlotBytes(total);
@@ -794,16 +615,12 @@ function decodePages(manifest: Extract<Manifest, { version: 3 }>, rows: readonly
 }
 
 export function decodeRecipeCapturePayload(manifest: Manifest, rows: readonly PayloadRow[]) {
-  if (manifest.version === 3 && manifest.pageSequence) return decodePages(manifest, rows);
+  if (manifest.pageSequence) return decodePages(manifest, rows);
   const captures: Capture[] = [];
   let programPayload: string | undefined;
   for (const { position, body } of rows) {
     try {
-      if (
-        manifest.version === 3 &&
-        manifest.programResult &&
-        position === manifest.documents.length
-      ) {
+      if (manifest.programResult && position === manifest.documents.length) {
         programPayload = utf8.decode(body);
         continue;
       }
@@ -823,57 +640,20 @@ export function decodeRecipeCapturePayload(manifest: Manifest, rows: readonly Pa
   return { captures, programPayload };
 }
 
-/** Remove only expired payloads; the run manifest and pinned draft remain available for audit. */
-export async function purgeExpiredRecipeCaptureBodies(
-  db: PrismaClient,
-  key: { id: string; actorId: string },
-  now: string,
-) {
-  const expiry = new Date(captureTimestamp.parse(now));
-  return db.$transaction(async (tx) => {
-    await requireRecipeAdministrator(tx, key.actorId);
-    return tx.importerRecipeCaptureBody.deleteMany({
-      where: { runId: key.id, run: { expiresAt: { lte: expiry } } },
-    });
-  });
-}
-
-/** Reclaim a bounded number of expired bodies using a trusted clock, without touching audit records. */
-export async function purgeExpiredRecipeCaptureBatch(
-  db: PrismaClient,
-  actor: { actorId: string },
-  now: string,
-  limit = MAX_PURGE_DOCUMENTS,
-) {
-  const cutoff = captureTimestamp.parse(now);
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PURGE_DOCUMENTS) {
-    throw new Error("Invalid recipe capture purge batch limit");
-  }
-  return db.$transaction(async (tx) => {
-    await requireRecipeAdministrator(tx, actor.actorId);
-    return purgeCaptureBatch(tx, limit, cutoff);
-  });
-}
-
-/** Native due-worker maintenance. Neither the cutoff nor the batch size is caller-controlled. */
-export function purgeDueRecipeCaptureBodies(db: PrismaClient) {
-  return db.$transaction((tx) => purgeCaptureBatch(tx, MAX_PURGE_DOCUMENTS, null));
-}
-
-async function purgeCaptureBatch(
-  tx: Prisma.TransactionClient,
-  limit: number,
-  cutoff: string | null,
-) {
+/**
+ * Native due-worker maintenance: reclaim a bounded number of expired bodies under the database clock.
+ * The run manifest and pinned draft remain available for audit.
+ */
+export async function purgeDueRecipeCaptureBodies(db: PrismaClient) {
   // Concurrent batches claim disjoint body rows. Do not lock or change run manifests.
-  const count = await tx.$executeRaw`
+  const count = await db.$executeRaw`
     WITH due AS (
       SELECT body."runId", body."position"
       FROM "ImporterRecipeCaptureBody" body
       JOIN "ImporterRecipeCaptureRun" run ON run."id" = body."runId"
-      WHERE run."expiresAt" <= (COALESCE(${cutoff}::timestamptz, statement_timestamp()) AT TIME ZONE 'UTC')
+      WHERE run."expiresAt" <= (statement_timestamp() AT TIME ZONE 'UTC')
       ORDER BY run."expiresAt", body."runId", body."position"
-      LIMIT ${limit}
+      LIMIT ${MAX_PURGE_DOCUMENTS}
       FOR UPDATE OF body SKIP LOCKED
     )
     DELETE FROM "ImporterRecipeCaptureBody" body USING due

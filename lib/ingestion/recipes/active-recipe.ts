@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "./drafts.ts";
 import {
   changedEditionFactScope,
@@ -28,7 +28,6 @@ export async function readActiveStoredRecipe(
     revision: selection.revision,
   });
   const active = { sourceId, revision: selection.revision, generation: selection.generation };
-  if (pair.kind === "declarative") return { ...pair, ...active };
   const proof = await readProgramSelectionProof(tx, sourceId, pair, selection.generation);
   const source = await readProgramSelectionSource(tx, sourceId, pair);
   if (
@@ -46,25 +45,4 @@ export async function readActiveStoredRecipe(
     );
   }
   return { ...pair, ...active, programAuthority: proof.authority };
-}
-
-/** Existing declarative readers cannot consume an executable selection. */
-export async function readActiveRecipe(
-  tx: Prisma.TransactionClient,
-  sourceId: string,
-  mode: "preview" | "lease-claim",
-) {
-  const active = await readActiveStoredRecipe(tx, sourceId, mode);
-  if (active?.kind === "program")
-    throw new RecipeNotApplicableError(
-      "Executable recipe is not available on the declarative path",
-    );
-  return active;
-}
-
-/** Read-only preview; never use this to authorize an acknowledgement. */
-export async function pinActiveRecipe(db: PrismaClient, sourceId: string) {
-  return db.$transaction((tx) => readActiveRecipe(tx, sourceId, "preview"), {
-    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-  });
 }

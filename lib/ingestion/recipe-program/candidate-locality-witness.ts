@@ -2,7 +2,11 @@ import { contains, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
-import { admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
+import {
+  admissionVisible,
+  htmlChildren,
+  readVisibleLineupText,
+} from "../recipes/admission-evidence.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
 import {
   everyBranch,
@@ -13,7 +17,6 @@ import {
   withCompactText,
   withLabel,
 } from "../recipes/page-branches.ts";
-import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { FestivalCandidate } from "../types.ts";
 import {
   copyVisibleDescendants,

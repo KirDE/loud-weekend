@@ -299,7 +299,7 @@ test("reviewed single-entry role proof reaches native selection without admissio
   assert.throws(() => validateStoredRecipeDraft(binding, { ...recipe, verification: undefined }));
 });
 
-test("the origin slot outlives program acquisition and keeps the declarative lease unchanged", async () => {
+test("the origin slot outlives program acquisition", async () => {
   const leases = [];
   const db = {
     $executeRaw: async (_query, _origin, owner, initial, updatedOwner, renewal) => {
@@ -310,11 +310,7 @@ test("the origin slot outlives program acquisition and keeps the declarative lea
   };
   const origin = new URL(document.url).origin;
   await createPostgresRecipeOriginBudget(db)(origin);
-  await createPostgresRecipeOriginBudget(db, "program")(origin);
-  assert.deepEqual(leases, [
-    [30_000, 30_000],
-    [70_000, 70_000],
-  ]);
+  assert.deepEqual(leases, [[70_000, 70_000]]);
 });
 
 test("native program acquisition reuses the bounded origin lease and exact registered routes", async () => {
@@ -624,6 +620,19 @@ test("native program captures seal exact code, binding and body before any progr
     assert.deepEqual(verify([altered]), { status: "invalid" });
   }
   assert.deepEqual(verify([capture, capture]), { status: "invalid" });
+  // A JSON column does not keep the order of the keys.
+  const reversed = (record) => Object.fromEntries(Object.entries(record).reverse());
+  const { manifest, sha256 } = sealed;
+  const stored = reversed({ ...manifest, documents: manifest.documents.map(reversed) });
+  assert.equal(
+    verifySealedProgramCaptures(reversed(binding), reversed(recipe), sha256, stored, [capture], now)
+      .status,
+    "verified",
+  );
+  const malformed = { ...capture, body: capture.body + "\uD800" };
+  assert.throws(() =>
+    prepareProgramCaptureSet(binding, recipe, [malformed], expiresAt, [acquired]),
+  );
   assert.deepEqual(verify([], now, { ...recipe, source: recipe.source + " " }), {
     status: "invalid",
   });

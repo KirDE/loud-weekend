@@ -8,7 +8,7 @@ import { collectionFailureAction } from "./recipes/due-worker.ts";
 import { programDocumentRoutes, ticketDocumentRoutes } from "./recipes/program-captures.ts";
 import { nativeProgramFailureAction } from "./recipes/program-repair-event.ts";
 import { recipeSelectionAction } from "./recipes/program-selection.ts";
-import { recipeStepPath, type RecipeBinding } from "./recipes/schema.ts";
+import type { RecipeBinding } from "./recipes/schema.ts";
 import { readRecipeSourceAuthority, recipeSourceAuthorityKey } from "./recipes/source-authority.ts";
 import { outcomeOf } from "./source-metrics.ts";
 import { nextSourceAction, sourceState } from "./source-state.ts";
@@ -86,15 +86,10 @@ function linkedAddress(document: LinkedDocument) {
  * The documents that a stored pair may request. A failing step names one of these roles, but a page
  * sequence, listed here as `pages`, names the position of the failing page, such as `page-2`.
  */
-function documentRoles({ kind, binding, recipe }: StoredPair) {
+function documentRoles({ binding }: StoredPair) {
   const { origin, linkedHtml, linkedHtmlChain: chain, pageSequence } = binding;
   const entry = { role: "entry", address: binding.entryFetchPath ?? binding.entryPath };
   const local = (url: string) => (url.startsWith(`${origin}/`) ? url.slice(origin.length) : url);
-  if (kind === "declarative")
-    return recipe.steps.map((step) => ({
-      role: step.id,
-      address: step.access.kind === "entry" ? entry.address : recipeStepPath(binding, step),
-    }));
   if (pageSequence)
     return [
       entry,
@@ -154,7 +149,7 @@ async function readSelectedRecipe(tx: Prisma.TransactionClient, source: Source) 
       stored: {
         binding: { id: binding.bindingId, revision: binding.revision },
         recipe: { id: recipe.recipeId, revision: recipe.revision },
-        engine: pair.kind === "program" ? pair.recipe.engine : null,
+        engine: recipe.engine,
         documents: documentRoles(pair),
         lineupPage: binding.lineupPage ?? null,
         authority: authority
@@ -354,7 +349,7 @@ export function readSourceDetail(db: PrismaClient, id: string, now = new Date())
         nextRunAt: source.nextRunAt,
         recipe,
         selections: selections.map(({ generation: _generation, ...selection }) => selection),
-        // The rule of recipeEngineCounts: what the active generation replaced directly.
+        // What the active generation replaced directly, as its receipt records.
         rollbackRevision: selection?.before ?? null,
         checks,
       };

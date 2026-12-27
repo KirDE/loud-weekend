@@ -208,7 +208,6 @@ async function reviewCompleteProgram(
   );
   assert("auditId" in stored);
   const draft = validateStoredRecipeDraft(binding, recipe, revision);
-  assert(draft.kind === "program");
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
     revision,
@@ -408,7 +407,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     findRecipeActivationReceipt(db, { ...select, target: { ...target, revision: 2147483648 } }),
     /revision/i,
   );
-  assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.kind, "program");
+  assert(await readActiveStoredRecipe(db, source.id, "preview"));
   assert.deepEqual(
     (await db.festivalSource.findUniqueOrThrow({ where })).nextRunAt,
     source.nextRunAt,
@@ -570,7 +569,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.deepEqual(await reviewProgramRepairEvent(db, fix), applied);
   const active = await readActiveStoredRecipe(db, source.id, "preview");
-  assert(active?.kind === "program");
+  assert(active);
   assert.deepEqual(active.binding, binding);
   assert.equal(active.recipe.verification, recipe.verification);
   assert.equal(active.recipe.source, fix.source);
@@ -747,7 +746,6 @@ test("an inventory document past the third page binds the worker and the canonic
     }`,
   };
   const draft = validateStoredRecipeDraft(binding, recipe);
-  assert(draft.kind === "program");
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in registered);
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
@@ -1343,7 +1341,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   assert.equal(await findRecipeActivationReceipt(db, command), null);
   assert.equal((await changeRecipeActivation(db, command)).generation, 2);
   const active = await readActiveStoredRecipe(db, source.id, "preview");
-  assert(active?.kind === "program");
+  assert(active);
   assert.deepEqual(active.recipe, fixed);
   assert.deepEqual(active.binding, binding);
   const receipt = await findRecipeActivationReceipt(db, command);
@@ -1618,7 +1616,7 @@ test("a repair event selects both readers when only dates and the ticket link re
       noReply: true,
     });
   const active = await readActiveStoredRecipe(db, where.id, "preview");
-  assert(active?.kind === "program");
+  assert(active);
   assert.deepEqual(active.recipe, { ...fixed, revision: result.revision });
   assert.deepEqual(active.binding, binding);
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: result.auditId } });
@@ -1729,7 +1727,7 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
   const selected = await changeRecipeActivation(db, command);
   assert.equal(selected.generation, 2);
   const active = await readActiveStoredRecipe(db, where.id, "preview");
-  assert(active?.kind === "program");
+  assert(active);
   assert.deepEqual(active.recipe, fixed);
   assert.deepEqual(active.binding, binding);
   const receipt = await findRecipeActivationReceipt(db, command);

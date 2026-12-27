@@ -37,10 +37,10 @@ const failureStages = { fetch_error: "fetch", parser_error: "extraction" };
 
 function summarize({ status, reason = null }) {
   const deferred = status === "deferred";
-  const review = status === "reviewPending" || status === "partialReview";
+  const review = status === "reviewPending";
   const published = status === "published";
-  const processed = published || review || status === "unchanged" || status === "reviewSettled";
-  const failed = status === "failed" || status === "partialReview";
+  const processed = published || review || status === "unchanged";
+  const failed = status === "failed";
   return {
     status: deferred ? "RECIPE_DEFERRED" : failed ? "FAILED" : "COMPLETED",
     dryRun: false,

@@ -78,7 +78,6 @@ export async function readProgramRevisionCase(
     return noReply("eventNotCurrent");
   const { revision, generation, editionId } = attempt;
   const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-  if (draft.kind !== "program") return repairBlocked("selectionChanged");
   const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
   const source = await readProgramSelectionSource(tx, sourceId, draft);
   const capture = await readRepairCapture(tx, actorId, captureId, match.checkedAt);

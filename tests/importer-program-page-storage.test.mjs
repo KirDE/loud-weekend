@@ -294,7 +294,6 @@ test("page workers reserve position three for the checked result even with one p
       captures,
       { owner: "worker", id: "pin", updatedAt: claimedAt },
       receipts,
-      undefined,
       { result, verification, outcome: program.outcome },
       proof,
     );
