@@ -11,7 +11,13 @@ import {
   reviewedRowChange,
 } from "./reviewed-edition.ts";
 
-const { kind, label, status, price, saleDateText, excerpt, days, stockText } = ticketOfferFields;
+const { kind, status, price, days } = ticketOfferFields;
+/** The reviewer sees and signs each text as one line. */
+const oneLine = (text: z.ZodString) => text.regex(/^[^\p{Cc}]*$/u);
+const label = oneLine(ticketOfferFields.label);
+const excerpt = oneLine(ticketOfferFields.excerpt);
+const saleDateText = oneLine(ticketOfferFields.saleDateText.unwrap());
+const stockText = oneLine(ticketOfferFields.stockText.unwrap());
 
 export const ticketCategoriesObservation = z.strictObject({
   ...reviewedEditionShape,
@@ -31,10 +37,10 @@ export const ticketCategoriesObservation = z.strictObject({
             .unwrap()
             .extend({ fees: z.literal("included").optional() })
             .optional(),
-          saleDateText: saleDateText.unwrap().optional(),
+          saleDateText: saleDateText.optional(),
           excerpt,
           days,
-          stockText,
+          stockText: stockText.optional(),
         })
         .refine(
           (fact) =>

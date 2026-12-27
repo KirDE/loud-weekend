@@ -337,6 +337,7 @@ function parse({documents:[doc]}) {
   {key:"regular",label:"Festival pass",status:"available",days:3,...pass,
    excerpt:pass.excerpt+", on sale now",stockText:"on sale now"},
   {key:"early",label:"Early pass",status:"sold_out",kind:"full_pass",excerpt:"Early pass sold out"},
+  {key:"regular",label:"Camping",status:"unknown",kind:"camping",excerpt:"Camping ticket"},
  ]}};
 }`,
     verification: `
@@ -348,6 +349,7 @@ function parse({documents:[doc],editionYear}) {
    price:{amountMinor:Number(price+"00"),currency:"EUR"},
    excerpt:"Festival pass "+price+" EUR, on sale now",stockText:"on sale now"},
   {key:"early",kind:"full_pass",label:"Early pass",status:"sold_out",excerpt:"Early pass sold out"},
+  {key:"regular",kind:"camping",label:"Camping",status:"unknown",excerpt:"Camping ticket"},
  ]};
 }`,
   },
@@ -1591,6 +1593,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
       offers: [
         [`${f.slug}-${editionYear}-full_pass-regular`, "available", 19900],
         [`${f.slug}-${editionYear}-full_pass-early`, "sold_out", undefined],
+        [`${f.slug}-${editionYear}-camping-regular`, "unknown", undefined],
       ],
     },
   };

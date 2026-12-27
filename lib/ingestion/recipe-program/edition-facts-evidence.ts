@@ -67,9 +67,10 @@ export function verifyEditionFactsEvidence(
   )
     return blocked;
   const { facts } = parser.data;
-  const names = facts.map((fact) =>
-    "key" in fact ? fact.key : "kind" in fact ? fact.kind : "field" in fact ? fact.field : kind,
-  );
+  const names = facts.map((fact) => {
+    if ("key" in fact) return `${fact.kind} ${fact.key}`;
+    return "kind" in fact ? fact.kind : "field" in fact ? fact.field : kind;
+  });
   if (
     new Set(names).size !== facts.length ||
     facts.some(

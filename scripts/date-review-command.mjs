@@ -396,8 +396,8 @@ function editionFactsInspection(body, event) {
     !Array.isArray(observation.facts) ||
     !observation.facts.length ||
     observation.facts.length > 20 ||
-    new Set(observation.facts.map(({ key, field, kind }) => key ?? field ?? kind)).size !==
-      observation.facts.length ||
+    new Set(observation.facts.map(({ key, field, kind }) => [field ?? kind, key].join(" ")))
+      .size !== observation.facts.length ||
     !observation.facts.every((fact) => validFact[factKind](fact, editionYear))
   )
     throw new Error("Invalid edition facts review proof");
