@@ -232,6 +232,21 @@ test("after an unclear upload the playlist is only read until the result is know
   assert.equal("before" in (await readState()).playlists[url], false);
 });
 
+test("a playlist that belongs to another edition by now keeps its artwork", async () => {
+  const { url } = await playlist({ logo: await logo("#336699"), provider: "youtube_music" });
+  const requests: object[] = [];
+  const run = () =>
+    applyDuePlaylistCover(db, "youtube_music", async (value) => {
+      requests.push(value);
+      return { reason: "youtube_playlist_edition_mismatch", unclear: false };
+    });
+  const result = await run();
+  assert.equal(result?.status, "KEPT");
+  assert.equal(result.reason, "youtube_playlist_edition_mismatch");
+  assert.equal(await run(), null);
+  assert.deepEqual(requests, [{ url, edition: { festival: "Synthetic", year } }]);
+});
+
 test("the upload is stored before it is sent", async () => {
   const { url } = await playlist({ logo: await logo("#336699") });
   let stored: State | undefined;

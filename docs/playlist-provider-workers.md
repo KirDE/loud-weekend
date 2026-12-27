@@ -122,8 +122,9 @@ WHERE state.key LIKE 'playlist-covers:v1:%' ORDER BY state.key, status, reason;
 
 - `APPLIED`: after the upload Spotify showed another image than before, or YouTube listed the custom image.
 - `KEPT`: nothing more is sent until the logo changes. The reason is `logo_missing`, `logo_too_small` (both sides below
-  48 pixels) or `cover_not_confirmed` (the provider accepted the image but did not show it within half a minute, so
-  look at the playlist).
+  48 pixels), `cover_not_confirmed` (the provider accepted the image but did not show it within half a minute, so
+  look at the playlist) or `youtube_playlist_edition_mismatch` (the title or description on YouTube names another
+  year or none, so nothing was sent).
 - `SENT`: the upload has no clear answer, for example because the connection broke off. The next runs only read the
   playlist, at most once an hour. If it shows another image, the state becomes `APPLIED`. If the upload got lost, it
   becomes `FAILED` with the reason `cover_missing`. A replaced YouTube image keeps its ID, so there the state becomes

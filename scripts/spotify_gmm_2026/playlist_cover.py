@@ -11,6 +11,7 @@ import requests
 from spotify_auth import SpotifyPaused, auth_headers, load_tokens, spotify_wait_seconds
 
 YOUTUBE_API = "https://www.googleapis.com/youtube/v3/playlistImages"
+YOUTUBE_PLAYLISTS = "https://www.googleapis.com/youtube/v3/playlists"
 YOUTUBE_UPLOAD = "https://www.googleapis.com/upload/youtube/v3/playlistImages"
 BOUNDARY = "loud-weekend-cover"
 
@@ -40,7 +41,7 @@ def call(provider, method, url, headers, **kwargs):
     raise CoverRefused(reason, response.status_code == 408 or response.status_code >= 500)
 
 
-def spotify_images(playlist_id):
+def spotify_images(playlist_id, edition):
     headers = auth_headers()
     if "ugc-image-upload" not in load_tokens().get("scope", "").split():
         raise CoverRefused("spotify_scope_missing")
@@ -56,15 +57,30 @@ def spotify_images(playlist_id):
     return read, write
 
 
-def youtube_images(playlist_id):
+def youtube_images(playlist_id, edition):
     from youtube_music_transfer import youtube_data_api_headers
+    from youtube_playlist_plan import ReconciliationRequired, require_edition
 
     headers = youtube_data_api_headers(
         Path(os.environ["YOUTUBE_MUSIC_CREDENTIALS_FILE"]),
         Path(os.environ["YOUTUBE_MUSIC_OAUTH_FILE"]),
     )
 
+    def require_same_edition():
+        # The title may have changed since the worker synchronized this playlist.
+        params = {"part": "snippet", "id": playlist_id}
+        page = call("youtube", "GET", YOUTUBE_PLAYLISTS, headers, params=params)
+        items = page.get("items", [])
+        try:
+            if [item["id"] for item in items] != [playlist_id]:
+                raise ReconciliationRequired("youtube_playlist_edition_mismatch")
+            require_edition(items[0]["snippet"], edition["festival"], edition["year"])
+        except ReconciliationRequired as error:
+            raise CoverRefused(str(error)) from None
+
     def read():
+        if edition:
+            require_same_edition()
         params = {"part": "snippet", "parent": playlist_id}
         page = call("youtube", "GET", YOUTUBE_API, headers, params=params)
         return [item["id"] for item in page.get("items", []) if item["snippet"]["type"] == "hero"]
@@ -119,11 +135,15 @@ def attempt(action):
 
 
 def cover(provider, value):
-    """Without an image only read which images the playlist shows. Otherwise upload the image and confirm it."""
+    """Without an image only read which images the playlist shows. Otherwise upload the image and confirm it.
+
+    The read before an upload names the edition: a playlist of another edition is refused there.
+    """
     playlist_id = re.split(r"[/=]", value["url"])[-1]
 
     def run():
-        read, write = (spotify_images if provider == "spotify" else youtube_images)(playlist_id)
+        images = spotify_images if provider == "spotify" else youtube_images
+        read, write = images(playlist_id, value.get("edition"))
         if "image" not in value:
             return {"images": read()}
         before = value["before"]

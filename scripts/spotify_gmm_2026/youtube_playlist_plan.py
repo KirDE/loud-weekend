@@ -184,28 +184,33 @@ def discover_plan(source, search=None):
     return plan
 
 
+def require_edition(snippet, festival_name, year):
+    """Refuse a playlist whose title and description do not name exactly this edition."""
+
+    # A festival name may itself contain a year-like number.
+    def years(text):
+        text = re.sub(rf"(?<!\w){re.escape(festival_name)}(?!\w)", "", text)
+        return set(re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", text))
+
+    title_years = years(snippet.get("title", ""))
+    described = title_years | years(CREATION_MARKER.sub("", snippet.get("description", "")))
+    if title_years != {str(year)} or described != {str(year)}:
+        raise ReconciliationRequired("youtube_playlist_edition_mismatch")
+
+
 def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wait=time.sleep):
     validate_plan(plan)
     year = plan.get("editionYear")
     if type(year) is not int or year < datetime.now(timezone.utc).year:
         raise ReconciliationRequired("youtube_historical_edition_protected")
 
-    # A festival name may itself contain a year-like number. The plan title is
-    # "<name> <year>: ..."; without that prefix there is no name to ignore.
-    festival_name = re.escape(plan["title"].rpartition(f" {year}:")[0])
-
-    def edition_years(text):
-        text = re.sub(rf"(?<!\w){festival_name}(?!\w)", "", text)
-        return set(re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", text))
+    # The plan title is "<name> <year>: ..."; without that prefix there is no name to ignore.
+    festival_name = plan["title"].rpartition(f" {year}:")[0]
 
     def edition_metadata(snippet):
         # Require affirmative edition identity BEFORE metadata PUT or content
         # reconciliation; never relabel a previous year's playlist into scope.
-        title_years = edition_years(snippet.get("title", ""))
-        description = CREATION_MARKER.sub("", snippet.get("description", ""))
-        years = title_years | edition_years(description)
-        if title_years != {str(year)} or years != {str(year)}:
-            raise ReconciliationRequired("youtube_playlist_edition_mismatch")
+        require_edition(snippet, festival_name, year)
 
     edition_metadata(plan)
     budget = Budget(quota_limit)

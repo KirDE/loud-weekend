@@ -21,8 +21,13 @@ type Cover = Outcome & {
   sendingUntil?: string;
 };
 type CoverState = { retryAt?: string; playlists: Record<string, Cover> };
-/** Without an image the playlist is only read. */
-type CoverRequest = { url: string; image?: string; before?: string[] };
+/** Without an image the playlist is only read. The read before an upload names the edition that it must belong to. */
+type CoverRequest = {
+  url: string;
+  image?: string;
+  before?: string[];
+  edition?: { festival: string; year: number };
+};
 /**
  * A read returns `images`. An upload without a reason is confirmed. `unclear` means that the provider may have accepted
  * the image.
@@ -72,7 +77,7 @@ export async function applyDuePlaylistCover(
       edition: {
         select: {
           year: true,
-          festival: { select: { slug: true, logo: { select: { assetHash: true } } } },
+          festival: { select: { slug: true, name: true, logo: { select: { assetHash: true } } } },
         },
       },
     },
@@ -134,8 +139,11 @@ export async function applyDuePlaylistCover(
       } else {
         const { bytes } = await db.assetBlob.findUniqueOrThrow({ where: { sha256 } });
         const image = await renderPlaylistCover(Buffer.from(bytes), edition.year);
-        const shown = image && (await request({ url }));
+        const { festival, year } = edition;
+        const shown = image && (await request({ url, edition: { festival: festival.name, year } }));
         if (!shown) outcome = { status: "KEPT", reason: "logo_too_small" };
+        else if (shown.reason === "youtube_playlist_edition_mismatch")
+          outcome = { status: "KEPT", reason: shown.reason };
         else if (!shown.images) outcome.reason = shown.reason ?? "cover_failed";
         else {
           const images = shown.images;

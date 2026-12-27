@@ -46,6 +46,7 @@ class PlaylistCoverTests(unittest.TestCase):
         self.unreadable = None
         self.shown = True
         self.waits = []
+        self.snippet = {"title": "Synthetic 2027: Lineup", "description": "Songs for 2027"}
 
     def provider(self, method, url, headers, params=None, data=None, **kwargs):
         self.assertEqual(headers["Authorization"], "Bearer synthetic")
@@ -57,6 +58,9 @@ class PlaylistCoverTests(unittest.TestCase):
                 return self.unreadable
             if spotify:
                 return reply([{"url": image} for image in self.images["spotify"]])
+            if url == playlist_cover.YOUTUBE_PLAYLISTS:
+                self.assertEqual(params, {"part": "snippet", "id": YOUTUBE_ID})
+                return reply({"items": [{"id": YOUTUBE_ID, "snippet": self.snippet}]})
             self.assertEqual(url, playlist_cover.YOUTUBE_API)
             self.assertEqual(params, {"part": "snippet", "parent": YOUTUBE_ID})
             return reply({"items": self.images["youtube"]})
@@ -88,7 +92,8 @@ class PlaylistCoverTests(unittest.TestCase):
             patch.dict(os.environ, YOUTUBE_MUSIC_OAUTH_FILE="token"),
             patch("time.sleep", side_effect=self.waits.append),
         ):
-            before = rpc.execute("cover-" + provider, value)
+            edition = {"festival": "Synthetic", "year": 2027}
+            before = rpc.execute("cover-" + provider, {**value, "edition": edition})
             if "images" not in before:
                 return before
             value.update(image=image, before=before["images"])
@@ -123,6 +128,18 @@ class PlaylistCoverTests(unittest.TestCase):
                 ("PUT", {"uploadType": "multipart"}, {"id": "synthetic-image"}),
             ],
         )
+
+    def test_youtube_playlist_of_another_edition_keeps_its_image(self):
+        for title, description in [
+            ("Synthetic 2026: Lineup", "Songs for 2027"),
+            ("Synthetic 2027: Lineup", "Songs for 2026"),
+            ("My favourite songs", ""),
+        ]:
+            with self.subTest(title=title, description=description):
+                self.snippet = {"title": title, "description": description}
+                refused = {"reason": "youtube_playlist_edition_mismatch", "unclear": False}
+                self.assertEqual(self.upload("youtube"), refused)
+                self.assertEqual(self.writes, [])
 
     def test_refusals_name_a_reason_without_the_private_reply(self):
         for provider, refusal, reason in [
