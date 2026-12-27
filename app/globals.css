@@ -651,7 +651,7 @@
   text-underline-offset: 0.3em;
 }
 
-.catalogueBrowse h2 a {
+.catalogueBrowse :where(h2) a {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
