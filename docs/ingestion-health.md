@@ -87,6 +87,20 @@ its present address. It describes the source, not the missing field.
 Only "nothing announced yet" is a statement about the organizer. It needs an unchanged run of a recipe that was
 selected with `storedVerification.noAnnouncement`. A failed check never means that the organizer is late.
 
+## Acts missing from the official pages
+
+**Parser diagnostics** in the admin console lists published acts that no enabled source of the current edition names
+any more. It compares the bill with the newest stored roster of each source, also of sources that only add acts. An
+edition appears only if its pages still show at least three quarters of the bill, because a page with fewer acts is
+a teaser. An alias counts as the same act.
+
+Open the linked page before you decide:
+
+- The page shows the full lineup without the act, or a notice says that it is cancelled: remove the act with a
+  [festival draft](admin-access.md#festival-and-link-drafts) and name this page.
+- The list shows a similar name from the page: add an alias, or join the two artists.
+- The page still shows the act: the program misses it. Repair the program.
+
 ## Sources the importer cannot claim
 
 `due-health` returns counts only. `unknownParserKeys` counts enabled sources without a selected recipe or

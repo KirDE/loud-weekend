@@ -10,6 +10,7 @@ import { readPlaylistGaps } from "@/lib/catalog/playlist-gaps";
 import { getCatalog } from "@/lib/catalog/repository";
 import { db } from "@/lib/db";
 import { lineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
+import { missingActDiagnostics } from "@/lib/ingestion/missing-acts";
 import { missingFactDiagnostics } from "@/lib/ingestion/missing-facts";
 import { listTicketOfferReviewEditions } from "@/lib/ingestion/ticket-offer-proposal-store";
 import { redirect } from "next/navigation";
@@ -34,6 +35,7 @@ export default async function AdminPage({
   const { festivals, editions, artists } = catalog;
   const playlistGaps = await readPlaylistGaps(db, catalog);
   const missingFacts = await missingFactDiagnostics(db);
+  const missingActs = await missingActDiagnostics(db);
   const lifecycleTargets = await db.festivalEdition.findMany({
     where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
@@ -55,6 +57,7 @@ export default async function AdminPage({
       sourceHealth={snapshot.sourceHealth}
       lineupPages={lineupPages}
       missingFacts={missingFacts}
+      missingActs={missingActs}
       submissions={snapshot.submissions.map((item) => ({
         reference: item.publicReference,
         name: item.name,

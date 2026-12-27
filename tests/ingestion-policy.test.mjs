@@ -210,3 +210,60 @@ test("the festival identity never changes the disposition of the same observatio
   );
   assert.equal(outcome("first-fest", observations[1]).publishable, false);
 });
+
+test("a removal waits while the other changes of the check are published", () => {
+  const stored = {
+    ...current,
+    startDate: candidate.startDate,
+    endDate: candidate.endDate,
+    headliners: ["Big Name"],
+    lineup: ["First Act", "Second Act", "Third Act"],
+  };
+  const kept = ["First Act", "Second Act"];
+  const observe = (lineup, changes = {}) =>
+    evaluateCandidate(stored, { ...candidate, headliners: ["Big Name"], lineup, ...changes });
+  const fields = ({ changes }) => changes.map(({ kind, before, after }) => [kind, after ?? before]);
+
+  const mixed = observe([...kept, "Newcomer"], { ticketStatus: "available" });
+  assert.deepEqual(
+    [mixed.publishable, mixed.reviewReasons, fields(mixed)],
+    [
+      true,
+      [],
+      [
+        ["artist_added", "Newcomer"],
+        ["ticket_status_changed", "available"],
+      ],
+    ],
+  );
+  // The next check finds only the missing act, and then it needs a decision.
+  const alone = observe(kept);
+  assert.deepEqual(
+    [alone.publishable, alone.reviewReasons, fields(alone)],
+    [false, ["Removals require confirmation"], [["artist_removed", "Third Act"]]],
+  );
+  // The warning of a page sequence already asks for a review of the additions.
+  const warning = "Agent review required before lineup-triggered provider activity";
+  const reviewed = observe([...kept, "Newcomer"], { warnings: [warning] });
+  assert.deepEqual(
+    [reviewed.reviewReasons, fields(reviewed)],
+    [[warning], [["artist_added", "Newcomer"]]],
+  );
+
+  for (const [reason, lineup, changes] of [
+    ["another spelling", [...kept, "Thrid Act"]],
+    ["a longer name", [...kept, "The Third Act and Friends"]],
+    ["another warning", [...kept, "Newcomer"], { warnings: ["Unclear page"] }],
+    ["a date correction", [...kept, "Newcomer"], { startDate: "2027-06-22" }],
+    ["another bill", ["Newcomer", "Stranger"]],
+    ["a changed billing", [...kept, "Newcomer"], { headliners: ["Third Act", "Big Name"] }],
+  ]) {
+    const held = observe(lineup, changes);
+    assert.equal(held.publishable, false, reason);
+    assert.ok(held.reviewReasons.includes("Removals require confirmation"), reason);
+    assert.ok(
+      fields(held).some(([kind]) => kind === "artist_removed"),
+      reason,
+    );
+  }
+});

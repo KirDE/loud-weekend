@@ -60,6 +60,8 @@ shows the removed acts and the link, and the audit entry of the decision keeps b
 - An act that changes from one list to the other also leaves a list. Approve that change first.
 - A draft that was saved without such a page ends as `CONFLICT` on approval and must be queued again.
 - A source that still names a removed act can add it again.
+- The admin console [lists acts](ingestion-health.md#acts-missing-from-the-official-pages) that the official pages no
+  longer name.
 
 ## Password sign-in limits
 

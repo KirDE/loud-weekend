@@ -68,6 +68,11 @@ export const adminTranslations = {
     lineupPageUnknown: "Not stated",
     lineupExcerptHelp:
       "These sources show only part of the official lineup. Announced acts can be missing.",
+    missingActs: "Published acts that the official pages no longer show",
+    missingActsHelp:
+      "Compare the page. If it shows the full lineup, remove the act in the festival editor and give this " +
+      "page as evidence. For another spelling, add an alias or join the two artists.",
+    actSpelledOnPage: "on the page: {name}",
     missingFacts: "Current editions without dates or lineup",
     datesMissing: "no dates",
     lineupMissing: "no lineup",
@@ -232,6 +237,12 @@ export const adminTranslations = {
     lineupPageUnknown: "Keine Angabe",
     lineupExcerptHelp:
       "Diese Quellen zeigen nur einen Teil des offiziellen Line-ups. Angekündigte Acts können fehlen.",
+    missingActs: "Veröffentlichte Acts, die auf den offiziellen Seiten fehlen",
+    missingActsHelp:
+      "Vergleiche die Seite. Zeigt sie das ganze Line-up, entferne den Act im Festival-Editor und gib " +
+      "diese Seite als Beleg an. Bei einer anderen Schreibweise ergänze einen Alias oder führe die beiden " +
+      "Einträge zusammen.",
+    actSpelledOnPage: "auf der Seite: {name}",
     missingFacts: "Aktuelle Ausgaben ohne Termin oder Line-up",
     datesMissing: "kein Termin",
     lineupMissing: "kein Line-up",
@@ -396,6 +407,11 @@ export const adminTranslations = {
     lineupPageUnknown: "Не указано",
     lineupExcerptHelp:
       "Эти источники показывают только часть официального лайнапа. Объявленных артистов может не хватать.",
+    missingActs: "Опубликованные артисты, которых больше нет на официальных страницах",
+    missingActsHelp:
+      "Сравните со страницей. Если на ней весь лайнап, удалите артиста в редакторе фестиваля и укажите эту " +
+      "страницу как подтверждение. Если это другое написание, добавьте псевдоним или объедините две записи.",
+    actSpelledOnPage: "на странице: {name}",
     missingFacts: "Текущие выпуски без дат или лайнапа",
     datesMissing: "нет дат",
     lineupMissing: "нет лайнапа",
