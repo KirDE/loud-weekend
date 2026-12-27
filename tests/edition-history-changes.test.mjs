@@ -8,8 +8,8 @@ import { LanguageProvider } from "../components/LanguageProvider.tsx";
 
 const officialUrl = "https://festival.example.test/";
 const artists = [
-  { id: "artist-a", name: "Act, With Comma" },
-  { id: "artist-b", name: "Second Act" },
+  { id: "artist-a", name: "Act, With Comma", formerArtists: [] },
+  { id: "artist-b", name: "Second Act", formerArtists: [{ id: "artist-b-former" }] },
 ];
 const diff = (candidateId, field, beforeValue, afterValue) => ({
   candidateId,
@@ -40,7 +40,14 @@ function readHistory(publications, diffs = []) {
       },
     },
     artist: {
-      findMany: async ({ where }) => artists.filter(({ id }) => where.id.in.includes(id)),
+      findMany: async ({ where }) => {
+        const [{ id: direct }, joined] = where.OR;
+        const former = joined.formerArtists.some.id.in;
+        return artists.filter(
+          ({ id, formerArtists }) =>
+            direct.in.includes(id) || formerArtists.some((artist) => former.includes(artist.id)),
+        );
+      },
     },
   };
   return readEditionHistory(database, "fixture", 2027, officialUrl);
@@ -83,7 +90,8 @@ test("each publication describes its own recorded changes once in every language
         { changes: [{ field: "endDate", after: "2027-06-12" }] },
         { source: "INGESTION" },
       ),
-      publication(["lineupDays"], {}, { affectedArtistIds: ["artist-b"] }),
+      // This record was joined into Second Act later.
+      publication(["lineupDays"], {}, { affectedArtistIds: ["artist-b-former"] }),
       publication(["lineup", "status"], { sourceCommit: "old" }, { source: "INGESTION" }),
     ],
     [
