@@ -20,6 +20,7 @@ const cookieAuthenticatedMutations = [
   "app/api/auth/register/route.ts",
   "app/api/auth/sessions/route.ts",
   "app/api/admin/route.ts",
+  "app/api/admin/festival-logos/route.ts",
   "app/api/admin/importer-recipes/route.ts",
   "app/api/admin/changes/[id]/route.ts",
   "app/api/admin/drafts/[id]/route.ts",

@@ -164,6 +164,7 @@ maintain() {
 | A fact is on another official page | `registerSource`, then a recipe draft and its selection |
 | A known festival has a wrong bill | A reviewed line-up change in the administration |
 | The festival is not in the catalogue | [`onboardFestival`](festival-onboarding.md) |
+| The festival has no logo, or a wrong one | [`POST /api/admin/festival-logos/`](db-logo-serving.md#publish-a-logo) |
 | The code cannot express the right result | A pull request, see below |
 
 After a change of the catalogue ask for a new check. Its review event offers the decision that was refused:
