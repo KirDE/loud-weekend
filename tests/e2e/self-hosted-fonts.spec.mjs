@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 test("a first visit contacts no other host", { tag: "@smoke" }, async ({ page, baseURL }) => {
   const foreign = [];
@@ -6,7 +7,8 @@ test("a first visit contacts no other host", { tag: "@smoke" }, async ({ page, b
     const { host, protocol } = new URL(request.url());
     if (/^https?:$/.test(protocol) && host !== new URL(baseURL).host) foreign.push(host);
   });
-  await page.goto("/de/");
+  await chooseLanguage(page, "de");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   await page.evaluate(() => document.fonts.ready.then(() => null));
   expect([...new Set(foreign)]).toEqual([]);
@@ -25,7 +27,8 @@ async function drawnFonts(page, selector) {
 }
 
 test("Latin text uses the downloaded typefaces", async ({ page }) => {
-  await page.goto("/de/submit/");
+  await chooseLanguage(page, "de");
+  await page.goto("/submit/");
   await expect.poll(() => drawnFonts(page, "h1")).toEqual(["Archivo Black"]);
   // The file names its optical size too: "DM Sans 9pt".
   await expect
@@ -46,7 +49,8 @@ for (const [path, selectors] of [
 ]) {
   test(`large Russian headings stay heavy without Cyrillic glyphs (${path})`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto(`/ru/${path}/`);
+    await chooseLanguage(page, "ru");
+    await page.goto(`/${path}/`);
     for (const selector of selectors) {
       const heading = page.locator(selector).first();
       await expect(heading).toHaveText(/\p{Script=Cyrillic}/u);

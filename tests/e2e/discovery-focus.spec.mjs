@@ -26,7 +26,7 @@ for (const theme of ["light", "dark"]) {
     page,
   }, info) => {
     await page.setViewportSize({ width: 960, height: 900 });
-    await page.goto("/en/");
+    await page.goto("/");
     const search = page.locator(".filterBar .search");
     await expect(search).toHaveAttribute("data-ready", "true");
     if (theme === "dark") await page.locator(".themeToggle").click();

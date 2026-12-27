@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -58,7 +59,8 @@ for (const [locale, copy] of Object.entries(locales)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const card = (name) =>
       page

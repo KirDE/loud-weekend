@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 const copy = {
   en: [
     "Playlist depth",
@@ -70,7 +71,8 @@ for (const [
                 },
         );
       });
-      await page.goto(`/${language}/planner/`);
+      await chooseLanguage(page, language);
+      await page.goto("/planner/");
       const depth = page.getByRole("combobox", { name: label });
       await expect(depth.locator("option")).toHaveCount(4);
       await depth.focus();

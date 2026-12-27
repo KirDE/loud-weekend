@@ -3,6 +3,7 @@ import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { campingDescriptionFields } from "../../lib/camping-fields.ts";
 import { publishCampingObservation } from "../../lib/catalog/camping-import.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient(),
   slug = "synthetic-reviewed-amenities";
@@ -76,7 +77,8 @@ for (const [lang, [heading, power, camping, unknown]] of Object.entries(copy))
   for (const width of [320, 1280])
     test(`${lang} qualified amenities and comparison at ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/${lang}/festivals/${slug}/`);
+      await chooseLanguage(page, lang);
+      await page.goto(`/festivals/${slug}/`);
       const panel = page.getByRole("region", { name: heading });
       await expect(panel.locator("dt")).toHaveCount(campingDescriptionFields.length);
       expect(
@@ -92,7 +94,7 @@ for (const [lang, [heading, power, camping, unknown]] of Object.entries(copy))
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
-      await page.goto(`/${lang}/`);
+      await page.goto("/");
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
       for (const name of ["Synthetic reviewed amenities", "Synthetic Fest"]) {
         await page

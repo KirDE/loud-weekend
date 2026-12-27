@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: {
@@ -103,7 +104,7 @@ test("mobile owner shares a private edition vote with an invited account and can
       });
       await context.addCookies([{ name: "festival_radar_session", value: secret, url: origin }]);
     }
-    await context.addCookies([{ name: "festival-radar-language", value: language, url: origin }]);
+    await chooseLanguage(context, language);
     const page = await context.newPage();
     try {
       await page.goto("/group-trips/");

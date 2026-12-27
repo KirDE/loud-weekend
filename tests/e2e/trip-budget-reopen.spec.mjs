@@ -5,7 +5,7 @@ const zloty = { currency: "PLN", people: 2, nights: 1, days: 1, ticket: 50000 };
 const pounds = { currency: "GBP", people: 1, nights: 1, days: 1, ticket: 2500 };
 
 async function openPlanner(page, tripBudgets) {
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.evaluate(
     ([key, value]) => localStorage.setItem(key, value),
     [storageKey, JSON.stringify({ tripBudgets })],
@@ -62,7 +62,7 @@ test("another tab replaces an open form only when it saves the same estimate", a
   await travel.fill("55");
 
   const otherPage = await context.newPage();
-  await otherPage.goto("/en/planner/");
+  await otherPage.goto("/planner/");
   const other = budgetSection(otherPage);
   await other.edition.selectOption("synthetic-west:2027");
   await other.ticket.fill("5");

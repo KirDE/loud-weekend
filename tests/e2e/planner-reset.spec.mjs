@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const key = "festival-radar-planner-v1";
 const saved = {
@@ -113,7 +114,8 @@ for (const locale of ["en", "de", "ru"]) {
       async ({ page }) => {
         const writes = await setup(page, signedIn);
         const t = copy[locale];
-        await page.goto(`/${locale}/planner/`);
+        await chooseLanguage(page, locale);
+        await page.goto("/planner/");
         const clear = page.getByRole("button", { name: t.clear, exact: true });
         await expect(clear).toBeEnabled();
         await clear.click();
@@ -172,7 +174,7 @@ test("local reset waits for explicit account synchronization to finish", async (
       },
     });
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const clear = page.getByRole("button", { name: copy.en.clear, exact: true });
   await page.getByRole("button", { name: copy.en.sync, exact: true }).click();
   await expect(clear).toBeDisabled();
@@ -184,7 +186,7 @@ test("local reset waits for explicit account synchronization to finish", async (
 
 test("undo merges the backup without removing selections made after reset", async ({ page }) => {
   await setup(page, false);
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("button", { name: copy.en.clear, exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: copy.en.reset, exact: true }).click();
   await expect.poll(() => state(page)).toEqual(empty);
@@ -207,7 +209,7 @@ test("backup, reset and undo include edition running orders without writing the 
   const current = "festival-radar-timetable-v1:synthetic-fest:2027";
   const archive = "festival-radar-timetable-v1:synthetic-fest:2026";
   const unrelated = "festival-radar-timetable-v1:settings";
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.evaluate(
     ({ current, archive, unrelated }) => {
       localStorage.setItem(current, '["show-1"]');
@@ -219,7 +221,7 @@ test("backup, reset and undo include edition running orders without writing the 
   await page.getByRole("button", { name: copy.en.clear, exact: true }).click();
   const dialog = page.getByRole("dialog");
   const otherTab = await page.context().newPage();
-  await otherTab.goto("/en/planner/");
+  await otherTab.goto("/planner/");
   const saveOrder = (picks) =>
     otherTab.evaluate(
       ([key, picks]) => localStorage.setItem(key, JSON.stringify(picks)),
@@ -271,7 +273,7 @@ test("backup, reset and undo include edition running orders without writing the 
 test("failed planner persistence keeps the local plan and running orders", async ({ page }) => {
   const writes = await setup(page, true);
   const runningOrder = "festival-radar-timetable-v1:synthetic-fest:2027";
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const clear = page.getByRole("button", { name: copy.en.clear, exact: true });
   await expect(clear).toBeEnabled();
   await page.evaluate((key) => localStorage.setItem(key, '["show-1"]'), runningOrder);
@@ -296,7 +298,7 @@ test("a failed running-order removal rolls back the entire reset", async ({ page
   const writes = await setup(page, false);
   const first = "festival-radar-timetable-v1:synthetic-fest:2026";
   const second = "festival-radar-timetable-v1:synthetic-fest:2027";
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   const clear = page.getByRole("button", { name: copy.en.clear, exact: true });
   await expect(clear).toBeEnabled();
   await page.evaluate(

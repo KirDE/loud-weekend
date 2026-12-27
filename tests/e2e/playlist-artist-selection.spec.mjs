@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -97,7 +98,8 @@ for (const [
     await page.route("**/api/spotify/selection-playlist", (route) =>
       route.fulfill({ status: 429, json: { error: "Synthetic quota" } }),
     );
-    await page.goto(`/${language}/planner/`);
+    await chooseLanguage(page, language);
+    await page.goto("/planner/");
     await page.getByText(choose, { exact: true }).click();
     const picker = page.locator(".playlistArtistPicker");
     await expect(picker.getByRole("checkbox")).toHaveCount(3);
@@ -163,7 +165,7 @@ test("undo restores pre-reset exclusions without discarding new choices", async 
         }),
       );
   });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("button", { name: "Clear local data" }).click();
   await page.getByRole("button", { name: "Reset local plan" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
@@ -240,7 +242,8 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
         await route.fulfill({ json: { playlistUrl: url, trackCount: 1, unresolved } });
       }
     });
-    await page.goto(`/${language}/planner/`);
+    await chooseLanguage(page, language);
+    await page.goto("/planner/");
     await page.getByText(choose, { exact: true }).click();
     const artist = page.locator(".playlistArtistPicker").getByRole("checkbox", { name: first });
     const festival = page.getByRole("checkbox", { name: "Synthetic West", exact: true });

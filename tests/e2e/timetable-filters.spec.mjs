@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 test("published days and stages can be filtered without hiding cancellations or inventing overlaps", async ({
   browser,
@@ -101,7 +102,8 @@ test("published days and stages can be filtered without hiding cancellations or 
       const context = await browser.newContext({ viewport: { width: 320, height: 720 } });
       try {
         const page = await context.newPage();
-        await page.goto(`/${lang}/festivals/synthetic-west/`);
+        await chooseLanguage(page, lang);
+        await page.goto("/festivals/synthetic-west/");
         const timetable = page.getByRole("region", { name: title, exact: true });
         await expect(timetable.getByText("First Fixture", { exact: true })).toBeVisible();
         const first = timetable.getByRole("listitem").filter({ hasText: "First Fixture" });
@@ -158,7 +160,7 @@ test("published days and stages can be filtered without hiding cancellations or 
     expect(await planPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       320,
     );
-    await planPage.goto("/en/festivals/synthetic-west/");
+    await planPage.goto("/festivals/synthetic-west/");
     await expect(
       runningOrder.getByText("Verified overlap: First Fixture / Overlap Fixture"),
     ).toBeVisible();

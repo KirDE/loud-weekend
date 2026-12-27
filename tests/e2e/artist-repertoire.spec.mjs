@@ -2,6 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -83,7 +84,8 @@ for (const [language, t] of Object.entries(copy)) {
       },
     );
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${language}/artists/${slug}/`);
+    await chooseLanguage(page, language);
+    await page.goto(`/artists/${slug}/`);
     const section = page.getByRole("region", { name: t.region });
     await expect(section.getByRole("listitem")).toHaveCount(4);
     await expect(section.getByRole("listitem").nth(2)).toHaveText(longTitle + t.missing);
@@ -131,7 +133,7 @@ for (const [language, t] of Object.entries(copy)) {
     await close.press("Enter");
     await expect(player).toHaveCount(0);
 
-    await page.goto(`/${language}/artists/sample-artist/`);
+    await page.goto("/artists/sample-artist/");
     await expect(section.getByText(t.none)).toBeVisible();
     await expect(section.getByRole("list")).toHaveCount(0);
   });

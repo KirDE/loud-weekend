@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const storageKey = "festival-radar-planner-v1";
 const labels = {
@@ -59,7 +60,8 @@ for (const [locale, t] of Object.entries(labels)) {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${locale}/`);
+    await chooseLanguage(page, locale);
+    await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const cards = page.locator(".festivalCard");
     const total = await cards.count();
@@ -129,7 +131,7 @@ test("each active filter can be removed on its own until festivals match again",
     },
     { key: storageKey, savedFilters: saved },
   );
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const cards = page.locator(".festivalCard");
   const empty = page.locator(".empty");

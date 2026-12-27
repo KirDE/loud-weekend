@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -62,7 +63,8 @@ for (const [lang, [report, source, send, received]] of Object.entries(labels)) {
       "festivals/synthetic-fest/2027",
       "artists/sample-artist",
     ]) {
-      await page.goto(`/${lang}/${path}/`);
+      await chooseLanguage(page, lang);
+      await page.goto(`/${path}/`);
       const form = page.locator(".correctionReport");
       await form.getByText(report, { exact: true }).click();
       await form.getByLabel(source).fill("https://festival.example.test/lineup");
@@ -194,7 +196,7 @@ test("correction intake accepts an artist with a cancelled appearance and no pub
   const appearance = await db.lineupEntry.findFirstOrThrow({ where: { artistId: artist.id } });
   await db.lineupEntry.update({ where: { id: appearance.id }, data: { status: "CANCELLED" } });
   try {
-    expect((await page.request.get("/en/artists/second-artist/")).status()).toBe(404);
+    expect((await page.request.get("/artists/second-artist/")).status()).toBe(404);
     const response = await page.request.post("/api/corrections", {
       headers: { origin: baseURL, "x-real-ip": "192.0.2.25" },
       data: {

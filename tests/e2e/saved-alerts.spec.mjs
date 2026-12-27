@@ -1,5 +1,6 @@
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const db = createPrismaClient();
 const email = "saved-alerts@example.test";
@@ -57,7 +58,7 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
     ),
   );
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("link", { name: "Alerts for my saved festivals" }).click();
   await page.waitForURL("**/notifications/");
 
@@ -119,7 +120,8 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
     ["ru", "Уведомления о моих сохранённых фестивалях"],
     ["en", "Alerts for my saved festivals"],
   ]) {
-    await page.goto(`/${language}/notifications/`);
+    await chooseLanguage(page, language);
+    await page.goto("/notifications/");
     await page.locator(".languagePicker select").selectOption(language);
     const form = page.getByRole("region", { name: title });
     await expect(form.getByRole("checkbox")).toHaveCount(14);

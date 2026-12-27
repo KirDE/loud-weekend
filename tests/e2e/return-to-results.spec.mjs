@@ -51,7 +51,7 @@ test.afterAll(async () => {
 test("the comparison and the expanded list are kept for a returning visitor", async ({ page }) => {
   // Four routes may have to be compiled first.
   test.slow();
-  await page.goto("/en/");
+  await page.goto("/");
   const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const cards = page.locator(".festivalCard");
@@ -92,7 +92,6 @@ test("the comparison and the expanded list are kept for a returning visitor", as
   await page.goBack();
   await expectSameResults();
 
-  // The site header leads to the same page without the language prefix.
   await openLateCard();
   await page.getByRole("banner").getByRole("link", { name: "Festivals", exact: true }).click();
   await expectSameResults();
@@ -106,7 +105,7 @@ test("the comparison and the expanded list are kept for a returning visitor", as
 
 test("a festival opens at its top at once and Back returns to the same card", async ({ page }) => {
   test.slow();
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   // Smooth scrolling is on: with reduced motion this test would prove nothing.
   await expect(page.locator("html")).toHaveCSS("scroll-behavior", "smooth");
@@ -139,7 +138,7 @@ test("a festival opens at its top at once and Back returns to the same card", as
 
 test("clearing local data in the planner also removes the kept results", async ({ page }) => {
   test.slow();
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   const cards = page.locator(".festivalCard");
   await page
@@ -154,13 +153,13 @@ test("clearing local data in the planner also removes the kept results", async (
   const stored = () => page.evaluate(() => JSON.stringify({ ...sessionStorage }));
   await expect.poll(stored).toContain("Return Fixture");
 
-  await page.goto("/en/planner/");
+  await page.goto("/planner/");
   await page.getByRole("button", { name: "Clear local data", exact: true }).click();
   await page.getByRole("button", { name: "Reset local plan", exact: true }).click();
   await expect(page.getByText("Local plan reset.")).toBeVisible();
   expect(await stored()).not.toMatch(/return.fixture/i);
 
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   await expect(cards).toHaveCount(48);
   await expect(page.locator(".compareHeading")).toHaveCount(0);

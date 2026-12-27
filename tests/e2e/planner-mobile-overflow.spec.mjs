@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 for (const width of [320, 375, 390]) {
   test(`lineup builder stays inside the mobile page at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/en/planner/");
+    await page.goto("/planner/");
 
     const heading = page.getByRole("heading", { level: 2, name: "Build your lineup" });
     await expect(heading).toBeVisible();
@@ -38,7 +39,8 @@ for (const width of [320, 375, 390]) {
 
 test("the German calendar heading is readable as a whole on narrow phones", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.goto("/de/planner/");
+  await chooseLanguage(page, "de");
+  await page.goto("/planner/");
   const heading = page.getByRole("heading", { level: 2, name: "Festivalkalender" });
   await expect(heading).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => null));
@@ -74,7 +76,8 @@ for (const [locale, widths] of [
           JSON.stringify({ favoriteFestivals: ["synthetic-fest"] }),
         );
       });
-      await page.goto(`/${locale}/planner/`);
+      await chooseLanguage(page, locale);
+      await page.goto("/planner/");
       const row = page.locator(".planList article").first();
       const attendance = row.getByRole("combobox");
       await expect(attendance).toBeEnabled();

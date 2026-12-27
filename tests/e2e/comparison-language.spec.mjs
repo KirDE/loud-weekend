@@ -21,7 +21,7 @@ async function openComparison(page, savedFilters) {
     (planner) => localStorage.setItem("festival-radar-planner-v1", planner),
     JSON.stringify({ savedFilters }),
   );
-  await page.goto("/en/");
+  await page.goto("/");
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   for (const name of ["Synthetic Fest", "Synthetic West"]) await compare(page, name);
 }

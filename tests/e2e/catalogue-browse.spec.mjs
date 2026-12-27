@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
@@ -29,7 +30,8 @@ const labels = {
 for (const [lang, labelsForLocale] of Object.entries(labels)) {
   test(`browse real catalogue sections at 320px (${lang})`, async ({ page, request }) => {
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${lang}/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/");
     const browse = page
       .getByRole("navigation")
       .getByRole("link", { name: labelsForLocale.browse, exact: true });
@@ -43,7 +45,7 @@ for (const [lang, labelsForLocale] of Object.entries(labels)) {
       ).toBeVisible();
     }
     const directory = page.locator(".catalogueBrowse");
-    for (const path of ["/countries/de/", "/months/06/", `/${lang}/editions/2027/`]) {
+    for (const path of ["/countries/de/", "/months/06/", "/editions/2027/"]) {
       await expect(directory.locator(`a[href="${path}"]`)).toHaveCount(1);
       expect((await request.get(path)).status()).toBe(200);
     }
@@ -64,7 +66,7 @@ for (const [lang, labelsForLocale] of Object.entries(labels)) {
     const season = directory.getByRole("link", { name: "2027", exact: true });
     await season.focus();
     await season.press("Enter");
-    await expect(page).toHaveURL(`/${lang}/editions/2027/`);
+    await expect(page).toHaveURL("/editions/2027/");
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
   });
 }

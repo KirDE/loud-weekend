@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const copy = {
   en: {
@@ -34,32 +35,28 @@ for (const [lang, t] of Object.entries(copy)) {
   test(`localized About and keyboard-operable FAQ (${lang})`, async ({ page }) => {
     test.slow();
     await page.setViewportSize({ width: 320, height: 850 });
-    await page.goto(`/${lang}/submit/`);
+    await chooseLanguage(page, lang);
+    await page.goto("/submit/");
     await page.getByRole("navigation").getByRole("link", { name: t.about, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/${lang}/about/$`), firstVisit);
+    await expect(page).toHaveURL(/\/about\/$/, firstVisit);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.heading);
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
       "href",
-      `https://loudweekend.eu/${lang}/about/`,
+      "https://loudweekend.eu/about/",
     );
     await expect(
       page.getByRole("contentinfo").getByRole("link", { name: t.source }),
     ).toHaveAttribute("href", "https://github.com/KirDE/loud-weekend");
     await page.locator(".siteInformation").getByRole("link", { name: t.faq }).click();
-    await expect(page).toHaveURL(new RegExp(`/${lang}/faq/$`), firstVisit);
+    await expect(page).toHaveURL(/\/faq\/$/, firstVisit);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.faq);
-    for (const alt of ["en", "de", "ru"]) {
-      await expect(page.locator(`link[rel="alternate"][hreflang="${alt}"]`)).toHaveAttribute(
-        "href",
-        `https://loudweekend.eu/${alt}/faq/`,
-      );
-    }
+    await expect(page.locator("link[hreflang]")).toHaveCount(0);
     const summary = page.locator(".siteInformation summary").filter({ hasText: t.calendar });
     const link = page.getByRole("link", { name: t.planner });
     await expect(link).toHaveCount(0);
     await summary.focus();
     await summary.press("Enter");
-    await expect(link).toHaveAttribute("href", `/${lang}/planner/`);
+    await expect(link).toHaveAttribute("href", "/planner/");
     await expect(page.locator(".siteInformation")).toHaveAttribute("lang", lang);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
@@ -69,7 +66,7 @@ for (const [lang, t] of Object.entries(copy)) {
 
 /** Clicks until the page answers. At that moment React has not yet hydrated the head of the document. */
 function clickEarly(selector) {
-  if (location.pathname !== "/de/submit/") return;
+  if (location.pathname !== "/submit/") return;
   const click = () => {
     const link = document.querySelector(selector);
     let unanswered = !link;
@@ -92,14 +89,14 @@ for (const area of ["header", "footer"]) {
     test.slow();
     const expectHead = async (path, heading) => {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading, firstVisit);
-      const tags = page.locator('title, link[rel="canonical"], link[hreflang]');
-      const links = ["de", "en", "en", "de", "ru"].map((lang) => `${site}/${lang}/${path}/`);
+      const tags = page.locator('title, link[rel="canonical"]');
       await expect
         .poll(() => tags.evaluateAll((nodes) => nodes.map((n) => n.href ?? n.textContent).sort()))
-        .toEqual([`${heading} · Loud Weekend`, ...links].sort());
+        .toEqual([`${heading} · Loud Weekend`, `${site}/${path}/`].sort());
     };
-    await page.addInitScript(clickEarly, `${area} a[href="/de/about/"]`);
-    await page.goto("/de/submit/", { waitUntil: "commit" });
+    await page.addInitScript(clickEarly, `${area} a[href="/about/"]`);
+    await chooseLanguage(page, "de");
+    await page.goto("/submit/", { waitUntil: "commit" });
     await expectHead("about", copy.de.heading);
 
     // A later click stays in the same document.
@@ -113,14 +110,14 @@ for (const area of ["header", "footer"]) {
   });
 }
 
-test("unsupported information locale is not indexed as a translated page", async ({ request }) => {
+test("an address with an unknown language is not a page", async ({ request }) => {
   expect((await request.get("/fr/faq/")).status()).toBe(404);
 });
 
-test("information copy follows language changes and reload without changing SEO alternates", async ({
+test("information copy follows language changes and reload at the same address", async ({
   page,
 }) => {
-  await page.goto("/en/faq/");
+  await page.goto("/faq/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.en.faq);
   await page
     .getByRole("contentinfo")
@@ -130,10 +127,10 @@ test("information copy follows language changes and reload without changing SEO 
   await expect(page.locator(".siteInformation")).toHaveAttribute("lang", "de");
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     "href",
-    "https://loudweekend.eu/en/faq/",
+    "https://loudweekend.eu/faq/",
   );
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.de.faq);
-  await page.goto("/en/about/");
+  await page.goto("/about/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(copy.de.heading);
 });

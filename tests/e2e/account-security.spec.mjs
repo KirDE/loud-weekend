@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { expect as defaultExpect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 // The development server compiles every route on its first request.
 const expect = defaultExpect.configure({ timeout: 20_000 });
@@ -74,7 +75,7 @@ test("an account owner adds and removes a passkey, changes the password and ends
 
   // The first compilation of the route may take longer than the menu waits for the session.
   expect((await context.request.get("/api/auth/me/")).status()).toBe(200);
-  await page.goto("/en/about/");
+  await page.goto("/about/");
   await page.getByRole("button", { name: user.email }).click();
   await page.getByRole("link", { name: "Sign-in and security" }).click();
   const security = page.getByRole("region", { name: "Sign-in and security" });
@@ -164,7 +165,8 @@ test("changes of the sign-in methods need the own origin, a session and a recent
     ["de", "Melde dich ab und erneut an, bevor du deine Anmeldung änderst."],
     ["ru", "Чтобы изменить способы входа, выйдите и войдите снова."],
   ]) {
-    await page.goto(`/${language}/account-data/`);
+    await chooseLanguage(page, language);
+    await page.goto("/account-data/");
     await page.getByRole("button", { name: /Google/ }).click();
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(message);
   }
@@ -220,7 +222,8 @@ test("registration refuses passwords over 72 bytes and says that a lost one cann
   page,
 }) => {
   const email = `${prefix}${randomUUID()}@example.test`;
-  await page.goto("/ru/about/");
+  await chooseLanguage(page, "ru");
+  await page.goto("/about/");
   await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
   await page.getByRole("tab", { name: "Создать аккаунт" }).click();
   await page.getByLabel("Эл. почта").fill(email);

@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 
 // Synthetic South has no ticket link, playlist or setlist link.
 const pages = [
-  { path: "/en/festivals/synthetic-south/", blocks: 3 },
-  { path: "/en/festivals/synthetic-south/2027/", blocks: 1 },
+  { path: "/festivals/synthetic-south/", blocks: 3 },
+  { path: "/festivals/synthetic-south/2027/", blocks: 1 },
 ];
 
 for (const theme of ["light", "dark"]) {

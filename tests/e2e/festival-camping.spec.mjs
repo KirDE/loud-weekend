@@ -5,6 +5,7 @@ import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { editionKey } from "../../lib/catalog/freshness.ts";
 import { readSitemapPublications } from "../../lib/catalog/sitemap-publications.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const year = 2027;
 const slug = "browser-camping-fixture";
@@ -84,7 +85,7 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
   const regionOf = (page, lang = "en") => page.getByRole("region", { name: headings[lang] });
   try {
     const page = await browser.newPage();
-    for (const path of [`/en/festivals/${slug}/`, `/festivals/${slug}/${year}/`]) {
+    for (const path of [`/festivals/${slug}/`, `/festivals/${slug}/${year}/`]) {
       await page.goto(path);
       await expect(regionOf(page)).toHaveCount(0);
     }
@@ -95,7 +96,8 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
       const context = await browser.newContext({ viewport: { width: 320, height: 760 } });
       try {
         const small = await context.newPage();
-        for (const path of [`/${lang}/festivals/${slug}/`, `/festivals/${slug}/${year}/`]) {
+        await chooseLanguage(small, lang);
+        for (const path of [`/festivals/${slug}/`, `/festivals/${slug}/${year}/`]) {
           await small.goto(path);
           await expect(small.locator("html")).toHaveAttribute("lang", lang);
           const panel = regionOf(small, lang);
@@ -109,7 +111,7 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
             await small.evaluate(() => document.documentElement.scrollWidth),
           ).toBeLessThanOrEqual(320);
         }
-        await small.goto(`/${lang}/festivals/synthetic-fest/`);
+        await small.goto("/festivals/synthetic-fest/");
         await expect(regionOf(small, lang)).toHaveCount(0);
       } finally {
         await context.close();
@@ -133,7 +135,7 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
       edition: createdAt,
     });
     for (const [other, dates] of before) if (other !== key) expect(after.get(other)).toEqual(dates);
-    await page.goto(`/en/festivals/${slug}/`);
+    await page.goto(`/festivals/${slug}/`);
     await expect(regionOf(page).locator('time[datetime="2027-07-27"]')).toBeVisible();
 
     await db.festivalEdition.update({

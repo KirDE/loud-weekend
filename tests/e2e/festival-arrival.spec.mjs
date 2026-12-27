@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 const headings = {
   en: "Venue and arrival",
@@ -90,7 +91,8 @@ test("arrival details come from reviewed rows for the exact edition and organize
       const context = await browser.newContext({ viewport: { width: 320, height: 740 } });
       try {
         const page = await context.newPage();
-        await page.goto(`/${locale}/festivals/${slug}/`);
+        await chooseLanguage(page, locale);
+        await page.goto(`/festivals/${slug}/`);
         const panel = page.getByRole("region", { name: heading });
         await expect(panel.locator("dd")).toHaveCount(1);
         const cityMap = page.getByRole("link", { name: mapLabels[locale].city });
@@ -200,7 +202,8 @@ test("arrival details come from reviewed rows for the exact edition and organize
               ),
             );
             const routePage = await device.newPage();
-            await routePage.goto(`/${locale}/festivals/${slug}/2030/`);
+            await chooseLanguage(routePage, locale);
+            await routePage.goto(`/festivals/${slug}/2030/`);
             const link = routePage.locator('a[href*="google.com/maps/dir/"]');
             await expect(link).toContainText("Chosen origin");
             const destination = new URL(await link.getAttribute("href"));

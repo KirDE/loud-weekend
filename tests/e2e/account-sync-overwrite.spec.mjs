@@ -27,7 +27,7 @@ async function createAccount(playwright, baseURL) {
       await page.context().clearCookies();
       const login = await page.request.post("/api/auth/login/", { headers, data: credentials });
       expect(login.ok()).toBe(true);
-      await page.goto("/en/planner/");
+      await page.goto("/planner/");
     },
     dispose: () => request.dispose(),
   };

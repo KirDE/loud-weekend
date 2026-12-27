@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mapLoad } from "../support/map-load.mjs";
+import { chooseLanguage } from "../support/browser-language.mjs";
 
 test.use({ serviceWorkers: "block" });
 
@@ -46,7 +47,8 @@ async function openDiscovery(page, lang) {
   });
   const t = labels[lang];
   await page.setViewportSize({ width: t.width, height: 844 });
-  await page.goto(`/${lang}/`);
+  await chooseLanguage(page, lang);
+  await page.goto("/");
   await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
   const map = page.locator(".festivalLocationMap");
   const contexts = () => page.evaluate(() => window.mapContexts.length);
