@@ -7,7 +7,9 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { validDateRequest } from "../scripts/date-review-command.mjs";
-import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
+import { eventPrompt } from "../lib/ingestion/import-event-instructions.ts";
+import { agentReply } from "./support/import-agent.mjs";
+import { receiveEvent } from "../scripts/import-event-receiver.mjs";
 import { runDateReviewClient, runLineupClient } from "../scripts/lineup-review-client.mjs";
 import { readLineupRequest } from "../scripts/lineup-review-command.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
@@ -204,7 +206,7 @@ test("a current date event uses the opted-in client and one exact Gateway admiss
     receiveEvent(payload, receiver, {
       fetch: async (url) => {
         assert.deepEqual(JSON.parse(url.searchParams.get("event")), payload);
-        return Response.json({ ready, obsolete: !ready });
+        return agentReply(url, { ready, obsolete: !ready });
       },
       lineupToolAvailable: async () => available,
       submit: async (params) => {
@@ -370,7 +372,7 @@ test("lineup admission checks readiness, suppresses replays and separates failur
     return receiveEvent(payload, receiver, {
       fetch: async (url) => {
         assert.deepEqual(JSON.parse(url.searchParams.get("event")), payload);
-        return Response.json(readiness);
+        return agentReply(url, readiness);
       },
       lineupToolAvailable: async () => {
         checks++;
@@ -395,7 +397,7 @@ test("lineup admission checks readiness, suppresses replays and separates failur
     { ...failure, eventId: "c".repeat(64), notice: "recipeEditionDatesMismatch" },
     { ready: true },
   );
-  assert.equal(checks, 2);
+  assert.equal(checks, 3);
   assert.equal(sent.length, 3);
   assert.equal(sent[0].idempotencyKey, "festival-import-" + event.eventId);
   assert.equal(sent[0].threadId, receiver.threadId);
@@ -846,7 +848,7 @@ test("whole-candidate review carries every changed field under the same restrict
   );
   const sent = [];
   const dependencies = {
-    fetch: async () => Response.json({ ready: true }),
+    fetch: async (url) => agentReply(url),
     lineupToolAvailable: async () => true,
     submit: async (params) => {
       sent.push(params);
@@ -912,6 +914,10 @@ test("complete candidate hold accepts policy-only reasons and cannot approve fac
   assert.match(prompt, /candidate-complete-inspect/u);
   assert.match(prompt, /candidate-complete-hold/u);
   assert.doesNotMatch(prompt, /candidate-approve|confirm-date-correction/u);
+  // A misspelled name in the catalogue is work for the agent. It comes before any hold.
+  const correction = prompt.indexOf("If the catalogue misspells the act, correct its name.");
+  assert.ok(correction > 0 && correction < prompt.indexOf("Record the hold only"));
+  assert.match(prompt, /record no hold/u);
 });
 
 test("whole-candidate warning holds use the existing protected transport without date approval", () => {

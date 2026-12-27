@@ -959,10 +959,11 @@ wire limit. Submit only public-source captures, not credentials or private data.
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
   if the slot is still unchanged. The receipt alone proves only scheduling.
-- `recheckSource` moves the next cadence slot of a healthy source to now, for example
+- `recheckSource` moves the next cadence slot of a healthy source forward, for example
   after a new artist alias or a confirmed separate act. Supply `sourceId` and a short
   `reason`. The selected program stays, and the ordinary due worker makes the check. A
-  lease, a pause, a failed last check or a check in the last ten minutes answers 409.
+  source is checked at once, or ten minutes after its last check. `scheduledAt` names the
+  time. A lease, a pause or a failed last check answers 409.
 - `moveSource` follows an official page of a current or
   [still hidden](festival-onboarding.md) edition to a new address. Supply `sourceId`,
   `editionId`, the registered `expectedUrl`, the new `url` and a short

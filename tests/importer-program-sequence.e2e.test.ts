@@ -1942,9 +1942,7 @@ test("a healthy source can be checked again without another selection", async (t
       { operation: "recheckSource", sourceId: scope.sourceId, reason: "A new artist alias" },
       actorId,
     );
-  const justNow = new Date();
   for (const refused of [
-    { lastAttemptAt: justNow, lastSuccessAt: justNow },
     { lastError: "fetch_error", failureStartedAt: checkedAt, consecutiveFailures: 1 },
     { leaseOwner: "other", leaseExpiresAt: nextRunAt },
   ]) {
@@ -1970,6 +1968,17 @@ test("a healthy source can be checked again without another selection", async (t
   assert.equal(await db.adminAuditEntry.count({ where: { id: receipt.auditId } }), 1);
   // The source is due now, so there is nothing more to request.
   await assert.rejects(ask(), RecipeSelectionConflictError);
+
+  // Right after a check the request is accepted, and the site gets its pause of ten minutes.
+  const justNow = new Date();
+  await db.festivalSource.update({
+    where,
+    data: { ...healthy, lastAttemptAt: justNow, lastSuccessAt: justNow },
+  });
+  const waiting = new Date(justNow.getTime() + 600_000).toISOString();
+  assert.equal((await ask()).scheduledAt, waiting);
+  // A repeated request does not move it.
+  assert.equal((await ask()).scheduledAt, waiting);
 });
 
 for (const billed of ["headliners", "lineup"] as const) {

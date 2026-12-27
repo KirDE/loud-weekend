@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rosterNameConflicts } from "../lib/ingestion/recipes/roster-name-conflicts.ts";
-import { eventPrompt } from "../scripts/import-event-receiver.mjs";
+import { eventPrompt } from "../lib/ingestion/import-event-instructions.ts";
 import { executeDateRequest } from "../scripts/date-review-command.mjs";
 
 const artist = (id, name, options = {}) => ({

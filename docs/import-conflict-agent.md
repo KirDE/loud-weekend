@@ -5,8 +5,8 @@ dedicated restricted SSH key. The Gateway stays private and nothing polls it.
 
 `GET /api/ingestion/agent/?mode=event&event=<identifier-only JSON>` tells the receiver whether an event is
 still current. It needs the random `IMPORT_AGENT_SECRET` as Bearer token (at least 32 characters) and is
-disabled without it. It returns readiness only, no case details. All other commands of this address belonged
-to the retired importer and answer 410. Decisions go through the
+disabled without it. It returns readiness and the [instructions](#instructions-of-an-event), no case details.
+All other commands of this address belonged to the retired importer and answer 410. Decisions go through the
 [recipe API](ingestion-persistence.md#administrator-recipe-api) and the scoped review commands below.
 
 ## Outbox and transport
@@ -50,16 +50,27 @@ and retries through the existing importer tick after 15 minutes, without any mod
 
 Install `scripts/import-event-receiver.mjs` on the OpenClaw host with a private
 configuration: stateDir, apiConfig (existing protected API credentials), agentId,
-sessionKey, to, threadId, accountId, runbook and openclaw executable. Its SSH key
+sessionKey, to, threadId, accountId, runbook (a file path or an HTTPS address) and openclaw executable. Its SSH key
 MUST be authorized with `restrict,command="/usr/bin/flock -w 25 ABS_LOCK /usr/bin/node ABS_RECEIVER ABS_PRIVATE_CONFIG"`.
 Never authorize this key for an unrestricted shell. The receiver accepts only
 bounded identifier-only events and a non-model connectivity probe. It verifies
-the exact live case over the protected API before submitting a fixed prompt
-and fixed topic destination. Durable local receipts and a stable Gateway admission
+the exact live case over the protected API before submitting the instructions
+of the release to a fixed topic destination. Durable local receipts and a stable Gateway admission
 idempotency key suppress delivery replays. A rejected/missing API or active lease
 never launches a model. Do not add standing Gateway jobs.
 
 An acknowledgement of the receiver means accepted by the Gateway, not that the review is complete.
+
+### Instructions of an event
+
+The release writes what the agent is asked to do: `lib/ingestion/import-event-instructions.ts`. The receiver gets
+the text with the readiness reply, so a release changes it without a copy on another host. The text contains the
+identifiers of the event and paths, never page text, names or reports. A reply without instructions for exactly this
+event starts no run, and the event is sent again later.
+
+The receiver sends the number of its version. `GET /api/health/import-receiver/` compares the last one with
+`importReceiverVersion` and answers 503 with `outdated` when the file on the agent's host must be replaced. Raise the
+number only for a change that needs a new receiver. Version 1 sent no number and holds instructions of its own.
 
 ### Recipe collection failures
 
@@ -157,6 +168,7 @@ maintain() {
 
 | Cause | What to do |
 | --- | --- |
+| The catalogue misspells an act | [Correct its name](#correct-the-name-of-an-act) |
 | Another spelling of a stored act | `maintain scripts/add-artist-aliases.mjs --slug=… --alias=… --actor=… --evidence=…` ([rules](../README.md#verified-artist-aliases)) |
 | Two acts with nearly the same name | `maintain scripts/near-artist-names.mjs --name=… --separate-from=… --actor=… --evidence=…` ([rules](../README.md#names-that-nearly-match)) |
 | The parser or verifier misread the page | [Correct it](openclaw-lineup-review.md#judge-and-correct-an-observation) with `revise-inspect` and `revise-apply` |
@@ -168,7 +180,8 @@ maintain() {
 | The festival has no logo, or a wrong one | [`POST /api/admin/festival-logos/`](db-logo-serving.md#publish-a-logo) |
 | The code cannot express the right result | A pull request, see below |
 
-After a change of the catalogue ask for a new check. Its review event offers the decision that was refused:
+After a change of the catalogue ask for a new check. Its review event offers the decision that was refused. Right
+after a check the source waits ten minutes; `scheduledAt` in the answer names the time:
 
 ```bash
 operator POST /api/admin/importer-recipes/ <<<'{"operation":"recheckSource","sourceId":"…","reason":"…"}'
@@ -176,6 +189,22 @@ operator POST /api/admin/importer-recipes/ <<<'{"operation":"recheckSource","sou
 
 A corrected parser or another selection has its own `scheduleFirstCheck`. Read the edition back after the
 publication. One case can need several of these steps.
+
+### Correct the name of an act
+
+Compare the festival page with the act's own official site first. Then save the correct name and approve the change.
+The old spelling stays as an alias, and the address of the page does not change.
+
+```bash
+operator GET '/api/admin/?resourceKind=ARTIST&resourceKey=<slug>'   # the current revision
+operator POST /api/admin/ <<<'{"resourceKind":"ARTIST","resourceKey":"<slug>","baseRevision":0,"values":{"canonicalName":"…"}}'
+operator GET /api/admin/   # the entry in "changes" with the draftId of the answer
+operator POST /api/admin/changes/<change id>/ <<<'{"decision":"approve"}'
+```
+
+A name that belongs to another act is refused.
+
+### Change the code
 
 For a pull request read [AGENTS.md](../AGENTS.md), work in a branch or a fork, add a test that fails without
 the change and describe the case in English. Green checks and a review of the last commit come before the
