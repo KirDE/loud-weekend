@@ -222,7 +222,7 @@ export async function planProgramRosterAdditions(
     return unproven;
   const finality = await tx.festivalEdition.findUnique({
     where: { id: baseline.editionId, recordState: "CURRENT", year: baseline.year },
-    select: { completeness: true, finalLineupFingerprint: true },
+    select: { finalLineupFingerprint: true },
   });
   if (!finality) return changed;
   if (finalLineupBlocksAdditions(finality)) return unsupported;

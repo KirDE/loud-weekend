@@ -64,9 +64,7 @@ function fixture({ identities = artists, newer = false, final = false } = {}) {
     artist: { findMany: async () => identities },
     festivalEdition: {
       findUnique: async () =>
-        final
-          ? { completeness: "COMPLETE", finalLineupFingerprint: "locked" }
-          : { completeness: "PARTIAL", finalLineupFingerprint: null },
+        final ? { finalLineupFingerprint: "locked" } : { finalLineupFingerprint: null },
     },
     editionProvenance: {
       findFirst: async ({ where }) => {

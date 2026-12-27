@@ -14,13 +14,21 @@ import spotify_auth
 import youtube_music_transfer
 
 spotify_auth.auth_headers = lambda: {}
+spotify_auth.load_tokens = lambda: {"scope": "ugc-image-upload"}
 youtube_music_transfer.youtube_data_api_headers = lambda *args: {}
+covers = []
 
 
 def request(method, url, **kwargs):
-    if method != "GET":
+    if url.endswith(("/images", "/playlistImages")):
+        if method != "GET":
+            covers.append({"id": "c", "url": "https://c.test/", "snippet": {"type": "hero"}})
+            value = covers[-1]
+        else:
+            value = covers if "spotify.com" in url else {"items": covers}
+    elif method != "GET":
         raise AssertionError("Provider writes are forbidden in this read-back fixture")
-    if "spotify.com" in url:
+    elif "spotify.com" in url:
         value = {"items": [{"item": {"uri": "spotify:track:" + "b" * 22}}], "next": None}
     elif url.endswith("channels"):
         value = {"items": [{"id": "owner"}], "pageInfo": {"totalResults": 1}}

@@ -1,7 +1,8 @@
 import { AdminResourceKind, Prisma, type PrismaClient } from "@prisma/client";
 import { AdminRequestError, catalogueConflict } from "../admin-request-error.ts";
-import { requestedProviders } from "./playlist-provider-scope.ts";
+import { playlistProviders, requestedProviders } from "./playlist-provider-scope.ts";
 import { enqueuePlaylistRefresh } from "./playlist-queue.ts";
+import { createPlaylistRequest } from "./publication-effects.ts";
 
 /**
  * Queue the playlists of a line-up that is already published. Each provider works on the newest job of an
@@ -34,9 +35,13 @@ export function requestPlaylistRefresh(
       const jobs = await tx.catalogPlaylistRefresh.findMany({
         where: { festivalSlug, publication: lineup },
         orderBy: [{ publication: { createdAt: "desc" } }, { id: "desc" }],
-        select: { id: true, status: true, publication: { select: { evidence: true } } },
+        select: {
+          id: true,
+          status: true,
+          publication: { select: { evidence: true, createdAt: true } },
+        },
       });
-      const unfinished = (["spotify", "youtube_music"] as const)
+      const unfinished = playlistProviders
         .map((provider) =>
           jobs.find(({ publication }) =>
             requestedProviders(publication.evidence).includes(provider),
@@ -46,15 +51,28 @@ export function requestPlaylistRefresh(
       if (unfinished) return { status: "waiting" as const, jobId: unfinished.id };
 
       const newest = await tx.catalogPublication.findFirst({
-        where: lineup,
+        // A request for one provider has a receipt without fields. It is not a line-up.
+        where: { ...lineup, fields: { isEmpty: false } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: { id: true, playlistRefresh: { select: { id: true } } },
+        select: { id: true, createdAt: true, playlistRefresh: { select: { id: true } } },
       });
       if (!newest) throw catalogueConflict("This edition has no published line-up");
-      if (newest.playlistRefresh)
+      const requested = jobs
+        .filter(({ publication }) => publication.createdAt >= newest.createdAt)
+        .flatMap(({ publication }) => requestedProviders(publication.evidence));
+      const missing = playlistProviders.filter((provider) => !requested.includes(provider));
+      if (newest.playlistRefresh && !missing.length)
         return { status: "finished" as const, jobId: newest.playlistRefresh.id };
 
-      const job = await enqueuePlaylistRefresh(tx, newest.id);
+      const job = newest.playlistRefresh
+        ? await createPlaylistRequest(tx, {
+            lineupPublicationId: newest.id,
+            festivalSlug,
+            editionYear,
+            actorLabel: actor.email,
+            providers: missing,
+          })
+        : await enqueuePlaylistRefresh(tx, newest.id);
       await tx.adminAuditEntry.create({
         data: {
           actorId: actor.id,
@@ -62,7 +80,7 @@ export function requestPlaylistRefresh(
           action: "PLAYLIST_REFRESH_QUEUED",
           resourceKind: AdminResourceKind.FESTIVAL,
           resourceKey: festivalSlug,
-          metadata: { editionYear, publicationId: newest.id, jobId: job.id },
+          metadata: { editionYear, publicationId: job.publicationId, jobId: job.id },
         },
       });
       return { status: "queued" as const, jobId: job.id };

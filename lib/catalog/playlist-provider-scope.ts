@@ -1,11 +1,12 @@
 import type { Prisma } from "@prisma/client";
-export type PlaylistProvider = "spotify" | "youtube_music";
+export const playlistProviders = ["spotify", "youtube_music"] as const;
+export type PlaylistProvider = (typeof playlistProviders)[number];
 export function requestedProviders(evidence: Prisma.JsonValue | null): PlaylistProvider[] {
   const values =
     evidence && typeof evidence === "object" && !Array.isArray(evidence)
       ? evidence.providers
       : undefined;
-  if (values === undefined) return ["spotify", "youtube_music"];
+  if (values === undefined) return [...playlistProviders];
   if (
     !Array.isArray(values) ||
     !values.length ||

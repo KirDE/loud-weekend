@@ -15,12 +15,11 @@ type Batch = ReturnType<typeof reconcileSealedRecipeReview>["batch"];
 type Selection = { billingText: string; artistId: string; identitySha256: string | null };
 type LineupPlanningBaseline = {
   lineup: Extract<RecipeCatalogueContext, { version: 3 }>["lineup"];
-  completeness: RecipeCatalogueContext["completeness"];
   finalLineupFingerprint: string | null;
 };
 type LineupPlanningIdentity = AliasArtist & { identitySha256: string };
 export type RosterProofArtist = AliasArtist & { identityState?: ArtistIdentityState };
-type LineupFinality = Pick<LineupPlanningBaseline, "completeness" | "finalLineupFingerprint">;
+type LineupFinality = Pick<LineupPlanningBaseline, "finalLineupFingerprint">;
 type ScopedLineupReviewPolicy = {
   globalArtists: RosterProofArtist[];
   editionStatus: Extract<RecipeCatalogueContext, { version: 3 }>["status"];
@@ -284,6 +283,7 @@ export function planLineupReview(
   return { status: "planned" as const, additions, resolved };
 }
 
-export function finalLineupBlocksAdditions(baseline: LineupFinality) {
-  return baseline.completeness === "COMPLETE" || baseline.finalLineupFingerprint !== null;
+/** Only an editor's decision makes a bill final. A complete record says nothing about later acts. */
+export function finalLineupBlocksAdditions({ finalLineupFingerprint }: LineupFinality) {
+  return finalLineupFingerprint !== null;
 }

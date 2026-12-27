@@ -147,12 +147,13 @@ Nothing starts a deferred job by itself. An administrator queues it for the line
 operator POST '/api/admin/playlists/<slug>/?year=<year>' </dev/null
 ```
 
-- `queued`: the newest line-up publication of this current edition has a job now. The audit entry
-  `PLAYLIST_REFRESH_QUEUED` names the administrator, the publication and the job.
+- `queued`: the newest line-up of this current edition has a job now. If its finished job was for one provider
+  only, the new job is for the other one. The audit entry `PLAYLIST_REFRESH_QUEUED` names the administrator, the
+  publication and the job.
 - `waiting`: an earlier job is not finished. It keeps its lease, hold and waiting period, and no job is added.
   A held job is not retried by itself. See
   [Reading the provider state](spotify-playlist-operations.md#reading-the-provider-state).
-- `finished`: the newest line-up already had its job. It is not planned again.
+- `finished`: the newest line-up already had a job for each provider. It is not planned again.
 
 A 404 means that the festival has no current edition for that year, or that this edition has no announced
 artists. A 409 means that no publication recorded its line-up.
@@ -172,6 +173,7 @@ table.
 | Line-up decision with the `scopedLineupAdditions` scope | yes | yes | yes | yes |
 | Other reviewed line-up addition | yes | no | yes | only for a first line-up |
 | Date decision | yes | yes | yes | no |
+| Operator request for a [missing provider](#playlists-after-a-published-line-up) | no | no | no | that provider only |
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
 | Camping, arrival or venue decision | no | no | no | no |
 | Import of line-up days | no | no | no | no |
@@ -1187,9 +1189,10 @@ An already-announced ordinary member can use the roster-only identity check with
 linked-identity digest. Each new artist needs verified linked identity proof.
 
 For dated cards, omissions, reordering of retained credits, cancelled entries, other billing and additions to
-a final roster are blocked. The edition must already be published as partial or confirmed before an addition
-can apply. New artists append in source order without moving existing catalogue rows. The publication and
-terminal audit retain both source and canonical order for this exact binding. A later review verifies that
+a final roster are blocked. Only an editor's decision makes a roster final. A `COMPLETE` record without that
+decision takes additions, and the first one makes it `PARTIAL`. The edition must already be published as partial
+or confirmed before an addition can apply. New artists append in source order without moving existing catalogue
+rows. The publication and terminal audit retain both source and canonical order for this exact binding. A later review verifies that
 receipt, also one of a declarative predecessor, and uses its stored source order while its canonical order
 still matches the locked roster.
 

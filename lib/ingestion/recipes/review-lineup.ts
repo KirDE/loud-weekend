@@ -288,10 +288,7 @@ async function readLineupPlan(
     coverage: lineupCoverage,
     createdArtistIds: established?.createdArtistIds,
     editionStatus: baseline.status,
-    finality: {
-      completeness: baseline.completeness,
-      ...(await readLineupFinality(tx, attempt.editionId)),
-    },
+    finality: await readLineupFinality(tx, attempt.editionId),
     priorOrder: prior.status === "verified" ? prior.order : undefined,
   });
 }

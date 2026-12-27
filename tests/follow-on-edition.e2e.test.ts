@@ -248,6 +248,22 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
   });
   await assert.rejects(open("2027-07-08"), { code: "concurrent_change" });
   await db.festivalSource.update({ where, data: { leaseOwner: null, leaseExpiresAt: null } });
+  // A cover that is on its way to the playlist holds the edition too, until it ends or its time is over.
+  const covers = { key: "playlist-covers:v1:spotify" };
+  const sending = (offset: number) => ({
+    playlists: {
+      [finished.playlists[0].url]: { sendingUntil: new Date(Date.now() + offset).toISOString() },
+    },
+  });
+  const storeCover = (payload: object) =>
+    db.operationalState.upsert({
+      where: covers,
+      create: { ...covers, payload },
+      update: { payload },
+    });
+  await storeCover(sending(60_000));
+  await assert.rejects(open("2027-07-08"), { code: "concurrent_change" });
+  await storeCover(sending(-1000));
   const editor = await db.user.create({
     data: { email: `editor-${slug}@example.test`, role: "EDITOR" },
   });
@@ -256,6 +272,7 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
 
   const opened = await open("2027-07-08");
   assert.deepEqual(opened, tracked, "the tracked edition is used again");
+  await db.operationalState.delete({ where: covers });
   const [archived, current] = await editions();
   const { updatedAt: _before, ...facts } = finished;
   const { updatedAt: _after, ...kept } = archived;

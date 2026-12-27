@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import sharp from "sharp";
+import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -18,7 +20,10 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
   const directory = await mkdtemp("/tmp/fileless-worker-test-");
   let festivalId: string | undefined;
   let artistId: string | undefined;
+  const removeCoverStates = () =>
+    db.operationalState.deleteMany({ where: { key: { startsWith: "playlist-covers:v1:" } } });
   try {
+    await removeCoverStates();
     const artist = await db.artist.create({
       data: {
         slug,
@@ -178,6 +183,14 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     );
     const { assertSpotifyPlanCurrent } = await import("../lib/catalog/playlist-queue.ts");
     await assertSpotifyPlanCurrent(db, { festivalSlug: slug, publicationId: publication.id });
+    const logo = sharp({ create: { width: 60, height: 60, channels: 3, background: "#336699" } });
+    await saveFestivalLogo(db, slug, await logo.png().toBuffer(), "image/png");
+    for (const provider of ["spotify", "youtube_music"]) {
+      const idle = { status: "IDLE", provider };
+      const cover = { festivalSlug: slug, status: "APPLIED" };
+      assert.deepEqual(await runWorker(provider), { ...idle, cover });
+      assert.deepEqual(await runWorker(provider), idle);
+    }
     // Saved search progress does not fail the service. Only the next run, which continues it, fails here.
     const policies = {
       key: "spotify-track-policy-migration:v1",
@@ -234,6 +247,7 @@ print(json.dumps({"discoveryCheckpoint": {"report": []}}))
     });
     assert.deepEqual((await readdir(directory)).sort(), ["python", "shared"]);
   } finally {
+    await removeCoverStates();
     await db.catalogPlaylistRefresh.updateMany({
       where: { festivalSlug: slug },
       data: { status: "SUCCEEDED", leaseOwner: null, leaseExpiresAt: null },

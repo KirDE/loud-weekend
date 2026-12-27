@@ -26,6 +26,7 @@ import {
   AdminRunStatus,
   ArtistIdentityState,
   CatalogPublicationSource,
+  type EditionCompleteness,
   FestivalStatus,
   LineupBilling,
   Prisma,
@@ -1144,14 +1145,9 @@ async function applyPersistedIngestionResult(
     inventory &&
     observed.status === "partial" &&
     input.result.changes.some(({ kind }) => kind === "artist_added") &&
-    applied.edition.completeness === "TBA"
-  ) {
-    await db.festivalEdition.update({
-      where: { id: applied.edition.id },
-      data: { completeness: "PARTIAL" },
-    });
+    (await markPartialRecord(db, applied.edition.id, ["TBA", "COMPLETE"]))
+  )
     applied.changedFields.push("completeness");
-  }
   return commitIngestionPublication(db, {
     candidate,
     result: input.result,
@@ -1448,6 +1444,15 @@ async function reviewedRosterAlert(
   );
 }
 
+/** An official page that names further acts disproves a complete record. */
+async function markPartialRecord(db: Database, id: string, from: EditionCompleteness[]) {
+  const { count } = await db.festivalEdition.updateMany({
+    where: { id, completeness: { in: from } },
+    data: { completeness: "PARTIAL" },
+  });
+  return count > 0;
+}
+
 async function publishReviewedRoster(
   db: Prisma.TransactionClient,
   input: ReviewedRosterGroups,
@@ -1502,6 +1507,7 @@ async function publishReviewedRoster(
           : "Reviewed official lineup additions",
     });
   }
+  if (await markPartialRecord(db, input.editionId, ["COMPLETE"])) fields.push("completeness");
   const festivalAlert = await reviewedRosterAlert(db, input, groups);
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
