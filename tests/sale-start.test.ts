@@ -28,6 +28,7 @@ test("an announced sale start ends with its day at the festival", async () => {
     // The Canary Islands and the Azores end the day after the mainland.
     ["ES", "2027-03-24T23:59:00Z", "2027-03-25T00:00:00Z"],
     ["PT", "2027-03-25T00:59:00Z", "2027-03-25T01:00:00Z"],
+    ["XK", "2027-03-24T23:59:00Z", "2027-03-25T00:00:00Z"],
   ]) {
     assert.equal((await read(countryCode, last))?.opensOn, "2027-03-24", countryCode);
     assert.equal(await read(countryCode, over), undefined, countryCode);
