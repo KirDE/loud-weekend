@@ -400,7 +400,9 @@ function belongsToOtherOffer(
   read: (text: string) => string,
   editionYear: number,
 ) {
-  let level = 7;
+  // A notice in a heading belongs under the headings above its own level, not under its neighbour.
+  const [own] = html(node).closest(headings).toArray();
+  let level = own ? Number(own.name.slice(1)) : 7;
   let years: string[] | null = null;
   const otherYear = (part: AnyNode) => {
     years ??= yearsIn(html, part);

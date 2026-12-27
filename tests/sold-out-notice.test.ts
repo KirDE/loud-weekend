@@ -93,6 +93,7 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "<details><summary>All tickets are sold out.</summary><p>Join the waiting list.</p></details>",
     "<details open><summary>Tickets</summary><p>All tickets are sold out.</p></details>",
     "<h2>All tickets<br>are sold out.</h2>",
+    "<h2>VIP tickets</h2><p>On sale.</p><h2>All tickets are sold out.</h2>",
     "<p>News<br>All tickets<br>are sold out.<br>Thank you!</p>",
     '<article><time datetime="2026-12-10">10 December</time><p>All tickets are sold out.</p></article>',
   ])
@@ -154,6 +155,7 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<h2>2027</h2><p>Tickets on sale.</p><h2>2026</h2><p>All tickets are sold out.</p>",
     "<h2>2027</h2><p>On sale.</p><header><h2>2026</h2></header><h3>News</h3><p>All tickets are sold out.</p>",
     "<h2>Tagestickets</h2><h3>Info</h3><p>Alle Tickets sind ausverkauft.</p>",
+    "<h2>VIP tickets</h2><h3>All tickets are sold out.</h3>",
     "<article><h2>Another Fest 2027</h2><p>All tickets are sold out.</p></article>",
     "<h2>News from the Other Open Air</h2><h3>Tickets</h3><p>All tickets are sold out.</p>",
     "<h3>Samstag</h3><p>Alle Tickets sind ausverkauft.</p>",
