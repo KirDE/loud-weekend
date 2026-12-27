@@ -33,8 +33,8 @@ export async function runArtistLinks({
   now = () => new Date(),
   deadline,
   longestWaitMs,
-  // Hourly runs work through 1200 artists in less than three days.
-  maxArtists = 20,
+  // Hourly runs work through 1500 artists in less than two days.
+  maxArtists = 40,
 }: {
   db: PrismaClient;
   store: Pick<Awaited<ReturnType<typeof claimOperationalState>>, "key" | "owner" | "save">;

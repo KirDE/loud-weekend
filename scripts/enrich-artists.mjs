@@ -24,8 +24,9 @@ const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)
 const requestIntervalMs = 1100;
 // A longer wait ends the run. Later runs send no request before the time that MusicBrainz asked for.
 const longestWaitMs = 60_000;
-// Ends before the other jobs that use MusicBrainz or this lease start.
-const maxRunMs = 15 * 60_000;
+// The profiles, the links and the media get a third of the run each, so that slow answers in one step do not stop
+// the others. The run ends before the other jobs that use MusicBrainz or this lease start.
+const stepMs = 5 * 60_000;
 // MusicBrainz gets new artists and aliases, so a check without a single match is repeated earlier.
 const unresolvedCheckDays = 30;
 const nameSearchReasons = ["truncated_provider_search", "multiple_exact_matches", "no_exact_match"];
@@ -89,8 +90,16 @@ function chooseExact(name, artists) {
 
 const request = async (url, pause) => (await send(url, pause)).json();
 
-async function send(url, pause, attempts = 4) {
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+const maxFailures = 4;
+// MusicBrainz is busy with the requests of all its users and names the time of the next attempt, mostly 1 second.
+const maxBusyAnswers = 10;
+const longestBusyWaitMs = 5000;
+
+/** Requests an address again after a temporary failure. */
+export async function send(url, pause) {
+  let failures = 0;
+  let busyAnswers = 0;
+  while (true) {
     let response;
     try {
       response = await fetch(url, {
@@ -98,19 +107,23 @@ async function send(url, pause, attempts = 4) {
         signal: AbortSignal.timeout(30_000),
       });
     } catch {
-      if (attempt === attempts) throw new Error("source_unavailable");
-      await pause(2 ** attempt * 1000);
+      if (++failures === maxFailures) throw new Error("source_unavailable");
+      await pause(2 ** failures * 1000);
       continue;
     }
     if (response.ok) return response;
     const requestedWait = retryAfterMs(response.headers.get("retry-after"), Date.now());
+    const busy = response.status === 503 && requestedWait > 0 && requestedWait <= longestBusyWaitMs;
+    if (busy) busyAnswers += 1;
+    else failures += 1;
     if (
-      attempt === attempts ||
+      failures === maxFailures ||
+      busyAnswers === maxBusyAnswers ||
       requestedWait > longestWaitMs ||
       ![429, 500, 502, 503, 504].includes(response.status)
     )
       throw new Error(`musicbrainz_http_${response.status}`, { cause: { requestedWait } });
-    await pause(Math.max(2 ** attempt * 1000, requestedWait));
+    await pause(Math.max(busy ? requestIntervalMs : 2 ** failures * 1000, requestedWait));
   }
 }
 
@@ -213,7 +226,7 @@ export async function runEnrichment({
   const addressSources = { fetchAddress: paced(fetchAddress), fetchArtist: paced(fetchArtist) };
   for (const artist of batch.artists) {
     if (!isDue(artist, startedAt)) continue;
-    const stopped = Date.parse(run.pausedUntil) > now().getTime() || now() - startedAt >= maxRunMs;
+    const stopped = Date.parse(run.pausedUntil) > now().getTime() || now() - startedAt >= stepMs;
     if (stopped || !batch.startRequest(artist, now())) {
       run.deferred += 1;
       continue;
@@ -338,12 +351,20 @@ async function main() {
   let store;
   try {
     store = await claimOperationalState(db, "artist-enrichment");
-    const deadline = Date.now() + maxRunMs;
+    const startedAt = Date.now();
     const enrichment = await runEnrichment({ db, store });
     const pause = () => sleep(requestIntervalMs);
-    const limits = { db, store, pause, deadline, longestWaitMs };
-    const links = await runArtistLinks({ ...limits, ...linkSources });
-    const media = await runArtistMedia({ ...limits, sources: mediaSources });
+    const limits = { db, store, pause, longestWaitMs };
+    const links = await runArtistLinks({
+      ...limits,
+      ...linkSources,
+      deadline: startedAt + 2 * stepMs,
+    });
+    const media = await runArtistMedia({
+      ...limits,
+      sources: mediaSources,
+      deadline: startedAt + 3 * stepMs,
+    });
     process.stdout.write(`${JSON.stringify({ ...enrichment, links, media })}\n`);
   } finally {
     await store?.release();

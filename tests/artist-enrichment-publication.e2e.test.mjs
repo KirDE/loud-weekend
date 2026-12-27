@@ -312,6 +312,25 @@ test("disposable PostgreSQL: hourly batches reach more than 1000 artists once ea
     const total = requested.length;
     await run();
     assert.equal(requested.length, total);
+
+    // Slow answers leave the rest of the run to the links and the media.
+    await db.artist.updateMany({
+      where: { slug: { in: slugs.slice(0, 9) } },
+      data: { enrichmentCheckedAt: null },
+    });
+    const slow = await claimOperationalState(db, "artist-enrichment");
+    let minutes = 0;
+    const answers = await runEnrichment({
+      db,
+      store: slow,
+      now: () => new Date(Date.UTC(2026, 10, 30, 0, minutes)),
+      pause: async () => {},
+      fetchSearch: async () => {
+        minutes += 2;
+        throw new Error("synthetic slow failure");
+      },
+    }).finally(() => slow.release());
+    assert.equal(answers.failed, 3);
   } finally {
     await removeFixtures(db);
     await db.$disconnect();
