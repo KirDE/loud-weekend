@@ -514,6 +514,25 @@ test("a withheld or role-mismatched verifier cannot authorize a chained selectio
   );
   assert.equal(rejected.status, "blocked");
   assert.equal(rejected.reason, "Candidate cannot authorize selection");
+  const soldOut = await scopedFixture(verifiedRecipe, [
+    admissionWitness,
+    news,
+    announcementWitness.replace("<ul>", "<p>All festival tickets are sold out.</p><ul>"),
+  ]);
+  const contradicted = programReviewPreview(
+    soldOut.draft,
+    soldOut.captures,
+    soldOut.result,
+    soldOut.authority,
+    baseline,
+    soldOut.verification,
+    soldOut.chainProof,
+  );
+  assert.equal(contradicted.diagnostic, true);
+  assert.deepEqual(contradicted.programCandidate.warnings, [
+    'A page says that the festival is sold out: "All festival tickets are sold out."',
+    "Reviewed source verification withheld facts",
+  ]);
   const good = await scopedFixture();
   const verification = structuredClone(good.verification);
   verification.value.claims.find(({ field }) => field === "status").role = "entry";

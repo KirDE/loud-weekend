@@ -9,6 +9,7 @@ import { passSoldOut, type Festival } from "../domain/festival.ts";
 import type { FestivalCandidate, IngestionResult } from "./types.ts";
 import { INGESTION_SCHEMA_VERSION } from "./types.ts";
 import { diffFestival } from "./diff.ts";
+import { soldOutReview } from "./recipe-program/sold-out-notice.ts";
 
 export const PROVIDER_REVIEW_WARNING =
   "Agent review required before lineup-triggered provider activity";
@@ -108,9 +109,7 @@ export function evaluateCandidate(
     reviewReasons.add("A non-empty lineup cannot be replaced by an empty lineup");
   // Other changes are published first. The next check finds none of them and asks for the review.
   if (candidate.soldOutNotice && !changes.length && !passSoldOut(current.ticketStatus))
-    reviewReasons.add(
-      `A page says that the festival is sold out: "${candidate.soldOutNotice.excerpt}"`,
-    );
+    reviewReasons.add(soldOutReview(candidate.soldOutNotice));
   changes
     .filter((change) => change.reviewRequired)
     .forEach((change) => reviewReasons.add(change.reason || `${change.kind} requires review`));

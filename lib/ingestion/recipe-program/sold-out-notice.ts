@@ -267,16 +267,40 @@ function visibleBlocks(html: ReturnType<typeof loadPage>) {
 }
 
 const MAX_NEARBY_TEXT = 1500;
+const titles = "h1,h2,h3,h4,h5,h6,time";
 
-/** An old notice stands beside its own year. The closest text with a year decides, not the whole page. */
+/**
+ * An old notice stands beside its own year. The closest text with a year decides, not the whole page.
+ * A long article counts with its headings and dates only.
+ */
 function tellsOfAnotherYear(html: ReturnType<typeof loadPage>, node: AnyNode, editionYear: number) {
   for (let branch = node; branch.type !== "root" && branch.parent; branch = branch.parent) {
     const text = html(branch).text().replace(/\s+/gu, " ");
-    if (text.length > MAX_NEARBY_TEXT) return false;
-    const years = text.match(/(?<!\d)20\d{2}(?!\d)/gu);
+    const named =
+      text.length > MAX_NEARBY_TEXT
+        ? html(branch)
+            .find(titles)
+            .toArray()
+            .map((title) => `${html(title).text()} ${html(title).attr("datetime") ?? ""}`)
+            .join(" ")
+        : text;
+    const years = named.match(/(?<!\d)20\d{2}(?!\d)/gu);
     if (years) return !years.includes(String(editionYear));
   }
   return false;
+}
+
+const opening = new RegExp(
+  `^(?:(?:${NAME}|${YEAR}|news|update|info|attention|achtung|wichtig|important|atencion|attenzione|uwaga|obs|` +
+    `thank you|thanks|danke|merci|gracias|grazie|dziekujemy|tack|takk|tak|bedankt|kiitos|dekujeme|obrigado|` +
+    `${languages.map(({ adverb }) => adverb).join("|")})(?: |$))*$`,
+);
+
+/** The sentence and its parts. "VIP tickets: all tickets are sold out" is about the words before the colon. */
+function statements(sentence: string, read: (text: string) => string) {
+  const parts = sentence.split(/[,;:]\s|\s[-–—]\s/u);
+  const own = parts.filter((_part, index) => opening.test(read(parts.slice(0, index).join(" "))));
+  return [sentence, ...own].map(read);
 }
 
 /** A visible sentence which says that the whole festival or its ordinary pass is sold out. */
@@ -287,22 +311,36 @@ function soldOutSentence(
   const html = loadPage(document.body);
   const name = festivalName(festivalSlug);
   const year = new RegExp(`\\b${editionYear}\\b`, "g");
-  const says = (clause: string, notice: RegExp) =>
-    notice.test(plain(clause).replace(year, YEAR).replace(name, NAME));
+  const read = (text: string) => plain(text).replace(year, YEAR).replace(name, NAME);
   for (const { node, text } of visibleBlocks(html)) {
     for (const sentence of text.split(/(?<=[.!?…])\s+|[\n|•·]/u)) {
       if (sentence.length > 500 || sentence.trim().endsWith("?")) continue;
       const words = plain(sentence);
-      const clauses = [sentence, ...sentence.split(/[,;:]\s|\s[-–—]\s/u)];
       const found = rules.some(
         ({ sold, condition, notice }) =>
           sold.test(words) &&
           !condition.test(words) &&
-          clauses.some((clause) => says(clause, notice)),
+          statements(sentence, read).some((statement) => notice.test(statement)),
       );
       if (found && !tellsOfAnotherYear(html, node, editionYear))
         return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
     }
+  }
+}
+
+export const soldOutReview = ({ excerpt }: { excerpt: string }) =>
+  `A page says that the festival is sold out: "${excerpt}"`;
+
+/** A page of the check that contradicts an offer on sale. */
+export function contradictingNotice(
+  { ticketStatus }: Pick<FestivalCandidate, "ticketStatus">,
+  documents: readonly RecipeProgramDocument[],
+  edition: { festivalSlug: string; editionYear: number },
+) {
+  if (ticketStatus !== "available" && ticketStatus !== "low") return;
+  for (const document of documents) {
+    const excerpt = document.format === "html" && soldOutSentence(document, edition);
+    if (excerpt) return { sourceUrl: document.url, excerpt };
   }
 }
 
@@ -327,24 +365,20 @@ export function withoutContradictedTickets<
   edition: { festivalSlug: string; editionYear: number },
 ): Proof {
   const { candidate } = proof;
-  if (candidate.ticketStatus !== "available" && candidate.ticketStatus !== "low") return proof;
-  for (const document of documents) {
-    const excerpt = document.format === "html" && soldOutSentence(document, edition);
-    if (!excerpt) continue;
-    const kept = ({ field }: { field: string }) => !ticketFields.has(field);
-    return {
-      ...proof,
-      candidate: {
-        ...withoutTickets(candidate),
-        evidence: candidate.evidence.filter(kept),
-        ...(candidate.fieldEditionYears && {
-          fieldEditionYears: withoutTickets(candidate.fieldEditionYears),
-        }),
-        soldOutNotice: { sourceUrl: document.url, excerpt },
-      },
-      fields: proof.fields.filter((field) => !ticketFields.has(field)),
-      verifiedEvidence: proof.verifiedEvidence.filter(kept),
-    };
-  }
-  return proof;
+  const soldOutNotice = contradictingNotice(candidate, documents, edition);
+  if (!soldOutNotice) return proof;
+  const kept = ({ field }: { field: string }) => !ticketFields.has(field);
+  return {
+    ...proof,
+    candidate: {
+      ...withoutTickets(candidate),
+      evidence: candidate.evidence.filter(kept),
+      ...(candidate.fieldEditionYears && {
+        fieldEditionYears: withoutTickets(candidate.fieldEditionYears),
+      }),
+      soldOutNotice,
+    },
+    fields: proof.fields.filter((field) => !ticketFields.has(field)),
+    verifiedEvidence: proof.verifiedEvidence.filter(kept),
+  };
 }

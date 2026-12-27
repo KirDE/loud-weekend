@@ -45,6 +45,7 @@ const check = (markup: string, ticketStatus = candidate.ticketStatus) =>
     ],
     edition,
   );
+const long = "The band played on and on. ".repeat(80);
 const notice = (markup: string) => check(markup).candidate.soldOutNotice?.excerpt;
 
 test("a notice in any supported language stops an offer that is on sale", () => {
@@ -54,6 +55,7 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "Thank you. We are now completely sold out.",
     "All tickets are sold out, but day tickets remain.",
     "Sample 2027 – sold out",
+    "Update: the festival is sold out!",
     "Alle Festivaltickets sind restlos ausverkauft!",
     "Alle zur Verfügung stehenden Festivaltickets für das Sample 2027 sind vergriffen!",
     "Das Festival ist ausverkauft.",
@@ -73,6 +75,9 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "Todos os bilhetes estão esgotados.",
   ])
     assert.ok(notice(`<p>${text}</p>`), text);
+  assert.ok(
+    notice(`<article><h2>News</h2><p>${long}</p><p>All tickets are sold out.</p></article>`),
+  );
   assert.equal(
     notice("<div>News<br><strong>All tickets</strong> are\n sold out.</div>"),
     "All tickets are sold out.",
@@ -95,10 +100,15 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<p>Early bird tickets are sold out.</p>",
     "<p>Festival ticket, phase 1: sold out</p>",
     "<p>All tickets at the box office of Example City are sold out.</p>",
+    "<p>VIP tickets: All tickets are sold out.</p>",
+    "<p>At our reseller: All tickets are sold out.</p>",
+    "<p>Phase 1 – all tickets are sold out.</p>",
     "<p>Another Fest 2027 is sold out.</p>",
     "<p>All tickets for Another Fest are sold out.</p>",
     "<p>Sample 2026 is sold out.</p>",
     "<article><h3>12 May 2025</h3><p>All tickets are sold out.</p></article>",
+    `<article><h2>Recap 2025</h2><p>${long}</p><p>All tickets are sold out.</p></article>`,
+    `<article><time datetime="2025-05-12">12 May</time><p>${long}</p>The festival is sold out.</article>`,
     "<p hidden>All tickets are sold out.</p>",
     '<div style="display:none"><p>All tickets are sold out.</p></div>',
     "<details><p>All tickets are sold out.</p></details>",

@@ -69,7 +69,11 @@ import {
 import { recipeProgramDeadline, runnerForBinding, runRecipeProgram } from "./runner.ts";
 import { pageFormat } from "../public-page-route.mjs";
 import { MAX_SEQUENCE_PAGES } from "./protocol.ts";
-import { withoutContradictedTickets } from "./sold-out-notice.ts";
+import {
+  contradictingNotice,
+  soldOutReview,
+  withoutContradictedTickets,
+} from "./sold-out-notice.ts";
 
 const requiredSubset = z
   .array(programCandidateField)
@@ -811,7 +815,14 @@ function verifyChainedStoredCandidate(
         )))
   )
     return blocked;
-  const verified = {
+  // The announcement and its admission are one decision, so a contradiction withholds both.
+  const notice = contradictingNotice(candidate, documents, authority);
+  if (notice)
+    return storedVerificationDiagnostic({
+      ...candidate,
+      warnings: [...candidate.warnings, soldOutReview(notice)],
+    });
+  return {
     status: "verified" as const,
     candidate: { ...candidate, ticketSupplement: canonicalSupplement },
     ...(creationEvidence && { creationEvidence }),
@@ -820,7 +831,6 @@ function verifyChainedStoredCandidate(
     verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole),
     announcementInterval: proof.announcementInterval,
   };
-  return withoutContradictedTickets(verified, documents, authority);
 }
 
 /** Match an independently reviewed verifier to previously validated HTML captures. */
