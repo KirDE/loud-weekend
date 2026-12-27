@@ -86,6 +86,12 @@ test("a notice in any supported language stops an offer that is on sale", () => 
     "<h2>Our Festival 2027</h2><p>All tickets are sold out.</p>",
     "<h2>Sample Fest 2027</h2><p>All tickets are sold out.</p>",
     "<h2>VIP tickets</h2><p>On sale</p><h2>Festival</h2><p>All tickets are sold out.</p>",
+    "<h2>2026</h2><p>Thank you!</p><h2>2027</h2><p>All tickets are sold out.</p>",
+    "<h2>2027</h2><h3>Tickets</h3><p>All tickets are sold out.</p><h2>2026</h2><p>Thank you!</p>",
+    "<details><summary>All tickets are sold out.</summary><p>Join the waiting list.</p></details>",
+    "<details open><summary>Tickets</summary><p>All tickets are sold out.</p></details>",
+    "<h2>All tickets<br>are sold out.</h2>",
+    "<p>News<br>All tickets<br>are sold out.<br>Thank you!</p>",
     '<article><time datetime="2026-12-10">10 December</time><p>All tickets are sold out.</p></article>',
   ])
     assert.ok(notice(markup), markup);
@@ -124,6 +130,8 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     '<article><time datetime="2026-03-12">12 March</time><p>All tickets are sold out.</p></article>',
     "<section><h2>VIP tickets</h2><p>All tickets are sold out.</p></section>",
     "<section><header><h2>VIP &amp; Camping</h2></header><div><p>All tickets are sold out.</p></div></section>",
+    "<h2>2027</h2><p>Tickets on sale.</p><h2>2026</h2><p>All tickets are sold out.</p>",
+    "<h2>2027</h2><p>On sale.</p><header><h2>2026</h2></header><h3>News</h3><p>All tickets are sold out.</p>",
     "<h2>Tagestickets</h2><h3>Info</h3><p>Alle Tickets sind ausverkauft.</p>",
     "<article><h2>Another Fest 2027</h2><p>All tickets are sold out.</p></article>",
     "<h2>News from the Other Open Air</h2><h3>Tickets</h3><p>All tickets are sold out.</p>",
@@ -131,6 +139,9 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<p hidden>All tickets are sold out.</p>",
     '<div style="display:none"><p>All tickets are sold out.</p></div>',
     "<details><p>All tickets are sold out.</p></details>",
+    "<details><summary>Tickets</summary><p>All tickets are sold out.</p></details>",
+    "<p>All tickets with camping<br>are sold out.</p>",
+    "<p>Early bird<br>Sample 2027<br>sold out</p>",
     "<script>const text = 'All tickets are sold out.';</script>",
     "<p>All tickets</p><p>are sold out</p>",
   ])
