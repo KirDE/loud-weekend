@@ -118,7 +118,7 @@ export function SourceDetail({ source }: { source: Detail }) {
               [t.generation, recipe.generation],
               !!stored && [t.binding, part(stored.binding)],
               !!stored && [t.recipe, part(stored.recipe)],
-              !!stored && [t.engine, stored.engine ?? t.declarative],
+              !!stored && [t.engine, stored.engine],
               !!stored && [t.fields, codes(stored.authority?.fields)],
               !!stored && [t.effects, codes(stored.authority?.effects)],
               !!stored && [t.lineupPage, lineupPages[stored.lineupPage ?? "unknown"]],

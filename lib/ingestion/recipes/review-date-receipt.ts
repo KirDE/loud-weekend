@@ -105,7 +105,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   const baseline = decodeRecipeCatalogueContext(capture.pin.catalogueContext, lineage.editionId);
   const observation = readSealedProgramDateObservation(manifest);
   if (
-    manifest?.version !== 3 ||
+    !manifest ||
     !observation ||
     baseline?.version !== 4 ||
     baseline.year !== candidate.sourceYear ||
@@ -121,7 +121,6 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   } catch {
     return invalid;
   }
-  if (decoded.kind !== "program") return invalid;
   const program = { ...decoded, editionId };
   if (
     program.programSha256 !== manifest.programSha256 ||

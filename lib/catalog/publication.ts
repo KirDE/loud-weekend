@@ -13,7 +13,6 @@ import { countryList } from "../country-names.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import type { Coordinates } from "../festival-discovery.ts";
 import { isFestivalLink, removedActs } from "../festival-input.ts";
-import type { OrganizerObservation } from "./edition-organizer.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { nearArtistIndex, nearNameReason } from "./artist-near-names.ts";
 import { artistSlug } from "./artist-slug.ts";
@@ -37,13 +36,11 @@ import {
 } from "@prisma/client";
 import {
   notificationEventsForChanges,
-  reviewedAdmissionEffects,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
 import {
   requiresProgramCandidateDateDecision,
   type FestivalCandidate,
-  type FestivalChange,
   type IngestionResult,
 } from "../ingestion/types.ts";
 import { checkAddressChange } from "../ingestion/edition-lifecycle-proposal-store.ts";
@@ -756,12 +753,11 @@ async function readStoredProgramPublication(
   )
     return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
-  const full = selection?.kind === "program" && hasVerifiedFestivalProgram(selection);
-  const announcement =
-    full || (!ticket && selection?.kind === "program" && hasVerifiedPageRoster(selection));
+  const full = !!selection && hasVerifiedFestivalProgram(selection);
+  const announcement = full || (!ticket && !!selection && hasVerifiedPageRoster(selection));
   if (!announcement && (!ticket || (sequence && !inventory))) return;
   if (
-    selection?.kind !== "program" ||
+    !selection ||
     !("profile" in selection.programAuthority) ||
     !selection.programAuthority.evidenceAuthority.storedVerification?.documentRoles
   )
@@ -802,7 +798,7 @@ async function readStoredProgramPublication(
     selection.editionId !== editionId ||
     sourceUrl !== result.sourceUrl ||
     festivalSlug !== result.festivalSlug ||
-    manifest?.version !== 3 ||
+    !manifest ||
     manifest.programSha256 !== selection.programSha256 ||
     manifest.pairSha256 !== programPairSha256(selection) ||
     manifest.programResult?.outcome.status !== "candidate" ||
@@ -1553,51 +1549,19 @@ async function publishReviewedRoster(
   });
 }
 
-export type ReviewedAdmissionChange = FestivalChange & {
-  field: "startDate" | "endDate" | "ticketsUrl" | "ticketStatus";
-  after: string;
-  evidence: { url: string; observedAt: string; excerpt: string };
-};
-
-type ReviewedSourceFields = {
-  sourceId: string;
-  editionId: string;
-  festivalSlug: string;
-  editionYear: number;
-  changes: ReviewedAdmissionChange[];
-  observedAt: string;
-  reviewedAt: string;
-  evidence: unknown;
-};
-
-/** Apply only the fields established by a locked, completed admission review. */
-export function publishReviewedLinkedAdmission(
+/** Apply a reviewed interval and its normal date-change effects. The caller holds the locked, completed review. */
+export async function publishReviewedDateInterval(
   db: Prisma.TransactionClient,
-  input: ReviewedSourceFields,
-) {
-  return applyReviewedSourceFields(db, input);
-}
-
-/** Apply the reviewed interval and its normal date-change effects. */
-export function publishReviewedDateInterval(
-  db: Prisma.TransactionClient,
-  input: Omit<ReviewedSourceFields, "changes"> & {
+  input: {
+    sourceId: string;
+    editionId: string;
+    festivalSlug: string;
+    editionYear: number;
     changes: ReviewedDateChange[];
+    observedAt: string;
+    reviewedAt: string;
+    evidence: unknown;
   },
-) {
-  if (
-    input.changes.some(
-      ({ field, kind }) =>
-        (field !== "startDate" && field !== "endDate") || kind !== "date_changed",
-    )
-  )
-    throw new Error("Invalid reviewed date interval change");
-  return applyReviewedSourceFields(db, input);
-}
-
-async function applyReviewedSourceFields(
-  db: Prisma.TransactionClient,
-  input: ReviewedSourceFields,
 ) {
   const { changes, editionId, festivalSlug, editionYear } = input;
   if (!changes.length) return { status: "unchanged" as const };
@@ -1606,14 +1570,15 @@ async function applyReviewedSourceFields(
   const fields = changes.map(({ field }) => field);
   if (
     new Set(fields).size !== fields.length ||
-    fields.some(
-      (field) => !["startDate", "endDate", "ticketsUrl", "ticketStatus"].includes(field),
+    changes.some(
+      ({ field, kind }) =>
+        (field !== "startDate" && field !== "endDate") || kind !== "date_changed",
     ) ||
     !Number.isFinite(observedAt) ||
     !Number.isFinite(reviewedAt) ||
     observedAt > reviewedAt
   )
-    throw new Error("Invalid reviewed admission change");
+    throw new Error("Invalid reviewed date interval change");
   const sourceProof = changes.map(({ field, evidence }) => ({
     field,
     url: evidence.url,
@@ -1625,7 +1590,7 @@ async function applyReviewedSourceFields(
       ({ checkedAt }) => !Number.isFinite(checkedAt.getTime()) || checkedAt.getTime() > observedAt,
     )
   )
-    throw new Error("Invalid reviewed admission field observation");
+    throw new Error("Invalid reviewed date observation");
   const latest = await db.editionProvenance.groupBy({
     by: ["field"],
     where: { editionId, field: { in: fields } },
@@ -1639,7 +1604,7 @@ async function applyReviewedSourceFields(
       ),
     )
   )
-    return { status: "blocked" as const, reason: "admissionFreshnessStale" as const };
+    return { status: "blocked" as const, reason: "dateFreshnessStale" as const };
 
   const applied = await applyFestivalChanges(
     db,
@@ -1653,9 +1618,9 @@ async function applyReviewedSourceFields(
     artistResolver(db, new Date(observedAt)),
   );
   if (applied.changedFields.length !== fields.length)
-    throw new Error("Reviewed admission fields changed since the locked decision");
+    throw new Error("Reviewed dates changed since the locked decision");
   const newestField = Math.max(...sourceProof.map(({ checkedAt }) => checkedAt.getTime()));
-  const { notifications } = reviewedAdmissionEffects(
+  const notifications = notificationEventsForChanges(
     {
       slug: festivalSlug,
       name: applied.festivalName,
@@ -1663,7 +1628,7 @@ async function applyReviewedSourceFields(
       startDate: isoDate(applied.edition.startDate) ?? undefined,
       endDate: isoDate(applied.edition.endDate) ?? undefined,
     },
-    changes,
+    changes.map(({ evidence: _evidence, ...change }) => change),
     input.observedAt,
   );
   const publication = await createPublication(db, {
@@ -1682,68 +1647,8 @@ async function applyReviewedSourceFields(
       playlist: { none: "The roster does not change" },
     },
   });
-  if (!publication) throw new Error("Reviewed admission publication missing");
+  if (!publication) throw new Error("Reviewed date publication missing");
   return { status: "published" as const, publicationId: publication.id };
-}
-
-export async function publishReviewedEditionOrganizer(
-  db: Prisma.TransactionClient,
-  input: {
-    sourceId: string;
-    organizer: Omit<OrganizerObservation, "sourceId" | "observedAt" | "excerpt">;
-    evidence: unknown;
-    actorLabel?: string;
-  },
-) {
-  const { editionId, festivalSlug, editionYear, name, startDate, endDate, sourceUrl, contentHash } =
-    input.organizer;
-  const editions = await db.$queryRaw<{ id: string }[]>`
-    SELECT e.id FROM "FestivalEdition" e JOIN "Festival" f ON f.id = e."festivalId"
-    WHERE e.id = ${editionId} AND f.slug = ${festivalSlug} AND e.year = ${editionYear}
-      AND e."recordState" = 'CURRENT' AND e."startDate" = ${startDate}::date AND e."endDate" = ${endDate}::date
-    FOR UPDATE OF e
-  `;
-  if (editions.length !== 1) throw new Error("Reviewed organizer edition changed");
-  const previous = await db.editionOrganizer.findUnique({ where: { editionId } });
-  // Document hash changes are retained by the protected review audit, not republished.
-  if (
-    previous &&
-    previous.name === name &&
-    previous.sourceUrl === sourceUrl &&
-    isoDate(previous.startDate) === startDate &&
-    isoDate(previous.endDate) === endDate
-  )
-    return null;
-  const publication = await createPublication(db, {
-    source: CatalogPublicationSource.INGESTION,
-    sourceId: input.sourceId,
-    festivalSlug,
-    editionId,
-    editionYear,
-    actorLabel: input.actorLabel ?? "OpenClaw import-conflict agent",
-    fields: ["organizer"],
-    evidence: input.evidence,
-    effects: {
-      sourceNote: { none: "The organizer record names its source" },
-      sourceClock: { none: "The review checks only the organizer" },
-      festivalAlert: { none: "The organizer has no alert" },
-      playlist: { none: "The roster does not change" },
-    },
-  });
-  const data = {
-    publicationId: publication!.id,
-    name,
-    startDate: new Date(startDate),
-    endDate: new Date(endDate),
-    sourceUrl,
-    contentHash,
-  };
-  await db.editionOrganizer.upsert({
-    where: { editionId },
-    create: { editionId, ...data },
-    update: data,
-  });
-  return publication;
 }
 
 /** Store the reviewed facts of one kind. Unchanged facts create no publication. */

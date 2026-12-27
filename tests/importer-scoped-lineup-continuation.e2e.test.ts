@@ -9,7 +9,6 @@ import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
-import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   lineupReviewEvent,
@@ -20,7 +19,10 @@ import {
 import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { lineupApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
+import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
+import { selectProgram } from "./support/program-selection.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -29,38 +31,6 @@ const startDate = "2027-08-07";
 const endDate = "2027-08-08";
 const entryPath = "/lineup/";
 const continuationText = "More to come!";
-
-function fixtureRecipe() {
-  return {
-    version: 1,
-    recipeId: "continuation-fixture",
-    revision: 1,
-    steps: [
-      {
-        id: "entry",
-        access: { kind: "entry" },
-        format: "html",
-        section: ".current",
-        edition: { kind: "html", selector: "h2", yearAffixes: { before: "Lineup ", after: "" } },
-        lineupLinkInterval: {
-          dateSelector: ".date-banner",
-          dateLabel: {
-            daySeparator: ". & ",
-            monthPrefix: ". ",
-            monthName: "August",
-            monthNumber: 8,
-            afterYear: " at the venue",
-          },
-          linkContainer: ".artists",
-          artistPathPrefix: "/acts/",
-          continuationSelector: ".continuation",
-          continuationText,
-        },
-        fields: { lineup: { kind: "html", selector: "a" } },
-      },
-    ],
-  };
-}
 
 async function continuationFixture(t: TestContext, caseLabel: string) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
@@ -178,7 +148,7 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
   const names = whereNames.map(({ name }) => name);
   const render = (rows: { name: string; path: string }[]) =>
     `<head><link rel="canonical" href="${url}"></head>` +
-    '<p class="date-banner">07. &amp; 08. August 2027 at the venue</p>' +
+    '<p class="date-banner">07. &amp; 08. August 2027 | at the venue</p>' +
     '<section class="current"><div><h2>Lineup 2027</h2></div><div class="artists">' +
     rows.map(({ name, path }) => `<a href="${path}"><span>${name}</span></a>`).join("") +
     `</div><p class="continuation">${continuationText}</p></section>`;
@@ -188,17 +158,17 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
   ];
   const changedBody = render([whereNames[0], original[0], whereNames[1], original[1]]);
   const scope = { sourceId: source.id, editionId: edition.id, actorId: actor.id };
+  const recipe = linkedLineupProgram(slug, {
+    scope: ".current",
+    heading: "h2",
+    date: ".date-banner",
+    continuation: ".continuation",
+  });
   const select = (body: string) =>
-    changeRecipeActivation(db, {
-      ...scope,
-      expectedGeneration: 0,
-      reason: "Verify a sealed partial announcement",
-      target: {
-        revision: 1,
-        captures: [{ format: "html", body, url, observedAt: new Date().toISOString() }],
-      },
+    selectProgram(db, scope, { binding, recipe }, body, {
+      artistPathPrefix: "/acts/",
+      continuationText,
     });
-  await registerRecipeDraft(db, scope, binding, fixtureRecipe());
 
   const observe = async (body: string) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
@@ -396,11 +366,7 @@ test("a native partial announcement appends new canonical names once and keeps o
   const noOp = await fixture.approve(next, unchangedPlan.proof.proofSha256);
   assert(noOp.status === "approved" && noOp.publicationId === null);
   assert.notEqual(noOp.auditId, receipt.auditId);
-  assert.equal(
-    (await db.importerRecipeCaptureBody.deleteMany({ where: { runId: plan.proof.captureId } }))
-      .count,
-    1,
-  );
+  assert.deepEqual(await dropCaptureBodies(db, plan.proof.captureId), { count: 2 });
   await changeRecipeActivation(db, {
     ...fixture.scope,
     expectedGeneration: selection.generation,

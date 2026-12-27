@@ -4,15 +4,12 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
-import {
-  createProgramAcquirer,
-  createRecipeAcquirer,
-} from "../lib/ingestion/recipes/acquisition.ts";
+import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
-import { recipeBinding, validateRecipePair } from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
@@ -337,21 +334,6 @@ test("an executable entry fetch path is single-document, same-origin and never f
     assert.equal(recipeBinding.safeParse({ ...programBinding, entryFetchPath }).success, false);
   }
   assert.equal(recipeBinding.safeParse({ ...binding, entryFetchPath: "/direct/" }).success, false);
-  const declarative = {
-    version: 1,
-    recipeId: binding.bindingId,
-    revision: binding.revision,
-    steps: [
-      {
-        id: "entry",
-        access: { kind: "entry" },
-        format: "html",
-        edition: { kind: "html", selector: "h1" },
-        fields: { lineup: { kind: "html", selector: "li" } },
-      },
-    ],
-  };
-  assert.throws(() => validateRecipePair(programBinding, declarative), /executable/i);
   const mock = transport({ status: 302, headers: { location: origin + "/next/" } });
   const request = createNativeRecipeRequest(programBinding, async () => [publicV4], mock.get);
   const acquire = createProgramAcquirer(request, createLocalRecipeOriginBudget(Date.now));
@@ -486,34 +468,20 @@ test("partial and encoded HTTP success never become capture input", async () => 
   }
 });
 
-test("a range response mislabeled HTTP 200 cannot become a fresh lineup observation", async () => {
+test("a range response mislabeled HTTP 200 cannot become a capture", async () => {
   const mock = transport({
     headers: { "content-range": "bytes 0-48/200", "content-type": "text/html" },
-    body: '<h1 id="year">2027</h1><p class="artist">A Band</p>',
+    body: "<h1>2027</h1><p>A Band</p>",
   });
-  const reader = (selector) => ({ kind: "html", selector });
-  const recipe = {
-    version: 1,
-    recipeId: "example",
-    revision: 1,
-    steps: [
-      {
-        id: "home",
-        access: { kind: "entry" },
-        format: "html",
-        edition: reader("#year"),
-        fields: { lineup: reader(".artist") },
-      },
-    ],
-  };
-  const acquire = createRecipeAcquirer(
-    createNativeRecipeRequest(binding, async () => [publicV4], mock.get),
+  const acquire = createProgramAcquirer(
+    createNativeRecipeRequest(programBinding, async () => [publicV4], mock.get),
+    createLocalRecipeOriginBudget(Date.now),
   );
-  const result = await acquire(binding, recipe);
-  assert.deepEqual(result.captures, []);
-  assert.deepEqual(result.failures, [{ reason: "transport", stepId: "home" }]);
-  assert.equal(result.replay.requiredCollectionComplete, false);
-  assert.deepEqual(result.replay.observations, {});
+  assert.deepEqual(await acquire(programBinding), {
+    captures: [],
+    acquisition: [],
+    failures: [{ stepId: "entry", reason: "transport" }],
+  });
   assert.equal(mock.calls.length, 1);
 });
 

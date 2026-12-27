@@ -1,20 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 
-const step = { format: "html", edition: { kind: "html", selector: "h1" }, fields: {} };
-const lineup = { kind: "html", selector: ".artist" };
-const access = { kind: "link", from: "page", selector: "#tickets", targetPath: "/tickets" };
-/** Reads the line-up from the registered page and requires its ticket page. */
-export const linkedPagesRecipe = {
-  version: 1,
-  recipeId: "linked-pages",
-  revision: 1,
-  steps: [
-    { ...step, id: "page", access: { kind: "entry" }, fields: { lineup } },
-    { ...step, id: "tickets", access },
-  ],
-};
-
-/** A source of a current edition with this recipe as its first selection. */
+/** A source of a current edition without a recipe. */
 export async function createCheckedSource(db: PrismaClient, slug: string) {
   const origin = `https://${slug}.example.test`;
   const url = `${origin}/`;
@@ -48,8 +34,8 @@ export async function createCheckedSource(db: PrismaClient, slug: string) {
     editionId,
     editionYear: 2027,
     url,
-    strategies: ["official_markup"],
-    parserKey: "official_markup",
+    strategies: ["manual_review"],
+    parserKey: "manual_review",
     refreshPolicy: "daily",
     cadenceSeconds: 86400,
     enabled: true,
@@ -57,26 +43,8 @@ export async function createCheckedSource(db: PrismaClient, slug: string) {
     nextRunAt: new Date(0),
   };
   const { id: sourceId } = await db.festivalSource.create({ data: source });
-  const binding = {
-    version: 1,
-    bindingId: "linked-pages",
-    revision: 1,
-    origin,
-    entryPath: "/",
-    documentPaths: ["/", "/tickets"],
-    editionYear: 2027,
-    lineupPage: "full",
-  };
-  await db.importerRecipeDraft.create({
-    data: { sourceId, editionId, revision: 1, binding, recipe: linkedPagesRecipe },
-  });
-  /** Selects a stored revision and writes the audit entry of `select`. */
-  const select = async (
-    generation: number,
-    from: number | null,
-    revision: number,
-    createdAt = new Date(Date.UTC(2026, 0, generation)),
-  ) => {
+  /** Points to a stored revision and writes the audit entry of a selection, but no approval of a program. */
+  const select = async (generation: number, from: number | null, revision: number) => {
     const selected = { revision, generation };
     await db.importerRecipeActivation.upsert({
       where: { sourceId },
@@ -92,10 +60,8 @@ export async function createCheckedSource(db: PrismaClient, slug: string) {
         beforeValue: { revision: from, generation: generation - 1 },
         afterValue: selected,
         metadata: { reason: `Fixture selection ${generation}` },
-        createdAt,
       },
     });
   };
-  await select(1, null, 1);
-  return { source, sourceId, editionId, actorId, origin, binding, select };
+  return { source, sourceId, editionId, actorId, origin, select };
 }

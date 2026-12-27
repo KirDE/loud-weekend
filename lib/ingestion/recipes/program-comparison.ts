@@ -15,7 +15,6 @@ import { readProgramCaptureEvidence } from "./capture-store.ts";
 import { sha256Text } from "./capture.ts";
 import { readRecipeCatalogueContext, RecipeCatalogueContextError } from "./catalogue-context.ts";
 import {
-  diffRecipeDrafts,
   loadStoredRecipeDraft,
   RecipeNotApplicableError,
   runProgramDraft,
@@ -62,13 +61,6 @@ export async function compareRecipeDrafts(
 ) {
   const first = await loadStoredRecipeDraft(db, { sourceId, revision: revisions.before });
   const second = await loadStoredRecipeDraft(db, { sourceId, revision: revisions.after });
-  if (first.kind !== "program" || second.kind !== "program") {
-    if (first.kind !== second.kind)
-      throw new RecipeNotApplicableError("Compare two executable or two declarative revisions");
-    if (input.mode === "retained")
-      throw new RecipeNotApplicableError("A retained capture compares executable revisions only");
-    return diffRecipeDrafts(db, sourceId, revisions, input);
-  }
 
   const pages =
     input.mode === "retained"
@@ -257,8 +249,7 @@ async function planRun(
   { draft, result, verification, chainProof }: ProgramRun,
 ) {
   if (result.status === "failed") return blocked(result.reason);
-  if (active?.kind !== "program" || !("profile" in active.programAuthority))
-    return blocked("unsupportedScope");
+  if (!active || !("profile" in active.programAuthority)) return blocked("unsupportedScope");
   const approved = active.programAuthority;
   // An unselected pair gets the scope that a prepared revision would get.
   const authority =

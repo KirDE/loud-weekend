@@ -456,7 +456,7 @@ async function exerciseRequiredHtml(
 
   await changeRecipeActivation(db, select);
   const active = await readActiveStoredRecipe(db, source.id, "preview");
-  assert(active && active.kind === "program");
+  assert(active);
   const receipt = await findRecipeActivationReceipt(db, select);
   assert.equal(receipt?.sourceId, active.sourceId);
   assert.equal(receipt?.revision, active.revision);

@@ -104,7 +104,7 @@ function readRecipe({ festival, editionYear, source, recipe }: Command) {
   let storedVerification;
   try {
     draft = validateStoredRecipeDraft(recipe.binding, recipe.recipe, recipe.draftRevision);
-    if (draft.kind !== "program" || !draft.recipe.verification || !recipe.completeCandidate)
+    if (!draft.recipe.verification || !recipe.completeCandidate)
       return refuse(
         "invalidRecipe",
         "A program with a verifier and a complete candidate is needed",
@@ -205,7 +205,7 @@ async function observe(
   requestForBinding: typeof createNativeRecipeRequest,
 ) {
   const { binding } = draft;
-  const budget = createPostgresRecipeOriginBudget(db, "program");
+  const budget = createPostgresRecipeOriginBudget(db);
   const acquire = programAcquirerFor(binding, budget, requestForBinding);
   const { captures, acquisition, failures } = await acquire(binding);
   if (!captures.length || failures.length)

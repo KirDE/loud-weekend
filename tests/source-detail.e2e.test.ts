@@ -15,7 +15,8 @@ import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { nativeProgramFailureAction } from "../lib/ingestion/recipes/program-repair-event.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { listSourceHealth, readSourceDetail } from "../lib/ingestion/source-detail.ts";
-import { createCheckedSource, linkedPagesRecipe } from "./support/checked-source.ts";
+import { selectArchiveProgram } from "./support/archive-program.ts";
+import { createCheckedSource } from "./support/checked-source.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -23,20 +24,21 @@ test.after(() => db.$disconnect());
 
 const pageMarker = "Fixture page text";
 const programMarker = "fixtureProgramMarker";
-const page = `<h1>2027</h1><p class="artist">${pageMarker}</p><a id="tickets" href="/tickets">Tickets</a>`;
+const page = `<h1>2027</h1><p>${pageMarker}</p>`;
 const html = (body: string, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/html" } });
 
 async function fixture(t: TestContext) {
   const made = await createCheckedSource(db, `source-detail-${randomUUID()}`);
   const { sourceId, editionId, actorId } = made;
+  await selectArchiveProgram(db, { sourceId, editionId, actorId });
   t.after(async () => {
     // Drafts and audits are immutable, so the source stays disabled in the disposable database.
     await db.festivalSource.updateMany({ where: { editionId }, data: { enabled: false } });
     await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId } } });
   });
   /** The next check of the importer, with mocked pages. The source is always due first. */
-  const check = async (request: (url: string) => Response) => {
+  const check = async (request: () => Response) => {
     await db.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: new Date(0) } });
     const claim = await claimNextDueSource(db, {
       owner: randomUUID(),
@@ -46,7 +48,7 @@ async function fixture(t: TestContext) {
     if (claim?.kind !== "recipe") return claim?.reason;
     assert.equal(claim.pin.sourceId, sourceId);
     const input = { trigger: "SCHEDULE" as const, sourceCommit: "1".repeat(40) };
-    return (await executeDueRecipe(db, claim, input, () => async (url) => request(url))).status;
+    return (await executeDueRecipe(db, claim, input, () => async () => request())).status;
   };
   /** The page must never show what the importer read, the stored program or an account. */
   const detail = async () => {
@@ -66,14 +68,13 @@ test("a check names the document that failed, and a later deferral keeps this ca
   const before = await detail();
   assert.deepEqual([before.state, before.action, before.checks], ["waiting", "wait", []]);
 
-  await check((url) => (url.endsWith("/tickets") ? html("Not found", 404) : html(page)));
+  await check(() => html("Not found", 404));
   const failed = await detail();
   assert.deepEqual([failed.state, failed.action], ["failing", "pageMoved"]);
   const [first] = failed.checks;
   assert.deepEqual([first.outcome, first.revision, first.candidateId], ["failed", 1, null]);
-  assert.deepEqual(first.steps, [{ role: "tickets", reason: "http", status: 404, error: null }]);
-  const capture = await db.importerRecipeCaptureRun.findFirstOrThrow({ where: { sourceId } });
-  assert.deepEqual(first.capture, { id: capture.id, expiresAt: capture.expiresAt });
+  assert.deepEqual(first.steps, [{ role: "entry", reason: "http", status: 404, error: null }]);
+  assert.equal(first.capture, null);
 
   // moveSource refuses a deprecated source and one with a fetch override.
   for (const data of [{ deprecatedAt: new Date() }, { fetchUrl: `${origin}/program` }]) {
@@ -110,14 +111,11 @@ test("a check names the document that failed, and a later deferral keeps this ca
 });
 
 test("a failure from before the current selection asks only for the next check", async (t) => {
-  const { source, sourceId, editionId, binding, select, check, detail } = await fixture(t);
-  await check((url) => (url.endsWith("/tickets") ? html("Not found", 404) : html(page)));
+  const { source, sourceId, editionId, actorId, select, check, detail } = await fixture(t);
+  await check(() => html("Not found", 404));
   assert.equal((await detail()).action, "pageMoved");
 
-  const recipe = { ...linkedPagesRecipe, revision: 2 };
-  const draft = { sourceId, editionId, revision: 2, binding: { ...binding, revision: 2 }, recipe };
-  await db.importerRecipeDraft.create({ data: draft });
-  await select(2, 1, 2, new Date());
+  await selectArchiveProgram(db, { sourceId, editionId, actorId }, 2);
   const repaired = await detail();
   assert.deepEqual(
     [repaired.state, repaired.action, repaired.recipe?.revision, repaired.checks[0].revision],
@@ -125,7 +123,7 @@ test("a failure from before the current selection asks only for the next check",
   );
 
   // A failure of the selected revision counts again.
-  await check((url) => (url.endsWith("/tickets") ? html("Not found", 404) : html(page)));
+  await check(() => html("Not found", 404));
   const again = await detail();
   assert.deepEqual([again.checks[0].revision, again.action], [2, "pageMoved"]);
 
@@ -133,13 +131,13 @@ test("a failure from before the current selection asks only for the next check",
   await db.festivalSource.update({ where: { id: sourceId }, data: { url: `${source.url}new` } });
   assert.equal(await check(() => html(page)), "selectionNotApplicable");
   assert.equal((await detail()).action, "compareRecipe");
-  await select(3, 2, 2, new Date());
+  await select(3, 2, 2);
   assert.equal((await detail()).action, "wait");
 });
 
 test("a stored program shows its scope, a refused claim, its failure and the rollback target", async (t) => {
   const made = await fixture(t);
-  const { sourceId, editionId, actorId, binding, select, check, detail } = made;
+  const { sourceId, editionId, actorId, origin, select, check, detail } = made;
   const recipe = {
     version: 2,
     recipeId: "stored-program",
@@ -147,9 +145,16 @@ test("a stored program shows its scope, a refused claim, its failure and the rol
     engine: "quickjs-wasm-v1",
     source: `function parse() { return { ${programMarker}: true }; }`,
   };
-  const { lineupPage: _lineupPage, ...rest } = binding;
-  const direct = { ...rest, bindingId: "stored-program", revision: 2, documentPaths: ["/"] };
-  await registerRecipeDraft(db, { sourceId, editionId, actorId }, direct, recipe);
+  const binding = {
+    version: 1,
+    bindingId: "stored-program",
+    revision: 2,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+    editionYear: 2027,
+  };
+  await registerRecipeDraft(db, { sourceId, editionId, actorId }, binding, recipe);
   await select(2, 1, 2);
 
   assert.equal(await check(() => html(page)), "selectionNotApplicable");
@@ -243,7 +248,7 @@ test("a stored program shows its scope, a refused claim, its failure and the rol
     failed.selections.map(({ before, after, reason }) => [before, after, reason]),
     [
       [1, 2, "Fixture selection 2"],
-      [null, 1, "Fixture selection 1"],
+      [null, 1, "Select the fixture program"],
     ],
   );
 });

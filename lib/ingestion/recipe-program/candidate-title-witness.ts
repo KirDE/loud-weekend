@@ -1,10 +1,14 @@
 import type { AnyNode } from "domhandler";
 import { z } from "zod";
-import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
+import {
+  admissionEnabled,
+  admissionVisible,
+  htmlChildren,
+  readVisibleLineupText,
+} from "../recipes/admission-evidence.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { isInside, loadPage } from "../recipes/page-branches.ts";
-import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { FestivalCandidate } from "../types.ts";
 import {
   hasConsistentDateHeadings,

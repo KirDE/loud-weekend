@@ -106,7 +106,6 @@ async function loadReplacement(
     const replacement = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
     const { draft } = current;
     if (
-      replacement.kind !== "program" ||
       !replacesProgram(draft, replacement) ||
       (replacementVerificationSha256 === undefined
         ? replacement.recipe.verification !== draft.recipe.verification

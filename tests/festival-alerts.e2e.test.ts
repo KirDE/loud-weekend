@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { NotificationFrequency } from "@prisma/client";
 import { db } from "../lib/db.ts";
-import { publishReviewedLinkedAdmission } from "../lib/catalog/publication.ts";
+import { publishReviewedDateInterval } from "../lib/catalog/publication.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -26,7 +26,7 @@ const follow = (name: string, ...scopes: [string | null, NotificationFrequency][
         create: scopes.map(([festivalId, frequency]) => ({
           festivalId,
           frequency,
-          eventType: "TICKETS_ON_SALE",
+          eventType: "FESTIVAL_DATE_MOVED",
           channel: "EMAIL",
         })),
       },
@@ -64,6 +64,8 @@ test("a published change reaches the followers of its festival once, by their cl
       editions: {
         create: {
           year: 2027,
+          startDate: new Date("2027-07-08"),
+          endDate: new Date("2027-07-10"),
           status: "CONFIRMED",
           ticketStatus: "UNKNOWN",
           recordState: "CURRENT",
@@ -82,26 +84,24 @@ test("a published change reaches the followers of its festival once, by their cl
   await follow("other-edition", [`${slug}:2028`, "IMMEDIATE"]);
 
   const observedAt = new Date(Date.now() - 1000).toISOString();
-  // Spread below, so that this compiles whether or not the reviewed input has a stock field.
-  const stock = { observedStock: "available" as const };
+  const evidence = { url: "https://official.example.test/", observedAt, excerpt: "New dates" };
   await db.$transaction((tx) =>
-    publishReviewedLinkedAdmission(tx, {
+    publishReviewedDateInterval(tx, {
       sourceId: randomUUID(),
       editionId: festival.editions[0].id,
       festivalSlug: slug,
       editionYear: 2027,
       changes: [
         {
-          kind: "ticket_status_changed",
-          field: "ticketStatus",
-          before: "unknown",
-          after: "available",
-          reviewRequired: false,
-          evidence: { url: "https://official.example.test/", observedAt, excerpt: "On sale" },
+          kind: "date_changed",
+          field: "endDate",
+          before: "2027-07-10",
+          after: "2027-07-11",
+          reviewRequired: true,
+          evidence,
         },
       ],
       observedAt,
-      ...stock,
       reviewedAt: new Date().toISOString(),
       evidence: {},
     }),
@@ -130,14 +130,14 @@ test("a queued alert is sent only while a matching preference is still enabled",
   await db.notificationPreference.create({
     data: {
       user: { connect: { email: address("still-all") } },
-      eventType: "TICKETS_ON_SALE",
+      eventType: "FESTIVAL_DATE_MOVED",
       channel: "EMAIL",
     },
   });
   const event = await recordChange({
     dedupeKey: randomUUID(),
     festivalId: edition,
-    type: "TICKETS_ON_SALE",
+    type: "FESTIVAL_DATE_MOVED",
     title: "Fixture",
     message: "Fixture",
     occurredAt: new Date(),

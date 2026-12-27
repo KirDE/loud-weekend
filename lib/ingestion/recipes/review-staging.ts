@@ -9,13 +9,7 @@ import {
 } from "../lease.ts";
 import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import { requiresProgramCandidateDateDecision, INGESTION_SCHEMA_VERSION } from "../types.ts";
-import {
-  advanceArchiveReviewEpisode,
-  closeArchiveReviewEpisode,
-  readSettledArchiveReview,
-} from "./archive-review-episode.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
-import { findSharedOriginDenial } from "./capture.ts";
 import { recordConfirmedDates } from "./confirmed-dates.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
@@ -29,19 +23,7 @@ import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import { planProgramRosterAdditions } from "./program-roster-plan.ts";
 import { stageProgramCandidate } from "./program-candidate-staging.ts";
-import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
-
-/**
- * Record one pending candidate for a sealed capture. This internal handoff has
- * no legacy candidate payload, scheduler effects or authority to publish.
- */
-export function stageRecipeReview(
-  db: PrismaClient,
-  input: { captureId: string; sourceCommit: string; actorId: string },
-) {
-  return stageReview(db, input, { actorId: input.actorId }, "MANUAL");
-}
 
 /** Worker staging can only create a pending candidate for its own sealed capture. */
 export function stageWorkerRecipeReview(
@@ -55,34 +37,12 @@ export function stageWorkerRecipeReview(
     earlyRequestId?: string;
   },
 ) {
-  const { id, owner, updatedAt } = input.worker;
-  return stageReview(
-    db,
-    input,
-    { worker: { id, owner, updatedAt: new Date(updatedAt) } },
-    input.trigger,
-  );
-}
-
-async function stageReview(
-  db: PrismaClient,
-  {
-    captureId: id,
-    sourceCommit,
-    earlyRequestId,
-    adminRefresh,
-  }: {
-    adminRefresh?: AdminRecipeRefresh;
-    captureId: string;
-    sourceCommit: string;
-    earlyRequestId?: string;
-  },
-  authority: { actorId: string } | { worker: CaptureAttempt },
-  trigger: "SCHEDULE" | "MANUAL",
-) {
+  const { captureId: id, sourceCommit, trigger, earlyRequestId, adminRefresh } = input;
+  const { id: attemptId, owner, updatedAt } = input.worker;
+  const worker = { id: attemptId, owner, updatedAt: new Date(updatedAt) };
   return db.$transaction(
     async (tx) => {
-      const match = await lockRecipeReviewInput(tx, { id, ...authority });
+      const match = await lockRecipeReviewInput(tx, { id, worker });
       if (match.status !== "stagingMatch") return match;
       const previous = await tx.ingestionAttempt.findUnique({
         where: { recipeCaptureId: id },
@@ -101,20 +61,10 @@ async function stageReview(
         return { status: "staged" as const, candidateId };
       }
 
-      // Allow the exact previously staged handoff above, but never create a new
-      // candidate from evidence collected before a shared-origin deferral.
-      if (findSharedOriginDenial(match.acquisitionFailures ?? []))
-        return { status: "blocked" as const, reason: "acquisitionDeferred" as const };
-
       if (match.programCandidate) {
-        if (
-          !("worker" in authority) ||
-          (match.baseline.version !== 4 && match.baseline.version !== 5)
-        )
-          throw new Error(
-            "Native ingestion candidate needs the original worker and edition baseline",
-          );
-        return stageProgramCandidate(tx, { ...match, baseline: match.baseline }, authority.worker, {
+        if (match.baseline.version !== 4 && match.baseline.version !== 5)
+          throw new Error("Native ingestion candidate needs the edition baseline");
+        return stageProgramCandidate(tx, { ...match, baseline: match.baseline }, worker, {
           sourceCommit,
           trigger,
           earlyRequestId,
@@ -125,39 +75,8 @@ async function stageReview(
       const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
       const endedAt = new Date(checkedAt);
       const startedAt = new Date(attempt.claimedAt);
-      const outcome = recipeCollectionOutcome(preview.steps);
-      const archive = match.archiveWatch?.outcome === "archive" ? match.archiveWatch : undefined;
       const unchangedDates =
         match.datePlan?.changes.length === 0 ? match.datePlan.observation : undefined;
-      const archiveRejection =
-        outcome === "success" && match.archiveEvidenceSha256
-          ? await readSettledArchiveReview(tx, {
-              sourceId: attempt.sourceId,
-              editionId: attempt.editionId,
-              generation: attempt.generation,
-              revision: attempt.revision,
-              evidenceSha256: match.archiveEvidenceSha256,
-            })
-          : null;
-      const settled = archive
-        ? {
-            action: "ingestion.recipe.acknowledge-archive",
-            metadata: { archive },
-            status: "archiveAcknowledged" as const,
-          }
-        : unchangedDates
-          ? {
-              action: "ingestion.recipe.acknowledge-dates",
-              metadata: { dateObservation: unchangedDates },
-              status: "datesAcknowledged" as const,
-            }
-          : archiveRejection
-            ? {
-                action: "ingestion.recipe.reuse-archive-rejection",
-                metadata: { archiveRejection },
-                status: "archiveReviewSettled" as const,
-              }
-            : null;
       const run = await createIngestionRun(tx, {
         trigger,
         totalSources: 1,
@@ -174,17 +93,11 @@ async function stageReview(
           endedAt,
           durationMs: endedAt.getTime() - startedAt.getTime(),
           parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
-          status: archive || unchangedDates ? "UNCHANGED" : "REVIEW",
-          error: outcome === "success" ? null : `Recipe collection: ${outcome}`,
-          ...((match.archiveWatch || match.datePlan) && {
-            finalUrl: match.archiveEntryFetchUrl ?? entryUrl,
-            httpStatus: 200,
-          }),
+          status: unchangedDates ? "UNCHANGED" : "REVIEW",
+          ...(match.datePlan && { finalUrl: entryUrl, httpStatus: 200 }),
         },
       });
-      if (settled) {
-        if (!("worker" in authority)) throw new Error("Recipe observation requires a worker lease");
-        const { worker } = authority;
+      if (unchangedDates) {
         const acknowledged = await completeRecipeSourceLease(
           tx,
           {
@@ -204,29 +117,26 @@ async function stageReview(
           adminRefresh?.nextRunAt,
         );
         if (!acknowledged) throw new Error("Recipe observation lost its lease");
-        if (archive) await closeArchiveReviewEpisode(tx, attempt.sourceId);
-        if (unchangedDates) {
-          const { url, observedAt } = unchangedDates;
-          const evidence = { observedAt, urls: [url] };
-          await recordConfirmedDates(tx, match.baseline, unchangedDates, () => evidence);
-        }
+        const { url, observedAt } = unchangedDates;
+        const evidence = { observedAt, urls: [url] };
+        await recordConfirmedDates(tx, match.baseline, unchangedDates, () => evidence);
         await finishIngestionRun(tx, run.id, endedAt);
         await tx.adminAuditEntry.create({
           data: {
             actorLabel: RECIPE_WORKER_LABEL,
-            action: settled.action,
+            action: "ingestion.recipe.acknowledge-dates",
             target: stored.id,
-            ...(unchangedDates && { createdAt: endedAt }),
+            createdAt: endedAt,
             metadata: {
               captureId: id,
               attemptPinId: attempt.id,
               manifestSha256,
               expectedYear: preview.editionYear,
-              ...settled.metadata,
+              dateObservation: unchangedDates,
             },
           },
         });
-        return { status: settled.status };
+        return { status: "datesAcknowledged" as const };
       }
       const candidate = await tx.ingestionCandidate.create({
         data: {
@@ -244,8 +154,7 @@ async function stageReview(
       await finishIngestionRun(tx, run.id, endedAt);
       await tx.adminAuditEntry.create({
         data: {
-          actorId: "actorId" in authority ? authority.actorId : null,
-          actorLabel: "worker" in authority ? RECIPE_WORKER_LABEL : "administrator",
+          actorLabel: RECIPE_WORKER_LABEL,
           action: "ingestion.recipe.stage",
           target: candidate.id,
           metadata: { captureId: id, attemptPinId: attempt.id, manifestSha256 },
@@ -279,15 +188,12 @@ export function completeStagedRecipeReview(
       if (match.status !== "stagingMatch") return match;
       const { attempt, checkedAt, preview } = match;
       const now = new Date(checkedAt);
-      // Required collection is checked by preflight. An optional failure can leave
-      // usable evidence but does not refresh the source or reset native backoff.
-      const outcome = recipeCollectionOutcome(preview.steps);
       const completion: SourceLeaseCompletion = {
         id: attempt.sourceId,
         owner: worker.owner,
         updatedAt: worker.updatedAt,
         now,
-        outcome,
+        outcome: "success",
       };
       const pin = {
         sourceId: attempt.sourceId,
@@ -306,14 +212,8 @@ export function completeStagedRecipeReview(
           );
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
-      const lineup = match.reviewScope === "scopedLineupAdditions";
-      const admission = outcome === "success" && match.admissionObservation;
-      const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
-      const archive = outcome === "success" && match.archiveEvidenceSha256;
       const candidatePlan =
-        outcome === "success" &&
-        match.programCandidate &&
-        (match.baseline.version === 4 || match.baseline.version === 5)
+        match.programCandidate && (match.baseline.version === 4 || match.baseline.version === 5)
           ? await planProgramCandidate(
               tx,
               match.baseline,
@@ -330,7 +230,7 @@ export function completeStagedRecipeReview(
           candidatePlan.result.changes.length ||
           !candidatePlan.result.candidate.warnings.length)
       )
-        return { status: "completed" as const, outcome };
+        return { status: "completed" as const };
       const admissionWarning =
         !match.programCompleteCandidate &&
         match.programRequiredHtml &&
@@ -403,7 +303,7 @@ export function completeStagedRecipeReview(
           proposal: candidatePlan.result.candidate.lifecycle,
         });
       // Keep the exact acknowledgement above, but never start an automated decision from a refresh.
-      if (adminRefresh) return { status: "completed" as const, outcome };
+      if (adminRefresh) return { status: "completed" as const };
       const warningHold =
         diagnosticEpisode !== undefined &&
         (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
@@ -448,48 +348,24 @@ export function completeStagedRecipeReview(
           now,
         );
       }
-      if (archive) {
-        await advanceArchiveReviewEpisode(
-          tx,
-          {
-            sourceId: attempt.sourceId,
-            editionId: attempt.editionId,
-            generation: attempt.generation,
-            revision: attempt.revision,
-            evidenceSha256: archive,
-          },
-          {
-            attemptPinId: attempt.id,
-            candidateId,
-            captureId,
-            manifestSha256: match.manifestSha256,
-          },
-        );
-      }
-      if (archive || admission || dates || preview.observations.organizerName?.interval || lineup) {
+      const review = { sourceId: attempt.sourceId, attemptId: attempt.id, candidateId };
+      if (match.datePlan?.changes.length)
         await queueRecipeImportEvent(
           tx,
           {
-            sourceId: attempt.sourceId,
-            attemptId: attempt.id,
+            ...review,
             notice: "review",
-            candidateId,
-            ...(admission || dates
-              ? {
-                  profile: admission ? ("admission" as const) : ("dates" as const),
-                  editionId: attempt.editionId,
-                  captureId,
-                  generation: attempt.generation,
-                  manifestSha256: match.manifestSha256,
-                }
-              : archive
-                ? { profile: "archive" as const }
-                : lineup && { profile: "lineup" as const }),
+            profile: "dates",
+            editionId: attempt.editionId,
+            captureId,
+            generation: attempt.generation,
+            manifestSha256: match.manifestSha256,
           },
           now,
         );
-      }
-      return { status: "completed" as const, outcome };
+      if (match.reviewScope)
+        await queueRecipeImportEvent(tx, { ...review, notice: "review", profile: "lineup" }, now);
+      return { status: "completed" as const };
     },
     {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
