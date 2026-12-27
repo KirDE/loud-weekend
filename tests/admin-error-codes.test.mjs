@@ -80,6 +80,7 @@ const refusals = [
   ["a malformed submission decision", 400, "invalid_json", ["submission", "{"]],
   ["an empty request", 422, "invalid_values", ["save", {}], ["save", "null"], ["update", "null"]],
   ["an unknown decision", 422, "invalid_values", ["change", "null"], ["submission", "null"]],
+  ["an unclear mark", 422, "invalid_values", ["change", { ...approve, correction: "yes" }]],
   ["a draft without fields", 422, "invalid_values", ["save", { ...input, values: {} }]],
   ["an unsupported field", 422, "invalid_values", ["save", { ...input, values: { x: 1 } }]],
   [

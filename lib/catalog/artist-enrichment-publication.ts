@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { boundedEnrichmentEvidence, readEnrichmentState } from "./artist-enrichment-state.ts";
+import { spotifyIdentityField } from "./spotify-identity-publication.ts";
 
 type Proof = { field: string; source: string; url: string; checkedAt: string };
 type Profile = {
@@ -114,7 +115,7 @@ function parseResult(raw: unknown) {
     string(row.reason);
     return { slug: row.slug, reason: row.reason };
   });
-  return { profiles, manualReview };
+  return { checkedAt: new Date(result.generatedAt), profiles, manualReview };
 }
 export const exactArtistName = (name: string) =>
   name.normalize("NFC").trim().toLocaleLowerCase("en");
@@ -235,12 +236,10 @@ export async function publishArtistEnrichment(
       }
       const manualSlugs = new Set(reviews.map(({ slug }) => slug));
       const artists = await tx.artist.findMany({
-        take: 10_001,
         select: { id: true, slug: true, name: true, aliases: true },
       });
-      if (artists.length > 10_000)
-        throw new Error("Canonical artist inventory exceeds publication bound");
       let changed = 0;
+      const resolved = new Set<string>();
       const applied: Array<{ slug: string; fields: string[] }> = [];
       for (const [slug, rawProfile] of Object.entries(result.profiles)) {
         const review = (reason: string, field?: string) =>
@@ -330,11 +329,15 @@ export async function publishArtistEnrichment(
           fields.push(field);
         };
         if (!identity) {
+          // The Spotify identity job links an artist through one MusicBrainz artist.
+          const linkedThroughMatch = artist.provenance.some(
+            (p) => p.field === spotifyIdentityField && p.source === "musicbrainz" && p.url === url,
+          );
           if (
             protectedField("identity") ||
             protectedFields.has("identities") ||
             protectedField("identityState") ||
-            artist.identityState === "LINKED"
+            (artist.identityState === "LINKED" && !linkedThroughMatch)
           ) {
             review("protected_field", "identity");
             continue;
@@ -349,6 +352,7 @@ export async function publishArtistEnrichment(
           });
           await addProof("identity", identityProof);
         }
+        resolved.add(slug);
         for (const field of ["origin", "genres"] as const) {
           const value = profile[field];
           if (!value || (Array.isArray(value) && !value.length) || same(artist[field], value))
@@ -385,6 +389,19 @@ export async function publishArtistEnrichment(
           applied.push({ slug, fields });
         }
       }
+      // These artists were checked: the next batch continues with the others.
+      const searched = Object.keys(result.profiles).filter((slug) =>
+        Object.hasOwn((payload.cache as Prisma.JsonObject | undefined) ?? {}, slug),
+      );
+      const checked = Map.groupBy(
+        [...searched, ...result.manualReview.map(({ slug }) => slug)],
+        (slug) => (resolved.has(slug) ? null : reviews.find((r) => r.slug === slug)!.reason),
+      );
+      for (const [enrichmentReason, slugs] of checked)
+        await tx.artist.updateMany({
+          where: { slug: { in: slugs } },
+          data: { enrichmentCheckedAt: result.checkedAt, enrichmentReason },
+        });
       const publication = {
         policyVersion: 2,
         resultHash,

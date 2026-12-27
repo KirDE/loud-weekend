@@ -1,3 +1,5 @@
+// test-suite: integration
+import { recordChange } from "../../lib/notifications.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -135,7 +137,6 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   const anonymous = new Client();
   assert.equal((await anonymous.json("/api/notifications/preferences")).status, 401);
   assert.equal((await anonymous.json("/api/notifications/subscriptions")).status, 401);
-  assert.equal((await anonymous.json("/api/notifications/events", "POST", {})).status, 401);
   assert.equal((await anonymous.json("/api/notifications/dispatch", "POST", {})).status, 401);
 
   const client = new Client();
@@ -320,10 +321,10 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     type: "ARTIST_ADDED",
     title: "Artist added",
     message: "Artist One",
-    occurredAt: new Date().toISOString(),
+    occurredAt: new Date(),
   };
-  assert.equal((await internal("/api/notifications/events", event)).status, 202);
-  assert.equal((await internal("/api/notifications/events", event)).status, 202);
+  await recordChange(event, db);
+  await recordChange(event, db);
   assert.equal(await db.notificationEvent.count({ where: { dedupeKey: event.dedupeKey } }), 1);
   assert.equal(
     await db.notificationDelivery.count({ where: { event: { dedupeKey: event.dedupeKey } } }),
@@ -345,16 +346,8 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     enabled: true,
   });
   const before = Date.now();
-  await internal("/api/notifications/events", {
-    ...event,
-    dedupeKey: "daily",
-    festivalId: "festival-b:2027",
-  });
-  await internal("/api/notifications/events", {
-    ...event,
-    dedupeKey: "weekly",
-    festivalId: "festival-c:2027",
-  });
+  await recordChange({ ...event, dedupeKey: "daily", festivalId: "festival-b:2027" }, db);
+  await recordChange({ ...event, dedupeKey: "weekly", festivalId: "festival-c:2027" }, db);
   const daily = await db.notificationDelivery.findFirstOrThrow({
     where: { event: { dedupeKey: "daily" }, frequency: "DAILY" },
   });
@@ -416,11 +409,7 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     frequency: "IMMEDIATE",
     enabled: true,
   });
-  await internal("/api/notifications/events", {
-    ...event,
-    dedupeKey: "skip",
-    festivalId: "festival-d:2027",
-  });
+  await recordChange({ ...event, dedupeKey: "skip", festivalId: "festival-d:2027" }, db);
   const callsBeforeSkip = providerCalls.length;
   await internal("/api/notifications/dispatch", { frequency: "IMMEDIATE" });
   const skipped = await db.notificationDelivery.findFirstOrThrow({
@@ -587,6 +576,46 @@ test("canonical artist scope API validates identity, ownership, opt-in, concurre
   assert.equal(await db.artistWatch.count({ where: { userId: user.id } }), 0);
   await db.user.delete({ where: { id: user.id } });
   assert.equal(await db.notificationDelivery.count({ where: { userId: user.id } }), 0);
+});
+
+test("the artist search accepts plain spellings and offers the closest linked artists", async () => {
+  const client = new Client();
+  const account = { email: "accents453@example.test", password: "correct horse battery staple" };
+  assert.equal((await client.json("/api/auth/register", "POST", account)).status, 201);
+  const add = (slug, name, data) =>
+    db.artist.create({
+      data: {
+        slug: `canonical453-${slug}`,
+        name,
+        genres: [],
+        identityState: "LINKED",
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        ...data,
+      },
+    });
+  const search = async (query) => {
+    const path = `/api/notifications/artists?q=${encodeURIComponent(query)}`;
+    return (await (await client.json(path)).json()).artists;
+  };
+  const exact = await add("exact", "Motörhead453", { aliases: ["Élan453"], origin: "Germany" });
+  const partial = await add("partial", "A Motörhead453 Tribute");
+  const letters = await add("letters", "Søren453 Strauß");
+  await add("unlinked", "Motörhead453 Unlinked", { identityState: "UNRESOLVED" });
+  for (const [query, expected] of [
+    ["motorhead453", [exact, partial]],
+    ["soren453 strauss", [letters]],
+    ["elan453", [exact]],
+  ])
+    assert.deepEqual(
+      await search(query),
+      expected.map(({ id, name, slug, origin }) => ({ id, name, slug, origin })),
+      query,
+    );
+  for (let index = 0; index < 21; index += 1) await add(`many-${index}`, `Many453 ${index}`);
+  assert.equal((await search("many453")).length, 20);
+  assert.equal((await search("m".repeat(101))).length, 0);
 });
 
 test("stored subscriptions and channel tests of one account stay bounded", async () => {

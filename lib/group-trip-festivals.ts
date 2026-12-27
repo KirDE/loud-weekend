@@ -6,6 +6,7 @@ import { readApprovedEditionLifecyclesInSnapshot } from "./ingestion/edition-lif
 /** Public catalogue facts that help a member to vote; they contain nothing about the trip. */
 export type GroupTripFestivalFacts = Pick<
   Festival,
+  | "name"
   | "officialUrl"
   | "city"
   | "countryCode"
@@ -16,6 +17,7 @@ export type GroupTripFestivalFacts = Pick<
   | "editionLifecycle"
 >;
 
+const festivalSelect = { name: true, officialUrl: true, city: true, countryCode: true } as const;
 const dateOnly = (date: Date | null) => date?.toISOString().slice(0, 10);
 
 /** Dates and an approved pause must come from one snapshot. The trip transaction cannot provide it:
@@ -33,7 +35,8 @@ export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
           ticketStatus: true,
           ticketsUrl: true,
           recordState: true,
-          festival: { select: { slug: true, officialUrl: true, city: true, countryCode: true } },
+          festival: { select: { slug: true, ...festivalSelect } },
+          archivedFestival: { select: festivalSelect },
         },
       });
       const current = editions.filter(({ recordState }) => recordState === "CURRENT");
@@ -44,12 +47,13 @@ export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
       const ticketStatusOf = await readPublicTicketStatus(tx, current);
       return new Map(
         editions.map((edition): [string, GroupTripFestivalFacts] => {
-          const { festival } = edition;
+          const festival = edition.archivedFestival ?? edition.festival;
           // As on the edition page, only a current edition makes a ticket claim.
           const isCurrent = edition.recordState === "CURRENT";
           return [
             edition.id,
             {
+              name: festival.name,
               officialUrl: festival.officialUrl,
               city: festival.city ?? undefined,
               countryCode: festival.countryCode,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { playlistFailure, dispatchedPlaylistFailure } from "../lib/catalog/playlist-failure.ts";
+import { playlistFailure, isPlaylistRefreshFailure } from "../lib/catalog/playlist-failure.ts";
 import { executePlaylistJson } from "../lib/catalog/python-playlist-rpc.ts";
 
 function run(program, value, overrides = {}) {
@@ -101,7 +101,7 @@ test("a real RPC deadline survives sanitization without accepting partial JSON o
         line,
         "playlist_worker_failed stage=spotify_discovery reason=playlist_rpc_timeout",
       );
-      assert.equal(dispatchedPlaylistFailure({ stderr: line }), line);
+      assert.equal(isPlaylistRefreshFailure(line), true);
       return true;
     },
   );

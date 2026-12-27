@@ -6,10 +6,11 @@ import { db } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { error } from "@/lib/api";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
+import { newPassword, refuseLongPassword } from "@/lib/new-password";
 import { hashInTurn, reserveRegistration, tooManyAttempts } from "@/lib/password-attempts";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
-const input = z.object({ email: z.email(), password: z.string().min(12).max(128) });
+const input = z.object({ email: z.email(), password: newPassword });
 
 export async function POST(request: Request) {
   const originError = rejectUntrustedOrigin(request);
@@ -17,6 +18,8 @@ export async function POST(request: Request) {
   const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success)
     return error("A valid email and a password of at least 12 characters are required.");
+  const tooLong = refuseLongPassword(parsed.data.password);
+  if (tooLong) return tooLong;
   const { retryAfter } = reserveRegistration(request.headers);
   if (retryAfter) return tooManyAttempts(retryAfter);
   const email = parsed.data.email.trim().toLowerCase();

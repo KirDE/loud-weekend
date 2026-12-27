@@ -1,19 +1,13 @@
+// test-suite: catalog-db
 import {
   announcementFilters,
   readEditionHistory,
   readPublicAnnouncements,
 } from "../lib/catalog/public-history.ts";
-import { TRACK_POLICY_MIGRATION_KEY } from "../lib/catalog/spotify-repertoire.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
-import { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { promisify } from "node:util";
 import test from "node:test";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -31,7 +25,6 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !/(?:test|integration)/i.test(new URL(databaseUrl).pathname))
   throw new Error("A test DATABASE_URL is required");
 const db = createPrismaClient();
-const execute = promisify(execFile);
 const suffix = `${Date.now()}-${process.pid}`;
 const createdArtists: string[] = [];
 
@@ -577,7 +570,7 @@ test("fails closed and rolls back every catalog row when artist identity is ambi
   const attempt = await persist(value);
   await assert.rejects(
     publishStaged(db, { attemptId: attempt.id, result: value, sourceCommit: suffix }),
-    /Artist slug collision/,
+    /nearly matches/,
   );
   assert.equal(
     await db.catalogPublication.count({
@@ -658,7 +651,7 @@ test("automatic and reviewed line-ups give accented and non-Latin acts the same 
   for (const slug of reviewed.slice(3)) assert.match(slug, /^artist-[0-9a-f]{8}$/);
 
   for (const respelled of [`MÖTLEY-ACT ${suffix}`, `MOL ${suffix}`, `ПРИМЕР: ${word}`]) {
-    await assert.rejects(publish([respelled]), /Artist slug collision/);
+    await assert.rejects(publish([respelled]), /nearly matches/);
     assert.equal(await db.artist.count({ where: { name: respelled } }), 0);
   }
   assert.equal((await db.artist.findUnique({ where: { id: older.id } }))?.slug, older.slug);
@@ -722,51 +715,6 @@ test("rejects an edition mismatch before changing the catalog", async () => {
     "PENDING",
   );
   assert.equal(await db.artist.count({ where: { name: artist } }), 0);
-});
-
-test("production Node exports playlist input from the committed database catalog", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "catalog-playlist-export-"));
-  const output = path.join(directory, "catalog.json");
-  const previous = await db.operationalState.findUnique({
-    where: { key: TRACK_POLICY_MIGRATION_KEY },
-  });
-  try {
-    await db.operationalState.deleteMany({ where: { key: TRACK_POLICY_MIGRATION_KEY } });
-    await assert.rejects(
-      execute(process.execPath, ["scripts/export-playlist-catalog.mjs", output], {
-        env: process.env,
-      }),
-      /Artist track policy migration has not been verified/,
-    );
-    // Disposable test readiness only, never a production cutover or seed.
-    await db.operationalState.create({
-      data: { key: TRACK_POLICY_MIGRATION_KEY, payload: { schemaVersion: 1, ready: true } },
-    });
-    const execution = await execute(
-      process.execPath,
-      ["scripts/export-playlist-catalog.mjs", output],
-      { env: process.env },
-    );
-    const exported = JSON.parse(await readFile(output, "utf8"));
-    assert.equal(exported.season, 2027);
-    assert.match(
-      execution.stdout,
-      new RegExp("Exported " + exported.festivals.length + " festivals for 2027"),
-    );
-    assert.ok(
-      exported.festivals.some(
-        ({ slug, artists }: { slug: string; artists: string[] }) =>
-          slug === "synthetic-fest" && artists.includes("Sample Artist"),
-      ),
-    );
-  } finally {
-    await db.operationalState.deleteMany({ where: { key: TRACK_POLICY_MIGRATION_KEY } });
-    if (previous)
-      await db.operationalState.create({
-        data: { ...previous, payload: previous.payload ?? Prisma.JsonNull },
-      });
-    await rm(directory, { recursive: true, force: true });
-  }
 });
 
 // These cases only run under requireLocalDisposableDatabase above. No source

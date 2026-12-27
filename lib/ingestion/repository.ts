@@ -88,20 +88,6 @@ export async function recordIngestionCandidate(
   return candidate;
 }
 
-/** Record the successful observation of a primary festival source in its acknowledgement transaction. */
-export function recordSuccessfulIngestionCheck(
-  db: Client,
-  festivalSlug: string,
-  endedAt: Date,
-  id: string,
-) {
-  return db.ingestionSourceState.upsert({
-    where: { festivalSlug },
-    create: { festivalSlug, lastSuccessfulCheck: endedAt, lastAttemptId: id },
-    update: { lastSuccessfulCheck: endedAt, lastAttemptId: id },
-  });
-}
-
 export async function finishIngestionRun(db: Client, runId: string, endedAt = new Date()) {
   const grouped = await db.ingestionAttempt.groupBy({
     by: ["status"],

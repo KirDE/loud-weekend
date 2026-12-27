@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import type { readActiveStoredRecipe } from "./active-recipe.ts";
 import {
   decodeRecipeCapturePayload,
@@ -71,7 +72,7 @@ export async function programRepairFailureIsCurrent(
       editionYear: programAuthority.editionYear,
       enabled: true,
       configurationBackfilledAt: { not: null },
-      edition: { recordState: "CURRENT" },
+      edition: importedEditionWhere,
       updatedAt: completed,
       lastAttemptAt: completed,
       lastError: "parser_error",

@@ -3,11 +3,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import {
-  claimPlaylistRefresh,
-  finishPlaylistRefresh,
-  PlaylistLeaseLostError,
-} from "../lib/catalog/playlist-queue.ts";
+import { leasePlaylistJob } from "./support/playlist-fixtures.ts";
+import { PlaylistLeaseLostError } from "../lib/catalog/playlist-queue.ts";
 import { stageYoutubePlan, youtubeProviderState } from "../lib/catalog/youtube-playlist-queue.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -57,9 +54,7 @@ test("real PostgreSQL existing adoption, exact rejected-write recovery and expir
     },
   });
   try {
-    const { claim } = await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120_000 });
-    assert.ok(claim);
-    assert.equal(claim.id, job.id);
+    const claim = await leasePlaylistJob(db, job.id);
     const plan = {
       slug,
       editionYear: 2027,
@@ -132,19 +127,7 @@ test("real PostgreSQL existing adoption, exact rejected-write recovery and expir
     } finally {
       await db.operationalState.delete({ where: { key: archiveKey } });
     }
-    await db.catalogPlaylistRefresh.update({ where: { id: job.id }, data: { attempts: 12 } });
-    claim.attempts = 12;
-    await finishPlaylistRefresh(db, claim, "FAILED", { quotaCheckpoint: true });
-    const checkpoint = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: job.id } });
-    assert.ok(checkpoint.retryAt && checkpoint.completedAt);
-    assert.equal(checkpoint.retryAt.getTime() - checkpoint.completedAt.getTime(), 60_000);
-    await db.catalogPlaylistRefresh.update({
-      where: { id: job.id },
-      data: { retryAt: new Date("1800-01-01") },
-    });
-    const retry = (await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120_000 })).claim;
-    assert.ok(retry);
-    assert.equal(retry.id, job.id);
+    const retry = await leasePlaylistJob(db, job.id);
     await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${job.id}`;
     await assert.rejects(

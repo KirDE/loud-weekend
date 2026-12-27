@@ -15,9 +15,11 @@ JSON output directories. The offline API is a live database export, not a fallba
   provider worker.
 - YouTube: `festival-radar-collection-playlists-youtube.timer` invokes only the
   YouTube provider worker.
-- Artist identity, enrichment and Spotify statistics use their durable database
-  state and bounded publishers. A job that a deployment stops releases its lease
-  before it exits, and the next start continues from the saved state.
+- Artist identity, [enrichment](db-artist-enrichment-publication.md) and Spotify statistics use
+  their durable database state and bounded publishers. A job that a deployment stops releases its
+  lease before it exits, and the next start continues from the saved state.
+- Set lists on artist pages: `festival-radar-collection-artist-setlists.timer` runs the
+  [set list job](artist-setlists.md). It is installed, but an operator must switch it on.
 - Source monitor: `festival-radar-collection-source-monitor.timer` writes its last complete
   report to `shared/collection-jobs/source-monitor/latest.json`. The service also fails when the
   report says `REVIEW_REQUIRED`. A run that fails without a report keeps the previous one.
@@ -28,10 +30,12 @@ remain reserved until exact owned readback or correlated rejection resolves them
 Cancelled or held jobs are not resumed by deployment. Catalogue and archive
 identities are not inferred from mutable playlist titles.
 
-Deployment preserves a paused ingestion timer, serializes release changes with
+Deployment preserves a paused ingestion or provider timer, serializes release changes with
 fetches, verifies exact release/database health, and restores pinned scheduler
 assets on failed activation. Current provider timers start only after release
-health succeeds. Test current locking, persistence, publication and rollback
+health succeeds; a [failed deployment](production-deployment.md#failed-and-repeated-deployments)
+switches them on again if the previous release stays active.
+Test current locking, persistence, publication and rollback
 invariants; do not restore one-time migration checks as recurring release gates.
 
 ## Python workers

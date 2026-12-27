@@ -57,6 +57,10 @@ test("canonical event values persist and authenticated mobile layout does not ov
     .locator("option")
     .evaluateAll((options) => options.map((option) => option.value).filter(Boolean));
   expect(scopeOptions.length).toBeGreaterThan(0);
+  const eventOptions = await eventSelect
+    .locator("option")
+    .evaluateAll((options) => options.map((option) => option.value));
+  expect(eventOptions).toEqual(["ARTIST_ADDED", ...events]);
   // Alert matching relies on the page saving festival slugs.
   expect(await db.festival.count({ where: { slug: { in: scopeOptions } } })).toBe(
     scopeOptions.length,
@@ -279,11 +283,15 @@ test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow
     }
   }
   // Failed searches do not retain a stale selectable canonical ID.
-  await page.route("**/api/notifications/artists?**", (route) =>
-    route.fulfill({ status: 503, json: { error: "Fixture unavailable" } }),
-  );
-  await page.locator(".artistWatchForm input").fill("Unavailable");
+  let searches = 0;
+  await page.route("**/api/notifications/artists?**", (route) => {
+    searches += 1;
+    return route.fulfill({ status: 503, json: { error: "Fixture unavailable" } });
+  });
+  await page.locator(".artistWatchForm input").pressSequentially("Unavailable");
   await expect(page.locator(".artistWatchForm [role=alert]")).toBeVisible();
+  // The form waits for a typing pause instead of searching after each character.
+  expect(searches).toBeLessThan(4);
   await expect(page.locator(".artistWatchForm .primaryButton")).toBeDisabled();
   await page.locator(".artistWatchForm input").fill("");
   await expect(page.locator(".artistWatchForm [role=status]")).toHaveCount(0);

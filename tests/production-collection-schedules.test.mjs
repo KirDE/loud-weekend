@@ -3,7 +3,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const jobs = ["artist-identities", "playlists-db", "playlists-youtube", "source-monitor"];
+const jobs = [
+  "artist-identities",
+  "artist-enrichment",
+  "artist-setlists",
+  "playlists-db",
+  "playlists-youtube",
+  "source-monitor",
+];
 
 test("production installer owns every collection schedule", async () => {
   const [installer, runner, packager, deploy] = await Promise.all([
@@ -16,6 +23,7 @@ test("production installer owns every collection schedule", async () => {
     assert.match(installer, new RegExp(`install_collection_timer ${job}`));
     assert.match(runner, new RegExp(`${job}\\)`));
   }
+  assert.doesNotMatch(installer, /for collection_job in[^;]*artist-setlists/);
   assert.match(installer, /Persistent=true/);
   assert.match(installer, /RandomizedDelaySec=300/);
   assert.match(packager, /scripts\/spotify_gmm_2026\/\./);

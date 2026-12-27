@@ -1,3 +1,4 @@
+// test-suite: catalog-db
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";

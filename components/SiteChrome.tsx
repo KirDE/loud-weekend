@@ -8,6 +8,7 @@ import { useTheme } from "./ThemeProvider";
 import { projectRepository } from "@/lib/site-information";
 import { AnalyticsPreference } from "./AnalyticsPreference";
 import { AccountMenu } from "./AccountMenu";
+import { followEarlyClick } from "./followEarlyClick";
 import { legalLabels } from "@/lib/privacy-copy";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 
@@ -22,7 +23,7 @@ export function SiteHeader() {
       ? "location"
       : undefined;
   return (
-    <header className="siteHeader">
+    <header className="siteHeader" onClickCapture={followEarlyClick}>
       <Link className="brand" href="/">
         <span className="brandMark">LW</span>
         <span>Loud Weekend</span>
@@ -49,7 +50,7 @@ export function SiteFooter({ showLegalLinks }: { showLegalLinks: boolean }) {
     language
   ];
   return (
-    <footer className="siteFooter">
+    <footer className="siteFooter" onClickCapture={followEarlyClick}>
       <span>Loud Weekend · {t("region")}</span>
       <span>{t("footerNote")}</span>
       <div className="siteFooterLinks">

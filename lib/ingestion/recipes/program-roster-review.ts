@@ -6,6 +6,7 @@ import {
   createReviewedLineupArtists,
   publishReviewedRosterAdditions,
 } from "../../catalog/publication.ts";
+import { publicPage } from "../../public-page.ts";
 import { fingerprint } from "../agent-contract.ts";
 import { pageRosterEffects } from "../import-event-transport.mjs";
 import { jsonDigest } from "./json-digest.ts";
@@ -146,7 +147,7 @@ export async function reviewProgramRosterEvent(
       const locked = await lockProgramReviewEvent(tx, actorId, event, decisionSha256);
       if (locked.status !== "locked") return locked;
       const { match, completedAt } = locked;
-      const { attempt } = match;
+      const { attempt, entryUrl } = match;
       const decision = await lockRosterPlan(tx, match, completedAt, pageSequence);
       if (decision.status !== "planned") return decision;
       const { baseline, programCandidate, plan, additions, pageEvidence } = decision;
@@ -234,7 +235,10 @@ export async function reviewProgramRosterEvent(
         return (
           match && {
             artistIds: match.artists.map(({ id }) => id),
-            lineupSource: { url: match.evidence.sourceUrl, observedAt: match.evidence.observedAt },
+            lineupSource: {
+              url: publicPage(match.evidence.sourceUrl) ?? publicPage(entryUrl),
+              observedAt: match.evidence.observedAt,
+            },
           }
         );
       };

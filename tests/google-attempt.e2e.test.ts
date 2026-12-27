@@ -83,3 +83,30 @@ test("Google callback attempts are single-use, browser-bound, and tied to the or
     await db.$disconnect();
   }
 });
+
+test("one sign-in removes at most 100 expired attempts, also when PostgreSQL expects a single row", async () => {
+  requireLocalDisposableDatabase(process.env.DATABASE_URL);
+  const db = createPrismaClient();
+  try {
+    // After ANALYZE with one row, PostgreSQL plans for one row as long as the table does not grow beyond one page.
+    await db.googleOAuthAttempt.deleteMany();
+    await db.$executeRaw`VACUUM "GoogleOAuthAttempt"`;
+    await beginGoogleAttempt(db, null);
+    await db.$executeRaw`ANALYZE "GoogleOAuthAttempt"`;
+    const expiresAt = new Date(Date.now() - 60_000);
+    await db.googleOAuthAttempt.createMany({
+      data: Array.from({ length: 101 }, (_, index) => ({
+        stateHash: `expired-${index}`,
+        browserHash: "",
+        nonce: "",
+        encryptedVerifier: "",
+        expiresAt,
+      })),
+    });
+    await beginGoogleAttempt(db, null);
+    assert.equal(await db.googleOAuthAttempt.count({ where: { expiresAt } }), 1);
+  } finally {
+    await db.googleOAuthAttempt.deleteMany();
+    await db.$disconnect();
+  }
+});

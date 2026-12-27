@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cp,
   mkdtemp,
   mkdir,
   chmod,
@@ -22,6 +23,11 @@ const sha = "a".repeat(40),
 const timer = "festival-radar-db-due.timer";
 const scheduler = "festival-radar-db-due-scheduler.service";
 const tick = "festival-radar-db-due@tick.service";
+const providerTimers = ["playlists-db", "playlists-youtube", "artist-enrichment"].map(
+  (job) => `festival-radar-collection-${job}.timer`,
+);
+const activeImage = "sha256:" + "d".repeat(64),
+  loadedImage = "sha256:" + "c".repeat(64);
 const assets = [
   "system/festival-radar-db-due@.service",
   "system/" + scheduler,
@@ -42,7 +48,8 @@ async function fixture(t, options = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "install-active-assets-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const root = dir + "/app",
-    oldRelease = root + "/releases/" + oldSha;
+    activeSha = options.repeat ? sha : oldSha,
+    oldRelease = root + "/releases/" + activeSha;
   const release = root + "/releases/" + sha,
     stage = dir + "/stage/app";
   const mapped = (text) =>
@@ -61,6 +68,7 @@ async function fixture(t, options = {}) {
   for (const p of [
     oldRelease,
     root + "/shared",
+    root + "/deploy-env",
     stage + "/scripts/deploy",
     stage + "/.runtime/npm/bin",
     dir + "/system",
@@ -71,9 +79,14 @@ async function fixture(t, options = {}) {
   ])
     await mkdir(p, { recursive: true });
   await chmod(dir + "/scheduler", 0o755);
+  await chmod(root + "/deploy-env", 0o700);
   if (!options.fresh) {
-    await writeFile(oldRelease + "/DEPLOYED_COMMIT", options.oldStamp || oldSha);
+    await writeFile(oldRelease + "/DEPLOYED_COMMIT", options.oldStamp || activeSha);
+    await writeFile(oldRelease + "/CONTAINER_IMAGE_ID", activeImage + "\n");
+    await mkdir(oldRelease + "/node_modules");
+    await writeFile(root + `/deploy-env/${activeSha}.env`, "PRIOR_ENV=true\n");
     await symlink(oldRelease, root + "/current");
+    if (options.repeat) await writeFile(dir + "/image-tag", activeImage + "\n");
   }
   await writeFile(root + "/shared/production.env", "PRIOR_ENV=true\n");
   const prior = new Map();
@@ -95,11 +108,17 @@ async function fixture(t, options = {}) {
       : createHash("sha256").update("mock Docker archive").digest("hex")) + "\n",
   );
   await writeFile(stage + "/CONTAINER_IMAGE.tar", "mock Docker archive");
+  await writeFile(stage + "/server.js", "");
+  await chmod(stage + "/server.js", 0o606);
   await writeFile(stage + "/scripts/deploy/run-web-release", "#!/bin/bash\nexit 0\n");
   await writeFile(stage + "/.runtime/npm/bin/npm-cli.js", "// unused");
   await writeFile(
     stage + "/.runtime/node",
-    '#!/bin/bash\nif [[ "$1" == -e ]]; then exec "$NODE_BIN" "$@"; fi\nexit 0\n',
+    `#!/bin/bash
+if [[ "$1" == -e ]]; then exec "$NODE_BIN" "$@"; fi
+if [[ "$1" == *npm-cli.js ]]; then [[ "$FAIL_NPM" != true ]] || exit 8; mkdir node_modules; fi
+exit 0
+`,
     { mode: 0o755 },
   );
   for (const name of [
@@ -108,16 +127,14 @@ async function fixture(t, options = {}) {
     "start-db-due",
     "db-due-scheduler",
     "check-db-due-tick-ready",
+    "provider-timers.sh",
   ])
     await writeFile(
       stage + "/scripts/deploy/" + name,
       mapped(await readFile("scripts/deploy/" + name, "utf8")),
       { mode: 0o755 },
     );
-  await writeFile(
-    stage + "/scripts/deploy/provider-timers.sh",
-    "pause_provider_timers() { :; }; install_provider_timers() { :; }\n",
-  );
+  await cp("scripts/backup", stage + "/scripts/backup", { recursive: true });
   await writeFile(stage + "/scripts/deploy/check-python-release.sh", "#!/bin/bash\nexit 0\n");
   await writeFile(
     stage + "/scripts/deploy/reconfigure-webserver.sh",
@@ -126,15 +143,33 @@ cat "$FIXTURE/vhosts/$1/conf/vhost.conf" | head -n 1 >> "$FIXTURE/log"
 grep -q '^${options.refuseVhost ? "prior" : ""}' "$FIXTURE/vhosts/$1/conf/vhost.conf"
 `,
   );
+  // The active copy of the same commit has the same script. A rollback runs it from there.
+  if (options.repeat)
+    await cp(stage + "/scripts/deploy", oldRelease + "/scripts/deploy", { recursive: true });
   const stubs = {
     docker: `#!/bin/bash
 printf '%s\\n' "$1" >> "$FIXTURE/docker.log"
 case "$1" in
- load|run) exit 0 ;;
+ load) echo ${loadedImage} > "$FIXTURE/image-tag"; [[ "$FAIL_LOAD" != true ]] || exit 141 ;;
+ run) case "$FAIL_MIGRATION" in true) exit 1 ;; signal) kill -TERM "$PPID" ;; esac ;;
  image)
-   if [[ "$*" == *org.opencontainers.image.revision* ]]; then echo "${sha}"; else echo "sha256:${"c".repeat(64)}"; fi ;;
+   if [[ "$2" == tag ]]; then
+     [[ "$FAIL_RETURN" != true || "$3" != ${activeImage} ]] && echo "$3" > "$FIXTURE/image-tag"
+   elif [[ "$*" == *org.opencontainers.image.revision* ]]; then echo "${sha}"
+   else cat "$FIXTURE/image-tag"; fi ;;
  *) exit 2 ;;
 esac
+`,
+    tar: `#!/bin/bash
+printf 'tar %s\\n' "$*" >> "$FIXTURE/owners"
+exec /usr/bin/tar "$@"
+`,
+    mv: `#!/bin/bash
+[[ "$3" != */.repeat ]] || stat -c 'swap %a' "$3/server.js" >> "$FIXTURE/owners"
+[[ "$FAIL_RETURN" != true || "$3" != */.replaced ]] && exec /usr/bin/mv "$@"
+`,
+    rm: `#!/bin/bash
+[[ "$KEEP_INPUTS" != true || "$2" != "$FIXTURE/release.tar.gz" ]] && exec /usr/bin/rm "$@"
 `,
     install: `#!/bin/bash
 printf 'install %s\\n' "$*" >> "$FIXTURE/owners"
@@ -144,11 +179,25 @@ exec /usr/bin/install "\${args[@]}"
 `,
     chown: `#!/bin/bash
 printf 'chown %s\\n' "$*" >> "$FIXTURE/owners"
-[[ "$FAIL_CHOWN" != true ]]
+case "$FAIL_CHOWN" in release) [[ "$1" != -R ]] ;; shared) [[ "$1" == -R ]] ;; esac
+`,
+    // The former owner of shared, until the installer gives the directory to root.
+    stat: `#!/bin/bash
+[[ "$2" == %u:%g ]] || exec /usr/bin/stat "$@"
+if tail -n 1 "$FIXTURE/owners" 2>/dev/null | grep -q ^install; then echo 0:0; else echo 33:33; fi
 `,
     setpriv: `#!/bin/bash
+printf 'setpriv %s\\n' "$*" >> "$FIXTURE/owners"
 while [[ "$1" == --* ]]; do shift; done
 exec "$@"
+`,
+    readlink: `#!/bin/bash
+[[ "$SIGNAL_AT" != "$1" ]] || pkill -TERM -f "$FIXTURE/installer"
+exec /usr/bin/readlink "$@"
+`,
+    cat: `#!/bin/bash
+[[ -z "$SIGNAL_AT" || "$1" != */"$SIGNAL_AT" ]] || pkill -TERM -f "$FIXTURE/installer"
+exec /usr/bin/cat "$@"
 `,
     sleep: "#!/bin/bash\nexit 0\n",
     ln:
@@ -175,11 +224,13 @@ printf '%s\\n' "$*" >> "$FIXTURE/log"
 unit="\${@: -1}"
 [[ "$1" != restart ]] || cat "$FIXTURE/libexec/run-web-release" >> "$FIXTURE/log"
 case "$1" in
+  show) if [[ -f "$FIXTURE/system/$unit" ]]; then echo loaded; else echo not-found; fi ;;
   is-enabled) if [[ -f "$FIXTURE/state-$unit" ]]; then cut -d ' ' -f1 "$FIXTURE/state-$unit"; else echo disabled; fi ;;
   is-active) if [[ -f "$FIXTURE/state-$unit" ]]; then cut -d ' ' -f2 "$FIXTURE/state-$unit"; else echo inactive; fi ;;
   disable) echo 'disabled inactive' > "$FIXTURE/state-$unit" ;;
   enable) echo 'enabled active' > "$FIXTURE/state-$unit"
     if [[ "$unit" == festival-radar-db-due.timer && "$PARTIAL_ENABLE" == true ]]; then exit 7; fi ;;
+  restart) cat "$APP/current/CONTAINER_IMAGE_ID" "$APP/shared/production.env" >> "$FIXTURE/restarts" ;;
   stop) : ;; # Failed oneshots stay failed; stopping does not reset them.
   reset-failed) echo 'disabled inactive' > "$FIXTURE/state-$unit" ;;
   daemon-reload)
@@ -202,6 +253,11 @@ esac
       dir + "/state-" + unit,
       options.oldFailures ? "disabled failed\n" : "disabled inactive\n",
     );
+  for (const unit of providerTimers) {
+    const paused = options.playlistsPaused === true || options.playlistsPaused?.includes(unit);
+    await writeFile(dir + "/system/" + unit, "");
+    await writeFile(dir + "/state-" + unit, paused ? "disabled inactive\n" : "enabled active\n");
+  }
   await writeFile(
     dir + "/installer",
     mapped(await readFile("scripts/deploy/install-release.sh", "utf8")),
@@ -213,19 +269,29 @@ esac
     });
     assert.equal(packed.status, 0, packed.stderr);
     await writeFile(dir + "/env", "NEW_ENV=true\n");
-    const result = spawnSync("bash", [dir + "/installer", archive, sha, dir + "/env"], {
+    const command = [dir + "/installer", archive, sha, dir + "/env"];
+    if (options.lostConnection)
+      command.unshift("-c", 'bash "$0" "$@" 2>&1 | true; exit "${PIPESTATUS[0]}"');
+    const result = spawnSync("bash", command, {
       encoding: "utf8",
       timeout: 15000,
       env: {
         ...process.env,
         PATH: dir + "/bin:" + process.env.PATH,
         FIXTURE: dir,
+        APP: root,
         NODE_BIN: process.execPath,
         NEW_RELEASE: release,
         OLD_RELEASE: oldRelease,
         NEW_SHA: sha,
         HEALTH_SHA: options.unhealthy ? oldSha : sha,
-        FAIL_CHOWN: String(!!options.failChown),
+        FAIL_CHOWN: options.failChown || "",
+        FAIL_NPM: String(!!options.failNpm),
+        FAIL_LOAD: String(!!options.failLoad),
+        FAIL_MIGRATION: String(options.failMigration),
+        FAIL_RETURN: String(!!options.failReturn),
+        SIGNAL_AT: options.signalAt || "",
+        KEEP_INPUTS: String(!!options.keepInputs),
         ACTIVATION: options.activation || "",
         ROLLBACK_FAIL: String(!!options.rollbackFail),
         RESTORE_FAIL: String(!!options.restoreFail),
@@ -234,7 +300,8 @@ esac
       },
     });
     const log = await readFile(dir + "/log", "utf8").catch(() => {
-      if (options.badChecksum || options.prepareShared) return "";
+      if (options.badChecksum || options.prepareShared || options.failLoad || options.signalAt)
+        return "";
       throw new Error("installer exited early: " + result.status + " " + result.stderr);
     });
     const owners = await readFile(dir + "/owners", "utf8").catch(() => "");
@@ -258,6 +325,13 @@ async function assertNew(h) {
       );
   }
 }
+async function assertBackupReady(h) {
+  const backup = "festival-radar-database-backup";
+  assert.equal(await readFile(`${h.dir}/state-${backup}.timer`, "utf8"), "enabled active\n");
+  // The timer is always on. Its job stays off until the operator has configured the storage.
+  const job = await readFile(`${h.dir}/system/${backup}.service`, "utf8");
+  assert.match(job, /^ConditionPathExists=\/etc\/festival-radar\/database-backup\/settings\.env$/m);
+}
 async function assertOff(h) {
   assert.equal(await readFile(h.dir + "/state-" + timer, "utf8"), "disabled inactive\n");
   assert.doesNotMatch(h.log, /reset-failed/);
@@ -268,6 +342,7 @@ test("rearm clears old failed units but preserves a paused timer and its diagnos
   assert.equal(armed.result.status, 0, armed.result.stderr);
   assert.equal(await readlink(armed.root + "/current"), armed.release);
   await assertNew(armed);
+  await assertBackupReady(armed);
   const beforeLoad = armed.log.split("daemon-reload")[0];
   for (const unit of [scheduler, tick]) {
     assert.ok(beforeLoad.includes(`reset-failed ${unit}\n`));
@@ -300,7 +375,7 @@ test("a new failed scheduler or tick refuses rearm and keeps new pinned assets",
 test("real failed-health rollback selects prior stamped release, environment and exact asset snapshot", async (t) => {
   const h = await fixture(t, { unhealthy: true, newFailedUnit: "both" });
   assert.equal(h.result.status, 1, h.result.stderr);
-  assert.match(h.result.stderr, /previous release restored/);
+  assert.match(h.result.stderr, /active release: b{40}; restored: previous release, web unit, /);
   assert.equal(await readlink(h.root + "/current"), h.oldRelease);
   for (const asset of assets)
     assert.equal(await readFile(h.dir + "/" + asset, "utf8"), h.prior.get(asset));
@@ -325,6 +400,130 @@ test("a failed deployment only postpones ingestion until the next healthy one", 
     assert.match(failed.result.stderr, /ingestion timer stays off until the next successful/);
     assert.doesNotMatch(next.result.stderr, /ingestion timer/);
   }
+});
+
+async function assertActiveRelease(h, activeSha) {
+  assert.equal(await readlink(h.root + "/current"), h.oldRelease);
+  assert.equal(await readFile(h.oldRelease + "/DEPLOYED_COMMIT", "utf8"), activeSha);
+  assert.equal(await readFile(h.oldRelease + "/CONTAINER_IMAGE_ID", "utf8"), activeImage + "\n");
+  assert.ok((await readdir(h.oldRelease)).includes("node_modules"));
+  for (const asset of assets)
+    assert.equal(await readFile(h.dir + "/" + asset, "utf8"), h.prior.get(asset));
+  await assert.rejects(readFile(h.dir + "/system/festival-radar.service"), { code: "ENOENT" });
+  for (const file of ["/shared/production.env", `/deploy-env/${activeSha}.env`])
+    assert.equal(await readFile(h.root + file, "utf8"), "PRIOR_ENV=true\n", file);
+}
+
+test("a failed deployment gives the active release its environment and playlist timers back", async (t) => {
+  for (const [failure, restored] of [
+    [
+      { failMigration: true },
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+    ],
+    [
+      { failMigration: "signal" },
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+    ],
+    [
+      { activation: "before" },
+      "web unit, ingestion scheduler, ingestion service, web server files, production.env, shared directory owner, " +
+        "playlist and enrichment timers",
+    ],
+    [
+      { unhealthy: true },
+      "previous release, web unit, ingestion scheduler, ingestion service, web server files, production.env, " +
+        "shared directory owner, web service (health not checked), playlist and enrichment timers",
+    ],
+    [{ activation: "before", lostConnection: true }],
+    [{ unhealthy: true, lostConnection: true }],
+  ]) {
+    const h = await fixture(t, failure);
+    assert.notEqual(h.result.status, 0);
+    await assertActiveRelease(h, oldSha);
+    for (const input of ["/env", "/release.tar.gz"])
+      await assert.rejects(readFile(h.dir + input), { code: "ENOENT" });
+    assert.ok(h.owners.includes(`chown 33:33 ${h.root}/shared`));
+    for (const unit of providerTimers)
+      assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
+    // The timers run again, so no marker may undo a later pause by an operator.
+    const markers = await readdir(h.dir + "/scheduler");
+    assert.ok(!markers.some((name) => name.startsWith("rearm-pending-")));
+    if (restored)
+      assert.ok(h.result.stderr.includes(`active release: ${oldSha}; restored: ${restored}\n`));
+    if (failure.unhealthy)
+      assert.equal(
+        await readFile(h.dir + "/restarts", "utf8"),
+        `${loadedImage}\nNEW_ENV=true\n${activeImage}\nPRIOR_ENV=true\n`,
+      );
+  }
+
+  const paused = await fixture(t, { activation: "before", playlistsPaused: true });
+  assert.equal(paused.result.status, 9, paused.result.stderr);
+  for (const unit of providerTimers)
+    assert.equal(await readFile(paused.dir + "/state-" + unit, "utf8"), "disabled inactive\n");
+});
+
+test("a failed repeat of the active commit keeps its complete copy", async (t) => {
+  const copy = "release directory, container image, web unit, ingestion scheduler, ";
+  for (const [failure, restored] of [
+    [{ failLoad: true }, "container image"],
+    [{ failNpm: true }, "ingestion scheduler, ingestion service, shared directory owner"],
+    [
+      { failMigration: true },
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+    ],
+    [
+      { failChown: "release" },
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+    ],
+    [
+      { activation: "before" },
+      copy +
+        "ingestion service, web server files, production.env, shared directory owner, playlist and enrichment timers",
+    ],
+    [
+      { unhealthy: true },
+      copy +
+        "ingestion service, web server files, production.env, shared directory owner, " +
+        "web service (health not checked), playlist and enrichment timers",
+    ],
+    [{ unhealthy: true, lostConnection: true }],
+  ]) {
+    const h = await fixture(t, { repeat: true, ...failure });
+    assert.notEqual(h.result.status, 0);
+    await assertActiveRelease(h, sha);
+    assert.equal(await readFile(h.dir + "/image-tag", "utf8"), activeImage + "\n");
+    assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
+    assert.deepEqual(await readdir(h.root + "/deploy-env"), [sha + ".env"]);
+    for (const unit of providerTimers)
+      assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
+    if (restored)
+      assert.ok(h.result.stderr.includes(`active release: ${sha}; restored: ${restored}\n`));
+
+    const next = await h.deploy();
+    assert.equal(next.result.status, 0, next.result.stderr);
+    assert.equal(await readFile(h.release + "/CONTAINER_IMAGE_ID", "utf8"), loadedImage + "\n");
+    assert.equal(await readFile(h.dir + "/image-tag", "utf8"), loadedImage + "\n");
+    assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
+    for (const file of ["/shared/production.env", `/deploy-env/${sha}.env`])
+      assert.equal(await readFile(h.root + file, "utf8"), "NEW_ENV=true\n", file);
+  }
+
+  const lost = await fixture(t, { repeat: true, unhealthy: true, failReturn: true });
+  assert.equal(lost.result.status, 1, lost.result.stderr);
+  assert.match(
+    lost.result.stderr,
+    /active release: uncertain; NOT restored: release directory, container image\n/,
+  );
+  assert.ok((await readdir(lost.root + "/releases/.replaced")).includes("node_modules"));
+
+  // A healthy new copy stays with its image, even if a later step fails.
+  const late = await fixture(t, { repeat: true, newFailedUnit: tick });
+  assert.equal(late.result.status, 6, late.result.stderr);
+  assert.doesNotMatch(late.result.stderr, /restored: /);
+  assert.equal(await readFile(late.release + "/CONTAINER_IMAGE_ID", "utf8"), loadedImage + "\n");
+  assert.equal(await readFile(late.dir + "/image-tag", "utf8"), loadedImage + "\n");
+  assert.deepEqual(await readdir(late.root + "/releases"), [sha]);
 });
 
 test("an operator pause survives after a rearm and after a failed deployment", async (t) => {
@@ -367,7 +566,7 @@ test("activation and rollback transition failures decide restoration from actual
     { activation: "missing" },
     { activation: "stamp" },
     { activation: "before-stamp" },
-    { failChown: true },
+    { failChown: "release" },
     { unhealthy: true, rollbackFail: true },
     { unhealthy: true, fresh: true },
     { unhealthy: true, oldStamp: "c".repeat(40) },
@@ -391,15 +590,43 @@ test("activation and rollback transition failures decide restoration from actual
       );
     await assertNew(h);
     await assertOff(h);
+    const earlierEnv = await readFile(h.root + `/deploy-env/${sha}.previous`, "utf8");
+    assert.equal(earlierEnv, "PRIOR_ENV=true\n");
     await rm(retained[1], { recursive: true, force: true });
     await rm(retained[2], { recursive: true, force: true });
   }
+});
+
+test("an uncertain release leaves its playlist timer pending and a paused one off", async (t) => {
+  const unit = (job) => `festival-radar-collection-${job}.timer`;
+  const failed = await fixture(t, {
+    activation: "missing",
+    playlistsPaused: [unit("playlists-youtube")],
+  });
+  const state = (job) => readFile(`${failed.dir}/state-${unit(job)}`, "utf8");
+  const pending = async () =>
+    (await readdir(failed.dir + "/scheduler")).filter((name) => name.includes("playlists"));
+  assert.equal(failed.result.status, 9, failed.result.stderr);
+  assert.match(failed.result.stderr, /active release uncertain/);
+  assert.equal(await state("playlists-db"), "disabled inactive\n");
+  assert.deepEqual(await pending(), ["rearm-pending-playlists-db"]);
+
+  const next = await failed.deploy();
+  assert.equal(next.result.status, 0, next.result.stderr);
+  assert.equal(await state("playlists-db"), "enabled active\n");
+  assert.equal(await state("playlists-youtube"), "disabled inactive\n");
+  assert.match(next.result.stderr, /playlists-youtube\.timer was already off and stays off/);
+  assert.deepEqual(await pending(), []);
 });
 
 test("failed cleanup retains recovery snapshots and the original failure status", async (t) => {
   const h = await fixture(t, { activation: "before", restoreFail: true });
   assert.equal(h.result.status, 9, h.result.stderr);
   assert.match(h.result.stderr, /asset cleanup failed; recovery snapshots retained/);
+  assert.match(
+    h.result.stderr,
+    /restored: [^;]+, playlist and enrichment timers; NOT restored: ingestion scheduler\n/,
+  );
   assert.equal(await readlink(h.root + "/current"), h.oldRelease);
   const backupPaths = h.result.stderr.match(/snapshots retained: (\S+) (\S+)/);
   assert.ok(backupPaths);
@@ -408,23 +635,65 @@ test("failed cleanup retains recovery snapshots and the original failure status"
   await assertOff(h);
   await rm(backupPaths[1], { recursive: true, force: true });
   await rm(backupPaths[2], { recursive: true, force: true });
+
+  const kept = await fixture(t, { activation: "before", failChown: "shared" });
+  assert.equal(kept.result.status, 9, kept.result.stderr);
+  assert.match(
+    kept.result.stderr,
+    /production\.env, playlist and enrichment timers; NOT restored: shared directory owner\n[^]*asset cleanup failed/,
+  );
+
+  const undeleted = await fixture(t, { keepInputs: true });
+  assert.equal(await readlink(undeleted.root + "/current"), undeleted.release);
+  assert.equal(undeleted.result.status, 1, undeleted.result.stderr);
+});
+
+test("a signal at the start of the installer still deletes the uploaded files", async (t) => {
+  for (const signalAt of ["-e", "DEPLOYED_COMMIT", "CONTAINER_IMAGE_ID"]) {
+    const h = await fixture(t, { repeat: true, signalAt });
+    assert.notEqual(h.result.status, 0, signalAt);
+    for (const input of ["/env", "/release.tar.gz"])
+      await assert.rejects(readFile(h.dir + input), { code: "ENOENT" }, signalAt);
+    await assertActiveRelease(h, sha);
+  }
 });
 
 test("root keeps the release and the shared directory; www-data gets only its subdirectories", async (t) => {
-  const h = await fixture(t);
-  assert.equal(h.result.status, 0, h.result.stderr);
-  const pathsGivenTo = (owner) =>
-    h.owners
-      .filter((line) => line.split(/[ :]/).includes(owner))
-      .flatMap((line) => line.split(" ").filter((word) => word.startsWith(h.root)));
-  assert.deepEqual(
-    [...new Set(pathsGivenTo("www-data"))].sort(),
-    ["analytics", "collection-jobs", "ingestion", "public-health"].map(
-      (name) => h.root + "/shared/" + name,
-    ),
-  );
-  for (const owned of [h.root + "/shared", h.release])
-    assert.ok(pathsGivenTo("root").includes(owned), owned);
+  for (const repeat of [false, true]) {
+    const h = await fixture(t, { repeat });
+    assert.equal(h.result.status, 0, h.result.stderr);
+    const pathsGivenTo = (owner) =>
+      h.owners
+        .filter((line) => line.split(/[ :]/).includes(owner))
+        .flatMap((line) => line.split(" ").filter((word) => word.startsWith(h.root)));
+    assert.deepEqual(
+      [...new Set(pathsGivenTo("www-data"))].sort(),
+      ["analytics", "collection-jobs", "ingestion", "public-health"].map(
+        (name) => h.root + "/shared/" + name,
+      ),
+    );
+    for (const owned of [h.root + "/shared", h.release])
+      assert.ok(pathsGivenTo("root").includes(owned), owned);
+    assert.equal((await stat(h.release + "/server.js")).mode & 0o777, 0o644);
+    const unpacked = h.owners.filter((line) => /^tar .*\/releases\//.test(line));
+    assert.equal(unpacked.length, 1);
+    assert.match(unpacked[0], / --no-same-owner /);
+    // The new copy of a repeat is already protected when it replaces the active one.
+    const swap = h.owners.indexOf("swap 644");
+    const ownRepeat = h.owners.indexOf(`chown -R root:root ${h.root}/releases/.repeat`);
+    assert.equal(ownRepeat >= 0 && ownRepeat < swap, repeat);
+    assert.deepEqual(
+      h.owners
+        .filter((line) => line.startsWith("setpriv --reuid=www-data --regid=www-data "))
+        .map((line) => line.split("/shared/")[1]),
+      [
+        "ingestion/source-fetch.lock",
+        "collection-jobs/playlists",
+        "collection-jobs/playlists/refresh-spotify.lock",
+        "collection-jobs/playlists/refresh-youtube_music.lock",
+      ],
+    );
+  }
 });
 
 test("a symbolic link in the shared directory stops the installer before it changes anything", async (t) => {
@@ -455,8 +724,7 @@ test("a symbolic link in the shared directory stops the installer before it chan
 });
 
 test("a failed rollout returns the shared directory to the prior release's owner", async (t) => {
-  const handedBack = (h) => h.owners.includes(`chown ${owner} ${h.root}/shared`);
-  const owner = `${process.getuid()}:${process.getgid()}`;
+  const handedBack = (h) => h.owners.includes(`chown 33:33 ${h.root}/shared`);
   for (const options of [{ activation: "before" }, { unhealthy: true }]) {
     const h = await fixture(t, options);
     assert.notEqual(h.result.status, 0);
@@ -476,6 +744,8 @@ async function assertJobsFollowCurrent(h) {
     assert.ok(unit.includes(`\nExecStart=${h.root}/current/scripts/${script}\n`), job);
     assert.ok(unit.includes(`\nEnvironment=NODE_BINARY=${h.root}/current/.runtime/node\n`), job);
   }
+  const backup = await readFile(h.dir + "/system/festival-radar-database-backup.service", "utf8");
+  assert.match(backup, /^ExecStart=\/opt\/festival-radar\/current\/scripts\/backup\/\S+$/m);
 }
 
 test("a failed deployment leaves no launcher, web server file or job of the failed release", async (t) => {

@@ -14,7 +14,9 @@ const labels = {
     linked: "Linked edition",
     choose: "Choose an edition",
     missing: "No matching-year edition in the catalogue. Approval does not publish a festival.",
-    failed: "Could not link this edition. Check the official site and edition year.",
+    failed:
+      "Could not link this edition. Check the official site and edition year. " +
+      "If the current edition is over, publish the new one with the form below.",
   },
   de: {
     select: "Vorhandene Ausgabe",
@@ -23,7 +25,9 @@ const labels = {
     choose: "Ausgabe auswählen",
     missing:
       "Für dieses Jahr gibt es keine Ausgabe im Katalog. Die Freigabe veröffentlicht kein Festival.",
-    failed: "Die Ausgabe konnte nicht verknüpft werden. Prüfe die offizielle Website und das Jahr.",
+    failed:
+      "Die Ausgabe konnte nicht verknüpft werden. Prüfe die offizielle Website und das Jahr. " +
+      "Ist die aktuelle Ausgabe vorbei, veröffentliche die neue über das Formular darunter.",
   },
   ru: {
     select: "Существующий выпуск",
@@ -31,7 +35,9 @@ const labels = {
     linked: "Связанный выпуск",
     choose: "Выберите выпуск",
     missing: "В каталоге нет выпуска за этот год. Одобрение не публикует фестиваль.",
-    failed: "Не удалось связать выпуск. Проверьте официальный сайт и год проведения.",
+    failed:
+      "Не удалось связать выпуск. Проверьте официальный сайт и год проведения. " +
+      "Если текущий выпуск уже завершился, опубликуйте новый через форму ниже.",
   },
 };
 

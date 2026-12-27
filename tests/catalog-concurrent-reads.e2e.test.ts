@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import sitemap from "../app/sitemap.ts";
 import { readOfflineCatalog } from "../lib/catalog/offline.ts";
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
-import { getCatalog } from "../lib/catalog/repository.ts";
+import { readCatalogueVersion, watchedTables } from "../lib/catalog/kept-reads.ts";
+import { DatabaseCatalogRepository, getCatalog } from "../lib/catalog/repository.ts";
 import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
 import { readSocialPreview } from "../lib/catalog/social-preview.ts";
 import { db } from "../lib/db.ts";
@@ -121,4 +123,73 @@ test("a request never receives a snapshot that is older than the request", async
     await release();
     await operator.festival.update({ where: { slug }, data: { name } });
   }
+});
+
+test("pages share a finished read until another process changes the catalogue", async () => {
+  const options = { includeFreshness: true, includeComparisonTripFacts: true };
+  const { slug, biography } = catalogSeed.artists[0];
+  const first = await getCatalog(options);
+  assert.ok((await getCatalog(options)) === first, "the next request reads the catalogue again");
+  try {
+    await operator.artist.update({ where: { slug }, data: { biography: "Changed elsewhere." } });
+    const changed = await getCatalog(options);
+    const artist = changed.artists.find((item) => item.slug === slug);
+    assert.equal(artist?.biography, "Changed elsewhere.");
+    assert.ok((await getCatalog(options)) === changed);
+  } finally {
+    await operator.artist.update({ where: { slug }, data: { biography } });
+  }
+});
+
+test("the catalogue version follows each committed insert, update, replacement and delete", async () => {
+  const { id: artistId } = await operator.artist.findFirstOrThrow();
+  const link = { artistId, url: "https://artist.example.test/", label: "Site", source: "official" };
+  const where = { artistId_url: { artistId, url: link.url } };
+  let version = await readCatalogueVersion(operator);
+  for (const change of [
+    [operator.artistLink.create({ data: link })],
+    [operator.artistLink.update({ where, data: { verified: true } })],
+    [operator.artistLink.delete({ where }), operator.artistLink.create({ data: link })],
+    [operator.artistLink.delete({ where })],
+  ]) {
+    await operator.$transaction(change);
+    const next = await readCatalogueVersion(operator);
+    assert.notEqual(next, version);
+    assert.equal(await readCatalogueVersion(operator), next);
+    version = next;
+  }
+});
+
+test("every table of the catalogue read is watched or may be shown later", async () => {
+  const client = createPrismaClient({
+    log: [{ emit: "event", level: "query" }],
+  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
+  const tables = new Set<string>();
+  client.$on("query", ({ query }) => {
+    for (const [, table] of query.matchAll(/(?:FROM|JOIN)\s+(?:"public"\.)?"(\w+)"/g))
+      tables.add(table);
+  });
+  const options = { includeFreshness: true, includeComparisonTripFacts: true };
+  try {
+    await new DatabaseCatalogRepository(client).read(options);
+  } finally {
+    await client.$disconnect();
+  }
+  const known: string[] = [
+    ...watchedTables,
+    // The time of the last source check. A finished check also changes "FestivalSource".
+    "AdminAuditEntry",
+    "ImporterRecipeCaptureRun",
+    "IngestionAttempt",
+    "IngestionCandidate",
+    "IngestionEvidence",
+    // Observations. Only the decision about one makes it public, and decisions are watched.
+    "EditionLifecycleProposalSnapshot",
+    "TicketOfferProposalSnapshot",
+  ];
+  assert.ok(tables.has("Artist") && tables.has("IngestionAttempt"));
+  assert.deepEqual(
+    [...tables].filter((table) => !known.includes(table)),
+    [],
+  );
 });

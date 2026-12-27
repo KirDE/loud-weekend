@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "./drafts.ts";
 import {
+  changedEditionFactScope,
   matchesProgramSourceAuthority,
   readProgramSelectionProof,
   readProgramSelectionSource,
@@ -36,8 +37,14 @@ export async function readActiveStoredRecipe(
     source.identity.festivalSlug !== proof.authority.festivalSlug ||
     ("authorityAuditId" in proof &&
       !(await matchesProgramSourceAuthority(tx, source, proof.authorityAuditId, proof.authority)))
-  )
-    throw new RecipeNotApplicableError("Executable recipe selection has no matching approval");
+  ) {
+    const changed = proof && source ? changedEditionFactScope(source, proof.authority) : [];
+    throw new RecipeNotApplicableError(
+      changed.length
+        ? `Festival no longer matches the approved recipe scope: ${changed.join(", ")}`
+        : "Executable recipe selection has no matching approval",
+    );
+  }
   return { ...pair, ...active, programAuthority: proof.authority };
 }
 

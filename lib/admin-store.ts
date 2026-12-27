@@ -46,8 +46,10 @@ import { claimRefreshRecipeLease } from "@/lib/ingestion/lease";
 import { executeDueRecipe } from "@/lib/ingestion/recipes/due-worker";
 import { readEarlyObservationPause } from "@/lib/ingestion/recipes/early-observation-receipt";
 import { lockRecipeReviewAdministrator } from "@/lib/ingestion/recipes/review-preflight";
+import { listSourceHealth } from "@/lib/ingestion/source-detail";
 import type { Festival } from "@/lib/domain/festival";
 import { db } from "@/lib/db";
+import { releaseWaitingAlert } from "@/lib/catalog/admin-change-alerts";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
 import { readCatalog } from "@/lib/catalog/repository";
 
@@ -171,19 +173,7 @@ export async function adminSnapshot(query?: AdminQueueQuery) {
     db.adminParserRun.findMany({ orderBy: { startedAt: "desc" }, take: 100 }),
     db.adminAuditEntry.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
     readSubmissions(query?.submissions ?? 0),
-    db.festivalSource.findMany({
-      where: { enabled: true },
-      select: {
-        id: true,
-        festivalSlug: true,
-        consecutiveFailures: true,
-        failureStartedAt: true,
-        deprecatedAt: true,
-        nextRunAt: true,
-      },
-      orderBy: { festivalSlug: "asc" },
-      take: 1000,
-    }),
+    listSourceHealth(db),
   ]);
   return {
     drafts,
@@ -294,9 +284,12 @@ async function draftChanges(
       beforeValue: before[field] ?? null,
       afterValue: afterValue ?? null,
     }));
-  const queuedChanges: { field: string; beforeValue: unknown; afterValue: unknown }[] = [
-    ...changes,
-  ];
+  const queuedChanges: {
+    field: string;
+    beforeValue: unknown;
+    afterValue: unknown;
+    evidence?: object;
+  }[] = [...changes];
   if (spotifyProof) {
     if (artistDraft?.artistId !== spotifyProof.artistId)
       throw new CanonicalReviewConflict("The reviewed artist identity has changed");
@@ -327,7 +320,7 @@ async function draftChanges(
               }
             : {}),
   };
-  const data = queuedChanges.map(({ field, beforeValue, afterValue }) => ({
+  const data = queuedChanges.map(({ field, beforeValue, afterValue, evidence }) => ({
     field,
     resourceKind,
     resourceKey,
@@ -343,7 +336,7 @@ async function draftChanges(
             proof: spotifyProof,
             proofSha256: reviewedSpotifyIdentityEvidenceSha256(spotifyProof),
           }
-        : sourceEvidence,
+        : { ...sourceEvidence, ...evidence },
     confidence: 100,
     draftId: draft.id,
   }));
@@ -586,6 +579,7 @@ async function recordReviewConflict(
   });
   if (updated.count !== 1)
     throw new AdminRequestError("already_decided", "Change was decided concurrently");
+  await releaseWaitingAlert(tx, change);
   if (draftId) await finishReviewedDraft(tx, draftId);
   await tx.adminAuditEntry.create({
     data: {
@@ -773,6 +767,7 @@ export async function decideChange(
   id: string,
   decision: "approve" | "reject",
   actor: { id: string; email: string },
+  correction = false,
 ) {
   const pendingSpotifyChange =
     decision === "approve"
@@ -843,6 +838,7 @@ export async function decideChange(
           catalogPublication = await publishAdminFestivalChange(tx, {
             change,
             actorLabel: actor.email,
+            correction,
           });
       } catch (cause) {
         if (!(cause instanceof CanonicalReviewConflict)) throw cause;
@@ -855,6 +851,7 @@ export async function decideChange(
           "CANONICAL_STATE_CHANGED",
         );
       }
+      if (!catalogPublication) await releaseWaitingAlert(tx, change);
       const status =
         decision === "approve" ? AdminChangeStatus.APPROVED : AdminChangeStatus.REJECTED;
       const updated = await tx.adminChange.updateMany({
@@ -935,6 +932,7 @@ export async function decideChange(
           metadata: json({
             changeId: change.id,
             field: change.field,
+            ...(decision === "approve" && correction && { correction }),
             ...publication,
             catalogPublicationId: catalogPublication?.id ?? null,
             playlistRefreshRequested: catalogPublication?.playlistRefreshRequested ?? false,

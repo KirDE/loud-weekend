@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminFestivalLink, AdminFestivalPlace } from "../components/AdminFestivalFields";
+import {
+  AdminFestivalActs,
+  AdminFestivalLink,
+  AdminFestivalPlace,
+  AdminRemovedActs,
+} from "../components/AdminFestivalFields";
 import { LanguageProvider, type Language } from "../components/LanguageProvider";
 import { festival } from "./support/catalog";
 
@@ -39,4 +44,32 @@ for (const language of ["en", "de", "ru"] as const)
     assert.doesNotMatch(place({ city: "Vienna" }, { ...festival, coordinates: undefined }), /risk/);
     assert.match(place({ coordinates: "Vienna" }), /aria-invalid="true"/);
     assert.match(place({ country: "AT" }), /<option value="AT" selected="">/);
+  });
+
+const acts = {
+  en: ["Other acts, one per line", "Removed by this draft: Gone · One Act, One Billing."],
+  de: ["Weitere Acts, einer pro Zeile", "Dieser Entwurf entfernt: Gone · One Act, One Billing."],
+  ru: ["Остальные артисты, по одному в строке", "черновик удаляет: Gone · One Act, One Billing."],
+};
+for (const language of ["en", "de", "ru"] as const)
+  test(`the ${language} editor asks for an official page when an act leaves its list`, () => {
+    const [label, removed] = acts[language];
+    const item = { ...festival, headliners: ["Gone"], lineup: ["Kept", "One Act, One Billing"] };
+    const fields = (draft: Record<string, string>) =>
+      render(language, <AdminFestivalActs festival={item} draft={draft} onEdit={edited} />);
+    for (const page of [fields({}), fields({ lineup: "New\nOne Act, One Billing\nKept" })]) {
+      assert.ok(page.includes(`<label>${label}<textarea`));
+      assert.doesNotMatch(page, /<input/);
+    }
+    const draft = { headliners: "", lineup: "Kept" };
+    const refused = fields(draft);
+    const [, description] = /aria-invalid="true" aria-describedby="([^"]+)"/.exec(refused) ?? [];
+    assert.ok(refused.includes(`id="${description}">`) && refused.includes(removed));
+    const noticeUrl = `${festival.officialUrl}cancelled`;
+    assert.doesNotMatch(fields({ ...draft, removalNotice: noticeUrl }), /aria-invalid/);
+    const review = render(
+      language,
+      <AdminRemovedActs acts={[...item.headliners, item.lineup[1]]} noticeUrl={noticeUrl} />,
+    );
+    assert.ok(review.includes(removed) && review.includes(`href="${noticeUrl}"`));
   });

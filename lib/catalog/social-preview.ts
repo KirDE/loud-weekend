@@ -10,6 +10,7 @@ import {
   type PreviewKind,
 } from "../social-preview.ts";
 import { catalogReadLimits } from "./read-limits.ts";
+import { artistEditionWhere } from "./season-attendance.ts";
 
 type EditionScope = { id: string; year: number };
 
@@ -178,13 +179,13 @@ export async function readSocialPreview(
 ): Promise<PreviewCard | null> {
   if (kind === "artists") {
     const artist = await db.artist.findUnique({ where: { slug }, select: { name: true } });
-    // The public artist page selects profiles by current billing name, not by provider identity.
+    // The public artist page selects profiles by billing name, not by provider identity.
     const publicBilling =
       artist &&
       (await db.lineupEntry.findFirst({
         where: {
           artist: { name: artist.name },
-          edition: { recordState: "CURRENT" },
+          edition: artistEditionWhere,
           status: "ANNOUNCED",
         },
         select: { id: true },
@@ -203,6 +204,7 @@ export async function readSocialPreview(
           startDate: true,
           endDate: true,
           festival: { select: { name: true } },
+          archivedFestival: { select: { name: true } },
           provenance: {
             where: { field: { in: ["lineup", "headliners"] } },
             distinct: ["field"],
@@ -212,6 +214,10 @@ export async function readSocialPreview(
             where: { billing: "HEADLINER", status: "ANNOUNCED" },
             orderBy: { position: "asc" },
             select: { artist: { select: { id: true, name: true } } },
+          },
+          lineupDays: {
+            where: { status: "CANCELLED" },
+            select: { artistId: true, startDate: true, endDate: true },
           },
         },
       });
@@ -228,21 +234,26 @@ export async function readSocialPreview(
         }
       }
       const date = (value: Date | null) => value?.toISOString().slice(0, 10);
+      const startDate = date(edition.startDate);
+      const endDate = date(edition.endDate);
+      // As on the pages, a review by day applies only to the edition dates it was made for.
+      const cancelled = new Set(
+        edition.lineupDays
+          .filter((day) => date(day.startDate) === startDate && date(day.endDate) === endDate)
+          .map(({ artistId }) => artistId),
+      );
       const headliners = await publishedHeadliners(
         tx,
         slug,
         edition,
-        edition.lineup.map(({ artist }) => artist),
+        edition.lineup.map(({ artist }) => artist).filter(({ id }) => !cancelled.has(id)),
         edition.provenance.length > 0,
       );
       return {
         kind,
         language,
-        name: edition.festival.name,
-        detail: festivalPreviewDate(edition.year, language, {
-          startDate: date(edition.startDate),
-          endDate: date(edition.endDate),
-        }),
+        name: (edition.archivedFestival ?? edition.festival).name,
+        detail: festivalPreviewDate(edition.year, language, { startDate, endDate }),
         headliners: headliners.length ? headliners : undefined,
       };
     },

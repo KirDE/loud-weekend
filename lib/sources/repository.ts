@@ -105,8 +105,6 @@ export type ConfiguredSource = FestivalSource & {
   consecutiveFailures: number;
   leaseOwner: string | null;
   leaseExpiresAt: Date | null;
-  httpEtag: string | null;
-  httpLastModified: string | null;
 };
 
 export function mapSource(
@@ -154,8 +152,6 @@ export function mapSource(
     consecutiveFailures: row.consecutiveFailures,
     leaseOwner: row.leaseOwner,
     leaseExpiresAt: row.leaseExpiresAt,
-    httpEtag: row.httpEtag,
-    httpLastModified: row.httpLastModified,
   };
 }
 

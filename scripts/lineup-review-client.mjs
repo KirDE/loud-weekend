@@ -6,6 +6,7 @@ import {
   approveDateOperation,
   approveRosterOperation,
   approveCampingOperation,
+  approveFactsOperation,
   executeDateRequest,
   holdCandidateOperation,
   inspectCandidateOperation,
@@ -207,9 +208,11 @@ export function runDateReviewClient(args, config, launch) {
   const roster =
     pageRoster || action === "candidate-roster-inspect" || action === "candidate-roster-approve";
   const camping = action === "candidate-camping-inspect" || action === "candidate-camping-approve";
+  const facts = action === "candidate-facts-inspect" || action === "candidate-facts-approve";
   const candidate =
     completeHold ||
     camping ||
+    facts ||
     roster ||
     warning ||
     action === "candidate-inspect" ||
@@ -221,6 +224,7 @@ export function runDateReviewClient(args, config, launch) {
     ...(completeHold && { decision: "completeCandidateHold" }),
     ...(roster && { decision: pageRoster ? "pageRosterAdditions" : "rosterAdditions" }),
     ...(camping && { decision: "camping" }),
+    ...(facts && { decision: "editionFacts" }),
     notice: "review",
     eventId,
     sourceId,
@@ -238,6 +242,7 @@ export function runDateReviewClient(args, config, launch) {
       "candidate-roster-inspect",
       "candidate-page-roster-inspect",
       "candidate-camping-inspect",
+      "candidate-facts-inspect",
       "candidate-warning-inspect",
       "candidate-complete-inspect",
       "candidate-admission-warning-inspect",
@@ -253,6 +258,7 @@ export function runDateReviewClient(args, config, launch) {
       "candidate-roster-approve",
       "candidate-page-roster-approve",
       "candidate-camping-approve",
+      "candidate-facts-approve",
     ].includes(action) && args.length === 10;
   const approval =
     ["dates-approve", "candidate-approve"].includes(action) &&
@@ -266,7 +272,11 @@ export function runDateReviewClient(args, config, launch) {
       ? { operation: holdCandidateOperation, event, decisionSha256 }
       : scopedApproval
         ? {
-            operation: camping ? approveCampingOperation : approveRosterOperation,
+            operation: camping
+              ? approveCampingOperation
+              : facts
+                ? approveFactsOperation
+                : approveRosterOperation,
             event,
             decisionSha256,
           }
@@ -300,6 +310,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "candidate-page-roster-approve",
     "candidate-camping-inspect",
     "candidate-camping-approve",
+    "candidate-facts-inspect",
+    "candidate-facts-approve",
     "candidate-warning-inspect",
     "candidate-warning-hold",
     "candidate-complete-inspect",

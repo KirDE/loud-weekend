@@ -35,7 +35,6 @@ test("arrival details come from reviewed rows for the exact edition and organize
           ru: "Автобус от вокзала",
         },
         sourceUrl: officialUrl + "reviewed-travel/2030",
-        supportingSourceUrl: "https://operator.example.test/2030",
         checkedOn: "2026-11-23",
       },
     ],
@@ -83,7 +82,6 @@ test("arrival details come from reviewed rows for the exact edition and organize
         descriptionDe: fact.description.de,
         descriptionRu: fact.description.ru,
         sourceUrl: fact.sourceUrl,
-        supportingSourceUrl: fact.supportingSourceUrl,
         checkedOn: new Date(fact.checkedOn),
       },
     });

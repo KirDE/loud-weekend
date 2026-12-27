@@ -86,6 +86,8 @@ Both read the set lists of the act's [verified MusicBrainz ID](#verified-recent-
 playlists also search setlist.fm by name: for an act without this ID and for the `setlistArtist` of a
 [reviewed repertoire](spotify-repertoire-profiles.md).
 
+The [ranking on artist pages](artist-setlists.md) uses the songs of the recent-setlist mode.
+
 `extract_recent_songs` in `festival_playlists.py` applies the rule to festival playlists and
 `lib/catalog/recent-setlists.ts` with `selection_tracks.py` to the recent-setlist mode.
 `tests/fixtures/recent-songs.json` checks both sides.

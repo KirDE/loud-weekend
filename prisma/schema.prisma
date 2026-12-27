@@ -360,9 +360,23 @@ model FestivalEdition {
   campingFacts    EditionCampingFact[]
   overview        EditionOverview?
   organizer       EditionOrganizer?
+  archivedFestival EditionArchivedFestival?
 
   @@unique([festivalId, year])
   @@index([year, recordState])
+}
+
+// Festival facts as they were when the edition was archived. A database trigger writes and removes the row.
+model EditionArchivedFestival {
+  editionId   String          @id
+  name        String
+  country     String
+  countryCode String          @db.Char(2)
+  city        String?
+  officialUrl String
+  latitude    Float?
+  longitude   Float?
+  edition     FestivalEdition @relation(fields: [editionId], references: [id], onDelete: Cascade)
 }
 
 model EditionOrganizer {
@@ -460,7 +474,6 @@ model EditionArrivalFact {
   descriptionDe       String
   descriptionRu       String
   sourceUrl           String
-  supportingSourceUrl String?
   checkedOn           DateTime           @db.Date
   edition             FestivalEdition    @relation(fields: [editionId], references: [id], onDelete: Cascade)
 
@@ -484,6 +497,11 @@ model Artist {
   spotifyStatsCheckedAt DateTime?
   spotifyStatsArtistId String?
   spotifyStatsSourceUrl String?
+  /// Last completed MusicBrainz check, and why it established no identity.
+  enrichmentCheckedAt DateTime?
+  enrichmentReason String?
+  /// Last completed check of the official links.
+  linksCheckedAt DateTime?
   identityState  ArtistIdentityState
   topTracks      String[]
   recentSetlists Json
@@ -497,6 +515,19 @@ model Artist {
   lineupDays     EditionLineupDayAllocation[]
   timetable      TimetablePerformance[]
   artistWatches ArtistWatch[]
+  repertoires   ArtistRepertoire[]
+}
+
+/// The songs of the last festival playlist that was read back from the provider, in playlist order.
+/// A song without a trackId has no verified match there. lib/catalog/artist-repertoire.ts owns the format.
+model ArtistRepertoire {
+  artistId  String
+  provider  String
+  songs     Json
+  checkedAt DateTime
+  artist    Artist   @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([artistId, provider])
 }
 
 model ArtistIdentity {
@@ -518,6 +549,10 @@ model ArtistLink {
   url      String
   source   String
   verified Boolean @default(false)
+  /// The link rule, not an editor, verified the address.
+  automatic Boolean @default(false)
+  /// Why the public page leaves out a verified address: gone, foreign or unknown.
+  withdrawnReason String?
   position Int     @default(0)
   artist   Artist  @relation(fields: [artistId], references: [id], onDelete: Cascade)
 
@@ -661,8 +696,6 @@ model FestivalSource {
   pin RecipeAttemptPin? @relation("L",fields:[leaseRecipeAttemptId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   reviewPinId String? @unique
   reviewPin RecipeAttemptPin? @relation("R",fields:[reviewPinId],references:[id],onDelete:Restrict,onUpdate:Restrict)
-  httpEtag           String?
-  httpLastModified   String?
   configurationBackfilledAt DateTime?
   edition            FestivalEdition? @relation(fields: [editionId], references: [id], onDelete: SetNull)
   createdAt          DateTime  @default(now())
@@ -701,6 +734,16 @@ model ImporterRecipeDraft {
   attemptPins RecipeAttemptPin[]
 
   @@id([sourceId, revision])
+}
+
+// Immutable authoring templates. A draft holds the expanded programs, so the importer never reads this table.
+model ImporterRecipeTemplate {
+  templateId String
+  revision   Int
+  definition Json
+  createdAt  DateTime @default(now())
+
+  @@id([templateId, revision])
 }
 
 // Claim-time lineage; no observations, contacts, lease owner or publication authorization.
@@ -958,6 +1001,7 @@ model NotificationDelivery {
   nextAttemptAt DateTime?
   claimedAt     DateTime?
   claimToken    String?
+  messageId     String?
   sentAt        DateTime?
   lastError     String?
   createdAt     DateTime              @default(now())
@@ -1055,13 +1099,6 @@ model IngestionRun {
   @@index([startedAt])
 }
 
-model IngestionSourceState {
-  festivalSlug        String    @id
-  lastSuccessfulCheck DateTime?
-  lastAttemptId       String?
-  updatedAt           DateTime  @updatedAt
-}
-
 model IngestionAttempt {
   id             String                 @id @default(cuid())
   runId          String
@@ -1070,15 +1107,11 @@ model IngestionAttempt {
   finalUrl       String?
   httpStatus     Int?
   durationMs     Int
-  retryCount     Int                    @default(0)
   error          String?
   parserVersions Json
   status         IngestionAttemptStatus
   startedAt      DateTime
   endedAt        DateTime
-  priorAttemptId String?
-priorAttempt IngestionAttempt? @relation("AttemptRetry", fields: [priorAttemptId], references: [id], onUpdate: NoAction)
-  retries        IngestionAttempt[]     @relation("AttemptRetry")
   run IngestionRun @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   candidate      IngestionCandidate?
   recipeCaptureId String? @unique
@@ -1169,6 +1202,8 @@ model CatalogPublication {
   affectedArtistIds String[]                 @default([])
   lineupChanged   Boolean                  @default(false)
   evidence        Json?
+  /// Reason for each effect that the writer left out; null when the receipt predates this record.
+  omittedEffects  Json?
   createdAt       DateTime                 @default(now())
   playlistRefresh CatalogPlaylistRefresh?
   editionOrganizer EditionOrganizer?

@@ -217,7 +217,7 @@ export async function readGroupTrip(db: PrismaClient, userId: string, tripId: st
       ],
       select: {
         editionId: true,
-        edition: { select: { year: true, festival: { select: { slug: true, name: true } } } },
+        edition: { select: { year: true, festival: { select: { slug: true } } } },
         votes: { where: { voterId: userId }, select: { choice: true } },
         comments: {
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],

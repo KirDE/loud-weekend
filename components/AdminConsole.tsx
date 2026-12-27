@@ -7,8 +7,10 @@ import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
 import { AdminLineupPages } from "./AdminLineupPages";
+import { AdminMissingFacts } from "./AdminMissingFacts";
 import { AdminPlaylistGaps } from "./AdminPlaylistGaps";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
+import { AdminSourceList } from "./AdminSourceList";
 import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
 import type { AuditEntry, ParserRun, ReviewChange } from "@/lib/admin";
@@ -21,7 +23,14 @@ import {
 } from "@/lib/admin-queue";
 import { holdDecisionFocus } from "@/lib/decision-focus";
 import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
-import { AdminFestivalLink, AdminFestivalPlace } from "./AdminFestivalFields";
+import type { MissingFactDiagnostics } from "@/lib/ingestion/missing-facts";
+import type { SourceHealth } from "@/lib/ingestion/source-detail";
+import {
+  AdminFestivalActs,
+  AdminFestivalLink,
+  AdminFestivalPlace,
+  AdminRemovedActs,
+} from "./AdminFestivalFields";
 import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
@@ -30,6 +39,9 @@ import type { SubmissionEditionLink as LinkedEdition } from "@/lib/submission-ed
 import { useLanguage, type Language, type AdminTranslationKey } from "./LanguageProvider";
 
 import { LifecycleReviewQueue } from "./LifecycleReviewQueue";
+
+/** Approving one of these fields alerts festival followers; see lib/catalog/admin-change-alerts.ts. */
+const alertFields = ["startDate", "endDate", "ticketStatus", "headliners", "lineup"];
 
 type Section = "content" | "review" | "submissions" | "assets" | "diagnostics" | "audit";
 type Submission = {
@@ -59,11 +71,13 @@ type EditableArtist = {
   officialUrl?: string;
   biography?: string;
   verifiedOfficialSite: boolean;
+  siteCandidates: string[];
   socialCandidates: string[];
 };
 type Operator = { email: string; role: "USER" | "EDITOR" | "ADMIN" };
 
 export function AdminConsole({
+  initialSection = "review",
   festivals,
   artists,
   initialChanges,
@@ -76,9 +90,11 @@ export function AdminConsole({
   sourceHealth = [],
   lineupPages,
   playlistGaps = [],
+  missingFacts = [],
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
+  initialSection?: Section;
   lifecycleTargets?: {
     id: string;
     year: number;
@@ -94,22 +110,17 @@ export function AdminConsole({
   queueQuery: AdminQueueQuery;
   queues: { changes: AdminQueuePage; submissions: AdminQueuePage };
   editionOptions?: { slug: string; name: string; year: number; current: boolean }[];
-  sourceHealth?: {
-    id: string;
-    festivalSlug: string;
-    consecutiveFailures: number;
-    failureStartedAt: string | null;
-    deprecatedAt: string | null;
-    nextRunAt: string | null;
-  }[];
+  sourceHealth?: SourceHealth[];
   lineupPages?: LineupPageDiagnostics;
   playlistGaps?: PlaylistGap[];
+  missingFacts?: MissingFactDiagnostics;
 }) {
-  const [section, setSection] = useState<Section>("review");
+  const [section, setSection] = useState<Section>(initialSection);
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
   const selected = festivals.find((item) => item.slug === selectedSlug) ?? festivals[0];
   const router = useRouter();
   const [decisions, setDecisions] = useState<Record<string, ReviewChange["status"]>>({});
+  const [corrections, setCorrections] = useState<Record<string, boolean>>({});
   const changes = initialChanges.map((change) => {
     const status = decisions[change.id];
     return change.status === "pending" && status
@@ -180,7 +191,10 @@ export function AdminConsole({
       const response = await fetch(`/api/admin/changes/${id}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision: status === "approved" ? "approve" : "reject" }),
+        body: JSON.stringify({
+          decision: status === "approved" ? "approve" : "reject",
+          correction: corrections[id],
+        }),
       });
       if (response.status === 409) {
         const body = await response.json();
@@ -189,6 +203,7 @@ export function AdminConsole({
           setDecisions((items) => ({ ...items, [id]: "conflict" }));
           return setNotice({ key: "conflict" });
         }
+        if (body?.code === "pause_proposal_conflict") return setNotice({ key: "addressOfPause" });
       }
       if (!response.ok) return setNotice({ key: failureKey(response.status, "decisionFailed") });
       moveFocus();
@@ -268,6 +283,8 @@ export function AdminConsole({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ resourceKind, resourceKey, baseRevision, values }),
       });
+      if (response.status === 409 && (await response.json()).code === "pause_proposal_conflict")
+        return setNotice({ key: "addressOfPause" });
       if (!response.ok) return setNotice({ key: failureKey(response.status, "draftSaveFailed") });
       const body = await response.json();
       setNotice({ key: "draftRevisionSaved", values: { revision: body.revision } });
@@ -289,9 +306,6 @@ export function AdminConsole({
     initialSubmissions.filter(waiting).length - submissions.filter(waiting).length;
   const pending = queues.changes.pending - decidedChanges;
   const pendingSubmissions = queues.submissions.pending - decidedSubmissions;
-  const unhealthySources = sourceHealth.filter(
-    (source) => source.consecutiveFailures > 0 || source.deprecatedAt,
-  );
   return (
     <div className="adminShell">
       <nav className="adminNav" aria-label={ta("navigation")}>
@@ -441,11 +455,24 @@ export function AdminConsole({
                     <p>{change.detected}</p>
                   </div>
                 </div>
+                {change.removal && <AdminRemovedActs {...change.removal} />}
                 {change.field === "coordinates" &&
                   change.detected !== "null" &&
                   change.status === "pending" && <p>{ta("coordinatesReview")}</p>}
                 {change.status === "pending" ? (
                   <div className="reviewActions">
+                    {alertFields.includes(change.field) && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={corrections[change.id] ?? false}
+                          onChange={(event) =>
+                            setCorrections((v) => ({ ...v, [change.id]: event.target.checked }))
+                          }
+                        />{" "}
+                        {ta("correctionMark")}
+                      </label>
+                    )}
                     <button
                       className="secondary"
                       aria-disabled={deciding[change.id]}
@@ -615,14 +642,11 @@ export function AdminConsole({
                   />
                 </label>
               </div>
-              <label>
-                {ta("headliners")}
-                <textarea
-                  value={festivalDraft.headliners ?? selected.headliners.join("\n")}
-                  rows={5}
-                  onChange={(e) => setFestivalDraft((v) => ({ ...v, headliners: e.target.value }))}
-                />
-              </label>
+              <AdminFestivalActs
+                festival={selected}
+                draft={festivalDraft}
+                onEdit={(values) => setFestivalDraft((v) => ({ ...v, ...values }))}
+              />
               <button
                 disabled={!Object.keys(festivalDraft).length}
                 onClick={() => save("festival", selected.slug, festivalDraft)}
@@ -688,10 +712,16 @@ export function AdminConsole({
                         type="url"
                         value={artistDraft.officialUrl ?? selectedArtist.officialUrl ?? ""}
                         placeholder="https://…"
+                        list="artist-site-candidates"
                         onChange={(event) =>
                           setArtistDraft((value) => ({ ...value, officialUrl: event.target.value }))
                         }
                       />
+                      <datalist id="artist-site-candidates">
+                        {selectedArtist.siteCandidates.map((url) => (
+                          <option value={url} key={url} />
+                        ))}
+                      </datalist>
                     </label>
                     <button
                       disabled={!Object.keys(artistDraft).length}
@@ -854,21 +884,13 @@ export function AdminConsole({
 
         {section === "diagnostics" && (
           <div className="diagnosticGrid">
-            {!playlistGaps.length && !unhealthySources.length && !parserRuns.length && (
+            {!playlistGaps.length && !sourceHealth.length && !parserRuns.length && (
               <p>{ta("noDiagnostics")}</p>
             )}
+            {sourceHealth.length > 0 && <AdminSourceList sources={sourceHealth} />}
+            <AdminMissingFacts editions={missingFacts} />
             {lineupPages && <AdminLineupPages {...lineupPages} />}
             <AdminPlaylistGaps gaps={playlistGaps} />
-            {unhealthySources.map((source) => (
-              <article className="adminPanel" key={source.id}>
-                <span className="risk">{ta(source.deprecatedAt ? "deprecated" : "retry")}</span>
-                <h3>{source.festivalSlug}</h3>
-                <p>
-                  {ta("failures")}: {source.consecutiveFailures} · {ta("since")}:{" "}
-                  {source.failureStartedAt ?? "—"} · {ta("nextCheck")}: {source.nextRunAt ?? "—"}
-                </p>
-              </article>
-            ))}
             {parserRuns.map((run) => {
               const logId = `parser-log-${run.id}`;
               return (

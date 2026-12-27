@@ -82,11 +82,20 @@ A run normally writes one line with its `status`:
 - `IDLE`: no job was ready. Jobs may still wait for a retry or be held, or the provider is
   [paused](#reading-the-provider-state). It does not prove that the credentials work.
   `cover` in the same line is the result of a [playlist cover](playlist-provider-workers.md#covers).
+- `UNFINISHED`: the run ended early without a failure, and the service does not count as failed. The `diagnostic` says
+  why.
+  - `spotify_discovery_checkpoint`: the progress is saved, and a later run continues the search. Until then the query
+    below shows the job as `FAILED`. A long wait that Spotify asks for during the artist search has this reason too. The
+    row `playlist-provider-quota:spotify:v1` then shows when it ends.
+  - `spotify_plan_superseded`: a newer line-up publication already has its own plan.
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
-  - `spotify_discovery_checkpoint` is progress. A later run continues the search.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
   - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
   - `spotify_not_found`: the requested item, usually the playlist, does not exist.
+  - `youtube_credentials_missing`: a login file of YouTube Music is not set, missing, empty or unreadable.
+  - `youtube_unauthorized`: Google refused the login. Renew the YouTube token as described above.
+  - `youtube_search_unavailable`: the song search of YouTube Music failed. Start no extra run.
+  - `playlist_no_eligible_artist`: each act is excluded by its track policy or looks like a tribute act.
   - `playlist_rpc_failed` does not name the cause. Rule out rejected credentials with the check above.
 - No `status`, only `playlist_worker_failed` with a stage and a reason: the run could not take a job or lost its lease,
   for example because another run held the process lock or the database was unavailable.
@@ -134,13 +143,22 @@ A provider that is paused stays `IDLE` until the `resetAt` in its `OperationalSt
 ## Failure alerting and recovery
 
 The repository sets up no alert for these services. The festival page shows `Latest refresh failed`, or
-`Not available yet: too few verified songs` if the search found no song for a first playlist. Look at the
-administration page, the two services and the query above regularly and after every rotation.
+`Not available yet: too few verified songs` if a first playlist has no eligible act or the search found no song.
+Look at the administration page, the two services and the query above regularly and after every rotation.
 
-- Timers are off: a deployment stops both and starts them again after its health check. If it fails in between, they
-  stay off. When the active release is healthy, run
-  `systemctl enable --now festival-radar-collection-playlists-{db,youtube}.timer`. The next successful deployment also
-  starts them, even if somebody had paused them on purpose.
+- Pause the timers: run
+  `systemctl disable --now festival-radar-collection-{playlists-db,playlists-youtube,artist-enrichment}.timer`. A run
+  in progress continues. A deployment keeps a paused timer off and prints the command that starts it. If a failed
+  deployment has left the timers off, this command is not enough: also delete the marker named in the next point.
+- Timers are off after a failed deployment: a deployment stops the running timers and starts them again after its
+  health check. If it fails and the previous release stays active, it
+  [switches back on](production-deployment.md#failed-and-repeated-deployments) the timers that it had stopped. They
+  can stay off until the next successful deployment if the active release is uncertain, if the deployment log lists
+  `playlist and enrichment timers` after `NOT restored`, or if the new release is healthy but the log says
+  `provider timer installation failed`. When the active release is healthy, `systemctl enable --now` with the same
+  names starts them earlier. To keep a timer off instead, delete its marker
+  `/var/lib/festival-radar-scheduler/rearm-pending-<job>`; the jobs are `playlists-db`, `playlists-youtube` and
+  `artist-enrichment`.
 - Failed jobs: correct the cause and wait for the next run after `retryAt`. The delay starts at one minute and doubles
   up to 24 hours. `systemctl start --no-block festival-radar-collection@playlists-db.service` starts one run now, but
   it does not shorten a delay. Do not change states, retry times or leases in the database.
@@ -150,6 +168,9 @@ administration page, the two services and the query above regularly and after ev
 - Unknown result of a playlist creation: the Spotify worker never repeats the request. It looks in the account for the
   playlist with `[festival-radar:<job ID>]` as its description and fails until it finds exactly one. The ID is that of
   the job that first tried to create it. It can be older than the job in the query. Never create that playlist by hand.
+- Refused playlist creation: if Spotify answers this request with 400, 401, 403, 404 or 429, no playlist exists, and
+  the next run after `retryAt` sends it again. Every other failure of the request, for example a timeout or a 5xx
+  answer, is an unknown result.
 - `BLOCKED`: only YouTube jobs get this state. The repository has no command that releases it. See
   [Reconciliation holds](playlist-provider-workers.md#reconciliation-holds).
 - Acts missing from a finished playlist: no command plans it again. The next published lineup change does. If the acts

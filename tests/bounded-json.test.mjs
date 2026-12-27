@@ -71,9 +71,6 @@ test("only operator and internal routes read a request body without a limit", as
     )
       unlimited.push(path);
   }
-  // Both require INTERNAL_API_SECRET before they read anything.
-  assert.deepEqual(unlimited.sort(), [
-    "notifications/dispatch/route.ts",
-    "notifications/events/route.ts",
-  ]);
+  // It requires INTERNAL_API_SECRET before it reads anything.
+  assert.deepEqual(unlimited.sort(), ["notifications/dispatch/route.ts"]);
 });

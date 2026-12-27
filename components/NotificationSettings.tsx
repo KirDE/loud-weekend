@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
 import { SavedAlerts } from "./SavedAlerts";
 
+/** Only the types that a catalogue publication can create today; see docs/notifications.md. */
 const events = [
   "ARTIST_ADDED",
   "ARTIST_CANCELLED",
@@ -386,9 +387,13 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     setArtistLoading(false);
     if (!authenticated || artistQuery.trim().length < 2) return () => controller.abort();
     setArtistLoading(true);
-    void fetch(`/api/notifications/artists?q=${encodeURIComponent(artistQuery.trim())}`, {
-      signal: controller.signal,
-    })
+    // Each search reads all linked artists. After an abort, fetch rejects without a request.
+    void new Promise((resolve) => window.setTimeout(resolve, 250))
+      .then(() =>
+        fetch(`/api/notifications/artists?q=${encodeURIComponent(artistQuery.trim())}`, {
+          signal: controller.signal,
+        }),
+      )
       .then(async (response) => {
         if (!response.ok) throw new Error("Artist search failed");
         const data = await response.json();
@@ -488,6 +493,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         emailVerified={emailVerified}
         busy={busy}
         labels={t}
+        kinds={events}
         send={(method, body) => {
           focusResult.current = true;
           void call(
@@ -752,7 +758,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             <div className="preferenceRow" key={p.id}>
               <span>
                 <strong>
-                  {t.eventNames[p.eventType as (typeof events)[number]] || p.eventType}
+                  {t.eventNames[p.eventType as keyof Copy["eventNames"]] || p.eventType}
                 </strong>
                 <small>
                   {p.artistId

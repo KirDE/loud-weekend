@@ -20,13 +20,17 @@ SPOTIFY_REJECTIONS = {
 }
 
 
+class NoEligibleArtist(ValueError):
+    pass
+
+
 def execute(operation, value):
     if operation == "select-user-tracks":
         from selection_tracks import select_selection_tracks
 
         return select_selection_tracks(value)
     if operation == "discover-spotify":
-        # Set before import: the planner must not load or create report/cache files.
+        # Set before import: the planner reads both values when it is loaded.
         os.environ["FESTIVAL_WORKER_STDIO"] = "1"
         os.environ["FESTIVAL_REPORT_ONLY"] = "1"
         import festival_playlists as planner
@@ -34,17 +38,17 @@ def execute(operation, value):
 
         if not planner.WORKER_STDIO or not planner.REPORT_ONLY:
             raise RuntimeError("Fileless report-only planner required")
-        if not planner.CACHE_ONLY_SETLIST:
-            planner.require_setlist_api_key()
+        planner.require_setlist_api_key()
         _, festivals, skipped = planner.parse_canonical_festivals(value)
-        if skipped or len(festivals) != 1:
+        if skipped:  # Every act is excluded by its policy or looks like a tribute act.
+            raise NoEligibleArtist
+        if len(festivals) != 1:
             raise ValueError("Exactly one eligible edition required")
         progress = {}
         try:
             return planner.build_playlist(
                 festivals[0],
                 "",
-                persist_report=False,
                 discovery_checkpoint=value.get("discoveryCheckpoint"),
                 discovery_budget=120,
                 discovery_progress=progress,
@@ -105,6 +109,9 @@ if __name__ == "__main__":
         if isinstance(error, SpotifyReadbackMismatch):
             sys.stderr.write("spotify_readback_mismatch\n")
             sys.exit(1)
+        if isinstance(error, NoEligibleArtist):
+            sys.stderr.write("playlist_no_eligible_artist\n")
+            sys.exit(1)
         rejection = spotify_rejection(error)
         if rejection:
             sys.stderr.write(rejection + "\n")
@@ -114,7 +121,7 @@ if __name__ == "__main__":
             ReconciliationRequired,
             ProviderWriteRejected,
             ProviderQuotaExceeded,
-            NoVerifiedSongs,
+            NamedFailure,
             failure_diagnostic,
         )
 
@@ -128,7 +135,7 @@ if __name__ == "__main__":
                 + (detail + "\n" if detail != "youtube_plan_failed" else "")
             )
             sys.exit(3)
-        if isinstance(error, (ProviderWriteRejected, ProviderQuotaExceeded, NoVerifiedSongs)):
+        if isinstance(error, (ProviderWriteRejected, ProviderQuotaExceeded, NamedFailure)):
             sys.stderr.write(failure_diagnostic(error) + "\n")
             sys.exit(1)
         sys.stderr.write("playlist_rpc_failed\n")

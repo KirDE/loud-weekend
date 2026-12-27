@@ -9,6 +9,7 @@ import {
 } from "./support/heavy-stock-fixture.ts";
 import { inventoryMediaType } from "../lib/ingestion/recipes/inventory-document.ts";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
 import { db } from "../lib/db.ts";
 import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
@@ -55,6 +56,7 @@ import {
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
+import { registerRecipeSource } from "../lib/ingestion/recipes/source-move.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { assertFirstCheck, firstCheckCommand } from "./support/first-check.ts";
 
@@ -156,32 +158,29 @@ async function sourceFixture(t: TestContext) {
       sourceUpdatedAt: new Date(),
     },
   });
-  const source = await db.festivalSource.create({
-    data: {
-      festivalId: festival.id,
-      festivalSlug: slug,
-      editionId: edition.id,
-      editionYear: edition.year,
-      url,
-      strategies: ["json_ld_event"],
-      parserKey: "json_ld_event",
-      refreshPolicy: "daily",
-      cadenceSeconds: 86400,
-      nextRunAt: new Date(Date.now() + 60_000),
-      enabled: true,
-      configurationBackfilledAt: new Date(),
-    },
-  });
-  const where = { id: source.id };
-  t.after(async () => {
-    await db.festivalSource.update({ where, data: { enabled: false } });
-    await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
-  });
   const actorId = OPERATOR_ID;
   await db.user.upsert({
     where: { id: actorId },
     create: { id: actorId, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const registered = await registerRecipeSource(
+    db,
+    {
+      operation: "registerSource",
+      festivalSlug: slug,
+      editionId: edition.id,
+      url,
+      refreshPolicy: "daily",
+      reason: "Read the official page",
+    },
+    actorId,
+  );
+  const where = { id: registered.sourceId };
+  const source = await db.festivalSource.findUniqueOrThrow({ where });
+  t.after(async () => {
+    await db.festivalSource.update({ where, data: { enabled: false } });
+    await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
   });
   const scope = { sourceId: source.id, editionId: edition.id, actorId };
   const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
@@ -393,7 +392,6 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   await changeRecipeActivation(db, select);
   const activation = await findRecipeActivationReceipt(db, select);
   assert.equal(activation?.generation, 1);
-  await assert.rejects(scheduleFirstCheck(db, firstCheckCommand(scope), actorId), /first check/i);
   const reordered = captures.slice();
   [reordered[2], reordered[3]] = [reordered[3], reordered[2]];
   assert.equal(
@@ -1055,7 +1053,10 @@ const emptyArtist = {
   freshness: {},
 };
 
-function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sourceFixture>>) {
+function fullAnnouncementFixture(
+  { slug, origin }: Awaited<ReturnType<typeof sourceFixture>>,
+  artistsPath = "/artists/",
+) {
   const { binding, recipe } = sequence(slug, origin);
   binding.revision = recipe.revision = 2;
   binding.pageSequence = recipeBinding.parse({
@@ -1063,11 +1064,11 @@ function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sou
     pageSequence: {
       maxPages: 3,
       routes: [
-        { path: "/artists/", format: "html" },
+        { path: artistsPath, format: "html" },
         { path: "/product.js", format: "json" },
       ],
       discovery: `function parse({documents}){
-        return {next:documents.length===1?[{parent:0,path:"/artists/"},{parent:0,path:"/product.js"}]:[]};
+        return {next:documents.length===1?[{parent:0,path:"${artistsPath}"},{parent:0,path:"/product.js"}]:[]};
       }`,
     },
   }).pageSequence;
@@ -1117,7 +1118,7 @@ function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sou
       const product = target === origin + "/product.js";
       const body = product
         ? JSON.stringify({ type: "Weekend 2027", link, stock: "available" })
-        : target === origin + "/artists/"
+        : target === origin + artistsPath
           ? [lead, act, ...(repeated ? [act] : []), "Wave 2027"].join("|")
           : startDate + " " + end;
       return new Response(body, {
@@ -1840,6 +1841,14 @@ test("a full page recipe replaces only the approved roster and rolls back withou
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
 });
 
+test("a registered source that never ran gets its first check at once", async (t) => {
+  const { scope, source, actorId, request } = await activateRoster(t);
+  assert.deepEqual([source.lastAttemptAt, source.lastSuccessAt], [null, null]);
+  const { receipt, ask } = await assertFirstCheck(scope, actorId, null);
+  assert.equal((await scheduledRun(scope, request)()).status, "published");
+  assert.deepEqual(await ask(), receipt);
+});
+
 test("replacing a recipe before its first check restores the normal cadence", async (t) => {
   const { scope, actorId, where } = await activateRoster(t);
   const { receipt, ask } = await assertFirstCheck(scope, actorId);
@@ -1870,6 +1879,9 @@ test("each new selection gets one first check, also after a failure of the repla
   await changeRecipeActivation(db, { ...change, expectedGeneration: 1, target: null });
   const target = await targetFor({ revision: null, generation: 2 }, request);
   await changeRecipeActivation(db, { ...change, expectedGeneration: 2, target });
+  const command = { ...firstCheckCommand(scope), generation: 3 };
+  // The claim of the first recipe recorded no attempt, so it was deferred and the date is its retry deadline.
+  await assert.rejects(scheduleFirstCheck(db, command, actorId), RecipeSelectionConflictError);
   const failed = await db.festivalSource.update({
     where,
     data: {
@@ -1880,7 +1892,6 @@ test("each new selection gets one first check, also after a failure of the repla
       nextRunAt: new Date(attemptedAt.getTime() + 7 * 86400_000),
     },
   });
-  const command = { ...firstCheckCommand(scope), generation: 3 };
   const receipt = await scheduleFirstCheck(db, command, actorId);
   const due = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(due.nextRunAt?.toISOString(), receipt.scheduledAt);
@@ -1912,8 +1923,13 @@ test("a previous claim consumes the first check even after the review pin clears
 for (const billed of ["headliners", "lineup"] as const) {
   test(`a bill that names only ${billed} gets the roster decision`, async (t) => {
     const fixture = await sourceFixture(t);
-    const { actorId, scope, where, baseline, edition, slug } = fixture;
-    const { binding, recipe, roles, lead, act, requestFor } = fullAnnouncementFixture(fixture);
+    const { actorId, scope, where, baseline, edition, slug, origin, url } = fixture;
+    // Visitors can read the ordinary bill, but not the data file with the headliners.
+    const artistsPath = billed === "lineup" ? "/artists/" : "/artists.js";
+    const { binding, recipe, roles, lead, act, requestFor } = fullAnnouncementFixture(
+      fixture,
+      artistsPath,
+    );
     const { headliners, lineup, ...common } = roles;
     const { startDate: start, endDate: end, ...rest } = common;
     const bill: Record<string, string> = billed === "lineup" ? { lineup } : { headliners };
@@ -1972,6 +1988,15 @@ for (const billed of ["headliners", "lineup"] as const) {
       await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 }),
       approved,
     );
+    const [{ evidence }] = ready.additions;
+    assert.equal(evidence.sourceUrl, origin + artistsPath);
+    const [note, ...others] = await db.editionProvenance.findMany({
+      where: { editionId: edition.id },
+    });
+    assert.deepEqual(others, []);
+    assert.equal(note.field, billed);
+    assert.equal(note.url, billed === "lineup" ? evidence.sourceUrl : url);
+    assert.equal(note.checkedAt.toISOString(), evidence.observedAt);
     // Only the bill without a known act is the first line-up of this edition.
     assert.deepEqual(
       await db.catalogPlaylistRefresh.findMany({
@@ -2266,9 +2291,10 @@ for (const mode of [
     const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: approved.auditId } });
     assert.partialDeepStrictEqual(audit.metadata, { effects: ready.effects, intent: ready.intent });
     assert.equal(publication.playlistRefresh, null);
+    // One alert for each new act, also after the repeated approval above.
     assert.equal(
       await db.ingestionNotificationOutbox.count({ where: { publicationId: publication.id } }),
-      0,
+      2,
     );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
@@ -2354,7 +2380,16 @@ test("a refused page roster decision names its cause, and a name conflict shows 
     nameConflictCount: 1,
     nameConflicts: [{ name: act, artists: [{ id: early.id, name: rivalName }] }],
   });
-  await db.artist.delete({ where: { id: early.id } });
+  const separate = await addSeparateArtist(db, {
+    name: act,
+    separateFrom: [early.slug],
+    actorLabel: "operator",
+    evidence: link,
+  });
+  const confirmed = await observe("pageRosterAdditions");
+  const offer = await reviewProgramRosterEvent(db, { actorId, event: confirmed });
+  assert.equal(offer.status, "ready", JSON.stringify(offer));
+  await db.artist.deleteMany({ where: { id: { in: [early.id, separate.id] } } });
 
   const event = await observe("pageRosterAdditions");
   const ready = await reviewProgramRosterEvent(db, { actorId, event });

@@ -10,14 +10,15 @@ export async function createSession(userId: string) {
   if (userId === OPERATOR_ID) throw new Error("Operator identity requires an operator session.");
   const token = newSessionToken();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  // The operator command removes its own expired sessions.
+  // The operator command removes its own expired sessions. A plain subquery can run again for every row,
+  // and then the limit does not hold.
   await db.$executeRaw`
-    DELETE FROM "Session"
-    WHERE "id" IN (
+    WITH expired AS MATERIALIZED (
       SELECT "id" FROM "Session"
       WHERE "expiresAt" <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AND "userId" <> ${OPERATOR_ID}
       ORDER BY "expiresAt" LIMIT 100 FOR UPDATE SKIP LOCKED
     )
+    DELETE FROM "Session" WHERE "id" IN (SELECT "id" FROM expired)
   `;
   await db.session.create({ data: { userId, tokenHash: sessionTokenHash(token), expiresAt } });
   (await cookies()).set(SESSION_COOKIE, token, {

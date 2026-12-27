@@ -16,11 +16,15 @@ export function storedSeasonAttendance(value: unknown) {
   return parsed.success ? parsed.data.seasonAttendance : {};
 }
 
+/** The editions whose announced acts have an artist page. */
+export const artistEditionWhere = {
+  OR: [{ recordState: "ARCHIVED", snapshotAt: { not: null } }, { recordState: "CURRENT" }],
+} satisfies Prisma.FestivalEditionWhereInput;
+
 /** The editions that the public season and edition pages can show. */
 export const publicEditionWhere = {
   OR: [
-    { recordState: "ARCHIVED", snapshotAt: { not: null } },
-    { recordState: "CURRENT" },
+    ...artistEditionWhere.OR,
     { recordState: "TRACKING", provenance: { some: { field: "edition" } } },
   ],
 } satisfies Prisma.FestivalEditionWhereInput;

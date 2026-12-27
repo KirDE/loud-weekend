@@ -2,8 +2,7 @@
 
 The Prisma CLI, client and PostgreSQL adapter share one pinned version; see the
 [Prisma 7 release contract](../README.md#prisma-7-release-contract). npm overrides in
-`package.json` keep patched `effect` and `mysql2` versions under the Prisma CLI. The
-`deepmerge-ts` override only repeats the version that Prisma 7 already requests.
+`package.json` keep patched `effect` and `mysql2` versions under the Prisma CLI.
 Remove an override after upstream requests a patched version directly.
 
 Cheerio 1.2.0 and `cheerio-select` 2.1.0 still request the vulnerable `css-what` 6.x line,

@@ -4,6 +4,9 @@ type ErrorKey =
   | "credentials"
   | "tooManyAttempts"
   | "registrationInput"
+  | "passwordTooLong"
+  | "recentSignIn"
+  | "lastMethod"
   | "duplicateEmail"
   | "emailRequired"
   | "passkeyUnavailable"
@@ -18,6 +21,9 @@ const apiErrors: Record<string, ErrorKey> = {
   "Invalid credentials.": "credentials",
   "Too many attempts. Please try again later.": "tooManyAttempts",
   "A valid email and a password of at least 12 characters are required.": "registrationInput",
+  "The password is longer than 72 bytes.": "passwordTooLong",
+  "Sign out and sign in again before you change how you sign in.": "recentSignIn",
+  "The last sign-in method cannot be removed.": "lastMethod",
   "This email is already registered.": "duplicateEmail",
   "A valid email is required.": "emailRequired",
   "Passkey sign-in is unavailable.": "passkeyUnavailable",
@@ -35,6 +41,11 @@ const messages: Record<Language, Record<ErrorKey, string>> = {
     credentials: "Invalid email or password.",
     tooManyAttempts: "Too many attempts. Try again in a few minutes.",
     registrationInput: "Enter a valid email and a password of at least 12 characters.",
+    passwordTooLong:
+      "This password is too long. The limit is 72 characters. " +
+      "Letters such as ä or я count as two, emoji as four or more.",
+    recentSignIn: "Sign out and sign in again before you change how you sign in.",
+    lastMethod: "This is your only way to sign in. Add another one first.",
     duplicateEmail: "This email is already registered.",
     emailRequired: "Enter a valid email.",
     passkeyUnavailable: "Passkey service is unavailable. Try again later.",
@@ -47,6 +58,11 @@ const messages: Record<Language, Record<ErrorKey, string>> = {
     credentials: "E-Mail oder Passwort ungültig.",
     tooManyAttempts: "Zu viele Versuche. Bitte warte ein paar Minuten.",
     registrationInput: "Gib eine gültige E-Mail und ein Passwort mit mindestens 12 Zeichen ein.",
+    passwordTooLong:
+      "Dieses Passwort ist zu lang. Möglich sind höchstens 72 Zeichen. " +
+      "Buchstaben wie ä oder я zählen doppelt, Emojis mindestens vierfach.",
+    recentSignIn: "Melde dich ab und erneut an, bevor du deine Anmeldung änderst.",
+    lastMethod: "Das ist deine einzige Anmeldemethode. Füge zuerst eine andere hinzu.",
     duplicateEmail: "Diese E-Mail ist bereits registriert.",
     emailRequired: "Gib eine gültige E-Mail ein.",
     passkeyUnavailable: "Der Passkey-Dienst ist nicht verfügbar. Versuche es später erneut.",
@@ -59,6 +75,11 @@ const messages: Record<Language, Record<ErrorKey, string>> = {
     credentials: "Неверный адрес почты или пароль.",
     tooManyAttempts: "Слишком много попыток. Повторите попытку через несколько минут.",
     registrationInput: "Введите корректный адрес почты и пароль не короче 12 символов.",
+    passwordTooLong:
+      "Пароль слишком длинный: допускается не больше 72 символов. " +
+      "Буквы вроде ä или я считаются за два символа, эмодзи — за четыре и больше.",
+    recentSignIn: "Чтобы изменить способы входа, выйдите и войдите снова.",
+    lastMethod: "Это ваш единственный способ входа. Сначала добавьте другой.",
     duplicateEmail: "Этот адрес почты уже зарегистрирован.",
     emailRequired: "Введите корректный адрес почты.",
     passkeyUnavailable: "Сервис паскеев недоступен. Повторите попытку позже.",

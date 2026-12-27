@@ -105,14 +105,14 @@ export function matchingDiscoveryFestivalSlugs(
 }
 
 // An empty query offers the favorites. A search lists favorites first, then the closest matches.
-export function discoveryArtistChoices(
+export function discoveryArtistChoices<T extends SuggestionArtist>(
   query: string,
-  artists: readonly SuggestionArtist[],
+  artists: readonly T[],
   favorites: ReadonlySet<string>,
   locale: string,
 ) {
   const needle = normalized(query);
-  let hits: { entry: SuggestionArtist; rank: number }[] = [];
+  let hits: { entry: T; rank: number }[] = [];
   if (needle) {
     const entries = artists.map((artist) => ({ ...artist, terms: artistTerms(artist) }));
     hits = rankedMatches(needle, entries);

@@ -75,9 +75,8 @@ test("manual unit is fixed-mode and due timer rearms only after exact-release ch
   assert.match(
     cleanup,
     new RegExp(
-      'if \\[\\[ "\\$db_due_assets_armed" == true \\]\\]; then\\s+db_due_' +
-        'restore_assets "\\$db_due_unit" "\\$db_due_wrapper" "\\$db_due_' +
-        'backup"',
+      'if \\[\\[ "\\$db_due_assets_armed" == true \\]\\]; then\\s+put_back "ingestion service" ' +
+        'db_due_restore_assets "\\$db_due_unit" "\\$db_due_wrapper" "\\$db_due_backup"',
       "",
     ),
   );
@@ -107,8 +106,9 @@ test("manual unit is fixed-mode and due timer rearms only after exact-release ch
 
 test("failed cleanup restores DB due only when armed; success never restores", async () => {
   const installer = await readFile("scripts/deploy/install-release.sh", "utf8");
+  // The first state values of the installer, its restore helper and the exit handler.
   const cleanup = installer.slice(
-    installer.indexOf("cleanup_install()"),
+    installer.indexOf('db_due_backup=""'),
     installer.indexOf("trap cleanup_install EXIT"),
   );
   const temporary = await mkdtemp(path.join(os.tmpdir(), "db-due-rollback-"));
@@ -125,10 +125,10 @@ test("failed cleanup restores DB due only when armed; success never restores", a
         "\n" +
         'db_due_restore_assets() { printf "restore\n"; }; systemctl() { printf "%s\n" "$*"; }; ' +
         ('prior_release_is_active() { [[ "$PRIOR_ACTIVE" == true ]]; }' +
-          '; scheduler_assets_armed=false; scheduler_backup=""; ') +
-        'db_due_assets_armed="$ARMED"; db_due_unit=unit; db_due_wrapper=wrapper; db_due_backup=""; ' +
-        'runtime_preflight=""; archive="$TEMP/archive"; env_source="$TEMP/env"; ' +
-        (failed ? "false || cleanup_install" : "cleanup_install");
+          "; previous_commit=prior; web_unit_changed=false; ") +
+        'db_due_assets_armed="$ARMED"; db_due_unit=unit; db_due_wrapper=wrapper; ' +
+        'archive="$TEMP/archive"; env_source="$TEMP/env"; ' +
+        (failed ? "false || cleanup_install" : "finished=true; cleanup_install");
       const result = spawnSync("bash", ["-c", script], {
         encoding: "utf8",
         env: {

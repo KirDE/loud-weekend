@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   NotificationChannel,
@@ -9,6 +10,7 @@ import {
   type NotificationSubscription,
 } from "@prisma/client";
 import { db } from "./db.ts";
+import { composeMessage } from "./notification-message.ts";
 import { telegramBot, webhookUrl } from "./notification-providers.ts";
 import { ProviderError, retryPlan } from "./notification-retry.ts";
 import { nextDigest } from "./notification-schedule.ts";
@@ -107,6 +109,12 @@ export async function recordChange(
   return event;
 }
 
+/** The same changes keep their key on a retry; a message that lost a change gets another one. */
+const messageKey = (deliveryIds: string[]) =>
+  deliveryIds.length === 1
+    ? deliveryIds[0]
+    : createHash("sha256").update(deliveryIds.join()).digest("hex");
+
 async function send(
   deliveryId: string,
   channel: NotificationChannel,
@@ -164,87 +172,111 @@ async function dispatchChannel(
   const boundedLimit = Math.min(limit, 500);
   // These columns hold UTC without a zone; a bare NOW() would use the session's zone.
   const now = Prisma.sql`(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
-  await db.$executeRaw`
-    WITH due AS (
-      SELECT id FROM "NotificationDelivery"
-      WHERE ((status = 'PENDING' AND "nextAttemptAt" <= ${now}) OR (status
-= 'CLAIMED' AND "claimedAt" < ${now} - INTERVAL '15 minutes'))
-      ${frequency ? Prisma.sql`AND frequency = ${frequency}::"NotificationFrequency"` : Prisma.empty}
-      AND channel = ${channel}::"NotificationChannel"
-      ORDER BY "createdAt" ASC FOR UPDATE SKIP LOCKED LIMIT ${boundedLimit}
-    )
-    UPDATE "NotificationDelivery" AS delivery
-    SET status = 'CLAIMED', "claimedAt" = ${now}, "claimToken" = ${claimToken}, "updatedAt" = ${now}
-    FROM due WHERE delivery.id = due.id
-  `;
-  const deliveries = await db.notificationDelivery.findMany({
-    where: { claimToken, status: NotificationStatus.CLAIMED },
-    include: {
-      event: true,
-      user: { select: { email: true, emailVerifiedAt: true } },
+  const messages = await db.$transaction(
+    async (tx) => {
+      // Claims take turns: parallel runs would share out the changes of one message.
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended(${`notification-claim:${channel}`}, 0))`;
+      return tx.$queryRaw<Array<{ ids: string[] }>>`
+        WITH due AS (
+          SELECT delivery.id, delivery."createdAt", COALESCE(delivery."messageId", concat_ws(':',
+            delivery."userId", delivery.frequency,
+            CASE WHEN delivery.frequency = 'IMMEDIATE' THEN event."festivalId" END)) AS message
+          FROM "NotificationDelivery" AS delivery
+          JOIN "NotificationEvent" AS event ON event.id = delivery."eventId"
+          WHERE ((delivery.status = 'PENDING' AND delivery."nextAttemptAt" <= ${now}) OR (delivery.status
+            = 'CLAIMED' AND delivery."claimedAt" < ${now} - INTERVAL '15 minutes'))
+          ${frequency ? Prisma.sql`AND delivery.frequency = ${frequency}::"NotificationFrequency"` : Prisma.empty}
+          AND delivery.channel = ${channel}::"NotificationChannel"
+          FOR UPDATE OF delivery SKIP LOCKED
+        ), batch AS (
+          SELECT message, MIN("createdAt") AS since FROM due
+          GROUP BY message ORDER BY since LIMIT ${boundedLimit}
+        ), claimed AS (
+          UPDATE "NotificationDelivery" AS delivery
+          SET status = 'CLAIMED', "claimedAt" = ${now}, "claimToken" = ${claimToken}, "updatedAt" = ${now}
+          FROM due JOIN batch USING (message) WHERE delivery.id = due.id
+          RETURNING delivery.id, message, since
+        )
+        SELECT array_agg(id) AS ids FROM claimed GROUP BY message, since ORDER BY since
+      `;
     },
-    orderBy: { createdAt: "asc" },
-  });
+    { maxWait: 10_000, timeout: 30_000 },
+  );
   const results: { id: string; status: string }[] = [];
+  const finish = async (
+    ids: string[],
+    outcome: string,
+    data: Prisma.NotificationDeliveryUpdateManyMutationInput,
+  ) => {
+    const { count } = await db.notificationDelivery.updateMany({
+      where: { id: { in: ids }, claimToken },
+      data: { ...data, claimToken: null, claimedAt: null },
+    });
+    // An erased account takes both its preferences and its deliveries with it.
+    if (count) results.push(...ids.map((id) => ({ id, status: outcome })));
+  };
+  const skip = (ids: string[], lastError: string) =>
+    finish(ids, "skipped", { status: NotificationStatus.SKIPPED, lastError });
   let pauseUntil: Date | undefined;
   // Finish before dispatch-production.sh gives up after 240 seconds, even when a provider is silent.
   const stopAt = Date.now() + 200_000;
-  for (const delivery of deliveries) {
+  for (const { ids: claimed } of messages) {
     if (pauseUntil && pauseUntil.getTime() < stopAt) {
       // An ordinary rate limit must not cost the rest of the batch a whole timer interval.
       await sleep(pauseUntil.getTime() - Date.now());
       pauseUntil = undefined;
     }
     if (pauseUntil || Date.now() >= stopAt) break;
-    if (delivery.channel === NotificationChannel.EMAIL && !delivery.user.emailVerifiedAt) {
-      await db.notificationDelivery.updateMany({
-        where: { id: delivery.id, claimToken },
-        data: {
-          status: NotificationStatus.SKIPPED,
-          claimToken: null,
-          claimedAt: null,
-          lastError: "Email address is not verified",
-        },
-      });
-      results.push({ id: delivery.id, status: "skipped" });
+    const deliveries = await db.notificationDelivery.findMany({
+      where: { id: { in: claimed }, claimToken },
+      include: {
+        event: { omit: { payload: true } },
+        user: { select: { email: true, emailVerifiedAt: true } },
+      },
+      orderBy: [{ event: { createdAt: "asc" } }, { id: "asc" }],
+    });
+    if (!deliveries.length) continue;
+    const { userId, user } = deliveries[0];
+    if (channel === NotificationChannel.EMAIL && !user.emailVerifiedAt) {
+      await skip(claimed, "Email address is not verified");
       continue;
     }
-    if (!delivery.event.dedupeKey.startsWith(channelTestKey(delivery.userId))) {
-      const { table, scope } = followers(delivery.event);
-      const [follower] = await db.$queryRaw<Array<{ present: boolean }>>`
-        SELECT EXISTS (
-          SELECT 1 FROM ${table} p JOIN "NotificationEvent" e ON e.id = ${delivery.eventId}
-          WHERE p."userId" = ${delivery.userId} AND p.channel = ${delivery.channel}::"NotificationChannel"
-            AND ${scope} AND p.enabled AND p."activatedAt" <= e."createdAt"
-        ) AS present
-      `;
-      if (!follower?.present) {
-        const skipped = await db.notificationDelivery.updateMany({
-          where: { id: delivery.id, claimToken },
-          data: {
-            status: NotificationStatus.SKIPPED,
-            claimToken: null,
-            claimedAt: null,
-            lastError: delivery.event.artistId
+    const followed: typeof deliveries = [];
+    for (const delivery of deliveries) {
+      if (!delivery.event.dedupeKey.startsWith(channelTestKey(userId))) {
+        const { table, scope } = followers(delivery.event);
+        const [follower] = await db.$queryRaw<Array<{ present: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM ${table} p JOIN "NotificationEvent" e ON e.id = ${delivery.eventId}
+            WHERE p."userId" = ${userId} AND p.channel = ${channel}::"NotificationChannel"
+              AND ${scope} AND p.enabled AND p."activatedAt" <= e."createdAt"
+          ) AS present
+        `;
+        if (!follower?.present) {
+          await skip(
+            [delivery.id],
+            delivery.event.artistId
               ? "Artist watch is no longer enabled"
               : "Festival alert is no longer enabled",
-          },
-        });
-        // An erased account takes both its preferences and this delivery with it.
-        if (skipped.count) results.push({ id: delivery.id, status: "skipped" });
-        continue;
+          );
+          continue;
+        }
       }
+      followed.push(delivery);
     }
-    // Loaded with the batch, every message would carry its own copy of all rows of its user.
+    if (!followed.length) continue;
+    const ids = followed.map((delivery) => delivery.id);
+    // Loaded with the deliveries, every change would carry its own copy of all rows of its user.
     const subscription =
-      delivery.channel === NotificationChannel.EMAIL
-        ? { id: undefined, endpoint: delivery.user.email }
+      channel === NotificationChannel.EMAIL
+        ? { id: undefined, endpoint: user.email }
         : await db.notificationSubscription.findFirst({
             where: {
-              userId: delivery.userId,
-              channel: delivery.channel,
+              userId,
+              channel,
               enabled: true,
-              ...(delivery.channel === NotificationChannel.TELEGRAM && {
+              ...(channel === NotificationChannel.TELEGRAM && {
                 confirmedAt: { not: null },
               }),
             },
@@ -253,23 +285,15 @@ async function dispatchChannel(
           });
     const endpoint = subscription?.endpoint;
     if (!endpoint) {
-      await db.notificationDelivery.updateMany({
-        where: { id: delivery.id, claimToken },
-        data: {
-          status: NotificationStatus.SKIPPED,
-          claimToken: null,
-          claimedAt: null,
-          lastError: "No active channel subscription",
-        },
-      });
-      results.push({ id: delivery.id, status: "skipped" });
+      await skip(ids, "No active channel subscription");
       continue;
     }
     try {
-      // A claim or a chat can disappear between loading the batch and reaching this recipient.
-      const current = await db.notificationDelivery.findFirst({
+      const messageId = messageKey(ids);
+      // A claim or a chat can disappear between loading the message and reaching its recipient.
+      const current = await db.notificationDelivery.updateMany({
         where: {
-          id: delivery.id,
+          id: { in: ids },
           claimToken,
           status: NotificationStatus.CLAIMED,
           user:
@@ -279,48 +303,33 @@ async function dispatchChannel(
                   notificationSubscriptions: { some: { id: subscription.id, enabled: true } },
                 },
         },
-        select: { id: true },
+        data: { messageId },
       });
-      if (!current) continue;
-      const response = await send(
-        delivery.id,
-        delivery.channel,
-        endpoint,
-        delivery.event.title,
-        delivery.event.message,
-        delivery.event.url ?? undefined,
+      if (current.count !== ids.length) continue;
+      const { title, message, url } = composeMessage(
+        channel,
+        followed.map((delivery) => delivery.event),
       );
+      const response = await send(messageId, channel, endpoint, title, message, url);
       if (!response.ok) throw new ProviderError(`Provider returned ${response.status}`, response);
-      await db.notificationDelivery.updateMany({
-        where: { id: delivery.id, claimToken },
-        data: {
-          status: NotificationStatus.SENT,
-          sentAt: new Date(),
-          attempts: { increment: 1 },
-          claimToken: null,
-          claimedAt: null,
-          lastError: null,
-        },
+      await finish(ids, "sent", {
+        status: NotificationStatus.SENT,
+        sentAt: new Date(),
+        attempts: { increment: 1 },
+        lastError: null,
       });
-      results.push({ id: delivery.id, status: "sent" });
     } catch (cause) {
       const failure =
         cause instanceof ProviderError ? cause : new ProviderError("Provider request failed");
-      const attempts = delivery.attempts + 1;
+      const attempts = followed[0].attempts + 1;
       const plan = retryPlan(failure, attempts);
       pauseUntil = plan.pauseUntil;
-      await db.notificationDelivery.updateMany({
-        where: { id: delivery.id, claimToken },
-        data: {
-          attempts,
-          status: plan.exhausted ? NotificationStatus.FAILED : NotificationStatus.PENDING,
-          nextAttemptAt: plan.nextAttemptAt,
-          claimToken: null,
-          claimedAt: null,
-          lastError: failure.message,
-        },
+      await finish(ids, plan.exhausted ? "failed" : "retry", {
+        attempts,
+        status: plan.exhausted ? NotificationStatus.FAILED : NotificationStatus.PENDING,
+        nextAttemptAt: plan.nextAttemptAt,
+        lastError: failure.message,
       });
-      results.push({ id: delivery.id, status: plan.exhausted ? "failed" : "retry" });
     }
   }
   // Deliveries this run did not reach go back to the queue without a counted attempt.

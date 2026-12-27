@@ -22,8 +22,9 @@ The Quality workflow runs independent jobs on pushes and pull requests:
 - `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including recipe fixtures.
   `npm run test:data` selects every `tests/*.test.{mjs,ts,tsx}` file except `*.e2e.test.*`.
 - `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
-  Add a new `*.e2e.test.*` or `tests/integration/` file to a command in this job;
-  `tests/test-selection.test.mjs` fails while a test file is not selected by any job.
+  Start a new `*.e2e.test.*` or `tests/integration/` file with the line `// test-suite: catalog-db`, or with another
+  suite from `scripts/run-test-suite.mjs`, and `npm run test:catalog-db` runs it.
+  `tests/test-selection.test.mjs` fails while no job runs the file.
   The stored parser tests run at the same time, and `tests/support/file-database.ts` gives each file its own
   copy of the migrated database. On branches `tests/support/warm-recipe-sandbox.mjs` also lets one worker process
   run several programs, each in a new QuickJS runtime. It replaces the process after a failed run. Runs on `main`,
@@ -47,7 +48,10 @@ A new database test must pass twice in a row on the same database, also after an
 - Publications and audit entries are append-only and remain. Count only the entries of your own rows, or compare
   the number with the number before the test.
 
-The existing required `test-and-build` check fails if any of these jobs fails, is cancelled or is skipped.
+The `test-and-build` check fails if any of these jobs fails, is cancelled or is skipped. A ruleset on GitHub
+requires it from GitHub Actions before a change can enter `main`, and nobody can bypass it. The branch may be
+behind `main`. Quality therefore runs again for the merged commit, and the
+[deployment](production-deployment.md#automatic-container-release-and-migrations) waits for that run.
 Do not treat missing runs as author defects; investigate the trigger/token/event and repair or rerun the same PR
 without bypassing current-head checks.
 
@@ -75,10 +79,14 @@ New schema migrations must remain structural and new source must satisfy the sam
 unrelated statements. `integration-tests` compares the two; run the same check on a migrated disposable database:
 
 ```bash
-npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
+  diff -B -I '^--' prisma/pending-drops.sql -
 ```
 
-Exit code 2 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
+Exit code 1 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
+`prisma/pending-drops.sql` is the only exception: the exact statements for the table and columns that the code no
+longer uses and a later release drops. Leave them out of any other generated migration. The migration that drops
+them deletes the file and replaces `--script` and the `diff` with `--exit-code`.
 Prisma does not compare partial indexes, check constraints, triggers, deferrable keys and index operator
 classes. Only the migrations define them.
 

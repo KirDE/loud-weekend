@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
+import { editionFactKinds } from "../edition-facts.ts";
 import { candidateRosterLimit, pageRosterEffects } from "../import-event-transport.mjs";
 import { captureTimestamp } from "./capture.ts";
 import { dateReviewIntent } from "./review-date-plan.ts";
@@ -20,6 +21,7 @@ const receipt = z.strictObject({
   attemptPinId: z.uuidv4(),
   publicationId: z.string().min(1).nullable(),
   camping: z.literal(true).optional(),
+  editionFacts: z.enum(editionFactKinds).exclude(["camping"]).optional(),
   effects: z
     .array(z.enum(["appendRoster", "createUnresolvedArtists"]))
     .min(1)
@@ -88,15 +90,16 @@ export async function readProgramCandidateApproval(
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
     select: { id: true, source: true, fields: true, affectedArtistIds: true, evidence: true },
   });
-  const { roster, createdArtists, camping, publicationId, eventId, intent, effects } = parsed.data;
+  const { roster, createdArtists, publicationId, eventId, intent, effects } = parsed.data;
+  const editionFacts = parsed.data.camping ? ("camping" as const) : parsed.data.editionFacts;
   if (
-    camping &&
+    editionFacts &&
     (roster ||
       createdArtists ||
       !eventId ||
       audit.actorId !== OPERATOR_ID ||
       (publication &&
-        (!isDeepStrictEqual(publication.fields, ["camping"]) ||
+        (!isDeepStrictEqual(publication.fields, [editionFacts]) ||
           publication.affectedArtistIds.length ||
           !publication.evidence ||
           typeof publication.evidence !== "object" ||
@@ -106,7 +109,7 @@ export async function readProgramCandidateApproval(
     return { status: "invalid" as const };
   if (
     publicationId === null
-      ? !camping || publication
+      ? !editionFacts || publication
       : publication?.id !== publicationId || publication.source !== "INGESTION"
   )
     return { status: "invalid" as const };
@@ -168,7 +171,7 @@ export async function readProgramCandidateApproval(
     status: "approved" as const,
     ...(roster && { roster }),
     ...(effects && { effects }),
-    ...(camping && { camping }),
+    ...(editionFacts && { editionFacts }),
     auditId: audit.id,
     actorId: audit.actorId,
     intent: parsed.data.intent,

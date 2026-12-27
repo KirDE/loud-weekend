@@ -1,5 +1,5 @@
 import { festivalDateInterval, formatFestivalDateRange } from "./festival-dates.ts";
-import { announcedArtists } from "./festival-lineup.ts";
+import { announcedArtists, cancelledNames } from "./festival-lineup.ts";
 import { festivalPlace } from "./festival-place.ts";
 import type { Festival } from "@/lib/domain/festival";
 import type { FestivalEdition } from "./domain/edition";
@@ -23,12 +23,8 @@ export function localizedAlternates(path: string): Record<string, string> {
   ]);
 }
 
-/** Announced acts, except those that the reviewed day list reports as cancelled. The roster can still contain them. */
 function confirmedActs(item: SeoFestival) {
-  const days = item.lineupDays ?? [];
-  // Different acts can share a name.
-  const playing = new Set(days.filter((day) => !day.cancelled).map((day) => day.artist));
-  const cancelled = new Set(days.map((day) => day.artist).filter((name) => !playing.has(name)));
+  const cancelled = cancelledNames(item.lineupDays);
   const names = announcedArtists(item).filter((name) => !cancelled.has(name));
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))];
 }

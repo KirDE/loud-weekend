@@ -17,7 +17,7 @@ export function readArtistSelection(value: unknown): string[] {
 }
 
 export function festivalArtistMatch(
-  festival: Festival,
+  festival: Pick<Festival, "slug">,
   selected: readonly string[],
   lineups?: DiscoveryLineups,
 ) {

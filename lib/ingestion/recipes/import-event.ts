@@ -1,8 +1,13 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import { fingerprint } from "../agent-contract.ts";
-import { currentCampingEvidence } from "../camping-candidate.ts";
+import {
+  currentEditionFactEvidence,
+  isEditionFactDecision,
+  matchesEditionFactDecision,
+} from "../edition-facts.ts";
 import {
   recipeEventPrefix,
   queueImportEvent,
@@ -80,7 +85,7 @@ const candidateDispatch = admissionDispatch.extend({
   decision: z
     .union([
       candidateWarningDecision,
-      z.enum(["rosterAdditions", "pageRosterAdditions", "camping"]),
+      z.enum(["rosterAdditions", "pageRosterAdditions", "camping", "editionFacts"]),
     ])
     .optional(),
 });
@@ -449,7 +454,7 @@ export async function prepareRecipeImportEvent(
           id: sourceId,
           enabled: true,
           configurationBackfilledAt: { not: null },
-          edition: { recordState: "CURRENT" },
+          edition: importedEditionWhere,
         },
       });
       if (!source) return { reason: "source_changed" };
@@ -492,8 +497,10 @@ export async function prepareRecipeImportEvent(
           ? dispatch.profile === "dates" || dispatch.profile === "candidate"
             ? (dispatch.profile === "candidate"
                 ? !("profile" in selection.programAuthority) ||
-                  (dispatch.decision === "camping") !==
-                    Boolean(selection.programAuthority.evidenceAuthority.camping) ||
+                  !matchesEditionFactDecision(
+                    selection.programAuthority.evidenceAuthority,
+                    dispatch.decision,
+                  ) ||
                   (dispatch.decision === "completeCandidateHold" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
                       ?.completeCandidate) ||
@@ -665,8 +672,8 @@ export async function prepareRecipeImportEvent(
             const admissionHold = dispatch.decision === "admissionWarningHold";
             if (
               manifest.programResult?.outcome.status !== "candidate" ||
-              (dispatch.decision === "camping" &&
-                !currentCampingEvidence(manifest.documents[0].observedAt, now)) ||
+              (isEditionFactDecision(dispatch.decision) &&
+                !currentEditionFactEvidence(manifest.documents[0].observedAt, now)) ||
               manifest.programResult.outcome.diagnostic !== (dispatch.decision === "warningHold") ||
               (admissionHold &&
                 (!("profile" in selection.programAuthority) ||

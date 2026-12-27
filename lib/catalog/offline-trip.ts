@@ -17,6 +17,7 @@ async function readSnapshot(tx: Prisma.TransactionClient, slug: string, year: nu
       id: true,
       recordState: true,
       festival: { select: { name: true, city: true, country: true } },
+      archivedFestival: { select: { name: true, city: true, country: true } },
       startDate: true,
       endDate: true,
       sourceUpdatedAt: true,
@@ -60,7 +61,7 @@ export async function readPublishedOfflineTrip(
   // Do not present the first page of a saturated query as a complete schedule.
   if (timetable.length > maximumScheduleRows)
     throw new Error("Public trip timetable exceeds the download limit");
-  const { name, city, country } = edition.festival;
+  const { name, city, country } = edition.archivedFestival ?? edition.festival;
   const date = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
   const startDate = date(edition.startDate);
   const endDate = date(edition.endDate);

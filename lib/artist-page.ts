@@ -2,9 +2,13 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { localizedAlternates } from "./seo";
 import { socialPreviewMetadata } from "./social-preview";
+import { readArtistRepertoire } from "./catalog/artist-repertoire";
+import { readArtistSetlists } from "./catalog/artist-setlists";
 import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
+import { festivalEnded } from "./festival-dates";
+import { isCancelledAct } from "./festival-lineup";
 import type { Festival } from "./domain/festival";
 import type { Language } from "./language-preference";
 
@@ -24,23 +28,53 @@ const phrases = {
 };
 
 export const readArtistPage = cache(async (slug: string) => {
-  const { artists, festivals, discoveryLineups } = await getCatalog();
-  const artist = artists.find((item) => item.slug === slug);
+  const catalog = await getCatalog();
+  const { festivals, discoveryLineups } = catalog;
+  const artist = [...catalog.artists, ...catalog.pastArtists].find((item) => item.slug === slug);
   if (!artist) return null;
-  const appearances = festivals.filter(
+  const current = festivals.filter(
     (festival) =>
       !editionOnHiatus(festival) &&
       discoveryLineups.artistSlugsByFestival[festival.slug]?.includes(artist.slug),
   );
+  const today = new Date().toISOString().slice(0, 10);
+  const appearances = current
+    .filter((festival) => !festivalEnded(festival, today))
+    .map(({ lineupDays, ...festival }) => ({
+      ...festival,
+      cancelled: isCancelledAct(lineupDays, artist.slug),
+    }));
+  // Only what the page shows: a whole edition would also send its lineup to the browser.
+  const pastAppearances = [
+    ...current.filter((festival) => festivalEnded(festival, today)),
+    ...(catalog.pastAppearances[slug] ?? []),
+  ].map(({ slug, name, editionYear, countryCode, city, startDate, lineupDays }) => ({
+    slug,
+    name,
+    editionYear,
+    countryCode,
+    city,
+    startDate,
+    cancelled: isCancelledAct(lineupDays, artist.slug),
+  }));
   const legacySlugs = Object.fromEntries(
     Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => slug === artist.slug),
   );
-  return { artist, appearances, legacySlugs };
+  const [repertoire, liveSets] = await Promise.all([
+    readArtistRepertoire(slug),
+    readArtistSetlists(slug),
+  ]);
+  return {
+    artist: { ...artist, repertoire, liveSets },
+    appearances,
+    pastAppearances,
+    legacySlugs,
+  };
 });
 
 export function artistMetadata(
   artist: { slug: string; name: string },
-  appearances: readonly Festival[],
+  appearances: readonly (Pick<Festival, "name" | "editionYear"> & { cancelled?: boolean })[],
   language?: Language,
 ): Metadata {
   const locale = language ?? "en";
@@ -49,10 +83,7 @@ export function artistMetadata(
   const names = [
     ...new Set(
       appearances
-        .filter(
-          ({ lineupDays }) =>
-            !lineupDays?.some((day) => day.cancelled && day.artistSlug === artist.slug),
-        )
+        .filter(({ cancelled }) => !cancelled)
         .map(({ name, editionYear }) => (editionYear ? `${name} ${editionYear}` : name)),
     ),
   ].sort((a, b) => a.localeCompare(b, locale));

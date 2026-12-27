@@ -1,4 +1,6 @@
+import { artistOrthographyKey } from "./catalog/artist-orthography.ts";
 import type { Coordinates } from "./festival-discovery.ts";
+import { isOnOfficialSite } from "./official-site.ts";
 
 // Checks for festival facts that an editor types. The form, the draft and the approval share them.
 
@@ -10,6 +12,26 @@ export function isFestivalLink(field: "officialUrl" | "ticketsUrl", value: unkno
   if (link.length > 2048 || !/^https?:\/\/\S+$/i.test(link) || !URL.canParse(link)) return false;
   const { username, password } = new URL(link);
   return !username && !password;
+}
+
+/** Names that an edited list no longer has. Another spelling of an apostrophe is the same act. */
+export function removedActs(stored: readonly string[], edited: readonly string[]) {
+  const key = (name: string) => artistOrthographyKey(name.trim().normalize("NFC"));
+  const kept = new Set(edited.map(key));
+  return stored.filter((name) => !kept.has(key(name)));
+}
+
+/** A reviewer compares removed acts with this page of the festival, so another site is no proof. */
+export function isRemovalNotice(value: unknown, officialUrl: string): value is string {
+  return (
+    typeof value === "string" &&
+    isFestivalLink("officialUrl", value) &&
+    isOnOfficialSite(value.trim(), officialUrl, {
+      httpPage: true,
+      httpOfficial: true,
+      reviewedSubdomain: true,
+    })
+  );
 }
 
 /**

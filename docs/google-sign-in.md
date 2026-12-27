@@ -3,7 +3,8 @@
 Google OpenID Connect is off by default. It does not replace password or
 passkey authentication. The normal account and plan remain the same when a
 signed-in user explicitly links a Google account. A matching email alone never
-links an existing account. For a new account, Google supplies a verified email;
+links an existing account. The user can [remove the link](admin-access.md#sign-in-methods-and-sessions)
+while another sign-in method remains. For a new account, Google supplies a verified email;
 this does not mark the application's own email verification as complete.
 
 ## Configuration and rollout

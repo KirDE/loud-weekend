@@ -1,6 +1,7 @@
 "use client";
 
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
+import type { FestivalEdition } from "@/lib/domain/edition";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { announcedArtists, hasAnnouncedLineup } from "@/lib/festival-lineup";
@@ -15,6 +16,7 @@ export function FestivalPlaylistActions({
   standalone = false,
 }: {
   item: Pick<Festival, "reviewedPlaylistLinks" | "playlistUrl"> &
+    Partial<Pick<FestivalEdition, "recordState">> &
     Parameters<typeof announcedArtists>[0];
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
@@ -47,7 +49,11 @@ export function FestivalPlaylistActions({
           <strong>{t(title)}</strong>
           <PlaylistCoverageLabel
             coverage={href === managedUrl ? playlist?.coverage?.[key] : undefined}
-            announcedArtists={editionOnHiatus(item) ? undefined : announcedArtists(item).length}
+            announcedArtists={
+              item.recordState === "archived" || editionOnHiatus(item)
+                ? undefined
+                : announcedArtists(item).length
+            }
             failed={Boolean(failed)}
           />
         </a>,

@@ -149,7 +149,11 @@ const cases: [field: string, draft: string, newer: Newer, resourceKind?: string]
   ["endDate", "2027-06-13", { edition: { endDate: new Date("2027-06-14") } }],
   ["status", "tba", { edition: { status: "CONFIRMED" } }],
   ["ticketStatus", "available", { edition: { ticketStatus: "SOLD_OUT" } }],
-  ["headliners", typed, { edition: { lineup: { create: headliner(`Newer ${prefix}`, 1) } } }],
+  [
+    "headliners",
+    `Opener ${prefix}-headliners\n${typed}`,
+    { edition: { lineup: { create: headliner(`Newer ${prefix}`, 1) } } },
+  ],
 ];
 for (const [field, draft, newer, resourceKind] of cases)
   test(`approving an older ${field} draft keeps the newer catalogue value`, async () => {
@@ -324,3 +328,56 @@ test("a coordinates draft does not overwrite newer coordinates of the same place
   await approve(emptied);
   assert.deepEqual(await readPlace(slug), ["Harbour City", "Germany", "DE", null, null]);
 });
+
+const notice = "https://news.harbour.example.test/cancelled";
+for (const [field, billing] of [
+  ["lineup", "LINEUP"],
+  ["headliners", "HEADLINER"],
+] as const)
+  test(`taking an act off the ${field} needs an official page and records it`, async () => {
+    const { slug, opener, editionId } = await createFestival(`${field}-removal`);
+    const [kept, gone] = [`Kept, ${slug}`, `Gone ${slug}`];
+    const stored = field === "headliners" ? [opener, kept, gone] : [kept, gone];
+    const create = [kept, gone].map((name) => ({
+      ...headliner(name, stored.indexOf(name)),
+      billing,
+    }));
+    await db.festivalEdition.update({ where: { id: editionId }, data: { lineup: { create } } });
+    const names = async () =>
+      (await readFestival(slug)).editions[0].lineup
+        .filter((entry) => entry.billing === billing)
+        .map(({ artist }) => artist.name);
+    const remaining = stored.filter((name) => name !== gone);
+    const values = { [field]: remaining.join("\n") };
+    for (const proof of [{}, { removalNotice: "" }, { removalNotice: link }])
+      await assert.rejects(queue(slug, { ...values, ...proof }), { code: "invalid_values" });
+    await assert.rejects(queue(slug, { removalNotice: notice }), { code: "invalid_values" });
+
+    const [city, change] = await queue(slug, { ...values, city: "Port", removalNotice: notice });
+    const removal = { acts: [gone], noticeUrl: notice };
+    assert.deepEqual([change.beforeValue, change.afterValue], [stored, remaining]);
+    assert.deepEqual((change.sourceEvidence as { removal?: unknown }).removal, removal);
+    assert.ok(!Object.hasOwn(city.sourceEvidence as object, "removal"));
+    assert.deepEqual(await names(), stored);
+
+    // A draft that was queued before the page was required.
+    const [unproved] = await queue(slug, { ...values, removalNotice: notice });
+    await db.adminChange.update({
+      where: { id: unproved.id },
+      data: { sourceEvidence: city.sourceEvidence! },
+    });
+    await assertConflict(slug, unproved);
+
+    await approve(change);
+    assert.deepEqual(await names(), remaining);
+    const audit = await db.adminAuditEntry.findFirstOrThrow({
+      where: { action: "CHANGE_APPROVED", metadata: { path: ["changeId"], equals: change.id } },
+    });
+    assert.deepEqual((audit.evidence as { removal?: unknown }).removal, removal);
+    const publication = await db.catalogPublication.findUniqueOrThrow({
+      where: { sourceId: `admin:${change.id}` },
+    });
+    assert.deepEqual((publication.evidence as { changes: unknown }).changes, [
+      { field, added: [], removed: [gone] },
+    ]);
+  });

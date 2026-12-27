@@ -53,14 +53,13 @@ class DiscoveryCheckpointTests(unittest.TestCase):
             patch("time.monotonic", side_effect=lambda: clock[0]),
             patch.dict(os.environ, {"FESTIVAL_ARTISTS": "", "FESTIVAL_FAST_SORT": ""}),
         ):
-            full = p.build_playlist(festival, "", persist_report=False)
+            full = p.build_playlist(festival, "")
             calls.clear()
             checkpoint = None
             for _ in range(10):
                 result = p.build_playlist(
                     festival,
                     "",
-                    persist_report=False,
                     discovery_checkpoint=checkpoint,
                     discovery_budget=9,
                 )
@@ -80,6 +79,7 @@ class DiscoveryCheckpointTests(unittest.TestCase):
             )
             self.assertEqual(len(result["track_uris"]), 4)
 
-    def test_checkpoint_not_allowed_in_writable_or_persisted_mode(self):
-        with self.assertRaises(ValueError):
-            p.build_playlist(None, "", discovery_budget=1)
+    def test_checkpoint_requires_a_bounded_report_only_mode(self):
+        for report_only, budget in [(False, 1), (True, 0)]:
+            with patch.object(p, "REPORT_ONLY", report_only), self.assertRaises(ValueError):
+                p.build_playlist(None, "", discovery_budget=budget)

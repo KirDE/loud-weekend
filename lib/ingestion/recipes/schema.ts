@@ -94,7 +94,7 @@ const programHtmlChild = z.discriminatedUnion("kind", [
 ]);
 // A declaration is part of the immutable binding, including the original 1 MiB value.
 export const programByteDeclaration = z.literal(PROGRAM_DECLARATIONS);
-const requiredHtmlSchema = z.strictObject({
+export const requiredHtmlSchema = z.strictObject({
   kind: z.literal("requiredDocument"),
   role: programHtmlRole,
   targetPath: path.refine((value) => value !== "/"),

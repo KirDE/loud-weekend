@@ -16,9 +16,10 @@ cp -a public "$stage/app/public"
 cp prisma.config.ts package.json package-lock.json "$stage/app/"
 cp -a prisma "$stage/app/prisma"
 cp -a lib "$stage/app/"
-cp scripts/add-artist-aliases.mjs scripts/ingest-festivals.mjs\
+cp scripts/add-artist-aliases.mjs scripts/near-artist-names.mjs scripts/ingest-festivals.mjs\
  scripts/drain-ingestion-notifications.mjs scripts/export-ingestion-review-queue.mjs "$stage/app/scripts/"
 cp scripts/configure-spotify-repertoire.ts scripts/configure-artist-track-policy.ts "$stage/app/scripts/"
+cp scripts/artist-repertoires.ts scripts/refresh-artist-setlists.ts "$stage/app/scripts/"
 cp scripts/import-event-receiver.mjs "$stage/app/scripts/"
 cp scripts/admin-operator.mjs "$stage/app/scripts/"
 cp scripts/organizer-review-command.mjs scripts/organizer-review-relay.mjs "$stage/app/scripts/"
@@ -28,11 +29,11 @@ cp scripts/program-revision-command.mjs "$stage/app/scripts/"
 cp scripts/date-review-command.mjs "$stage/app/scripts/"
 cp scripts/admission-review-command.mjs scripts/admission-review-relay.mjs "$stage/app/scripts/"
 cp scripts/archive-review-command.mjs scripts/archive-review-relay.mjs "$stage/app/scripts/"
+cp scripts/festival-onboarding-relay.ts "$stage/app/scripts/"
 cp scripts/db-due-tick.mjs scripts/report-db-due-health.mjs scripts/report-db-due-run.mjs "$stage/app/scripts/"
 cp scripts/refresh-spotify-stats.mjs scripts/audit-catalog.ts scripts/import-timetable.mjs\
  scripts/enrich-artists.mjs scripts/playlist-provider-worker.ts scripts/playlist-lease-guard.ts\
- scripts/resolve-artist-identities.mjs scripts/check-festival-sources.mjs\
- scripts/export-playlist-catalog.mjs "$stage/app/scripts/"
+ scripts/resolve-artist-identities.mjs scripts/check-festival-sources.mjs "$stage/app/scripts/"
 cp -a scripts/spotify_gmm_2026/. "$stage/app/scripts/spotify_gmm_2026/"
 cp requirements.txt "$stage/app/"
 # Resolve wheels for the production minor, not the builder; fail closed on sdists.
@@ -44,7 +45,7 @@ cp scripts/deploy/reconfigure-webserver.sh "$stage/app/scripts/deploy/"
 cp scripts/deploy/run-web-release "$stage/app/scripts/deploy/"
 cp scripts/deploy/organizer-review-ssh scripts/deploy/lineup-review-ssh "$stage/app/scripts/deploy/"
 cp scripts/deploy/admission-review-ssh "$stage/app/scripts/deploy/"
-cp scripts/deploy/archive-review-ssh "$stage/app/scripts/deploy/"
+cp scripts/deploy/archive-review-ssh scripts/deploy/festival-onboarding-ssh "$stage/app/scripts/deploy/"
 cp scripts/deploy/provider-timers.sh "$stage/app/scripts/deploy/"
 cp scripts/analytics/prune-production.sh "$stage/app/scripts/analytics/"
 cp scripts/deploy/run-collection-job.sh "$stage/app/scripts/deploy/"
@@ -52,6 +53,7 @@ cp scripts/deploy/db-due-scheduler-assets.sh scripts/deploy/db-due-scheduler\
  scripts/deploy/check-db-due-tick-ready scripts/deploy/run-db-due-operation.sh\
  scripts/deploy/start-db-due scripts/deploy/db-due-assets.sh "$stage/app/scripts/deploy/"
 cp scripts/notifications/dispatch-production.sh "$stage/app/scripts/notifications/"
+cp -a scripts/backup "$stage/app/scripts/"
 chmod 0755 "$stage/app/scripts/deploy/reconfigure-webserver.sh"
 chmod 0755 "$stage/app/scripts/analytics/prune-production.sh"
 chmod 0755 "$stage/app/scripts/deploy/run-collection-job.sh"
@@ -96,6 +98,7 @@ grep -Fxq 'app/lib/catalog/artist-track-policy-repository.ts' "$archive_contents
 grep -Fxq 'app/lib/catalog/python-playlist-rpc.ts' "$archive_contents"
 grep -Eq '^app/\.python/(requests|ytmusicapi)/' "$archive_contents"
 grep -Fxq 'app/scripts/notifications/dispatch-production.sh' "$archive_contents"
+grep -Fxq 'app/scripts/backup/store-daily-backup.sh' "$archive_contents"
 
 grep -Fxq 'app/scripts/audit-catalog.ts' "$archive_contents"
 
@@ -123,4 +126,6 @@ grep -Fxq 'app/scripts/deploy/admission-review-ssh' "$archive_contents"
 grep -Fxq 'app/scripts/archive-review-command.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/archive-review-relay.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/deploy/archive-review-ssh' "$archive_contents"
+grep -Fxq 'app/scripts/festival-onboarding-relay.ts' "$archive_contents"
+grep -Fxq 'app/scripts/deploy/festival-onboarding-ssh' "$archive_contents"
 grep -Fxq 'app/lib/catalog/camping-import.ts' "$archive_contents"

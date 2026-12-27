@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { transform } from "esbuild";
+import * as newPassword from "../lib/new-password.ts";
 
 const require = createRequire(import.meta.url);
 const [limiter, loginRoute, registerRoute] = await Promise.all(
@@ -59,6 +60,7 @@ function handlers({ compare, beforeLookup = () => {} } = {}) {
     },
     "@/lib/admin-operator-identity": { isOperatorEmail: () => false },
     "@/lib/bounded-json": { readSmallJson: (request) => request.json() },
+    "@/lib/new-password": newPassword,
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
     "@prisma/client": require("@prisma/client"),
   };

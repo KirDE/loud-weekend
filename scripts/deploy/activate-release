@@ -10,8 +10,31 @@ installer="/usr/local/libexec/festival-radar/install-release.sh"
 [[ "${SUDO_USER:-}" == "$deploy_user" ]] || { echo "unauthorized deploy caller" >&2; exit 3; }
 [[ $# == 1 || $# == 2 ]] || { echo "invalid activation arguments" >&2; exit 2; }
 
+check_inputs() {
+  local file
+  for file in "$archive" "$environment"; do
+    test -f "$file" && test ! -L "$file" || { echo "missing regular deployment input" >&2; exit 4; }
+    test "$(stat -c %U "$file")" = "$deploy_user" || { echo "invalid deployment input owner" >&2; exit 4; }
+  done
+}
+
 # Existing sudoers grant matches commit-prefixed arguments. Validate every token.
 exec 9>/run/festival-radar-activation.lock
+if [[ $# == 1 ]]; then
+  archive="$incoming/$commit.tar.gz"
+  environment="$incoming/$commit.env"
+  trap 'rm -f -- "$archive" "$environment"' EXIT # After exec the installer does this.
+  check_inputs # Refuse a call without uploaded files before any waiting.
+  # An ingestion tick may hold the lock for 1300 seconds and its stop. Regular
+  # output keeps the idle SSH connection open. Health operations never wait.
+  waited=0
+  until flock -w 100 9; do
+    (( waited += 100 ))
+    (( waited < 1400 )) || { echo\
+ "ingestion tick or other operation still running after 1400 seconds; start the deployment again" >&2; exit 5; }
+    echo "ingestion tick or other operation still running after $waited seconds; waiting up to 1400 seconds" >&2
+  done
+fi
 flock -n 9 || { echo "activation or source operation already running" >&2; exit 5; }
 if [[ $# == 2 ]]; then
   case "$2" in
@@ -25,11 +48,11 @@ if [[ $# == 2 ]]; then
   echo "invalid operation" >&2; exit 2
 fi
 
-archive="$incoming/$commit.tar.gz"
-environment="$incoming/$commit.env"
-for file in "$archive" "$environment"; do
-  test -f "$file" && test ! -L "$file" || { echo "missing regular deployment input" >&2; exit 4; }
-  test "$(stat -c %U "$file")" = "$deploy_user" || { echo "invalid deployment input owner" >&2; exit 4; }
-done
+check_inputs
+
+# An interrupted activation can leave its inputs here. A newer upload may
+# already belong to the next deployment.
+find "$incoming" -mindepth 1 -maxdepth 1 -regextype posix-extended -regex '.*/[0-9a-f]{40}\.(tar\.gz|env)' \
+  ! -type d ! -name "$commit.*" ! -newer "$archive" -delete
 
 exec "$installer" "$archive" "$commit" "$environment"

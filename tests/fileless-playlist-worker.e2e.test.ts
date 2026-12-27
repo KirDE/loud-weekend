@@ -191,6 +191,60 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
       assert.deepEqual(await runWorker(provider), { ...idle, cover });
       assert.deepEqual(await runWorker(provider), idle);
     }
+    // Saved search progress does not fail the service. Only the next run, which continues it, fails here.
+    const policies = {
+      key: "spotify-track-policy-migration:v1",
+      payload: { schemaVersion: 1, ready: true },
+    };
+    await db.operationalState.upsert({
+      where: { key: policies.key },
+      create: policies,
+      update: {},
+    });
+    const search = await db.catalogPublication.create({
+      data: {
+        source: "ADMIN",
+        sourceId: slug + "-search",
+        festivalSlug: slug,
+        editionYear: 2027,
+        actorLabel: "test",
+        fields: ["lineup"],
+        lineupChanged: true,
+        evidence: { providers: ["spotify"] },
+        playlistRefresh: { create: { festivalSlug: slug } },
+      },
+      include: { playlistRefresh: true },
+    });
+    await writeFile(
+      launcher,
+      `#!/usr/bin/env python3
+import json, sys
+if "discoveryCheckpoint" in json.load(sys.stdin):
+    sys.exit("playlist_rpc_failed")
+print(json.dumps({"discoveryCheckpoint": {"report": []}}))
+`,
+    );
+    const searchRun = {
+      provider: "spotify",
+      jobId: search.playlistRefresh!.id,
+      diagnostic: "playlist_worker_failed stage=spotify_discovery reason=",
+    };
+    assert.deepEqual(await runWorker("spotify"), {
+      ...searchRun,
+      status: "UNFINISHED",
+      diagnostic: searchRun.diagnostic + "spotify_discovery_checkpoint",
+    });
+    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+      WHERE key = ${"playlist-provider:v1:spotify:" + searchRun.jobId}`;
+    await assert.rejects(runWorker("spotify"), (error: { code?: number; stdout?: string }) => {
+      assert.equal(error.code, 1);
+      assert.deepEqual(JSON.parse(error.stdout!), {
+        ...searchRun,
+        status: "FAILED",
+        diagnostic: searchRun.diagnostic + "playlist_rpc_failed",
+      });
+      return true;
+    });
     assert.deepEqual((await readdir(directory)).sort(), ["python", "shared"]);
   } finally {
     await removeCoverStates();

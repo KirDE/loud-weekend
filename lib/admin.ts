@@ -10,6 +10,7 @@ export type ReviewChange = {
   confidence: number;
   status: "pending" | "approved" | "rejected" | "conflict";
   conflict?: boolean;
+  removal?: { acts: string[]; noticeUrl: string };
 };
 
 export type ParserRun = {

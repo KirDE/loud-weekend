@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { countryList } from "../lib/country-names.ts";
-import { isFestivalLink, parseCoordinates } from "../lib/festival-input.ts";
+import {
+  isFestivalLink,
+  isRemovalNotice,
+  parseCoordinates,
+  removedActs,
+} from "../lib/festival-input.ts";
 
 test("a festival link is a complete http or https address without credentials", () => {
   const address = "https://festival.example.test/";
@@ -59,4 +64,32 @@ test("the country list has one current code for each stored country name", () =>
   assert.ok(!("European Union" in codes) && !("Unknown Region" in codes));
   const german = countryList("de").map(({ name }) => name);
   assert.ok(german.indexOf("Österreich") < german.indexOf("Polen"));
+});
+
+test("an act leaves a list only when no spelling of its name is left", () => {
+  const stored = ["Night’s Edge", "One Act, One Billing", "Withdrawn"];
+  assert.deepEqual(removedActs(stored, [" night's edge ", "One Act, One Billing"]), ["Withdrawn"]);
+  assert.deepEqual(removedActs(stored, ["New Act", ...stored].reverse()), []);
+  assert.deepEqual(removedActs(stored, ["One Act", "One Billing", stored[0], "Withdrawn 2"]), [
+    "One Act, One Billing",
+    "Withdrawn",
+  ]);
+});
+
+test("removed acts need a page of the same festival site", () => {
+  const official = "https://www.festival.example.test/2027/";
+  for (const page of [
+    " https://festival.example.test/news/cancelled/ ",
+    "http://news.festival.example.test/?id=5#act",
+  ])
+    assert.ok(isRemovalNotice(page, official), page);
+  for (const page of [
+    undefined,
+    "",
+    "festival.example.test/news/",
+    "https://other.example.test/news/",
+    "https://festival.example.test.other.test/news/",
+    "https://editor@festival.example.test/news/",
+  ])
+    assert.equal(isRemovalNotice(page, official), false, String(page));
 });

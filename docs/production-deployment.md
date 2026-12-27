@@ -136,6 +136,121 @@ unit is retried on the next timer interval; after correcting the underlying
 secret, provider, or application failure, run `systemctl start
 festival-radar-notifications.service` and verify the health endpoint returns 200.
 
+## Daily database backup
+
+The job backs up the database and the application files: everything in `/opt/festival-radar/shared`, including
+`production.env` and the provider credentials. Both belong to one run.
+
+Deployments install `festival-radar-database-backup.timer`. Its job is due every day at 02:47 UTC, with up to five
+minutes of random delay. It does nothing until the operator has configured the storage and the key on the host.
+
+### Switch it on
+
+The host needs `curl`, `gnupg`, a PostgreSQL client that is not older than the server, and free space in `/var/tmp`
+for about twice the size of a dump, or of the application files if they are larger. The storage must offer FTP with
+TLS and a login for one directory.
+
+1. The backups contain accounts, private documents and the secrets of the application. State the storage provider and
+   the retention in the [privacy notice](privacy-data-inventory.md). A deleted account stays in older backups until
+   they expire.
+2. Create the key pair on your own computer. The server gets only the public key and cannot read its own backups.
+   Keep the private key in the password manager. The backups would stop with an expired key, so this one has no end.
+
+   ```bash
+   gpg --quick-generate-key "Loud Weekend backup" default default never
+   gpg --armor --export "Loud Weekend backup" > public-key.asc
+   gpg --armor --export-secret-keys "Loud Weekend backup"
+   ```
+
+3. Create `/etc/festival-radar/database-backup/` (owner root, mode 0700) with three files of mode 0600. Write
+   `settings.env` last, because this file switches the job on.
+
+   | File | Content |
+   | --- | --- |
+   | `public-key.asc` | The public key from step 2 |
+   | `storage.curl` | The storage login as a curl option: `user = "name:password"` |
+   | `settings.env` | `DATABASE_BACKUP_STORAGE_URL=ftp://host/directory/`; optional `DATABASE_BACKUP_RETENTION_DAYS` |
+
+   `ftp://` changes to TLS before the login, `ftps://` starts with TLS. The job never logs in without TLS. For a
+   private or self-signed certificate add the lines `pinnedpubkey = "sha256//…"` and `insecure` to `storage.curl`:
+   curl then checks only this key.
+4. Run `systemctl start festival-radar-database-backup.service`, read
+   `journalctl -u festival-radar-database-backup.service` and [restore this first backup](#restore-a-backup).
+
+### What a run does
+
+The job writes the dump and its [restore manifest](disposable-restore-verification.md) from one database snapshot,
+encrypts both and stores them as `loud-weekend-pg-20270131T024812Z.tar.gpg` with the UTC time of the run. Then it
+downloads the stored file and compares every byte. If they differ, it deletes this file and fails. The journal names
+the size and SHA-256 of a verified file.
+
+The application files follow in the same way as `loud-weekend-files-20270131T024812Z.tar.gpg`. They are a second
+file, so a problem with them never costs the database backup, and a restore rehearsal of the database does not unpack
+secrets. Other jobs keep running, so a file can change or disappear while the job reads it. That does not stop the
+backup. A file that the service account cannot read does: the journal names it, and the run fails. Only the
+short-lived work directories of the ingestion are left out.
+
+A run that is killed during the upload can leave an incomplete file with a normal name. The journal does not list it,
+and decrypting it fails.
+
+If a deployment changes a table during a dump, the migration and later queries on this table wait until the dump
+has finished.
+
+After both verified uploads the job deletes its own files that are older than 30 days, or than
+`DATABASE_BACKUP_RETENTION_DAYS`. A failed run deletes no older backup, and files with other names always stay. The
+storage login can delete backups, so also use snapshots or a second copy if the storage offers them.
+
+### Notice a missing backup
+
+`/api/health/database-backup/` returns 200 while the last complete run is at most 26 hours old. Otherwise it returns
+503: `stale` with the time of the last backup, or `missing` when there was none. A failed or skipped run therefore
+shows about two hours after it was due. Add the address to the monitoring; nothing in this repository reads it.
+`systemctl --failed` lists a failed run too. After you have corrected the cause, start the service again.
+
+### Restore a backup
+
+Use a trusted computer with Docker, the private key and a checkout of the deployed release, not the production host.
+If this computer did not create the key, load it first with `gpg --import`. Repeat this check at least every quarter.
+
+```bash
+umask 077
+cd "$(mktemp -d)"
+name=loud-weekend-pg-20270131T024812Z.tar.gpg
+curl --config /path/to/storage.curl --ssl-reqd --remote-name "ftp://host/directory/$name"
+sha256sum "$name"
+gpg --decrypt "$name" | tar --extract
+bash /path/to/checkout/scripts/backup/verify-disposable-restore.sh "$PWD/database.dump" "$PWD/expected-counts.json"
+```
+
+Compare the SHA-256 with the journal. The last command restores into a disposable database and compares all tables.
+
+For a real recovery of the database, pass this check first. Then restore into a new, empty database and point
+`DATABASE_URL` to it:
+
+```bash
+pg_restore --no-owner --no-acl --file=restore.sql database.dump
+sed --in-place '/^SET transaction_timeout = 0;$/d' restore.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction --file=restore.sql --dbname=…
+```
+
+`pg_restore` 17 and newer always writes the setting that `sed` removes. A server before version 17 does not know it
+and would refuse the restore. Delete the directory when you have finished.
+
+The application files are only needed if the host has lost them. Download and decrypt the `loud-weekend-files-…` file
+of the same run in the same way. It contains the directory `shared` and next to it `production.env`. Before the first
+deployment on a new host, copy them as root from the directory with the decrypted files:
+
+```bash
+install -d -o root -g root -m 0755 /opt/festival-radar/shared
+cp -a shared/. /opt/festival-radar/shared/
+chown -R www-data:www-data /opt/festival-radar/shared
+chown root:root /opt/festival-radar/shared
+install -o root -g root -m 0600 production.env /opt/festival-radar/shared/production.env
+```
+
+The next deployment writes `production.env` again from the GitHub environment. The copy in the backup helps if these
+settings are lost too.
+
 ## Node.js runtime
 
 Development, Quality CI and production builds use Node.js 26.13.0, pinned in
@@ -170,20 +285,27 @@ A header in `next.config.ts` replaces the same header from a route handler. Do n
 ## Automatic container release and migrations
 
 Every push to `main`, including a merged PR, starts **Deploy production**.
-`workflow_dispatch` is only a recovery entry point. Production deployments remain
-serialized; GitHub can supersede an older *pending* release with a newer push.
+`workflow_dispatch` is only a [recovery entry point](#manual-recovery-deployment). The GitHub
+`production` environment accepts only `main`. Production deployments remain
+serialized; GitHub can supersede an older _pending_ release with a newer push.
 The workflow builds the app, packages the original host worker files and builds
 a commit-labelled runtime image. The existing restricted SSH activation
 checks the image archive checksum before loading it, then verifies its commit
 label and pins the destination Docker daemon’s image ID before changing the schema.
 It does not grant the SSH account direct Docker access or require a registry credential.
 
-After the build, the workflow checks whether `main` has moved past the commit of the
-run, and again if the server refuses the commit because it is not the head of `main`. If
-`main` has moved past it, the run uploads nothing and ends without a failure; its
-**Not deployed** notice names both commits. Any other refusal fails the run. A green run,
-or its entry in the GitHub environment history, therefore does not prove that its commit
-went live.
+After the build, the workflow waits until the complete **Quality** run of the same commit
+on `main` has succeeded. If that run failed, was cancelled or does not exist, the deployment
+fails and uploads nothing. The newest run of the commit decides, also after a repeat of its
+failed jobs. A run that stays queued or cannot be read is awaited until GitHub ends the
+deployment job after six hours.
+
+The wait ends early when `main` has moved past the commit of the run. The workflow checks
+this again if the server refuses the commit because it is not the head of `main`. If `main`
+has moved past it, the run uploads nothing and ends without a failure; its **Not deployed**
+notice names both commits, and the run of the newest commit follows. Any other refusal fails
+the run. A green run, or its entry in the GitHub environment history, therefore does not
+prove that its commit went live.
 
 Use Prisma's existing migration ledger. A short-lived container from the same
 image as the web service runs `prisma migrate deploy` before activation; it
@@ -212,6 +334,19 @@ HTTP health. For rollout, check the exact main-push run and public
 its image revision to the deployed commit. Do not use manual workflow dispatch
 to compensate for a queued automatic run.
 
+## Manual recovery deployment
+
+To repeat a failed deployment, or to deploy changed secrets, start **Deploy production** for
+`main`. It waits for Quality like an automatic run. If Quality failed or was cancelled for a
+reason outside the code, re-run its failed jobs first.
+
+Set `skip_quality` only if production is broken and the head of `main` repairs it, or if GitHub
+cannot finish a Quality run. First cancel a deployment that still waits for Quality, because only
+one deployment runs at a time. The option skips nothing but this wait: the audit, type check,
+data tests and build of the deployment, the server's check of `main` and the health checks remain.
+Write the reason into the issue or pull request of the repair. Then complete Quality for the same
+commit, and repair or revert the commit if it fails.
+
 ## Page check after a release
 
 After each deployment, the job `public-pages` requests a few pages of each type in every language and all links of
@@ -237,3 +372,29 @@ request the listed pages again, also the short one. When no page is left, the wo
 the same issue again for the next failure. A page that a run did not request stays listed.
 
 There is no scheduled run. The [indexing check](indexing.md) covers robots rules, redirects and language links.
+
+## Failed and repeated deployments
+
+A deployment that meets a running ingestion tick or manual operation waits up to
+1,400 seconds, slightly longer than a tick may run, and reports this every 100
+seconds. After that it stops with exit code 5 before it changes the release; start
+it again. The activation wrapper never waits for its two health operations or if an
+uploaded file is missing.
+
+Both uploaded files of the commit are deleted whenever the activation ends. The
+wrapper also deletes files that older commits left in the incoming directory.
+
+If a deployment fails and the previous release is active, the installer puts back
+the changed files of the web and ingestion services, `shared/production.env`, the
+[former owner of `shared`](#file-ownership-on-the-host) and the playlist and artist enrichment
+timers that it switched off. The ingestion timer
+[waits for the next successful deployment](db-due-manual-operation.md). The line
+`deployment failed; active release: …` names the restored parts and the parts that
+could not be restored. The installer restarts the web service of the previous release,
+but does not check its health. If the active release is uncertain, the installer leaves
+these files as they are and prints where it kept the earlier service files. The earlier
+environment file is then `deploy-env/<commit>.previous`.
+
+A repeat of the active commit is built in `releases/.repeat` and replaces the active
+copy after the migration. If the new copy does not become healthy, the earlier copy
+returns with its container image and environment file.

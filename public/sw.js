@@ -2,7 +2,7 @@
 const BASE = new URL(self.registration?.scope ?? self.location.origin).pathname.replace(/\/$/, "");
 const CACHE_SCOPE = BASE ? `:${encodeURIComponent(BASE)}` : "";
 // Raise this and ?shell= in offline.html with every change of an installed offline file.
-const VERSION = 14;
+const VERSION = 15;
 const CACHE_VERSION = `festival-radar-public-v${VERSION}${CACHE_SCOPE}`;
 const CATALOG = `${BASE}/api/offline/catalog`;
 const TRIP_MODULE = `${BASE}/offline-trips.mjs`;

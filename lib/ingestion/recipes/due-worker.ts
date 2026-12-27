@@ -30,6 +30,30 @@ class StaleRecipeInputError extends Error {}
 type Claim = Parameters<typeof runClaimedRecipe>[1] & { earlyRequestId?: string };
 type RunInput = Parameters<typeof runClaimedRecipe>[2];
 
+/** Keep why a run failed, in the transaction that completes its lease. */
+const recordCollectionFailure = (
+  tx: Prisma.TransactionClient,
+  { sourceId, attemptId, generation, revision }: Claim["pin"],
+  createdAt: Date,
+  cause: Prisma.InputJsonObject,
+) =>
+  tx.adminAuditEntry.create({
+    data: {
+      actorLabel: RECIPE_WORKER_LABEL,
+      action: collectionFailureAction,
+      resourceKey: sourceId,
+      createdAt,
+      metadata: { attemptPinId: attemptId, generation, revision, ...cause },
+    },
+  });
+
+/** Only the type and code: a message can quote an address or page text. */
+function errorCause(error: unknown) {
+  if (!(error instanceof Error)) return { name: "unknown" };
+  const { name, code } = error as Error & { code?: unknown };
+  return { name, ...(typeof code === "string" && { code }) };
+}
+
 /** Run one already-claimed recipe and record what the live run used. */
 export async function executeDueRecipe(
   db: PrismaClient,
@@ -147,7 +171,15 @@ async function dispatchDueRecipe(
         : await completeRecipeSourceLease(tx, completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
-    if (adminRefresh) await acknowledgeFailure(db);
+    const acknowledgeWithCause = async (tx: Prisma.TransactionClient) => {
+      await acknowledgeFailure(tx);
+      await recordCollectionFailure(tx, pin, now, {
+        outcome,
+        ...(result.status === "blocked" && { reason: result.reason }),
+        failures: "failures" in result ? result.failures : [],
+      });
+    };
+    if (adminRefresh) await db.$transaction(acknowledgeWithCause);
     else if (result.status === "noCapture" && "archiveWatchFailure" in result) {
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
@@ -211,22 +243,7 @@ async function dispatchDueRecipe(
       // Moved, blocked and relinked pages leave no capture to repair. Keep the typed cause,
       // and report a failure that outlives the short retries.
       await db.$transaction(async (tx) => {
-        await acknowledgeFailure(tx);
-        await tx.adminAuditEntry.create({
-          data: {
-            actorLabel: RECIPE_WORKER_LABEL,
-            action: collectionFailureAction,
-            resourceKey: pin.sourceId,
-            createdAt: now,
-            metadata: {
-              attemptPinId: pin.attemptId,
-              generation: pin.generation,
-              revision: pin.revision,
-              outcome,
-              failures: "failures" in result ? result.failures : [],
-            },
-          },
-        });
+        await acknowledgeWithCause(tx);
         const { consecutiveFailures } = await tx.festivalSource.findUniqueOrThrow({
           where: { id: pin.sourceId },
           select: { consecutiveFailures: true },
@@ -248,10 +265,18 @@ async function dispatchDueRecipe(
       error instanceof StaleRecipeInputError
         ? { ...lease, now, outcome: "deferred", retryAt: new Date(now.getTime() + LOCAL_RETRY_MS) }
         : { ...lease, now, outcome: "post_attempt_error" };
+    const { outcome } = completion;
     const acknowledged =
       !earlyRequestId &&
       !adminRefresh &&
-      (await completeRecipeSourceLease(db, completion, pin).catch(() => false));
+      (await db
+        .$transaction(async (tx) => {
+          if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
+          if (outcome === "post_attempt_error")
+            await recordCollectionFailure(tx, pin, now, { outcome, error: errorCause(error) });
+          return true;
+        })
+        .catch(() => false));
     // Otherwise release this owner only, without clearing a replacement or recording success.
     try {
       if (!acknowledged) await releaseOwnedSourceLease(db, lease);

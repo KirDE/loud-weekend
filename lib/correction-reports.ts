@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { artistEditionWhere } from "./catalog/season-attendance";
 import { clientAddress } from "./client-address";
 import { officialCorrectionUrl, type CorrectionReportInput } from "./correction-report-input";
 
@@ -18,30 +19,33 @@ async function resolveTarget(database: PrismaClient, input: CorrectionReportInpu
         year: true,
         ticketsUrl: true,
         festival: { select: { name: true, officialUrl: true } },
+        archivedFestival: { select: { name: true, officialUrl: true } },
       },
     });
     return edition
       ? {
-          targetName: edition.festival.name,
+          targetName: (edition.archivedFestival ?? edition.festival).name,
           editionId: edition.id,
           editionYear: edition.year,
           artistId: null,
-          knownUrls:
-            input.kind === "TICKETS"
-              ? [edition.festival.officialUrl, edition.ticketsUrl]
-              : [edition.festival.officialUrl],
+          knownUrls: [
+            // The page of an archived edition links the website of its year, which may be offline today.
+            edition.archivedFestival?.officialUrl ?? null,
+            edition.festival.officialUrl,
+            input.kind === "TICKETS" ? edition.ticketsUrl : null,
+          ],
         }
       : null;
   }
 
   const artist = await database.artist.findFirst({
-    where: { slug: input.slug, appearances: { some: { edition: { recordState: "CURRENT" } } } },
+    where: { slug: input.slug, appearances: { some: { edition: artistEditionWhere } } },
     select: {
       id: true,
       name: true,
       links: { where: { source: "official", verified: true }, select: { url: true } },
       appearances: {
-        where: { edition: { recordState: "CURRENT" } },
+        where: { edition: artistEditionWhere },
         select: { edition: { select: { festival: { select: { officialUrl: true } } } } },
       },
     },

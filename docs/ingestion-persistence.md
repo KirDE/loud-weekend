@@ -4,8 +4,8 @@ PostgreSQL is the system of record for every ingestion run, attempt, immutable c
 bounded evidence excerpt and normalized diff. A [server timer](runtime-ownership.md#current-workers)
 starts `scripts/ingest-festivals.mjs`, which refuses to run without `DATABASE_URL`.
 
-Database backups follow the production PostgreSQL encrypted daily-backup policy, with restore
-tests at least quarterly. Run and candidate metadata is retained indefinitely for audit lineage.
+The [daily database backup](production-deployment.md#daily-database-backup) includes these tables once
+the operator has switched it on. Run and candidate metadata is retained indefinitely for audit lineage.
 Evidence excerpts are limited to 2,000 characters and must not contain credentials or user data.
 Full pages are kept only as [sealed captures](#universal-importer-configuration-and-replay) with an expiry.
 Before it claims a source, the importer deletes expired capture bodies. No job deletes evidence
@@ -18,25 +18,91 @@ records the values and acts it actually replaced.
 A publication without complete, valid details shows only the changed category. Never derive a missing earlier
 value from the current catalogue.
 
-Operational queries are exported by `lib/ingestion/repository.ts`: latest result, run history,
-candidate history and diff history per festival. `IngestionSourceState.lastSuccessfulCheck` is
-updated in the same transaction as every successful attempt, so scheduling survives deployments.
+A source is due when `FestivalSource.nextRunAt` is empty or has passed. A scheduled check stores its next time
+there, from `cadenceSeconds` or the backoff after a failure, so scheduling survives deployments. The public check
+date is `IngestionAttempt.endedAt` of the newest run that
+[proves the source](ingestion-health.md#public-source-checks).
 
 For bounded, read-only agent triage exports and the independent verification workflow,
 see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Published facts without a collector
 
-The site still shows published arrival, overview and venue facts of an edition and reviewed ticket categories.
-No collector writes new ones. Without a stored venue of the edition, the map labels
-the city coordinates as approximate. See [ticket categories](ticket-states.md). Organizer terms,
+The site still shows published overview facts of an edition and reviewed ticket categories.
+No collector writes new ones. See [ticket categories](ticket-states.md). Organizer terms,
 [pauses of an edition](design/festival-hiatus-display.md) and
-[camping guidance](verified-camping-facts.md) come from recipes.
+[camping and arrival guidance with the venue point](verified-camping-facts.md) come from recipes.
+Without a stored venue of the edition, the map labels the city coordinates as approximate.
 
 An arrival fact covers one kind: the venue, the nearest station, shuttles, shuttles from railway stations,
 parking or arrival by camper. Its heading only names the kind. A price or condition belongs in the description.
 Do not restore a release that does not know the kind of an approved fact: it can show neither the page of
 that festival nor any page with the festival comparison.
+
+## Archived editions
+
+Name, country, city, website and coordinates belong to the festival, and a publication changes them for the
+current and the tracked editions. When an edition becomes `ARCHIVED`, a database trigger copies these values into
+`EditionArchivedFestival`, and every public reader prefers that row. A publication never changes it. To correct a
+past edition, change its own row in a separately reviewed step. The trigger removes the row when the edition
+leaves the state `ARCHIVED`. Genres and the logo are still shared by all editions.
+
+## Opening the next edition
+
+Every recipe check of a current edition also looks for the following year on the registered page. It prepares a
+festival submission when one short visible text names the festival and a complete date range of that year.
+
+- The page must be at or below the official address of the festival.
+- The range gives the days, the month and the year, for example `12.–14. Juli 2028` or `12.07.2028 – 14.07.2028`.
+  The year can also come first: `2028 m. liepos 12–14 d.`, `2028. gada 12.–14. jūlijs`, `2028. július 12–14.` or
+  `2028-07-12 – 2028-07-14`. Month names can be in any language listed in
+  `lib/ingestion/next-edition-announcement.ts`. A range with weekdays between the days is not recognized. The start
+  may differ by up to six weeks from the same date of the current edition.
+- A year belongs to one date only. Between two years, as in `2027 liepos 12–14, 2028`, Lithuanian and Hungarian
+  month names take the first year. English and other names take the second one, as in `since 2009. July 12–14, 2028`.
+- A year alone, a copyright year, a ticket teaser, navigation, footers and hidden text prepare nothing. Neither do
+  two different ranges.
+- The current recipe does not have to accept the page. A page that could not be collected is not read.
+
+The submission is pending, and its note is the excerpt from the page. The same announcement never creates a second
+one, also not after a rejection. Other dates do.
+
+For an announcement that is not recognized, use the public form and add the evidence by hand. The form returns the
+earlier submission for the same name, year and site. If that one is rejected or already linked, write the year after
+the name and send the form again.
+
+Approve the submission in the console and then publish the edition. The dates are evidence only; the recipe of the
+new edition supplies them. What happens depends on the current edition:
+
+- **Still to come.** It stays current, and the new edition is tracked. An edition without dates counts as still to
+  come until its year has ended. After the last day the next check prepares a second submission, or a person sends
+  one with the form. Publish it. The server refuses to link it to the tracked edition, because a link changes nothing.
+- **Over.** It becomes `ARCHIVED` and keeps its facts, line-up and playlists. The page of its year goes on
+  showing them, with the last recorded playlist numbers. The new edition becomes current. The
+  enabled sources move to it, and their recipes are deselected. The last recipe of each source is registered again as
+  a new revision for the new year. Review and select it through the [recipe API](#administrator-recipe-api), because
+  nothing checks the source before that. There is no new revision if the recipe names the old year in a link pattern.
+
+Only an administrator can replace an edition. The request ends with 409 while a source check or a playlist job of the
+festival runs. Repeating a successful request returns the same edition. No operation makes an archived edition
+current again. Open the years in their order: a tracked edition of a skipped year stays tracked.
+
+### What the review agent may accept
+
+An agent may decide these submissions only if the operator gives it the requests below through the automation account
+(`scripts/admin-operator.mjs`). The server refuses a publication by this account with 403 unless
+
+- the importer prepared the evidence and nobody has replaced it;
+- the evidence is at most seven days old;
+- the new edition is the one of the following year;
+- the current edition has a start and an end date.
+
+The agent must also read the excerpt and the page. It leaves the case to a person if they mention a cancellation, a
+pause, another festival or a sale period. It never adds evidence of its own to get a case accepted.
+
+`GET /api/admin/` lists the pending submissions. The `FOLLOW_ON_EDITION_STAGED` entry of `audit` has the evidence, and
+its `id` is the `draftId`. Send `{ "decision": "approve" }` to `/api/admin/submissions/<reference>/`, and then
+`{ "action": "publish", "draftId": "<id>" }` to `/api/admin/submissions/<reference>/follow-on/`.
 
 ## Source notes on edition pages
 
@@ -51,6 +117,12 @@ with the public source page and the observation time but no excerpt. This covers
 program check and an approved linked admission review. A later check of the same page moves the time of that
 note and adds no other. Dates without a note stay published: see
 [published dates](calendar-subscriptions.md#published-dates).
+
+An approved date correction or signed roster decision of a program stores a note for each changed field. When its
+evidence comes from a page for readers, the note links that page, and a date note shows the excerpt. Evidence from
+a data file, or from an address with request parameters, leads to the registered page of the source without the
+excerpt. If that page is not for readers either, the change is published without a note. `lib/public-page.ts`
+decides which address is a page for readers. The complete evidence stays in the private candidate.
 
 `lib/edition-source-notes.ts` marks a note as earlier once a newer observation covers its field. Notes about
 the whole roster or both dates age with any change to a part of them. This does not rewrite the stored note.
@@ -85,6 +157,34 @@ operator POST '/api/admin/playlists/<slug>/?year=<year>' </dev/null
 
 A 404 means that the festival has no current edition for that year, or that this edition has no announced
 artists. A 409 means that no publication recorded its line-up.
+
+## Effects of each catalogue writer
+
+`createPublication` in `lib/catalog/publication-effects.ts` stores every catalogue publication and applies its
+effects in the same transaction. A writer states all four effects: a value, or `none` with a reason. The receipt
+keeps these reasons in `omittedEffects`. Earlier receipts have null there. A change to a writer also updates this
+table.
+
+| Writer | Source note | Source clock | Festival alert | Playlist refresh |
+| --- | --- | --- | --- | --- |
+| Automatic import | no, read from the candidate | yes | yes | yes, except inventory sources |
+| Approved date correction of an import | corrected dates | yes | yes | yes, except inventory sources |
+| Signed roster decision | yes | yes | yes | only for a [first line-up](#playlists-after-a-published-line-up) |
+| Line-up decision with the `scopedLineupAdditions` scope | yes | yes | yes | yes |
+| Other reviewed line-up addition | yes | no | yes | only for a first line-up |
+| Admission or date decision | yes | yes | yes | no |
+| Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
+| Organizer, camping, arrival or venue decision | no | no | no | no |
+| Import of line-up days | no | no | no | no |
+| Import of a stage timetable | no | no | first timetable of a current edition | no |
+
+The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
+with a supported event type, and a playlist refresh needs a changed roster. Every writer that adds an artist also
+serves the [followers of that artist](notifications.md), except for a change that the editor marks as a correction.
+An act alerts the followers of a festival once per edition, whichever writer adds it. A line-up decision for an
+archived or hidden edition alerts nobody.
+[Administrator alerts](notifications.md#approved-administrator-changes) can wait for a second decision. The first
+receipt keeps the wait as its reason in `omittedEffects`, even after the alert was sent.
 
 ## Universal importer configuration and replay
 
@@ -155,8 +255,8 @@ prevents approval. The normal review flags stay on the stored diff.
 During repair both samples must still match the registered edition and
 its catalogue interval, including null dates. The parser cannot propose dates.
 
-These scopes preserve existing positions, record the observed clock and use
-existing artist-follow notifications. Additions to a published line-up
+These scopes preserve existing positions, record the observed clock and alert
+the followers of the festival and of each new artist. Additions to a published line-up
 [defer their playlists](#playlists-after-a-published-line-up).
 
 A source whose other facts may publish on their own can set `reviewLineupChanges`
@@ -583,8 +683,8 @@ the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
-A new act without a usable slug, with the slug of another artist or with a
-cancelled entry in this edition also holds the candidate for review.
+A new act without a usable slug, with a [near match](../README.md#names-that-nearly-match)
+or with a cancelled entry in this edition also holds the candidate for review.
 
 `lib/catalog/artist-slug.ts` forms the slug of a new artist for automatic and
 reviewed publication. Accented and Nordic letters become plain ones, so `MØL`
@@ -661,6 +761,40 @@ transaction owns the attempt, candidate and source acknowledgement. Replaying
 an unchanged candidate records the attempt without a new publication. A failed
 verification retains the source backoff and the existing scoped program repair
 event.
+
+### Recipe templates
+
+Some organizers use the same page markup for several festivals. A template keeps one parser and one verifier
+for such a pattern, so another source needs only its parameters. An administrator creates a template through the
+[recipe API](#administrator-recipe-api). Templates live in the database and are never seeded from the repository.
+
+A `definition` has these parts:
+
+- `engine` is `quickjs-wasm-v1`. `source` is the parser and `verification` the separate verifier.
+  `verificationExecution` is optional, as in an ordinary recipe.
+- `parameters` is a list of up to ten entries. Each has a `name` of letters and digits, a `type`, a short
+  `description` and an optional `default`. A `path` is a path on the registered site, a `label` is a short
+  visible text and `labels` has up to 20 of them.
+- `requiredPage` is optional and adds one page of the same site to the registered one. It has a `role`, the name of
+  a `path` parameter in `path` and an optional `maxBytes`.
+
+The expansion puts one constant in front of both programs and does not change their code:
+
+```js
+const TEMPLATE = {"origin":"https://sample-fest.example.org","festivalSlug":"sample-fest",
+  "parameters":{"heading":"Line-Up","actPath":"/line-up/act/"}};
+```
+
+The address, the edition year and the festival come from the registered source. The programs get `editionYear` as
+usual. A parameter is refused if it contains a URL or a host name such as `shop.example.org`. A text without a space
+after a full stop, such as `1.Tag`, looks like a host name too. A four-digit year or a date such as `8 July`,
+`8 de julio` or `08.07.` is also refused, because the page has to prove the edition.
+
+The result is an ordinary, self-contained draft. The importer never reads a template. Review of the source scope,
+selection and rollback stay separate steps, and the recovery fingerprints of recipes need no scope for templates.
+The audit entry of the draft keeps the template ID, its revision and digest and all parameters. A new template
+revision changes no draft and no selection: register another draft from it and select that draft. A source with
+a fetch override, a follow rule or request headers needs an ordinary draft.
 
 ### Recover one source without replaying external effects
 
@@ -771,6 +905,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   the component revisions differ. Without it, the shared component revision
   remains the draft revision, preserving older clients and stored drafts.
   The returned `revision` is the draft revision used in all later commands.
+- `registerTemplate` takes `templateId`, `revision`, `definition` and a short `reason` and stores one immutable
+  revision of a [template](#recipe-templates). The same content again returns the stored revision, and other
+  content returns 409. `inspectTemplate` takes `templateId` and `revision` and returns the definition with every
+  draft that was registered from it. Copies of these drafts for the next edition and repaired drafts are not listed.
+- `expandTemplate` takes `sourceId`, `editionId`, `draftRevision` and
+  `template: { templateId, revision, parameters }`. It stores nothing and returns the complete `binding` and
+  `recipe` with the digests for the review of the source scope. `register` accepts the same `template` instead of
+  `binding` and `recipe` and then requires `draftRevision`.
 - `preview` takes `sourceId`, `revision` and `captures`. A stored page sequence
   can preview its full ordered set under the same discovery and byte limits
   as selection. Other bindings keep their existing limits. `compare` takes
@@ -841,12 +983,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   The selection must be an executable program. A lease, manual pause or retry
   deadline blocks scheduling. A failure recorded before the first claim
   belongs to the replaced recipe, so it does not block, and its count stays
-  until a run succeeds. The run keeps the shared origin budget. Only the normal due worker can collect
-  and process the observation. The same administrator can repeat the request
+  until a run succeeds. A registered source that never ran is eligible too, so its first
+  check need not wait a full cadence. The run keeps the shared origin budget. Only the normal
+  due worker can collect and process the observation. The same administrator can repeat the request
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
   if the slot is still unchanged. The receipt alone proves only scheduling.
-- `moveSource` follows an official page to a new address. Supply `sourceId`,
+- `moveSource` follows an official page of a current or
+  [still hidden](festival-onboarding.md) edition to a new address. Supply `sourceId`,
   `editionId`, the registered `expectedUrl`, the new `url` and a short
   `reason`. A binding names the registered address, so select `target: null`
   first, move the source, then register and select a revision for the new
@@ -865,21 +1009,25 @@ wire limit. Submit only public-source captures, not credentials or private data.
   candidates and publications stay. Nothing checks a current edition after its last enabled source, so
   that request needs `confirmLastSource: true`. The audit entry keeps the reason, the previous address
   and pin IDs, and whether it was the last source.
-- `enableSource` switches a disabled source of a current edition on again. Supply `sourceId`, `editionId`,
-  the registered `expectedUrl`, a `refreshPolicy` and a short `reason`. A selected recipe or a live lease
+- `enableSource` switches a disabled source of a current or still hidden edition on again. Supply `sourceId`,
+  `editionId`, the registered `expectedUrl`, a `refreshPolicy` and a short `reason`. A selected recipe or a live lease
   blocks the operation. It clears the old failures, review pin and expired lease, and the audit entry keeps
   the previous values. The source then behaves like a registered one: it stays unclaimed until a recipe is
   selected and first becomes due one regular cadence later. The operation fetches and publishes nothing.
   Repeating the request returns the stored source and its audit entry.
 - `registerSource` adds an official page to a current edition. Supply `festivalSlug`,
   `editionId`, the HTTPS `url`, a `refreshPolicy` and a short `reason`. The source stays
-  unclaimed until a recipe is selected and first becomes due one regular cadence later.
+  unclaimed until a recipe is selected and first becomes due one regular cadence later,
+  or earlier after `scheduleFirstCheck`.
   It fetches and publishes nothing. Repeating the request returns the stored source and
   its audit entry. Other settings at the same address return 409, and so does a disabled source: use
   `enableSource` for it.
   Check first that the page belongs to the organizer of this edition.
 - `recordMaintenance` adds the start of maintenance work, a needed code release or its end to the audit for the
   [source metrics](source-metrics.md#maintenance). It changes neither the source nor its schedule.
+- `onboardFestival` takes a festival that the catalogue does not have from its official address to a
+  selected recipe. It runs the steps above in one resumable call. See
+  [Bring a new festival online](festival-onboarding.md).
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed

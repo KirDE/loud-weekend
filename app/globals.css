@@ -1993,11 +1993,48 @@ main {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
   align-items: center;
+  overflow-wrap: anywhere;
 }
 
 .artistSetlists time {
   font-variant-numeric: tabular-nums;
   font-weight: 800;
+}
+
+.artistRepertoire {
+  margin: 12px 0 28px;
+}
+
+.artistRepertoire ol {
+  margin: 0 0 8px;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.artistRepertoire li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.artistRepertoire iframe {
+  grid-column: 1 / -1;
+  width: 100%;
+  border: 0;
+}
+
+.artistMostPlayed {
+  margin-top: 28px;
+}
+
+.artistMostPlayed li {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
 }
 
 .freshnessNote {
@@ -2008,6 +2045,7 @@ main {
 
 .artistActions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 20px 0;
 }
@@ -2419,8 +2457,14 @@ main {
     font-size: 38px;
   }
 
-  .artistActions {
-    flex-wrap: wrap;
+  .artistSetlists li {
+    grid-template-columns: 1fr auto;
+    gap: 4px 16px;
+  }
+
+  .artistSetlists span {
+    grid-row: 2;
+    grid-column: 1 / -1;
   }
 
   /* stylelint-disable-next-line no-descending-specificity
@@ -2725,6 +2769,7 @@ main {
 
 .reviewActions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;

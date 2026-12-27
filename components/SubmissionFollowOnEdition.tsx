@@ -14,10 +14,13 @@ const copy = {
     url: "Official announcement URL",
     excerpt: "Announcement excerpt with the festival name and year",
     stage: "Save reviewed evidence",
-    publish: "Publish the tracked edition",
-    staged: "Evidence saved privately. Publishing adds only the edition to future tracking.",
+    publish: "Publish the edition",
+    staged:
+      "Evidence saved privately. If the current edition is over, publishing archives it and makes " +
+      "the new edition current. Otherwise the new edition is only tracked.",
     failed:
-      "Could not save the review or publish the edition. Check the organizer site, festival and year.",
+      "Could not save the review or publish the edition. Check the organizer site, festival and year. " +
+      "Only an administrator can replace a finished edition, and only while no check of the festival runs.",
   },
   de: {
     title: "Angekündigte künftige Ausgabe anlegen",
@@ -26,11 +29,13 @@ const copy = {
     url: "URL der offiziellen Ankündigung",
     excerpt: "Auszug aus der Ankündigung mit Festivalname und Jahr",
     stage: "Geprüften Beleg speichern",
-    publish: "Ausgabe zur Beobachtung veröffentlichen",
+    publish: "Ausgabe veröffentlichen",
     staged:
-      "Der Beleg ist intern gespeichert. Nur die künftige Ausgabe wird zur Beobachtung veröffentlicht.",
+      "Der Beleg ist intern gespeichert. Ist die aktuelle Ausgabe vorbei, wird sie beim Veröffentlichen " +
+      "archiviert und die neue Ausgabe wird aktuell. Sonst wird die neue Ausgabe nur beobachtet.",
     failed:
-      "Prüfung oder Veröffentlichung fehlgeschlagen. Prüfe die Veranstalterseite, das Festival und das Jahr.",
+      "Prüfung oder Veröffentlichung fehlgeschlagen. Prüfe die Veranstalterseite, das Festival und das Jahr. " +
+      "Eine beendete Ausgabe kann nur die Administration ersetzen, und nur wenn gerade kein Abruf läuft.",
   },
   ru: {
     title: "Добавить объявленный будущий выпуск",
@@ -39,11 +44,13 @@ const copy = {
     url: "URL официального объявления",
     excerpt: "Отрывок объявления с названием фестиваля и годом",
     stage: "Сохранить проверенный источник",
-    publish: "Опубликовать отслеживаемый выпуск",
+    publish: "Опубликовать выпуск",
     staged:
-      "Источник сохранён для редакции. При публикации добавляется только запись о будущем выпуске.",
+      "Источник сохранён для редакции. Если текущий выпуск уже завершился, при публикации он перейдёт " +
+      "в архив, а новый станет текущим. Иначе новый выпуск будет только отслеживаться.",
     failed:
-      "Не удалось сохранить проверку или опубликовать выпуск. Проверьте сайт организатора, фестиваль и год.",
+      "Не удалось сохранить проверку или опубликовать выпуск. Проверьте сайт организатора, фестиваль и год. " +
+      "Завершившийся выпуск может заменить только администратор и только пока источники не проверяются.",
   },
 };
 

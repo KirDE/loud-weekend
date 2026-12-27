@@ -59,7 +59,6 @@ class DiscoveryGapTests(unittest.TestCase):
             cache.clear()
         with (
             patch.object(p, "REPORT_ONLY", True),
-            patch.object(p, "CACHE_ONLY_SETLIST", False),
             patch.object(p, "SETLIST_API_KEY", "synthetic"),
             patch.object(p, "auth_headers", return_value={}),
             patch.object(requests, "request", side_effect=self.provider),
@@ -68,9 +67,7 @@ class DiscoveryGapTests(unittest.TestCase):
             patch("builtins.print"),
             patch.dict(os.environ, {"FESTIVAL_ARTISTS": "", "FESTIVAL_FAST_SORT": ""}),
         ):
-            return p.build_playlist(
-                festival, "", persist_report=False, discovery_checkpoint=checkpoint, discovery_budget=120
-            )
+            return p.build_playlist(festival, "", discovery_checkpoint=checkpoint, discovery_budget=120)
 
     def test_provider_error_is_retried_on_the_next_tick_instead_of_dropping_the_artist(self):
         healthy = self.tick()

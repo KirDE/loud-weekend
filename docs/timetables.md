@@ -42,6 +42,13 @@ two scheduled artists assigned to the same stage slot. A cancellation is kept
 as an explicit row so the public timetable does not silently erase a change.
 All entries for one festival must use the same timezone.
 
+An applied change also writes a publication and an audit entry with all rows before
+and after it, in the same transaction. The edition history then shows "Timetable
+updated". The first timetable of a current edition creates one "Timetable published"
+[alert](notifications.md). Later versions and archived editions create none. A
+preview or a repeated import records nothing. If only the observation times are newer,
+the import stores them without a publication.
+
 A source is official when it is an HTTPS page on the host of the festival's
 stored official address, without a user name, password or port. The host with
 and without `www.` is the same site; every other host or subdomain is refused.
@@ -106,6 +113,13 @@ requires an announced artist on the edition roster. An existing cancellation can
 still be corrected after the artist is removed from the roster. Each changed record
 requires a newer source observation and writes a before/after audit in the
 same transaction. Replaying the same document is a no-op.
+
+A cancellation here does not change the roster. While the roster still announces the
+act, the festival, exact-year and artist pages keep it in their lists with the word
+"Cancelled". The number of acts on the festival page, the number of festivals on the
+artist page, the preview image and the search engine data leave it out. Acts can share
+a name, so the festival pages mark a name only when no act of that name plays. Result
+cards and playlists use the roster alone.
 
 Apply the additive migration before running the new application code. No
 allocations are backfilled. If edition dates are corrected, allocations for

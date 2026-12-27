@@ -123,7 +123,7 @@ function loadPage(
       },
     },
     "@/lib/catalog/repository": {
-      getCatalog: async () => ({ editions, artists, editionPlaylists }),
+      getCatalog: async () => ({ editions, artists, pastArtists: [], editionPlaylists }),
     },
     "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent, localizedAlternates },
     "@/components/PublicCatalogPages": { FestivalEditionContent },
@@ -261,7 +261,7 @@ test(
 test("canonical genuine TBA route retains badge, missing dates, and empty tracking lineup", async () => {
   const html = await renderEdition(makeEdition());
   assert.match(html, /<span class="status tba">Catalogue record pending<\/span>/);
-  assert.match(html, /<p class="detailDate">Dates TBA<\/p>/);
+  assert.match(html, /<p class="detailDate">No confirmed dates yet<\/p>/);
   assert.match(html, /No current acts listed/);
   assert.match(html, /This is an explicit tracking state, not an empty confirmed lineup\./);
   assert.doesNotMatch(html, /lineupGrid|partial record|complete record/);
@@ -276,7 +276,7 @@ test("canonical route preserves partial facts and explicit completeness for othe
     const html = await renderEdition(makeEdition(facts));
     assert.match(html, /<span class="status partial">partial record<\/span>/);
     assert.doesNotMatch(html, /Catalogue record pending|complete record/);
-    if (!facts.startDate) assert.match(html, /Dates TBA/);
+    if (!facts.startDate) assert.match(html, /No confirmed dates yet/);
     if (!facts.headliners && !facts.lineup) assert.match(html, /No current acts listed/);
   }
   for (const completeness of ["partial", "complete"]) {
@@ -814,6 +814,77 @@ test("current edition with no matching public link or refresh failure renders no
   assert.match(failed, /Spotify playlist/);
   assert.match(failed, /Latest refresh failed/);
   assert.doesNotMatch(failed, /YouTube Music|open\.spotify\.com/);
+});
+
+test("archived edition keeps the playlists of its own year without live refresh or announcement state", async () => {
+  const recordedAt = "2026-08-01T00:00:00.000Z";
+  const coverage = {
+    reportedArtists: 7,
+    verified: { matchedArtists: 7, eligibleArtists: 9 },
+    tracks: 14,
+    recordedAt,
+  };
+  const stored = (digit) => ({
+    spotifyUrl: `https://open.spotify.com/playlist/${digit.repeat(22)}`,
+    youtubeMusicUrl: `https://music.youtube.com/playlist?list=PLsynthetic${digit}`,
+    artists: 7,
+    tracks: 14,
+    updatedAt: recordedAt,
+    coverage: { spotify: coverage, youtubeMusic: coverage },
+  });
+  const current = makeEdition({ recordState: "current", lineup: ["Next Act"] });
+  const archived = makeEdition({
+    recordState: "archived",
+    editionYear: 2026,
+    lineup: ["Sample Artist"],
+  });
+  const tracking = makeEdition({ editionYear: 2028 });
+  const editions = [archived, current, tracking];
+  const editionPlaylists = Object.fromEntries(
+    editions.map(({ slug, editionYear }, index) => [
+      editionKey(slug, editionYear),
+      stored(String(index + 1)),
+    ]),
+  );
+  const options = {
+    editionPlaylists,
+    readFailures: async () => assert.fail("The refresh state belongs to the current edition"),
+  };
+  const providerLinks = (html) =>
+    [...html.matchAll(/<a href="(https:\/\/(?:open\.spotify|music\.youtube)\.com\/[^"]+)"/g)].map(
+      ([, url]) => url,
+    );
+  const { spotifyUrl, youtubeMusicUrl } = stored("1");
+  for (const [language, matched, announced, failed] of [
+    ["en", "Artists matched: 7 / 9", "Artists currently announced", "Latest refresh failed"],
+    [
+      "de",
+      "Zugeordnete Künstler: 7 / 9",
+      "Derzeit angekündigte Künstler",
+      "Letzte Aktualisierung fehlgeschlagen",
+    ],
+    [
+      "ru",
+      "Подобрано артистов: 7 / 9",
+      "Сейчас объявлено артистов",
+      "Последнее обновление не удалось",
+    ],
+  ]) {
+    const html = await renderEdition(archived, editions, language, [], options);
+    assert.deepEqual(providerLinks(html), [spotifyUrl, youtubeMusicUrl]);
+    assert.equal(html.split(matched).length, 3);
+    assert.equal(html.split(`<time dateTime="${recordedAt}">`).length, 3);
+    const live = ["playlistSoon", "playlistPreparing", "playlistTooFewSongs"];
+    for (const text of [announced, failed, ...live.map((key) => translate(language, key))])
+      assert.ok(!html.includes(text), text);
+  }
+  assert.deepEqual(providerLinks(await renderEdition(tracking, editions, "en", [], options)), []);
+
+  const override = `https://open.spotify.com/playlist/${"9".repeat(22)}`;
+  const reviewed = { ...archived, reviewedPlaylistLinks: { spotify: override } };
+  const html = await renderEdition(reviewed, [reviewed, current], "en", [], options);
+  assert.deepEqual(providerLinks(html), [override, youtubeMusicUrl]);
+  assert.equal(html.split("Artists matched: 7 / 9").length, 2);
 });
 
 test("exact-edition route emits its own metadata and factual schema, not the series URL", async () => {

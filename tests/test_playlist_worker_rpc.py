@@ -1,3 +1,4 @@
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -166,6 +167,108 @@ runpy.run_path(os.environ['RPC_SCRIPT'],run_name='__main__')
             self.assertEqual(result.returncode, code)
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, marker + "\n")
+
+    def test_cli_names_the_cause_and_keeps_details_private(self):
+        # The real CLI, plan, token refresh and planner run; only the network and the lease guard are replaced.
+        harness = """
+import json, os, runpy, subprocess, sys, types
+import requests
+import ytmusicapi
+
+def answer(*args, **kwargs):
+    reply = requests.Response()
+    reply.url = "https://PRIVATE_URL.test/"
+    reply.status_code = int(os.environ["REPLY_STATUS"])
+    reply._content = json.dumps({"error": os.environ["REPLY_ERROR"], "detail": "PRIVATE_REPLY"}).encode()
+    return reply
+
+def failed_search(*args, **kwargs):
+    raise OSError("PRIVATE_SEARCH")
+
+requests.request = requests.Session.post = answer
+ytmusicapi.YTMusic.search = failed_search
+subprocess.run = lambda *args, **kwargs: types.SimpleNamespace(stdout="{}")
+sys.argv = ["playlist_worker_rpc.py", os.environ["RPC_OPERATION"]]
+runpy.run_path(os.environ["RPC_SCRIPT"], run_name="__main__")
+"""
+        year = date.today().year
+        song = {"artist": "Example Artist", "tracks": ["Example Artist - Song"]}
+        tributes = ["Example Tribute", "Excluded Artist"]
+        festival = {"slug": "synthetic", "name": "Synthetic", "editionYear": year, "artists": tributes}
+        policy = {"schemaVersion": 1, "excluded": True, "reviewedOriginal": False}
+        policy.update(blockedPrimaryNames=[], blockedVersionHints=[])
+        festival["spotifyTrackPolicies"] = {"Excluded Artist": policy}
+        plans = {
+            "apply-youtube": {
+                "slug": "synthetic",
+                "editionYear": year,
+                "expectedUrl": "",
+                "title": f"Synthetic {year}",
+                "description": "Synthetic",
+                "videoIds": ["00000000001"],
+                "artists": 1,
+            },
+            "discover-youtube": {
+                "slug": "synthetic",
+                "editionYear": year,
+                "expectedUrl": "",
+                "sourceReport": {"playlist_name": f"Synthetic {year}", "report": [song]},
+            },
+            "discover-spotify": {"season": year, "festivals": [festival]},
+        }
+        client = json.dumps({"client_id": "PRIVATE_ID", "client_secret": "PRIVATE_SECRET"})
+        login = {"access_token": "PRIVATE_TOKEN", "refresh_token": "PRIVATE_TOKEN"}
+        expired, valid = (json.dumps({**login, "expires_at": time}) for time in (0, 2**40))
+        for operation, files, status, error, reason in [
+            ("apply-youtube", None, 200, "", "youtube_credentials_missing"),
+            ("apply-youtube", (client, None), 200, "", "youtube_credentials_missing"),
+            ("apply-youtube", (client, ""), 200, "", "youtube_credentials_missing"),
+            ("apply-youtube", (client, "{}"), 200, "", "youtube_credentials_missing"),
+            ("apply-youtube", (None, expired), 200, "", "youtube_credentials_missing"),
+            # Google answers 400 when it refuses the refresh token and 401 when it refuses the client.
+            ("apply-youtube", (client, expired), 400, "invalid_grant", "youtube_unauthorized"),
+            ("apply-youtube", (client, expired), 401, "invalid_client", "youtube_unauthorized"),
+            ("apply-youtube", (client, expired), 401, "deleted_client", "youtube_unauthorized"),
+            ("apply-youtube", (client, expired), 503, "unavailable", "playlist_rpc_failed"),
+            # A valid access token needs no refresh, so the client file is not read for it.
+            ("apply-youtube", (None, valid), 401, "", "youtube_unauthorized"),
+            ("apply-youtube", (None, valid), 503, "", "playlist_rpc_failed"),
+            ("discover-youtube", None, 200, "", "youtube_search_unavailable"),
+            ("discover-spotify", None, 200, "", "playlist_no_eligible_artist"),
+        ]:
+            with (
+                self.subTest(operation=operation, files=files, status=status, error=error),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                env = {
+                    **os.environ,
+                    "PYTHONPATH": str(SCRIPTS),
+                    "RPC_SCRIPT": str(SCRIPTS / "playlist_worker_rpc.py"),
+                    "RPC_OPERATION": operation,
+                    "REPLY_STATUS": str(status),
+                    "REPLY_ERROR": error,
+                    "PLAYLIST_GUARD_NODE": "node",
+                    "YOUTUBE_GUARD_SCRIPT": "guard.ts",
+                    "SETLIST_API_KEY": "test-only",
+                }
+                names = ("YOUTUBE_MUSIC_CREDENTIALS_FILE", "YOUTUBE_MUSIC_OAUTH_FILE")
+                for name, content in zip(names, files or (None, None)):
+                    env.pop(name, None)
+                    path = Path(directory) / name
+                    if files:
+                        env[name] = str(path)
+                    if content is not None:
+                        path.write_text(content, encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", harness],
+                    input=json.dumps(plans[operation]),
+                    text=True,
+                    capture_output=True,
+                    env=env,
+                )
+                self.assertEqual(
+                    (result.returncode, result.stdout, result.stderr), (1, "", reason + "\n")
+                )
 
     def test_worker_spotify_token_cache_is_memory_only(self):
         with (

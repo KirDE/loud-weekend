@@ -13,7 +13,7 @@ const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8")
 
 test("admin uses the single shell main and a labelled navigation landmark", () => {
   assert.equal((admin.match(/<main\b/g) ?? []).length, 0);
-  assert.match(shell, /<main id="main-content"/);
+  assert.match(shell, /<main\s+id="main-content"/);
   assert.match(admin, /<nav className="adminNav" aria-label=\{ta\("navigation"\)\}/);
   assert.match(shell, /!admin && <SiteHeader/);
   assert.match(shell, /!admin && <SiteFooter/);

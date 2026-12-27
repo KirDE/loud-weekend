@@ -244,7 +244,7 @@ class RepertoireTests(unittest.TestCase):
                 planner, "spotify_top_tracks", side_effect=AssertionError("No unscoped fallback")
             ),
         ):
-            result = planner.build_playlist(festivals[0], "", persist_report=False)
+            result = planner.build_playlist(festivals[0], "")
         self.assertEqual(result["artists_count"], 1)
         self.assertEqual(result["track_count"], 5)
         self.assertEqual(result["report"][0]["repertoire_profile"], PROFILE["key"])

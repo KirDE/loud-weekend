@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Language } from "@/lib/language-preference";
 import { accountDataCopy } from "@/lib/privacy-copy";
 
@@ -12,11 +12,13 @@ export function AccountDataControls({
   signedIn,
   deletionEnabled,
   canSelfDelete,
+  children,
 }: {
   lang: Language;
   signedIn: boolean;
   deletionEnabled: boolean;
   canSelfDelete: boolean;
+  children?: ReactNode;
 }) {
   const copy = accountDataCopy[lang];
   const router = useRouter();
@@ -96,6 +98,7 @@ export function AccountDataControls({
       <form method="post" action={`${basePath}/api/auth/export/`}>
         <button type="submit">{copy.download}</button>
       </form>
+      {children}
       <h2>{copy.remove}</h2>
       {deletionAvailable ? (
         <form onSubmit={remove}>

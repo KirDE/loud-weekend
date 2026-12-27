@@ -1,9 +1,33 @@
-export type ArtistSource = "official" | "spotify" | "musicbrainz" | "setlist.fm" | "wikimedia";
+export type ArtistSource =
+  "official" | "spotify" | "musicbrainz" | "wikidata" | "setlist.fm" | "wikimedia";
 
-export type ArtistFreshness = {
+/** The enrichment job compares a resolved profile with MusicBrainz again after this time. */
+export const profileCheckDays = 90;
+
+export type RepertoireSong = {
+  title: string;
+  /** Null when the provider has no verified match for this song. */
+  trackId: string | null;
+  reason: "recent_setlist" | "top_track" | "reviewed_release";
+};
+
+export type ArtistRepertoire = Partial<
+  Record<"spotify" | "youtube_music", { checkedAt: string; songs: RepertoireSong[] }>
+>;
+
+/** The set list job reads an artist again after this time, and the artist page says so. */
+export const setlistCheckDays = 7;
+
+export type ArtistLiveSets = {
   checkedAt: string;
-  refreshAfter: string;
-  cadenceDays: number;
+  shows: ArtistProfile["recentSetlists"];
+  /** Null when too few recent shows have a set list with counted songs. */
+  mostPlayed: {
+    from: string;
+    to: string;
+    shows: number;
+    songs: { name: string; shows: number }[];
+  } | null;
 };
 
 export type ArtistProfile = {
@@ -25,7 +49,11 @@ export type ArtistProfile = {
     sourceUrl: string;
   } | null;
   topTracks: string[];
-  recentSetlists: { date: string; venue: string; url: string }[];
+  recentSetlists: { date: string; venue: string; city?: string; url: string }[];
+  /** Both are read for the artist page only. */
+  repertoire?: ArtistRepertoire;
+  liveSets?: ArtistLiveSets;
   provenance: { field: string; source: ArtistSource; url: string; checkedAt: string }[];
-  freshness?: { profile: ArtistFreshness; music: ArtistFreshness; setlists: ArtistFreshness };
+  /** Last completed enrichment check, only for an artist with a verified MusicBrainz identity. */
+  profileCheckedAt?: string;
 };

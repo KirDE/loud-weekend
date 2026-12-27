@@ -1,10 +1,26 @@
 import importlib.util
+import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/spotify_gmm_2026"))
+import apply_playlist_plan as worker
 from apply_playlist_plan import apply_plan, ensure_playlist
+from spotify_auth import SpotifyPaused
+
+
+def reply(status, body=b"", headers=None):
+    response = requests.Response()
+    response.status_code = status
+    response._content = body
+    response.headers.update(headers or {})
+    return response
 
 
 class CreationTests(unittest.TestCase):
@@ -28,7 +44,7 @@ class CreationTests(unittest.TestCase):
     def guard(self):
         self.guards += 1
 
-    def store(self, action, playlist_id=None):
+    def store(self, action, value=None):
         if action == "reserve":
             if self.state["sent"]:
                 raise RuntimeError("already sent")
@@ -36,7 +52,11 @@ class CreationTests(unittest.TestCase):
         elif action == "bind":
             if self.bind_failure:
                 raise RuntimeError("lease lost before persistence")
-            self.state["playlistId"] = playlist_id
+            self.state["playlistId"] = value
+        elif action == "create-rejected":
+            if not self.state["sent"] or self.state["playlistId"]:
+                raise RuntimeError("nothing to release")
+            self.state.update(sent=False, lastRejectedStatus=int(value))
         return self.state.copy()
 
     def request(self, method, url, **kwargs):
@@ -159,6 +179,92 @@ class CreationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "reconciliation required"):
             self.run_creation()
         self.assertEqual(self.posts, 0)
+
+    def run_worker(self, answer=None, login=None, guard=None):
+        """One worker run with its real request code.
+
+        `answer` is Spotify's answer to the creation, `login` the failure of a token refresh and
+        `guard` the failure of a lease check, both between the reservation and the creation.
+        """
+
+        def headers():
+            if login and self.state["sent"]:
+                raise login
+            return {}
+
+        def transport(method, url, headers, timeout, **kwargs):
+            if answer is not None and method == "POST" and url.endswith("/me/playlists"):
+                self.posts += 1
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return reply(200, json.dumps(self.request(method, url, **kwargs)).encode())
+
+        def guard_script(args, **kwargs):
+            if len(args) > 3:
+                return SimpleNamespace(stdout=json.dumps(self.store(*args[3:])))
+            if guard and self.state["sent"]:
+                raise guard
+
+        environment = {"PLAYLIST_GUARD_NODE": "node", "PLAYLIST_GUARD_SCRIPT": "guard.ts"}
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(worker, "auth_headers", headers),
+            patch.object(worker.subprocess, "run", guard_script),
+            patch.object(worker.requests, "request", transport),
+        ):
+            return worker.run_plan(self.plan.copy())
+
+    def test_refused_creation_is_sent_again_by_the_next_run(self):
+        for status, headers, error in (
+            (400, {}, requests.HTTPError),
+            (401, {}, requests.HTTPError),
+            (403, {}, requests.HTTPError),
+            (404, {}, requests.HTTPError),
+            (429, {"Retry-After": "1"}, requests.HTTPError),
+            (429, {"Retry-After": "7200"}, SpotifyPaused),
+        ):
+            with self.subTest(status=status, headers=headers):
+                self.setUp()
+                with self.assertRaises(error):
+                    self.run_worker(reply(status, headers=headers))
+                self.assertEqual(self.posts, 1)
+                self.assertEqual(
+                    self.state,
+                    dict(
+                        marker="festival-radar:job",
+                        sent=False,
+                        playlistId=None,
+                        lastRejectedStatus=status,
+                    ),
+                )
+                plan = self.run_worker()
+                self.assertEqual(self.posts, 2)
+                self.assertEqual(self.state["playlistId"], "a" * 22)
+                self.assertEqual(plan["playlist_id"], "a" * 22)
+
+    def test_uncertain_creation_is_never_sent_again(self):
+        # The login service refuses with the same exceptions as the creation request.
+        refused_login = requests.HTTPError(response=reply(403))
+        for name, failure, error, posts in (
+            ("request timeout", dict(answer=reply(408)), requests.HTTPError, 1),
+            ("conflict", dict(answer=reply(409)), requests.HTTPError, 1),
+            ("server error", dict(answer=reply(500)), requests.HTTPError, 1),
+            ("unreadable reply", dict(answer=reply(201, b"<html>")), ValueError, 1),
+            ("timeout", dict(answer=requests.Timeout()), requests.Timeout, 1),
+            ("lost connection", dict(answer=requests.ConnectionError()), requests.ConnectionError, 1),
+            ("refused login", dict(login=refused_login), requests.HTTPError, 0),
+            ("paused login", dict(login=SpotifyPaused(7200)), SpotifyPaused, 0),
+            ("lost lease", dict(guard=RuntimeError("lease lost")), RuntimeError, 0),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                with self.assertRaises(error):
+                    self.run_worker(**failure)
+                self.assertTrue(self.state["sent"])
+                with self.assertRaisesRegex(RuntimeError, "reconciliation required"):
+                    self.run_worker()
+                self.assertEqual(self.posts, posts)
 
     def test_discovery_paginates_before_binding(self):
         self.state["sent"] = True

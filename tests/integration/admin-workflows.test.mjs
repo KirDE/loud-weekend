@@ -1,3 +1,4 @@
+// test-suite: admin:integration, integration
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../../lib/ingestion/recipes/activation.ts";
 import { registerRecipeDraft } from "../../lib/ingestion/recipes/drafts.ts";
@@ -184,6 +185,10 @@ test.after(async () => {
     app.kill("SIGTERM");
     await once(app, "exit");
   }
+  // The approvals queue alerts for followers. A later suite on this database must not deliver them.
+  await db.ingestionNotificationOutbox.deleteMany({
+    where: { publication: { festivalSlug: "wacken-open-air" } },
+  });
   await db.$disconnect();
 });
 

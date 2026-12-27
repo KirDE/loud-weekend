@@ -31,7 +31,7 @@ const copy = {
   en: {
     facts: "Jun 17, 2027 – Jun 20, 2027 · Sample City, Belgium",
     tickets: "Tickets: Festival pass sold out",
-    undated: "Dates TBA · Belgium",
+    undated: "No confirmed dates yet · Belgium",
     unknown: "Tickets: Availability not verified",
     place: "Sample City, Belgium",
   },

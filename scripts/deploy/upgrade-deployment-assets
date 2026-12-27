@@ -11,7 +11,15 @@ destination="/usr/local/libexec/festival-radar"
 
 # Serialize root dispatch asset replacement with activation and manual operations.
 exec 9>/run/festival-radar-activation.lock
-flock -n 9 || { echo "deployment or manual operation busy" >&2; exit 5; }
+# An ingestion tick may hold the lock for 1300 seconds and its stop. Regular
+# output keeps the idle SSH connection open.
+waited=0
+until flock -w 100 9; do
+  (( waited += 100 ))
+  (( waited < 1400 )) || { echo\
+ "ingestion tick or other operation still running after 1400 seconds; start the deployment again" >&2; exit 5; }
+  echo "ingestion tick or other operation still running after $waited seconds; waiting up to 1400 seconds" >&2
+done
 
 temporary="$(mktemp -d)"
 trap 'rm -rf "$temporary"' EXIT

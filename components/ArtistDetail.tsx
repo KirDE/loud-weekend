@@ -2,39 +2,75 @@
 
 import { sharedSeasonYear } from "@/lib/catalog/seasons";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import { MostPlayedLive, SetlistSource } from "./ArtistLiveSets";
+import { ArtistRepertoire } from "./ArtistRepertoire";
 import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
 import type { Festival } from "@/lib/domain/festival";
-import type { ArtistProfile } from "@/lib/domain/artist";
+import { type ArtistProfile, profileCheckDays } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
+import { CancelledMark } from "./LineupByDay";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
+import { linkNetwork, officialSiteLabel } from "@/lib/artist-links";
 import { countedNoun } from "@/lib/festival-count";
 import { localizedCountryName } from "@/lib/country-names";
 import { ArtistFavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
+
+type Appearance = Pick<
+  Festival,
+  "slug" | "name" | "editionYear" | "countryCode" | "city" | "startDate"
+> & { cancelled?: boolean };
+
+function AppearanceList({ title, items }: { title: string; items: readonly Appearance[] }) {
+  return (
+    <section className="appearances" aria-label={title}>
+      <div className="eyebrow">{title}</div>
+      {items.map((festival) => (
+        <Link
+          href={`/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
+          key={`${festival.slug}-${festival.editionYear}`}
+        >
+          <span>{festival.countryCode}</span>
+          <strong>
+            {festival.name}
+            {festival.editionYear && ` ${festival.editionYear}`}
+            {festival.cancelled && <CancelledMark />}
+          </strong>
+          <em>{festival.city}</em>
+          <b>→</b>
+        </Link>
+      ))}
+    </section>
+  );
+}
 
 export function ArtistDetail({
   artist,
   legacySlugs,
   appearances,
+  pastAppearances = [],
 }: {
   artist: ArtistProfile;
   legacySlugs: Readonly<Record<string, string>>;
-  appearances: Festival[];
+  appearances: (Festival & { cancelled?: boolean })[];
+  pastAppearances?: readonly Appearance[];
 }) {
   const { language, locale, t } = useLanguage();
   // Also protect direct consumers, not just the server route projection.
   appearances = appearances.filter((festival) => !editionOnHiatus(festival));
-  const festivalWord = countedNoun(language, appearances.length, "europeanFestival");
+  const count = appearances.filter(({ cancelled }) => !cancelled).length;
+  const festivalWord = countedNoun(language, count, "europeanFestival");
   const year = sharedSeasonYear(appearances);
   const announcement = year ? t("announcedForYear", { year }) : t("artistAnnounced");
-  const countLabel = `${appearances.length} ${festivalWord}`;
+  const countLabel = `${count} ${festivalWord}`;
   const sentence =
     language === "ru" ? `${announcement}: ${countLabel}` : `${countLabel} ${announcement}`;
+  const setlists: ArtistProfile["recentSetlists"] = artist.liveSets?.shows ?? artist.recentSetlists;
   const hasSources =
     Object.values(artist.identities).some(Boolean) ||
     artist.spotifyStats ||
     artist.provenance.length > 0 ||
-    artist.freshness;
+    artist.profileCheckedAt;
   return (
     <div className="artistPage">
       <div className="artistToolbar">
@@ -101,17 +137,23 @@ export function ArtistDetail({
         </Link>
         {artist.links
           .filter((link) => link.verified)
-          .map((link) => (
-            <a
-              href={link.url}
-              key={`${link.source}-${link.label}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {link.label} ↗
-            </a>
-          ))}
+          .map((link) => {
+            const website = link.label === officialSiteLabel && t("officialWebsite");
+            const label = linkNetwork(link.url) ?? (website || link.label);
+            return (
+              <a
+                href={link.url}
+                key={link.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t("artistLinkName", { label, artist: artist.name })}
+              >
+                {label} ↗
+              </a>
+            );
+          })}
       </div>
+      <ArtistRepertoire repertoire={artist.repertoire} />
       {(artist.biography || artist.genres.length > 0) && (
         <section className="artistMetadata">
           <div>
@@ -140,16 +182,17 @@ export function ArtistDetail({
           )}
         </section>
       )}
-      {artist.recentSetlists.length > 0 && (
+      {artist.liveSets?.mostPlayed && <MostPlayedLive mostPlayed={artist.liveSets.mostPlayed} />}
+      {setlists.length > 0 && (
         <section className="artistSetlists" aria-labelledby="recent-setlists-heading">
           <div className="eyebrow" id="recent-setlists-heading">
             {t("recentSetlists")}
           </div>
           <ul>
-            {artist.recentSetlists.map((setlist) => (
+            {setlists.map((setlist) => (
               <li key={`${setlist.date}-${setlist.url}`}>
                 <time dateTime={setlist.date}>{setlist.date}</time>
-                <span>{setlist.venue}</span>
+                <span>{[setlist.venue, setlist.city].filter(Boolean).join(", ")}</span>
                 <a
                   href={setlist.url}
                   target="_blank"
@@ -161,31 +204,28 @@ export function ArtistDetail({
               </li>
             ))}
           </ul>
+          {artist.liveSets && <SetlistSource checkedAt={artist.liveSets.checkedAt} />}
         </section>
       )}
-      <section className="appearances">
-        <div className="eyebrow">{year ? t("appearancesYear", { year }) : t("appearances")}</div>
-        {[...appearances]
-          .sort(
+      {(appearances.length > 0 || !pastAppearances.length) && (
+        <AppearanceList
+          title={year ? t("appearancesYear", { year }) : t("appearances")}
+          items={[...appearances].sort(
             (a, b) =>
               (a.startDate || "9999").localeCompare(b.startDate || "9999") ||
               a.slug.localeCompare(b.slug),
-          )
-          .map((festival) => (
-            <Link
-              href={`/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
-              key={festival.slug}
-            >
-              <span>{festival.countryCode}</span>
-              <strong>
-                {festival.name}
-                {festival.editionYear && ` ${festival.editionYear}`}
-              </strong>
-              <em>{festival.city}</em>
-              <b>→</b>
-            </Link>
-          ))}
-      </section>
+          )}
+        />
+      )}
+      {pastAppearances.length > 0 && (
+        <AppearanceList
+          title={t("pastAppearances")}
+          items={[...pastAppearances].sort(
+            (a, b) =>
+              (b.startDate || "").localeCompare(a.startDate || "") || a.slug.localeCompare(b.slug),
+          )}
+        />
+      )}
       {hasSources && (
         <details className="artistSources">
           <summary>{t("sourcesAndIdentities")}</summary>
@@ -208,11 +248,10 @@ export function ArtistDetail({
               {item.field}: {item.source} · {t("checked")} {item.checkedAt}
             </a>
           ))}
-          {artist.freshness && (
+          {artist.profileCheckedAt && (
             <p className="freshnessNote">
-              {t("freshnessProfile")} {artist.freshness.profile.cadenceDays} {t("freshnessDays")};{" "}
-              {t("freshnessMusic")} {artist.freshness.music.cadenceDays} {t("freshnessDays")};{" "}
-              {t("freshnessSetlists")} {artist.freshness.setlists.cadenceDays} {t("freshnessDays")}.
+              {t("freshnessProfile", { days: profileCheckDays })} · {t("checked")}{" "}
+              {artist.profileCheckedAt}
             </p>
           )}
         </details>

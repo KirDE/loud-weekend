@@ -186,7 +186,7 @@ test("follow-on onboarding stages private proof then publishes exactly one track
         response.request().method() === "POST" && new URL(response.url()).pathname === url(first),
     );
     const otherPublication = request(duplicate, { action: "publish", draftId: otherDraft.id });
-    await card.getByRole("button", { name: "Publish the tracked edition" }).click();
+    await card.getByRole("button", { name: "Publish the edition" }).click();
     const responses = await Promise.all([published, otherPublication]);
     for (const response of responses) expect(response.status()).toBe(200);
     const link = (await responses[0].json()).link;
@@ -325,7 +325,7 @@ test("a new festival requires private reviewed identity and is published once wi
     const staged = await post(first, evidence);
     expect(staged.status()).toBe(200);
     expect(staged.headers()["cache-control"]).toBe("private, no-store");
-    const { draft } = await staged.json();
+    let { draft } = await staged.json();
     expect((await (await post(first, evidence)).json()).draft.id).toBe(draft.id);
     const duplicateDraft = (await (await post(duplicate, evidence)).json()).draft;
     expect((await post(first, { action: "publish", draftId: duplicateDraft.id })).status()).toBe(
@@ -338,6 +338,13 @@ test("a new festival requires private reviewed identity and is published once wi
     await page.getByRole("button", { name: "Festival submissions" }).click();
     const card = page.locator("article.reviewCard").filter({ hasText: first });
     await expect(card.locator("blockquote")).toHaveText(evidence.excerpt);
+    const confirmation = card.getByLabel(/first festival of this country/);
+    await expect(confirmation).not.toBeChecked();
+    await confirmation.check();
+    const confirmed = page.waitForResponse(`**/${first}/new-festival/`);
+    await card.getByRole("button", { name: "Save reviewed festival identity" }).click();
+    ({ draft } = await (await confirmed).json());
+    expect(draft).toMatchObject({ name, firstOfCountry: true });
     const fromBrowser = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&

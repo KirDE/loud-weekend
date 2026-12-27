@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { hiddenEditionField } from "../../catalog/new-edition.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { sha256Text } from "./capture.ts";
 import {
@@ -38,10 +39,20 @@ export type PreviewCaptures =
   | { mode: "shared"; captures: Captures }
   | { mode: "per-revision"; before: Captures; after: Captures };
 
-function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
+export function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
   return db.festivalSource.findUnique({
     where: { id },
-    include: { edition: { select: { year: true, festivalId: true, recordState: true } } },
+    include: {
+      edition: {
+        select: {
+          year: true,
+          festivalId: true,
+          recordState: true,
+          // Set only while a new festival waits for its first observation.
+          provenance: { where: { field: hiddenEditionField }, select: { id: true }, take: 1 },
+        },
+      },
+    },
   });
 }
 
@@ -81,7 +92,7 @@ export function isArchiveWatchSource(
   );
 }
 
-function assertBoundSource(
+export function assertBoundSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
   binding: RecipeBinding,
   editionId: string,
@@ -258,7 +269,14 @@ export async function registerRecipeDraft(
     editionId,
     actorId,
     draftRevision,
-  }: { sourceId: string; editionId: string; actorId: string; draftRevision?: number },
+    fromTemplate,
+  }: {
+    sourceId: string;
+    editionId: string;
+    actorId: string;
+    draftRevision?: number;
+    fromTemplate?: Prisma.InputJsonObject;
+  },
   bindingInput: unknown,
   recipeInput: unknown,
 ) {
@@ -317,6 +335,8 @@ export async function registerRecipeDraft(
             editionId,
             ...(pair.kind === "program" && { programSha256: pair.programSha256 }),
           },
+          // The selection reads `afterValue` with a strict schema. The origin of a draft never changes a run.
+          ...(fromTemplate && { metadata: { template: fromTemplate } }),
         },
         select: { id: true },
       });
@@ -361,7 +381,7 @@ export async function loadApplicableStoredRecipeDraft(tx: Prisma.TransactionClie
   if (draft.kind === "program") {
     const bound = assertBoundSource(source, draft.binding, draft.editionId);
     if (
-      bound.edition?.recordState !== "CURRENT" ||
+      (bound.edition?.recordState !== "CURRENT" && !bound.edition?.provenance.length) ||
       !matchesProgramSourceTransport(bound, draft.binding)
     )
       throw new RecipeNotApplicableError("Executable recipe needs an approved current source");

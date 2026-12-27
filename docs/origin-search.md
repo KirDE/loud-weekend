@@ -9,7 +9,9 @@ them with the current origin only while a distance limit or the distance sort is
 active; a festival without coordinates says that its distance is unavailable.
 
 Many countries share postal codes. The optional country picker narrows a search
-without raising the bounded 15-result limit. A country-code index supports scoped
+without raising the bounded 15-result limit. With a chosen country, a postal code is found with or without
+its country prefix (`LV-2103` or `2103`), however GeoNames writes it. Without a chosen country, it must be typed
+as GeoNames writes it. A country-code index supports scoped
 availability checks even for small countries appended late in the import history;
 the structural migration creates it concurrently to avoid blocking gazetteer writers. Its choices come from the database's
 indexed country codes, localized by Intl, never from a hardcoded festival list.

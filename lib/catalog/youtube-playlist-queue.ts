@@ -19,6 +19,8 @@ export type YoutubePlan = {
   sourceTracks: number;
   eligibleArtists?: number;
   unmatchedReasons?: PlaylistUnmatchedReasons;
+  /** Every source song in order; the videoIds of the plan are the ones found here. */
+  matches?: { artist: string; title: string; source: string | null; videoId: string | null }[];
 };
 export type YoutubeInsert = {
   playlistId: string;
@@ -71,7 +73,11 @@ export function validateYoutubePlan(value: unknown): asserts value is YoutubePla
     (plan.eligibleArtists !== undefined &&
       (!Number.isSafeInteger(plan.eligibleArtists) ||
         plan.eligibleArtists < plan.artists ||
-        plan.eligibleArtists > Math.min(plan.sourceTracks, 1000)))
+        plan.eligibleArtists > Math.min(plan.sourceTracks, 1000))) ||
+    (plan.matches !== undefined &&
+      (!Array.isArray(plan.matches) ||
+        plan.matches.length !== plan.sourceTracks ||
+        plan.matches.flatMap((match) => match?.videoId ?? []).join() !== plan.videoIds.join()))
   )
     throw new Error("Invalid YouTube plan");
   if (

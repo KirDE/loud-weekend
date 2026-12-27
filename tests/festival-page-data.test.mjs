@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const item = {
   ...festival,
   headliners: ["Sample Artist"],
-  lineup: ["Second Artist", "Act Without Profile"],
+  lineup: ["Second Artist", "Past Act", "Act Without Profile"],
   recordState: "current",
   completeness: "partial",
   provenance: [],
@@ -30,6 +30,10 @@ const catalogue = {
     { name: "Sample Artist", slug: "sample-artist", spotifyStats: { popularity: 40 } },
     { name: "Second Artist", slug: "second-artist" },
     { name: "Act Elsewhere", slug: "act-elsewhere", spotifyStats: { popularity: 90 } },
+  ],
+  pastArtists: [
+    { name: "Past Act", slug: "past-act" },
+    { name: "Past Act Elsewhere", slug: "past-act-elsewhere" },
   ],
   playlists: {},
   editionPlaylists: {},
@@ -120,6 +124,8 @@ for (const name of ["festival", "localizedFestival", "edition"]) {
     assert.deepEqual(props.artistSlugs, {
       "Sample Artist": "sample-artist",
       "Second Artist": "second-artist",
+      // An archived edition links the acts that have no current one.
+      ...(name === "edition" && { "Past Act": "past-act" }),
     });
     if (name !== "edition") {
       assert.deepEqual(props.artistPopularity, { "Sample Artist": 40, "Second Artist": null });

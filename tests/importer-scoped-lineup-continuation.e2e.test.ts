@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
+import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import { db } from "../lib/db.ts";
 import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
@@ -445,6 +447,54 @@ test("a partial announcement reuses an existing artist whose spelling differs by
     (await fixture.roster()).slice(3).map(({ artistId }) => artistId),
     [existing.id, created[0].id],
   );
+});
+
+test("a confirmed separate act waits for its line-up entry before the other additions", async (t) => {
+  const fixture = await continuationFixture(t, "separate");
+  const [near, other] = fixture.whereNames;
+  const known = await fixture.createArtist(near.name.replace(" ", " & "), near.slug);
+  await fixture.select(fixture.changedBody);
+  const event = await fixture.stage();
+  const blocked = { status: "blocked", reason: "rosterIdentityNotEstablished" };
+  assert.deepEqual(await fixture.inspect(event), blocked);
+  const separate = await addSeparateArtist(db, {
+    name: near.name,
+    separateFrom: [known.slug],
+    actorLabel: "operator",
+    evidence: "https://official.example/artist",
+  });
+  assert.deepEqual(await fixture.inspect(event), blocked);
+
+  const credits = await db.lineupEntry.findMany({
+    where: { editionId: fixture.edition.id },
+    orderBy: { position: "asc" },
+    select: { artist: { select: { name: true } } },
+  });
+  const lineup = credits.map(({ artist }) => artist.name);
+  await db.$transaction((tx) =>
+    publishAdminFestivalChange(tx, {
+      actorLabel: "operator",
+      change: {
+        id: randomUUID(),
+        resourceKey: fixture.festivalKey.split(":")[0],
+        field: "lineup",
+        beforeValue: lineup,
+        afterValue: [...lineup, near.name],
+        sourceEvidence: null,
+        parserRunId: null,
+      },
+    }),
+  );
+  const next = await fixture.stage();
+  const ready = await fixture.inspect(next);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.deepEqual(ready.proof.additions, [
+    { billingText: other.name, officialActPath: other.path, ownerCount: 0 },
+  ]);
+  assert.equal((await fixture.approve(next, ready.proof.proofSha256)).status, "approved");
+  const added = (await fixture.roster()).slice(3).map(({ artistId }) => artistId);
+  const created = await fixture.created();
+  assert.deepEqual(added, [separate.id, created.find(({ name }) => name === other.name)?.id]);
 });
 
 test("missing continuation, date drift and identity collisions cannot produce a partial publication", async (t) => {

@@ -10,6 +10,7 @@ import { readPlaylistGaps } from "@/lib/catalog/playlist-gaps";
 import { getCatalog } from "@/lib/catalog/repository";
 import { db } from "@/lib/db";
 import { lineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
+import { missingFactDiagnostics } from "@/lib/ingestion/missing-facts";
 import { listTicketOfferReviewEditions } from "@/lib/ingestion/ticket-offer-proposal-store";
 import { redirect } from "next/navigation";
 
@@ -22,7 +23,8 @@ export default async function AdminPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   if (!(await currentAdmin())) redirect("/?admin=forbidden");
-  const queueQuery = parseAdminQueue(await searchParams);
+  const params = await searchParams;
+  const queueQuery = parseAdminQueue(params);
   const [snapshot, catalog, ticketOfferEditions, lineupPages] = await Promise.all([
     adminSnapshot(queueQuery),
     getCatalog(),
@@ -31,12 +33,14 @@ export default async function AdminPage({
   ]);
   const { festivals, editions, artists } = catalog;
   const playlistGaps = await readPlaylistGaps(db, catalog);
+  const missingFacts = await missingFactDiagnostics(db);
   const lifecycleTargets = await db.festivalEdition.findMany({
     where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
   });
   return (
     <AdminConsole
+      initialSection={params.section === "diagnostics" ? "diagnostics" : "review"}
       queueQuery={queueQuery}
       queues={snapshot.queues}
       lifecycleTargets={lifecycleTargets}
@@ -48,13 +52,9 @@ export default async function AdminPage({
         current: recordState === "current",
       }))}
       playlistGaps={playlistGaps}
-      sourceHealth={snapshot.sourceHealth.map((s) => ({
-        ...s,
-        failureStartedAt: s.failureStartedAt?.toISOString() ?? null,
-        deprecatedAt: s.deprecatedAt?.toISOString() ?? null,
-        nextRunAt: s.nextRunAt?.toISOString() ?? null,
-      }))}
+      sourceHealth={snapshot.sourceHealth}
       lineupPages={lineupPages}
+      missingFacts={missingFacts}
       submissions={snapshot.submissions.map((item) => ({
         reference: item.publicReference,
         name: item.name,
@@ -83,6 +83,12 @@ export default async function AdminPage({
         officialUrl: links.find(
           ({ label, source }) => label === "Official site" && source === "official",
         )?.url,
+        siteCandidates: links
+          .filter(
+            ({ label, source, verified }) =>
+              label === "Official site" && source === "musicbrainz" && !verified,
+          )
+          .map(({ url }) => url),
         socialCandidates: links
           .filter(
             ({ label, source, verified }) =>
@@ -100,6 +106,7 @@ export default async function AdminPage({
         confidence: item.confidence ?? 0,
         status: item.status.toLowerCase() as ReviewChange["status"],
         conflict: item.status === "CONFLICT",
+        removal: (item.sourceEvidence as Pick<ReviewChange, "removal"> | null)?.removal,
       }))}
       parserRuns={snapshot.runs.map((item) => ({
         id: item.id,

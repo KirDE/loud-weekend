@@ -67,14 +67,13 @@ class SpotifyPauseTests(unittest.TestCase):
     def run_job(self, operation, value, *extra):
         """One worker run is a new process, so every in-memory cache starts empty."""
         for cache in (p.FOLLOWERS_CACHE, p.ARTIST_SEARCH_CACHE, p.MBID_CACHE, p.SETLIST_CACHE,
-                      p.PERSISTENT_SETLIST_CACHE, p.TRACK_SEARCH_CACHE):
+                      p.TRACK_SEARCH_CACHE):
             cache.clear()
         self.requests.clear()
         self.sleeps.clear()
         patches = [
             patch.object(p, "WORKER_STDIO", True),
             patch.object(p, "REPORT_ONLY", True),
-            patch.object(p, "CACHE_ONLY_SETLIST", False),
             patch.object(p, "SETLIST_API_KEY", "synthetic"),
             patch.object(p, "auth_headers", return_value={}),
             patch.object(apply, "auth_headers", return_value={}),

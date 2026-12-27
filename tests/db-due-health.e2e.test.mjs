@@ -1,3 +1,4 @@
+// test-suite: due-worker
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

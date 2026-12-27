@@ -104,9 +104,9 @@ A new rendered comparison remains required before final performance acceptance.
 
 Pages read the catalogue through `getCatalog()`. The web process runs their reads one at a time
 ([read-queue.ts](../../lib/catalog/read-queue.ts)). Requests that arrive while a read runs and need the
-same options share the next one. It starts after they arrived, so a page never shows data that is older
-than its request, and a finished read is not kept. A read that takes longer than eight seconds no longer
-holds up the others. If a shared read fails, all requests that wait for it fail.
+same options share the next one. It starts after they arrived, so sharing it never shows data that is
+older than the request. A read that takes longer than eight seconds no longer holds up the others. If a
+shared read fails, all requests that wait for it fail.
 
 The queue exists because reads compete for the one JavaScript thread. Without it, the first ten reads slow
 each other down and hold every pool connection for seconds, and the others wait until the start limit
@@ -127,3 +127,26 @@ The transaction limits in [read-limits.ts](../../lib/catalog/read-limits.ts) are
 because they also count the time in which the process renders other pages. The sitemap and the offline catalogue
 do not use the queue, but have the same limits. Offline trips, link previews and shared plans have only the
 longer start limit, because their own queries are small.
+
+## Reuse between requests
+
+The web process keeps the last result for each combination of options
+([kept-reads.ts](../../lib/catalog/kept-reads.ts)). Each request first asks PostgreSQL for the version of the
+catalogue: the row count and the sum of the writing transactions (`xmin`) of every table in `watchedTables`.
+
+- **Same version:** the page uses the kept result.
+- **Any committed insert, update or delete in these tables**, by whichever process: the request reads the
+  catalogue again. A publication, playlist or review decision is therefore visible at the next request.
+  Each step of a source check also counts, because it updates `FestivalSource`.
+- **After five minutes** the request reads again in any case. This limit applies to what the version does not
+  cover: a later review of a source check, and states that change with time alone, such as an overdue check
+  or an approved ticket offer after its 24 hours. It also bounds the unlikely case that overlapping
+  transactions change one table without changing its row count and sum.
+
+A table that is new in the catalogue read belongs in `watchedTables`; a test compares both. Kept results are
+frozen, contain only public catalogue facts and never depend on the visitor. The responses stay uncached.
+The sitemap, the offline catalogue, the health check and the workers still read the database each time.
+
+On December 24, with about the database size of the table above and 29,600 ingestion attempts, a full read
+took 2.1 to 3.2 seconds (median) on a busy machine, of which 1.2 to 1.4 seconds were Node work. A reused read
+took 30 to 63 ms, with 5 to 15 ms of Node work. One kept result occupies about 5 MB.

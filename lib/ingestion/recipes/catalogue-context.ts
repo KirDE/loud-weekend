@@ -8,6 +8,7 @@ import {
   type Prisma,
 } from "@prisma/client";
 import { z } from "zod";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import { sha256Text } from "./capture.ts";
 
 const MAX_LINEUP_ENTRIES = 2_048;
@@ -101,7 +102,7 @@ export async function readRecipeCatalogueContext(
   version: LiveCatalogueVersion = 3,
 ): Promise<LiveCatalogueContext> {
   const edition = await tx.festivalEdition.findUnique({
-    where: { id: editionId, recordState: "CURRENT" },
+    where: { id: editionId, ...importedEditionWhere },
     select: {
       id: true,
       festivalId: true,

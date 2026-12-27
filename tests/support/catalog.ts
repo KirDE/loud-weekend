@@ -39,12 +39,6 @@ export const artist: ArtistProfile = {
     { date: "2026-02-01", venue: "Sample Hall", url: "https://setlist.example.test/sample" },
   ],
   provenance: [],
-  freshness: Object.fromEntries(
-    ["profile", "music", "setlists"].map((key) => [
-      key,
-      { checkedAt: "2026-01-01", refreshAfter: "2026-04-01", cadenceDays: 90 },
-    ]),
-  ) as ArtistProfile["freshness"],
 };
 export const catalogSeed: CatalogSeed = {
   festivals: [festival],

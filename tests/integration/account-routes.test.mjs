@@ -1,3 +1,4 @@
+// test-suite: integration
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../../lib/admin-operator-identity.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { TRACK_POLICY_MIGRATION_KEY } from "../../lib/catalog/spotify-repertoire.ts";
@@ -181,6 +182,8 @@ async function clearRows() {
           "parallel@example.com",
           "google-existing@example.test",
           "google-new@example.test",
+          "expired-sessions@example.test",
+          "synthetic-document-size@example.test",
           "synthetic-export@example.test",
           "other-export@example.test",
           "delete-fixture@example.test",
@@ -1158,6 +1161,23 @@ test("Google callbacks create or explicitly link an account without replacing it
   const newUser = (await (await newcomer.json("/api/auth/me")).json()).user;
   assert.equal(newUser.email, newEmail);
   assert.equal(newUser.emailVerified, false);
+
+  // The link is the only way into the new account, but not into the one with a password.
+  assert.equal((await newcomer.json("/api/auth/google/", "DELETE")).status, 409);
+  assert.equal((await guest.json("/api/auth/google/", "DELETE")).status, 204);
+  assert.deepEqual(
+    await db.googleIdentity.findMany({
+      where: { userId: { in: [originalUser.id, newUser.id] } },
+      select: { subject: true },
+    }),
+    [{ subject: "google-fixture-new" }],
+  );
+  await db.session.updateMany({
+    where: { userId: originalUser.id },
+    data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+  });
+  const oldSession = await guest.json("/api/auth/google/start/?mode=link", "POST");
+  assert.equal(oldSession.headers.get("location"), `${appUrl}/planner/?google=recent`);
 });
 
 test("each sign-in deletes a bounded batch of expired sessions and keeps valid ones", async (t) => {
@@ -1168,12 +1188,24 @@ test("each sign-in deletes a bounded batch of expired sessions and keeps valid o
   };
   const email = { in: [credentials.email, OPERATOR_EMAIL] };
   t.after(() => db.user.deleteMany({ where: { email, adminAuditEntries: { none: {} } } }));
-  const registration = await valid.json("/api/auth/register", "POST", credentials);
-  assert.equal(registration.status, 201);
-  const userId = (await registration.json()).user.id;
   const operator = { id: OPERATOR_ID, email: OPERATOR_EMAIL };
   await db.user.upsert({ where: { id: OPERATOR_ID }, create: operator, update: {} });
   const expiresAt = new Date(Date.now() - 60_000);
+  // Deleted rows in front of the only session let PostgreSQL plan for a single row. The limit must hold there too.
+  await db.session.deleteMany();
+  await db.$executeRaw`VACUUM "Session"`;
+  await db.session.createMany({
+    data: Array.from({ length: 101 }, (_, index) => ({
+      userId: OPERATOR_ID,
+      tokenHash: `deleted-${index}`,
+      expiresAt,
+    })),
+  });
+  const registration = await valid.json("/api/auth/register", "POST", credentials);
+  assert.equal(registration.status, 201);
+  const userId = (await registration.json()).user.id;
+  await db.session.deleteMany({ where: { userId: OPERATOR_ID } });
+  await db.$executeRaw`VACUUM ANALYZE "Session"`;
   const owners = [...Array(101).fill(userId), OPERATOR_ID];
   await db.session.createMany({
     data: owners.map((userId, index) => ({ userId, tokenHash: `expired-${index}`, expiresAt })),

@@ -69,11 +69,28 @@ test(
       children[2].children[0].textContent,
       "2027-06-01 · 18:00 (Europe/Berlin) · Main · <b>Artist</b> · Cancelled",
     );
-    assert.equal(children[4].textContent, "Dates not published");
-    assert.equal(children[5].textContent, "Timetable not published");
+    assert.equal(children[4].textContent, "No confirmed dates yet");
+    assert.equal(children[5].textContent, "No verified timetable");
     assert.match(status.textContent, /Saved public/);
   },
 );
+
+test("missing dates and timetables are not called unpublished in any language", async () => {
+  const festivals = [{ name: "Undated", startDate: null, endDate: null, timetable: [] }];
+  for (const [language, ...expected] of [
+    ["en", "No confirmed dates yet", "No verified timetable"],
+    ["de", "Termine offen", "Kein geprüfter Spielplan"],
+    ["ru", "Даты уточняются", "Нет проверенного расписания"],
+  ]) {
+    const { catalog } = await render(
+      async () => new Response(JSON.stringify({ schemaVersion: 1, festivals })),
+      "/",
+      language,
+    );
+    const lines = catalog.children[0].children.map((child) => child.textContent);
+    assert.deepEqual(lines, ["Undated", ...expected]);
+  }
+});
 
 test("offline page does not substitute data when the catalogue is missing or invalid", async () => {
   for (const fetchImpl of [

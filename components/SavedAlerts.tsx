@@ -138,6 +138,7 @@ export function SavedAlerts({
   emailVerified,
   busy,
   labels,
+  kinds,
   send,
 }: {
   catalogue: AlertCatalogue;
@@ -161,6 +162,7 @@ export function SavedAlerts({
     channelNames: Record<string, string>;
     frequencyNames: Record<string, string>;
   };
+  kinds: readonly string[];
   send: (method: "PUT" | "DELETE", body: unknown) => void;
 }) {
   const { language } = useLanguage();
@@ -218,7 +220,7 @@ export function SavedAlerts({
             <Choices
               legend={t.kinds}
               all={t.all}
-              items={Object.entries(labels.eventNames).map(([id, name]) => ({ id, name }))}
+              items={kinds.map((id) => ({ id, name: labels.eventNames[id] }))}
               selected={eventTypes}
               onChange={setEventTypes}
             />

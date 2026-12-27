@@ -13,6 +13,16 @@ export function normalizePostalCode(code: string) {
   return normalizeOriginName(code).replaceAll(" ", "");
 }
 
+// GeoNames stores some codes with a country prefix (Latvia "LV-2103", Luxembourg "L-1009") and others without.
+// The one-letter prefix counts only directly before a digit: the British "L1" and "GL1" are different codes.
+function postalKeyForms(postalKey: string, countryCode: string | null) {
+  if (!countryCode) return [postalKey];
+  const country = countryCode.toLowerCase();
+  const code = postalKey.replace(new RegExp(`^(?:${country}|${country[0]}(?=\\d))`), "");
+  const forms = [postalKey, code, country + code];
+  return /^\d/.test(code) ? [...forms, country[0] + code] : forms;
+}
+
 export const geographicOriginSelect = {
   id: true,
   countryCode: true,
@@ -28,7 +38,7 @@ export async function searchOrigins(
   input: { query: string; countryCode: string | null },
 ) {
   const searchName = normalizeOriginName(input.query);
-  const postalKey = normalizePostalCode(input.query);
+  const postalKeys = postalKeyForms(normalizePostalCode(input.query), input.countryCode);
   const where = input.countryCode ? { countryCode: input.countryCode } : {};
   const [available, places] = await db.$transaction(
     [
@@ -36,7 +46,10 @@ export async function searchOrigins(
       db.geographicOrigin.findMany({
         where: {
           ...where,
-          OR: [{ postalKey }, { postalCode: null, searchName: { startsWith: searchName } }],
+          OR: [
+            { postalKey: { in: postalKeys } },
+            { postalCode: null, searchName: { startsWith: searchName } },
+          ],
         },
         orderBy: [
           { postalCode: "asc" },

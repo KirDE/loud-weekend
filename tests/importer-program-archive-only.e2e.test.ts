@@ -57,6 +57,7 @@ import {
   type RecipeSourceAuthorityReview,
 } from "../lib/ingestion/recipes/source-authority.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { missingFactReason } from "./support/source-check.ts";
 import {
   archiveFixtureBinding,
   archiveFixtureBodies,
@@ -491,8 +492,10 @@ test("quiet archive and ambiguous warning reuse native cadence, exact holds and 
   assert(observed.manifest?.version === 3);
   assert.equal(observed.manifest?.documents[0].acquisition?.finalUrl, f.fetchUrl);
   assert.equal(observed.manifest?.documents[0].url, f.url);
+  assert.equal(await missingFactReason(db, f.scope.editionId), "otherEditionRead");
   const firstWarning = await f.observe(uncertain);
   assert.deepEqual(firstWarning.result, { status: "reviewPending" });
+  assert.equal(await missingFactReason(db, f.scope.editionId), "resultPending");
   const staged = firstWarning.capture?.stagedAttempt?.candidate;
   assert(staged);
   assert.deepEqual(staged.warnings, [warning]);

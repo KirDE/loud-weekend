@@ -11,6 +11,11 @@ state of each source in PostgreSQL. One source runs per call. A failure affects 
 - If the catalogue or the review state no longer matches when the result is staged for review, the source
   becomes due again after 30 seconds. This is not a failure. If the importer cannot record the result of
   a check, it only releases the source and leaves its schedule unchanged.
+- The audit entry `ingestion.recipe.collection-failed` names the failing step and its reason, also for an admin
+  refresh, or the name and code of an unexpected error in a scheduled check. `ingestion.recipe.claim-refused`
+  states why a check could not start, for example because the approval no longer matches the selected recipe.
+  For a recipe with camping or arrival facts it names a changed city, country or official host of the festival.
+  Neither entry contains page text or the message of an unexpected error.
 - After 21 days of failures the source is marked deprecated. Its weekly checks continue, and the next
   success clears the mark. Published facts stay. The site shows an edition as deprecated only when all
   its enabled sources are.
@@ -23,7 +28,9 @@ state of each source in PostgreSQL. One source runs per call. A failure affects 
 Festival pages and `/data-quality/` use the newest run that proves a source for its current edition. The check
 time is the end of that run, also when a review accepts it later. Any other run leaves the earlier check in
 place. The check is overdue when the cadence of the source has passed since then. A failing or deprecated
-source counts as overdue at once.
+source counts as overdue at once. A page can show that a check is overdue or was accepted by a later review
+up to five minutes late, because pages
+[reuse the catalogue read](performance/catalogue-mobile.md#reuse-between-requests).
 
 | Outcome of a run | Counts as a check |
 | --- | --- |
@@ -60,6 +67,26 @@ new binding revision. The review evidence of a pending candidate repeats the val
 - **Parser diagnostics** in the admin console lists each enabled source whose selected recipe reads an excerpt,
   and counts the full and unknown pages.
 
+## Current editions without dates or lineup
+
+**Parser diagnostics** in the admin console lists each current edition without dates or without announced acts, and
+one reason for each of its enabled sources. The reason uses only stored facts about the newest run of the source at
+its present address. It describes the source, not the missing field.
+
+| Reason | Stored fact |
+| --- | --- |
+| No active source | The edition has no enabled source |
+| No recipe selected or setup incomplete | [The importer cannot claim the source](#sources-the-importer-cannot-claim) |
+| Last check failed | The last check failed, also if only an optional step failed |
+| Not checked yet | No run is stored for this address |
+| Page read, but it shows another edition | The result names only other years, or an archive check found no newer edition |
+| Page read, nothing announced yet | The recipe [recognized a holding page](ingestion-persistence.md#homepage-archive-observations) |
+| Result waits for a review | The result is pending, also while on hold |
+| Reason unknown | Any other run, for example unchanged dates from a recipe that reads no lineup |
+
+Only "nothing announced yet" is a statement about the organizer. It needs an unchanged run of a recipe that was
+selected with `storedVerification.noAnnouncement`. A failed check never means that the organizer is late.
+
 ## Sources the importer cannot claim
 
 `due-health` returns counts only. `unknownParserKeys` counts enabled sources without a selected recipe or
@@ -80,6 +107,28 @@ The other due and lease counts cover claimable sources only.
   number of selections to find how many are without one.
 
 The counts do not prove that a rollback target still matches its page.
+
+## The page of one source
+
+**Parser diagnostics** in the admin console lists every enabled source with its edition, address and state. Failing
+sources and those that the importer cannot claim come first. Each entry opens `/admin/sources/<source ID>/`, which
+only reads the database. It shows:
+
+- the next step for this state, with the name of the [recipe API](ingestion-persistence.md#administrator-recipe-api)
+  operation or repair case that helps. The page does not run it. A failure from before the current selection does
+  not count, so the page then says to wait for the next check.
+- the state of the checks. "Working" means that the importer can read the page. It does not mean that the published
+  facts are current.
+- the selected recipe with its document roles, its [lineup page](#lineup-pages) and the recorded source authority.
+- the last 20 selections and the recipe that the selected one replaced directly, by the rule
+  [above](#sources-per-recipe-engine). A rollback is a new selection and must prove that recipe again.
+- the last 20 checks, including refused claims, each with its reason, the capture and the candidate. A document that
+  could not be fetched also has its role and HTTP status, if the importer recorded them. A recipe or program that
+  cannot read a page names no document. The outcomes are those of the
+  [source metrics](source-metrics.md#runs-and-cost-windowrevisions).
+
+The page contains no page text, program source, account or message of an unexpected error. Add a sentence in three
+languages to `components/sourceCopy.ts` for a new reason code. Until then the page shows the code itself.
 
 ## Longer periods
 

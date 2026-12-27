@@ -33,10 +33,11 @@ export const siteInformation: Record<Language, Information> = {
           "unchanged.",
       },
       {
-        question: "What do partial and TBA mean?",
+        question: "What do partial records and missing details mean?",
         text:
-          "Partial means some edition information is published but other details may still be missing. TBA " +
-          "means information is to be announced. A listed date does not mean the complete lineup is known, " +
+          "Partial means some edition information is published but other details may still be missing. " +
+          "If a detail is missing, we have not confirmed it yet. Check the official festival website for " +
+          "the latest information. A listed date does not mean the complete lineup is known, " +
           "and an unknown ticket status does not mean the event is sold out.",
       },
       {
@@ -100,7 +101,8 @@ export const siteInformation: Record<Language, Information> = {
         question: "Was bedeuten „Teilweise“ und „Noch offen“?",
         text:
           "Bei einem teilweisen Eintrag sind einige Angaben zur Ausgabe veröffentlicht, andere können noch " +
-          "fehlen. Offene Angaben wurden noch nicht bekannt gegeben. Ein Termin bedeutet nicht, dass das " +
+          "fehlen. Offene Angaben haben wir noch nicht bestätigt; den aktuellen Stand nennt die " +
+          "offizielle Festival-Website. Ein Termin bedeutet nicht, dass das " +
           "Line-up vollständig ist. Ein unbekannter Ticketstatus bedeutet nicht, dass das Festival " +
           "ausverkauft ist.",
       },
@@ -164,10 +166,11 @@ export const siteInformation: Record<Language, Information> = {
           "тех пор не изменились.",
       },
       {
-        question: "Что означают неполные данные и статус «Будет объявлено»?",
+        question: "Что означают неполные и недостающие данные?",
         text:
-          "Для неполной записи опубликована только часть сведений. Статус «Будет объявлено» означает, что " +
-          "информации пока нет. Известная дата не означает, что лайнап уже полный, а неизвестный статус " +
+          "Для неполной записи опубликована только часть сведений. Недостающие сведения мы пока не " +
+          "подтвердили; актуальная информация — на официальном сайте фестиваля. " +
+          "Известная дата не означает, что лайнап уже полный, а неизвестный статус " +
           "билетов не означает, что они распроданы.",
       },
       {

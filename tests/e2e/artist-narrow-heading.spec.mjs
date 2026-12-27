@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
-import { artist as catalogueFixture } from "../support/catalog.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -14,6 +13,7 @@ const fixtures = [
   },
 ];
 const alias = "UnbrokenSyntheticAliasThatAlsoNeedsRoomToWrap";
+const venue = "UnbrokenSyntheticVenueThatAlsoNeedsRoomToWrap, Synthetic City";
 const slugs = fixtures.map(({ slug }) => slug);
 test.beforeAll(async () => {
   const edition = await db.festivalEdition.findFirstOrThrow({
@@ -28,8 +28,8 @@ test.beforeAll(async () => {
         genres: [],
         identityState: "UNRESOLVED",
         topTracks: [],
-        recentSetlists: [],
-        freshness: catalogueFixture.freshness,
+        recentSetlists: [{ date: "2026-02-01", venue, url: "https://setlist.example.test/layout" }],
+        freshness: {},
         ...(portrait
           ? {
               imageUrl: "/icons/icon-192.png",
@@ -81,6 +81,30 @@ async function measure(hero) {
 }
 
 for (const lang of ["en", "de", "ru"]) {
+  test(`${lang} place of a show does not cover its setlist link`, async ({ page }) => {
+    await page.goto(`/${lang}/artists/${fixtures[0].slug}/`);
+    const show = page.locator(".artistSetlists li");
+    await expect(show).toContainText(venue);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    for (const width of [320, 375, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      const layout = await show.evaluate((item) => {
+        const bounds = (selector) => {
+          const range = document.createRange();
+          range.selectNodeContents(item.querySelector(selector));
+          return range.getBoundingClientRect().toJSON();
+        };
+        const right = item.getBoundingClientRect().right;
+        return { right, date: bounds("time"), place: bounds("span"), link: bounds("a") };
+      });
+      const { right, date, place, link } = layout;
+      const detail = `${width}px: ${JSON.stringify(layout)}`;
+      expect(place.right <= link.left || place.top >= link.bottom, detail).toBe(true);
+      expect(date.right, detail).toBeLessThanOrEqual(link.left);
+      expect(Math.max(place.right, link.right), detail).toBeLessThanOrEqual(right + 1);
+    }
+  });
+
   for (const { slug, name, portrait } of fixtures) {
     test(`${lang} unbroken artist name and alias fit with ${portrait ? "portrait" : "monogram"}`, async ({
       page,

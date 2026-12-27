@@ -10,7 +10,7 @@ import { playlistCoverage } from "../playlist-coverage.ts";
 import { uniqueFavoriteSlugs, type DiscoveryLineups } from "../discovery-sort.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
-import { artistFreshness, artistSetlists } from "./artist-json.ts";
+import { artistSetlists } from "./artist-json.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { announcedArtists } from "../festival-lineup.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
@@ -20,15 +20,24 @@ import type { FestivalEdition } from "../domain/edition.ts";
 import type { Festival, PlaylistStatus, TimetableEntry } from "../domain/festival.ts";
 import { readPublicTicketStatus } from "./day-ticket-evidence.ts";
 import { editionKey, latestDate, readFreshnessEvidence } from "./freshness.ts";
+import { createKeptReads, type ReuseRead } from "./kept-reads.ts";
 import { catalogReadLimits } from "./read-limits.ts";
 import { createReadQueue } from "./read-queue.ts";
 import type { CatalogFreshness } from "../domain/freshness.ts";
+import { publicSeasonEditions } from "./seasons.ts";
 
 export type CatalogSnapshot = Readonly<{
   festivals: Festival[];
   editions: readonly FestivalEdition[];
+  /** Acts of current editions. Search, matching and playlists use only these. */
   artists: ArtistProfile[];
+  /** Acts of archived public editions only. They keep their page. */
+  pastArtists: ArtistProfile[];
+  /** Archived public editions by the slug of an announced act. */
+  pastAppearances: Readonly<Record<string, readonly FestivalEdition[]>>;
+  /** Playlists of current editions by festival slug. */
   playlists: Readonly<Record<string, PlaylistStatus>>;
+  /** Playlists of current and archived editions by `editionKey`. */
   editionPlaylists: Readonly<Record<string, PlaylistStatus>>;
   discoveryLineups: DiscoveryLineups;
   freshness: CatalogFreshness;
@@ -56,8 +65,11 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     this.client = client;
   }
 
-  async read(options: CatalogReadOptions = {}): Promise<CatalogSnapshot> {
-    return this.client.$transaction((tx) => this.readInSnapshot(tx, options), {
+  async read(
+    options: CatalogReadOptions = {},
+    reuse: ReuseRead<CatalogSnapshot> = (_tx, read) => read(),
+  ): Promise<CatalogSnapshot> {
+    return this.client.$transaction((tx) => reuse(tx, () => this.readInSnapshot(tx, options)), {
       isolationLevel: "RepeatableRead",
       ...catalogReadLimits,
     });
@@ -77,6 +89,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     const editionRows = await tx.festivalEdition.findMany({
       include: {
         festival: { include: { logo: { select: { festivalId: true } } } },
+        archivedFestival: true,
         venue: true,
         organizer: true,
         ...(includeComparisonTripFacts && {
@@ -151,6 +164,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       });
     }
     const editions = editionRows.map((row) => {
+      const festival = row.archivedFestival ?? row.festival;
       const announced = row.lineup.filter(({ status }) => status === "ANNOUNCED");
       const headliners = announced
         .filter(({ billing }) => billing === "HEADLINER")
@@ -218,10 +232,10 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           },
         }),
         slug: row.festival.slug,
-        name: row.festival.name,
-        country: row.festival.country,
-        countryCode: row.festival.countryCode,
-        city: row.festival.city ?? undefined,
+        name: festival.name,
+        country: festival.country,
+        countryCode: festival.countryCode,
+        city: festival.city ?? undefined,
         startDate: dateOnly(row.startDate),
         endDate: dateOnly(row.endDate),
         dateLabel: row.dateLabel ?? undefined,
@@ -232,7 +246,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
             organizer: { editionYear: row.year, name: row.organizer.name },
           }),
         reviewedPlaylistLinks:
-          row.recordState === "CURRENT" && row.playlistLinks.length
+          row.recordState !== "TRACKING" && row.playlistLinks.length
             ? {
                 spotify: row.playlistLinks.find(({ provider }) => provider === "spotify")?.url,
                 youtube_music: row.playlistLinks.find(
@@ -247,7 +261,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         row.finalLineupFingerprint === rosterFingerprint(row.id, row.lineup)
           ? { finalLineup: true as const }
           : {}),
-        officialUrl: row.festival.officialUrl,
+        officialUrl: festival.officialUrl,
         ...(row.festival.logo ? { hasLogo: true as const } : {}),
         ticketsUrl: row.ticketsUrl ?? undefined,
         status: lower(row.status),
@@ -263,14 +277,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         updatedAt: row.sourceUpdatedAt.toISOString(),
         genres: row.festival.genres,
         coordinates:
-          row.festival.latitude === null || row.festival.longitude === null
+          festival.latitude === null || festival.longitude === null
             ? undefined
-            : { latitude: row.festival.latitude, longitude: row.festival.longitude },
+            : { latitude: festival.latitude, longitude: festival.longitude },
         venue: publicFestivalVenue(row.venue, {
           editionYear: row.year,
-          city: row.festival.city ?? undefined,
-          countryCode: row.festival.countryCode,
-          officialUrl: row.festival.officialUrl,
+          city: festival.city ?? undefined,
+          countryCode: festival.countryCode,
+          officialUrl: festival.officialUrl,
         }),
         timetable: row.timetable.length
           ? row.timetable.map((performance): TimetableEntry => {
@@ -286,7 +300,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
                 timeZone: performance.timeZone ?? "UTC",
                 sourcePerformanceId: performance.sourcePerformanceId ?? undefined,
                 status: performance.status === "CANCELLED" ? "cancelled" : "scheduled",
-                sourceUrl: performance.sourceUrl ?? row.festival.officialUrl,
+                sourceUrl: performance.sourceUrl ?? festival.officialUrl,
                 observedAt: instant(performance.observedAt) ?? row.sourceUpdatedAt.toISOString(),
               };
               const { startsAt, endsAt, timeZone, sourceUrl, observedAt } = performance;
@@ -312,6 +326,15 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     const currentArtistNames = new Set(
       currentEditions.flatMap((edition) => announcedArtists(edition)),
     );
+    const pastAppearances = new Map<string, FestivalEdition[]>();
+    for (const [index, { lineup }] of editionRows.entries()) {
+      const edition = editions[index];
+      if (edition.recordState !== "archived" || !publicSeasonEditions([edition]).length) continue;
+      for (const { artist, status } of lineup) {
+        if (status !== "ANNOUNCED") continue;
+        pastAppearances.set(artist.slug, [...(pastAppearances.get(artist.slug) ?? []), edition]);
+      }
+    }
     const tripFactsBySlug = new Map<string, NonNullable<Festival["comparisonTripFacts"]>>();
     if (includeComparisonTripFacts) {
       for (const row of editionRows) {
@@ -341,8 +364,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         timetable: festival.timetable?.map((performance) => ({ ...performance })),
       };
     });
-    const artists: ArtistProfile[] = artistRows
-      .filter((row) => currentArtistNames.has(row.name))
+    const profiles: ArtistProfile[] = artistRows
+      .filter((row) => currentArtistNames.has(row.name) || pastAppearances.has(row.slug))
       .map((row) => ({
         name: row.name,
         slug: row.slug,
@@ -363,12 +386,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           row.identities.map(({ provider, externalId }) => [provider, externalId]),
         ) as ArtistProfile["identities"],
         identityState: lower(row.identityState),
-        links: row.links.map(({ label, url, source, verified }) => ({
-          label,
-          url,
-          source: source as ArtistProfile["links"][number]["source"],
-          verified,
-        })),
+        links: row.links
+          .filter(({ withdrawnReason }) => !withdrawnReason)
+          .map(({ label, url, source, verified }) => ({
+            label,
+            url,
+            source: source as ArtistProfile["links"][number]["source"],
+            verified,
+          })),
         spotifyStats:
           row.spotifyStatsCheckedAt &&
           row.spotifyStatsArtistId &&
@@ -390,12 +415,16 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           url,
           checkedAt: checkedAt.toISOString().slice(0, 10),
         })),
-        freshness: artistFreshness(row.freshness),
+        profileCheckedAt: row.enrichmentReason
+          ? undefined
+          : row.enrichmentCheckedAt?.toISOString().slice(0, 10),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
+    const artists = profiles.filter(({ name }) => currentArtistNames.has(name));
+    const pastArtists = profiles.filter(({ name }) => !currentArtistNames.has(name));
     const playlists: Record<string, PlaylistStatus> = {};
     const editionPlaylists: Record<string, PlaylistStatus> = {};
-    for (const row of editionRows.filter(({ recordState }) => recordState === "CURRENT")) {
+    for (const row of editionRows.filter(({ recordState }) => recordState !== "TRACKING")) {
       const spotify = row.playlists.find(
         ({ provider, url }) =>
           provider === "spotify" &&
@@ -422,7 +451,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           youtubeMusic: playlistCoverage(youtube),
         },
       };
-      playlists[row.festival.slug] = status;
+      if (row.recordState === "CURRENT") playlists[row.festival.slug] = status;
       editionPlaylists[editionKey(row.festival.slug, row.year)] = status;
     }
     const freshness = {
@@ -464,6 +493,9 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       festivals: festivalsFromDatabase,
       editions,
       artists,
+      pastArtists,
+      // The keys are artist addresses: without a prototype, "constructor" is no key by itself.
+      pastAppearances: Object.assign(Object.create(null), Object.fromEntries(pastAppearances)),
       playlists,
       editionPlaylists,
       discoveryLineups,
@@ -474,14 +506,20 @@ export class DatabaseCatalogRepository implements CatalogRepository {
 
 export async function readCatalog({
   database,
+  reuse,
   ...options
-}: CatalogReadOptions & { database?: PrismaClient } = {}): Promise<CatalogSnapshot> {
-  return new DatabaseCatalogRepository(database ?? (await import("../db.ts")).db).read(options);
+}: CatalogReadOptions & {
+  database?: PrismaClient;
+  reuse?: ReuseRead<CatalogSnapshot>;
+} = {}): Promise<CatalogSnapshot> {
+  const client = database ?? (await import("../db.ts")).db;
+  return new DatabaseCatalogRepository(client).read(options, reuse);
 }
 
 const queueRead = createReadQueue<CatalogSnapshot>();
+const keptRead = createKeptReads<CatalogSnapshot>();
 
-// Normalize options so equivalent reads share a projection within a request and among waiting requests.
+// Normalize options so equivalent reads share a projection within a request and among requests.
 const getRequestCatalog = cache(
   (
     includeFreshness: boolean,
@@ -489,7 +527,8 @@ const getRequestCatalog = cache(
     includeComparisonTripFacts: boolean,
   ) => {
     const options = { includeFreshness, requireTimetableEvidence, includeComparisonTripFacts };
-    return queueRead(JSON.stringify(options), () => readCatalog(options));
+    const key = JSON.stringify(options);
+    return queueRead(key, () => readCatalog({ ...options, reuse: keptRead(key) }));
   },
 );
 

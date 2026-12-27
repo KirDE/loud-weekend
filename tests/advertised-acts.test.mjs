@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { artistMetadata } from "../lib/artist-page.ts";
+import { isCancelledAct } from "../lib/festival-lineup.ts";
 import { festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
 import { festival } from "./support/catalog.ts";
 
@@ -27,10 +28,13 @@ test("a reviewed cancellation removes the act from event data and descriptions",
     );
     assert.doesNotMatch(event.description, /Sample Artist/);
 
-    const artist = { slug: "sample-artist", name: "Sample Artist" };
-    const cancelled = artistMetadata(artist, [item], language);
+    const describe = (artist) => {
+      const cancelled = isCancelledAct(item.lineupDays, artist.slug);
+      return artistMetadata(artist, [{ ...item, cancelled }], language);
+    };
+    const cancelled = describe({ slug: "sample-artist", name: "Sample Artist" });
     assert.doesNotMatch(cancelled.description, /Synthetic Fest/);
-    const announced = artistMetadata({ slug: "twin-west", name: "Twin Act" }, [item], language);
+    const announced = describe({ slug: "twin-west", name: "Twin Act" });
     assert.match(announced.description, /Synthetic Fest 2027/);
   }
   const onlyCancelled = { ...item, lineup: [], lineupDays: [item.lineupDays[0]] };

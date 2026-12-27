@@ -8,6 +8,7 @@ import {
   replayReviewedPageRepair,
 } from "../recipe-program/repair-proposal.ts";
 import { checkPreparedProgramRevision } from "../recipe-program/revision-case.ts";
+import { importedEditionSql } from "../../catalog/new-edition.ts";
 import { jsonDigest } from "./json-digest.ts";
 import {
   admissionSelectionEvidence,
@@ -840,8 +841,8 @@ export async function changeRecipeActivation(
         // Confirm the current edition after locking selection and source in the native claim order.
         // A failure here rolls back the pointer and the source version barrier.
         const [edition] = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "FestivalEdition"
-          WHERE id = ${currentScope.editionId} AND "recordState" = 'CURRENT' AND year = ${currentScope.year}
+          SELECT id FROM "FestivalEdition" edition
+          WHERE id = ${currentScope.editionId} AND ${importedEditionSql("edition")} AND year = ${currentScope.year}
           FOR SHARE
         `;
         if (!edition) throw new RecipeSelectionConflictError("Recipe edition is not current");

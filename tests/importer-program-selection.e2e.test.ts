@@ -871,6 +871,22 @@ test("out-of-scope output and a stored pointer without an approval cannot gain n
   assert.equal(source.consecutiveFailures, 2);
   assert.equal(source.leaseOwner, null);
   assert.equal(source.nextRunAt!.getTime() - source.lastAttemptAt!.getTime(), 6 * 3600_000);
+  const audits = await db.adminAuditEntry.findMany({
+    where: { resourceKey: f.source.id, action: "ingestion.recipe.claim-refused" },
+  });
+  assert.deepEqual(
+    audits.map(({ createdAt, metadata }) => ({ createdAt, metadata })),
+    [
+      {
+        createdAt: source.lastAttemptAt,
+        metadata: {
+          outcome: "pre_attempt_error",
+          reason: "selectionNotApplicable",
+          message: "Executable recipe selection has no matching approval",
+        },
+      },
+    ],
+  );
 });
 
 async function observeProgram(f: Awaited<ReturnType<typeof fixture>>, body: string) {

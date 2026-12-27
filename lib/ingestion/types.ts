@@ -1,6 +1,8 @@
 import type { OrganizerObservation } from "../catalog/edition-organizer.ts";
+import type { ArrivalObservation } from "../catalog/arrival-import.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
 import type { LifecycleProposal } from "../domain/edition-lifecycle-review.ts";
+import type { VenueObservation } from "../catalog/venue-import.ts";
 import type { Festival } from "../domain/festival.ts";
 
 export const INGESTION_SCHEMA_VERSION = 1 as const;
@@ -15,7 +17,6 @@ export type FestivalSource = {
   refreshPolicy: RefreshPolicy;
   enabled: boolean;
   editionYear: number;
-  lastSuccessfulCheck?: string;
   fetchUrl?: string;
   followLinkPattern?: string;
   headers?: Record<string, string>;
@@ -25,6 +26,8 @@ export type FestivalSource = {
 export type FieldEvidence = {
   field:
     | "camping"
+    | "arrival"
+    | "venue"
     | "organizer"
     | keyof Pick<
         Festival,
@@ -61,6 +64,8 @@ export type FestivalCandidate = Partial<
   // An unranked news announcement adds members; absence is not a cancellation.
   lineupScope?: "announcement";
   camping?: CampingObservation;
+  arrival?: ArrivalObservation;
+  venue?: VenueObservation;
   organizer?: OrganizerObservation;
   /** A pause announced for the edition. Only the lifecycle review can publish it. */
   lifecycle?: LifecycleProposal;
