@@ -1,6 +1,7 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
+import type { DeliveryReason } from "@/lib/notifications";
 import type { AlertCatalogue } from "@/lib/saved-alerts";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
@@ -36,13 +37,14 @@ type Subscription = {
   enabled: boolean;
   updatedAt: string;
 };
+type DeliveryStatus = "PENDING" | "CLAIMED" | "SENT" | "FAILED" | "SKIPPED";
 type Delivery = {
   channel: Channel;
-  status: string;
+  status: DeliveryStatus;
   attempts: number;
   sentAt: string | null;
   updatedAt: string;
-  lastError: string | null;
+  reason: DeliveryReason | null;
 };
 type Copy = {
   eyebrow: string;
@@ -90,6 +92,8 @@ type Copy = {
   providerReady: string;
   providerUnavailable: string;
   attempts: string;
+  statusNames: Record<DeliveryStatus, string>;
+  reasons: Record<DeliveryReason, string>;
   eventNames: Record<(typeof events)[number], string>;
   channelNames: Record<Channel, string>;
   frequencyNames: Record<(typeof frequencies)[number], string>;
@@ -145,6 +149,20 @@ const copy: Record<string, Copy> = {
     providerReady: "Provider ready",
     providerUnavailable: "Provider unavailable",
     attempts: "attempt(s)",
+    statusNames: {
+      PENDING: "Waiting",
+      CLAIMED: "Being sent",
+      SENT: "Sent",
+      FAILED: "Not delivered",
+      SKIPPED: "Not sent",
+    },
+    reasons: {
+      emailUnverified: "The email address was not verified.",
+      artistAlertOff: "You no longer followed this artist.",
+      festivalAlertOff: "The alert was turned off.",
+      noChannel: "The channel was not connected.",
+      provider: "The delivery service did not accept the message.",
+    },
     eventNames: {
       ARTIST_ADDED: "Artist added",
       ARTIST_CANCELLED: "Artist cancelled",
@@ -209,6 +227,20 @@ const copy: Record<string, Copy> = {
     providerReady: "Anbieter bereit",
     providerUnavailable: "Anbieter nicht verfügbar",
     attempts: "Versuch(e)",
+    statusNames: {
+      PENDING: "Wartet",
+      CLAIMED: "Wird gesendet",
+      SENT: "Gesendet",
+      FAILED: "Nicht zugestellt",
+      SKIPPED: "Nicht gesendet",
+    },
+    reasons: {
+      emailUnverified: "Die E-Mail-Adresse war nicht bestätigt.",
+      artistAlertOff: "Du bist diesem Künstler nicht mehr gefolgt.",
+      festivalAlertOff: "Der Hinweis war ausgeschaltet.",
+      noChannel: "Der Kanal war nicht verbunden.",
+      provider: "Der Versanddienst hat die Nachricht nicht angenommen.",
+    },
     eventNames: {
       ARTIST_ADDED: "Künstler hinzugefügt",
       ARTIST_CANCELLED: "Künstler abgesagt",
@@ -272,6 +304,20 @@ const copy: Record<string, Copy> = {
     providerReady: "Провайдер готов",
     providerUnavailable: "Провайдер недоступен",
     attempts: "попыток",
+    statusNames: {
+      PENDING: "Ожидает",
+      CLAIMED: "Отправляется",
+      SENT: "Отправлено",
+      FAILED: "Не доставлено",
+      SKIPPED: "Не отправлено",
+    },
+    reasons: {
+      emailUnverified: "Адрес почты не был подтверждён.",
+      artistAlertOff: "Вы больше не следили за этим артистом.",
+      festivalAlertOff: "Уведомление было выключено.",
+      noChannel: "Канал не был подключён.",
+      provider: "Служба отправки не приняла сообщение.",
+    },
     eventNames: {
       ARTIST_ADDED: "Артист добавлен",
       ARTIST_CANCELLED: "Артист отменён",
@@ -737,11 +783,14 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             <div className="channelRow" key={`${delivery.channel}-${delivery.updatedAt}-${index}`}>
               <span>
                 <strong>
-                  {t.channelNames[delivery.channel]} · {delivery.status}
+                  {t.channelNames[delivery.channel]} · {t.statusNames[delivery.status]}
                 </strong>
                 <small>
-                  {delivery.sentAt || delivery.updatedAt}
-                  {delivery.lastError ? ` · ${delivery.lastError}` : ""}
+                  {new Date(delivery.sentAt ?? delivery.updatedAt).toLocaleString(language, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                  {delivery.reason && ` · ${t.reasons[delivery.reason]}`}
                 </small>
               </span>
               <span>
