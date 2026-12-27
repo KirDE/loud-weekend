@@ -358,7 +358,8 @@ This only shows what would change. Add `--apply` to do it. One transaction then
 - moves the line-ups, days, timetable rows, follows, identities and links. If both records
   are on one bill, the act stays there once, with the better billing;
 - adds the old names as aliases, so later imports find the artist;
-- keeps origin, genres, biography and picture of the record that stays, and fills the empty ones;
+- keeps origin, genres and biography of the record that stays, and fills the empty ones. The artist job reads
+  [pictures and Wikipedia texts](docs/db-artist-enrichment-publication.md#pictures-and-biographies) again;
 - redirects the old address and keeps saved favourites and past announcements working;
 - writes the audit entry `artist.join` with everything both records had before.
 
@@ -379,6 +380,7 @@ The licence does not cover material of other owners. It keeps its own terms:
 
 - names, logos and other marks of festivals and artists, also where the site stores or shows them
 - texts, pictures, set lists and playlists from official festival pages, artists and music services
+- pictures from Wikimedia Commons and texts from Wikipedia. Each stands beside its author, licence and source
 - the fonts Archivo Black and DM Sans, which the build downloads from Google Fonts (SIL Open Font License)
 - the map data and map libraries listed in [public/map-licenses.txt](public/map-licenses.txt)
 - the GeoNames data for the place search (CC BY 4.0, see [origin search](docs/origin-search.md))

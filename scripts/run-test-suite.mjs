@@ -17,6 +17,7 @@ export const suites = {
   "artist-enrichment": ["--experimental-strip-types"],
   "artist-enrichment-db": ["--experimental-strip-types", oneByOne],
   "artist-links-db": tsx,
+  "artist-media-db": tsx,
   "catalog-db": [...tsx, oneByOne],
   "catalog-repository": tsx,
   "due-worker": [...tsx, oneByOne],

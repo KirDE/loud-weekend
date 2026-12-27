@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import { socialPreviewMetadata } from "./social-preview";
+import { readArtistMedia } from "./catalog/artist-media";
 import { readArtistRepertoire } from "./catalog/artist-repertoire";
 import { readArtistSetlists } from "./catalog/artist-setlists";
 import { getCatalog } from "./catalog/repository";
@@ -57,7 +58,8 @@ export const readArtistPage = cache(async (slug: string) => {
     startDate,
     cancelled: isCancelledAct(lineupDays, artist.slug),
   }));
-  const [repertoire, liveSets, former] = await Promise.all([
+  const [media, repertoire, liveSets, former] = await Promise.all([
+    readArtistMedia(slug),
     readArtistRepertoire(slug),
     readArtistSetlists(slug),
     formerSlugs(slug),
@@ -68,7 +70,7 @@ export const readArtistPage = cache(async (slug: string) => {
     ...former.map((address) => [favoriteArtistKey(address), slug]),
   ]);
   return {
-    artist: { ...artist, repertoire, liveSets },
+    artist: { ...artist, media, repertoire, liveSets },
     appearances,
     pastAppearances,
     legacySlugs,
