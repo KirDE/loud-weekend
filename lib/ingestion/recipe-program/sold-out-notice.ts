@@ -285,31 +285,52 @@ function styleRules(css: string) {
   return rules;
 }
 
-/** The parts that a property hides. A later rule can show a part again. */
+/** How exactly a selector names a part: first by id, then by class, attribute or state, then by element. */
+function selectorWeight(selector: string) {
+  const parts = selector
+    .replace(/\[[^\]]*\]/gu, "[]")
+    .replace(/:where\([^)]*\)/giu, "")
+    .replace(/:(?:not|is|has)\(/giu, " (");
+  const count = (pattern: RegExp) => parts.match(pattern)?.length ?? 0;
+  return (
+    count(/#[\w-]+/gu) * 1e6 +
+    count(/\.[\w-]+|\[\]|(?<!:):[\w-]+/gu) * 1e3 +
+    count(/(?:^|[\s>+~(,])[a-z][\w-]*|::[\w-]+/giu)
+  );
+}
+
+/** The parts that a property hides, by the precedence of a browser: !important, selector, order. */
 function partsHiddenBy(
   html: ReturnType<typeof loadPage>,
   rules: ReturnType<typeof styleRules>,
   property: "display" | "visibility",
 ) {
-  const parts = new Set<AnyNode>();
-  const declaration = new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([a-z-]+)`, "giu");
-  for (const { selector, body } of rules) {
-    // The last declaration of a rule counts.
-    const value = [...body.matchAll(declaration)].at(-1)?.[1].toLowerCase();
-    if (!value) continue;
-    const hides = ["none", "hidden", "collapse"].includes(value);
-    if (!hides && !parts.size) continue;
+  const pattern = `(?:^|[;\\s])${property}\\s*:\\s*([a-z-]+)[^;]*?(!\\s*important)?\\s*(?=;|$)`;
+  const declarations = rules.flatMap(({ selector, body }) =>
+    [...body.matchAll(new RegExp(pattern, "giu"))].flatMap(([, value, important]) =>
+      selector.split(/,(?![^([]*[)\]])/u).map((one) => ({
+        selector: one.trim(),
+        hides: /^(?:none|hidden|collapse)$/iu.test(value),
+        weight: selectorWeight(one) + (important ? 1e9 : 0),
+      })),
+    ),
+  );
+  const matches = (selector: string, among?: AnyNode[]) => {
     try {
-      const scope = hides ? html(selector) : html([...parts]).filter(selector);
-      for (const part of scope.toArray()) {
-        if (hides) parts.add(part);
-        else parts.delete(part);
-      }
+      return (among ? html(among).filter(selector) : html(selector)).toArray();
     } catch {
       // A state such as :hover has no place in a captured page.
+      return [];
     }
-  }
-  return parts;
+  };
+  const hiding = declarations.filter(({ hides }) => hides);
+  const candidates = [...new Set(hiding.flatMap(({ selector }) => matches(selector)))];
+  const winners = new Map<AnyNode, (typeof declarations)[number]>();
+  if (candidates.length)
+    for (const declaration of declarations)
+      for (const part of matches(declaration.selector, candidates))
+        if (declaration.weight >= (winners.get(part)?.weight ?? 0)) winners.set(part, declaration);
+  return candidates.filter((part) => winners.get(part)?.hides);
 }
 
 /** Take away what the stylesheets inside the page hide. */
@@ -320,7 +341,7 @@ function removeHiddenByStyle(html: ReturnType<typeof loadPage>) {
     .join("\n");
   const rules = styleRules(css);
   for (const property of ["display", "visibility"] as const)
-    html([...partsHiddenBy(html, rules, property)]).remove();
+    html(partsHiddenBy(html, rules, property)).remove();
 }
 
 /** The visible text of each block, read once and in the order of the page. */
