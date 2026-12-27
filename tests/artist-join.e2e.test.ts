@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
-import { joinedArtistPath } from "../lib/artist-page.ts";
+import { joinedArtistPath, readArtistPage } from "../lib/artist-page.ts";
 import { setlistKey } from "../lib/catalog/artist-setlists.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 import { rosterFingerprint } from "../lib/catalog/lineup-proof.ts";
@@ -308,6 +308,14 @@ test("two records of one act become one, and nothing that names the old one is l
   assert.equal(await joinedArtistPath(from.slug), `/artists/${into.slug}/`);
   assert.equal(await joinedArtistPath(into.slug), null);
   assert.equal(await joinedArtistPath("no-such-artist"), null);
+  // Outside of discovery, for example after the edition, the page still knows the old favourite.
+  await db.festivalEdition.updateMany({
+    where: { festival: { slug: festivalSlug } },
+    data: { recordState: "ARCHIVED" },
+  });
+  const page = (await readArtistPage(into.slug))!;
+  assert.equal(page.appearances.length, 0);
+  assert.equal(page.legacySlugs[`artist:${from.slug}`], into.slug);
 
   const read = await publishedChangeReader(db, festivalSlug, [publication]);
   assert.deepEqual(read(publication, ["lineup"]), [{ field: "actsAdded", acts: [into.name] }]);

@@ -79,7 +79,10 @@ export const readArtistPage = cache(async (slug: string) => {
 /** The addresses of the records that were joined into this artist. */
 async function formerSlugs(slug: string) {
   const { db } = await import("./db");
-  const rows = await db.formerArtist.findMany({ where: { artist: { slug } }, select: { slug: true } });
+  const rows = await db.formerArtist.findMany({
+    where: { artist: { slug } },
+    select: { slug: true },
+  });
   return rows.map((former) => former.slug);
 }
 
