@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { PlaylistLeaseLostError, type PlaylistLease } from "../lib/catalog/playlist-queue.ts";
 import {
+  readYoutubeCheckpoint,
   saveYoutubeProgress,
   stageYoutubePlan,
   validateYoutubePlan,
@@ -168,6 +170,103 @@ test("YouTube plans reject unsafe IDs, duplicates, bindings and counts", () => {
     assert.throws(() => validateYoutubePlan({ ...plan, ...change }), /Invalid YouTube plan/);
   }
   validateYoutubePlan(plan);
+});
+
+function largePlan(count: number): YoutubePlan {
+  const videoIds = Array.from({ length: count }, (_, i) => String(i).padStart(11, "0"));
+  const artists = Math.ceil(count / 5);
+  return {
+    ...plan,
+    expectedUrl: url,
+    sourceTracks: count,
+    artists,
+    eligibleArtists: artists,
+    videoIds,
+    matches: videoIds.map((videoId, i) => ({
+      artist: `Act ${Math.floor(i / 5)}`,
+      title: `Song ${i}`,
+      source: null,
+      videoId,
+    })),
+  };
+}
+
+test("large plans and retained inserts stay on the same job across fenced retries", async () => {
+  const state = fixture();
+  state.binding(url);
+  const large = largePlan(1472);
+  await stageYoutubePlan(state.db, lease, large);
+  const insert = {
+    playlistId,
+    position: 0,
+    beforeIds: large.videoIds.slice(1),
+    expectedIds: large.videoIds,
+  };
+  const wrongOrder = { ...insert, beforeIds: insert.beforeIds.toReversed() };
+  await assert.rejects(
+    youtubeProviderState(state.db, lease, url, "insert", wrongOrder),
+    /retained/,
+  );
+  await youtubeProviderState(state.db, lease, url, "insert", insert);
+  const retry = { ...lease, attempts: 2, leaseOwner: randomUUID() };
+  assert.deepEqual(await stageYoutubePlan(state.db, retry, { ...plan, expectedUrl: url }), large);
+  assert.deepEqual([...state.plans().keys()], [lease.id]);
+  await assert.rejects(youtubeProviderState(state.db, retry, url, "insert", insert), /unresolved/);
+  await assert.rejects(
+    youtubeProviderState(state.db, retry, url, "confirm", wrongOrder),
+    /mismatch/,
+  );
+  state.expire(true);
+  await assert.rejects(
+    youtubeProviderState(state.db, retry, url, "confirm", insert),
+    PlaylistLeaseLostError,
+  );
+  state.expire(false);
+  assert.deepEqual(
+    (await youtubeProviderState(state.db, retry, url, "read")).pendingInsert,
+    insert,
+  );
+  await youtubeProviderState(state.db, retry, url, "confirm", insert);
+  const progress = { totalTracks: 1472, verifiedTracks: 1472, quotaUsed: 5000, complete: true };
+  await saveYoutubeProgress(state.db, retry, url, progress);
+  assert.deepEqual(state.progress().get(lease.id), progress);
+  assert.deepEqual(state.plans().get(lease.id), large);
+});
+
+test("the track bound is separate from artist counts and ordered source evidence", () => {
+  const full = largePlan(5000);
+  validateYoutubePlan(full);
+  for (const change of [
+    { sourceTracks: 5001, matches: undefined },
+    { videoIds: [...full.videoIds, "00000005000"], sourceTracks: 5001, matches: undefined },
+    { eligibleArtists: 1001 },
+    { matches: full.matches!.slice(0, -1) },
+    { videoIds: full.videoIds.toReversed() },
+  ])
+    assert.throws(() => validateYoutubePlan({ ...full, ...change }), /Invalid YouTube plan/);
+});
+
+test("the lease guard accepts both ordered lists only for bounded insert messages", async () => {
+  const { videoIds } = largePlan(5000);
+  const intent = {
+    playlistId: "P".repeat(100),
+    expectedIds: videoIds,
+    beforeIds: videoIds.slice(0, -1),
+    position: videoIds.length - 1,
+  };
+  const rejected = { intent, rejection: { status: 403, reason: "R".repeat(80) } };
+  function read(action: string, value: unknown) {
+    // Include the spaces Python's default JSON encoder puts after commas and colons.
+    const data = Buffer.from(JSON.stringify(value).replace(/[:,]/g, "$& "));
+    return readYoutubeCheckpoint(
+      action,
+      Readable.from([data.subarray(0, 32000), data.subarray(32000)]),
+    );
+  }
+  for (const action of ["insert", "confirm"]) assert.deepEqual(await read(action, intent), intent);
+  assert.deepEqual(await read("insert-rejected", rejected), rejected);
+  await assert.rejects(read("metadata", intent), /Invalid provider checkpoint/);
+  await assert.rejects(read("insert", [intent, intent]), /Invalid provider checkpoint/);
 });
 
 test("discovery receives live archive IDs without persisting policy in creation state", async () => {

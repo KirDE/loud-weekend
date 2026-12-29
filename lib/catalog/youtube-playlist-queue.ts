@@ -8,6 +8,26 @@ export const YOUTUBE_URL =
   /^https:\/\/(?:music|www)\.youtube\.com\/playlist\?list=([A-Za-z0-9_-]{10,100})$/;
 const playlistIdPattern = /^[A-Za-z0-9_-]{10,100}$/;
 const videoIdPattern = /^[A-Za-z0-9_-]{11}$/;
+const maxEligibleArtists = 1_000;
+// Match the Python planner's full report of up to five songs per artist.
+const maxPlanTracks = maxEligibleArtists * 5;
+
+export async function readYoutubeCheckpoint(action: string, input: AsyncIterable<Buffer | string>) {
+  // Python json.dumps sends two ordered lists, up to 15 bytes per quoted ID including ", ".
+  // Leave room for the playlist ID, position and the optional rejection envelope.
+  const limit = ["insert", "confirm", "insert-rejected"].includes(action)
+    ? 2 * maxPlanTracks * 15 + 1024
+    : 32_000;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of input) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > limit) throw new Error("Invalid provider checkpoint");
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString()) as unknown;
+}
+
 export type YoutubePlan = {
   slug: string;
   editionYear: number;
@@ -63,17 +83,18 @@ export function validateYoutubePlan(value: unknown): asserts value is YoutubePla
     plan.description.length > 4000 ||
     !Array.isArray(plan.videoIds) ||
     !plan.videoIds.length ||
-    plan.videoIds.length > 1000 ||
+    plan.videoIds.length > maxPlanTracks ||
     plan.videoIds.some((id) => typeof id !== "string" || !videoIdPattern.test(id)) ||
     new Set(plan.videoIds).size !== plan.videoIds.length ||
     !Number.isSafeInteger(plan.artists) ||
     plan.artists < 1 ||
     !Number.isSafeInteger(plan.sourceTracks) ||
     plan.sourceTracks < plan.videoIds.length ||
+    plan.sourceTracks > maxPlanTracks ||
     (plan.eligibleArtists !== undefined &&
       (!Number.isSafeInteger(plan.eligibleArtists) ||
         plan.eligibleArtists < plan.artists ||
-        plan.eligibleArtists > Math.min(plan.sourceTracks, 1000))) ||
+        plan.eligibleArtists > Math.min(plan.sourceTracks, maxEligibleArtists))) ||
     (plan.matches !== undefined &&
       (!Array.isArray(plan.matches) ||
         plan.matches.length !== plan.sourceTracks ||
@@ -434,7 +455,7 @@ export async function youtubeProviderState(
         !playlistIdPattern.test(insert.playlistId) ||
         !Array.isArray(insert.expectedIds) ||
         !insert.expectedIds.length ||
-        insert.expectedIds.length > 1000 ||
+        insert.expectedIds.length > maxPlanTracks ||
         insert.expectedIds.some((id) => typeof id !== "string" || !videoIdPattern.test(id)) ||
         new Set(insert.expectedIds).size !== insert.expectedIds.length
       )
