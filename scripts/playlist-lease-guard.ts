@@ -5,6 +5,7 @@ import {
   assertSpotifyPlanCurrent,
 } from "../lib/catalog/playlist-queue.ts";
 import {
+  readYoutubeCheckpoint,
   youtubeProviderState,
   saveYoutubeProgress,
 } from "../lib/catalog/youtube-playlist-queue.ts";
@@ -81,12 +82,7 @@ async function guardYoutube() {
       "metadata-rejected",
     ].includes(action)
   ) {
-    let input = "";
-    for await (const chunk of process.stdin) {
-      input += chunk.toString();
-      if (input.length > 32_000) throw new Error("Invalid provider checkpoint");
-    }
-    payload = JSON.parse(input);
+    payload = await readYoutubeCheckpoint(action, process.stdin);
   }
   if (action === "progress") {
     await saveYoutubeProgress(

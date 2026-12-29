@@ -18,6 +18,9 @@ import requests
 API = "https://www.googleapis.com/youtube/v3/"
 PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{10,100}")
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+# The frozen Spotify report can contain five songs per eligible artist.
+MAX_ELIGIBLE_ARTISTS = 1_000
+MAX_PLAN_TRACKS = MAX_ELIGIBLE_ARTISTS * 5
 URL = re.compile(r"https://(?:music|www)\.youtube\.com/playlist\?list=([A-Za-z0-9_-]{10,100})")
 # The last description line of a created playlist. Digits of the job ID can look like a year.
 CREATION_MARKER = re.compile(r"\n\[festival-radar:youtube:[A-Za-z0-9_-]+\]\Z")
@@ -88,11 +91,15 @@ def validate_plan(plan):
     if (
         not isinstance(ids, list)
         or not ids
-        or len(ids) > 1000
+        or len(ids) > MAX_PLAN_TRACKS
         or any(not isinstance(v, str) or not VIDEO_ID.fullmatch(v) for v in ids)
         or len(ids) != len(set(ids))
     ):
         raise ValueError("Invalid YouTube video plan")
+    if "sourceTracks" in plan and (
+        type(plan["sourceTracks"]) is not int or not len(ids) <= plan["sourceTracks"] <= MAX_PLAN_TRACKS
+    ):
+        raise ValueError("Invalid YouTube source count")
     if expected not in ("", "NEW") and (
         not isinstance(expected, str) or not URL.fullmatch(expected)
     ):
@@ -114,7 +121,10 @@ def discover_plan(source, search=None):
 
     report = source["sourceReport"]
     queries = parse_report_tracks(report)
-    if not queries or len(queries) > 1000:
+    if not queries or len(queries) > MAX_PLAN_TRACKS:
+        raise ValueError("Invalid YouTube source report")
+    eligible_artists = {query.get("lineup_artist") or query["artist"] for query in queries}
+    if len(eligible_artists) > MAX_ELIGIBLE_ARTISTS:
         raise ValueError("Invalid YouTube source report")
     if search is None:
         ytmusic = load_ytmusic()  # Unauthenticated discovery; no OAuth files.
@@ -129,8 +139,7 @@ def discover_plan(source, search=None):
                 raise NamedFailure("youtube_search_unavailable")
             return candidate
 
-    eligible_artists = {query.get("lineup_artist") or query["artist"] for query in queries}
-    ids, artists, duplicate_artists, matches = [], set(), set(), []
+    ids, seen, artists, duplicate_artists, matches = [], set(), set(), set(), []
     for query in queries:
         candidate = search(query)
         match = {
@@ -145,9 +154,10 @@ def discover_plan(source, search=None):
         video = candidate.get("videoId")
         if not isinstance(video, str) or not VIDEO_ID.fullmatch(video):
             raise ValueError("Invalid discovered video")
-        if video in ids:
+        if video in seen:
             duplicate_artists.add(match["artist"])
             continue
+        seen.add(video)
         match["videoId"] = video
         ids.append(video)
         artists.add(match["artist"])
@@ -300,7 +310,7 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
         items = pages(
             "playlistItems", {"part": "id,snippet", "playlistId": playlist_id, "maxResults": 50}
         )
-        item_ids, video_ids = [], []
+        item_ids, video_ids = set(), []
         for position, item in enumerate(items):
             snippet = item.get("snippet", {})
             resource = snippet.get("resourceId", {})
@@ -316,7 +326,7 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
                 or not VIDEO_ID.fullmatch(video)
             ):
                 raise ReconciliationRequired("youtube_invalid_ordered_readback")
-            item_ids.append(item_id)
+            item_ids.add(item_id)
             video_ids.append(video)
         return items, video_ids
 

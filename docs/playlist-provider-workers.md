@@ -50,6 +50,15 @@ the pause.
 
 ## Quota and useful work
 
+YouTube discovery accepts up to 5,000 parsed songs from the frozen Spotify report, allowing five songs for
+each of up to 1,000 eligible artists. An empty or oversized report stops before search. Discovery keeps
+one match record per parsed song in order, including misses and duplicate videos. Only the first match
+for each video enters the playlist. The worker stages the complete plan on the original job before writing.
+
+An insertion checkpoint carries both ordered ID lists, before and after the insert. The lease guard allows
+both full lists for reservation, confirmation and explicit rejection. After an interrupted write the next
+attempt reads the existing playlist and verifies the pending insert before it can continue the same plan.
+
 The 5,000-unit local attempt bound is not 5,000 writes: reads cost 1, modifications
 cost 50. One hundred modifications is therefore an upper bound before reads and
 metadata operations. Per-attempt `quotaUsed` does not measure remaining account
