@@ -70,10 +70,12 @@ export function composeMessage(channel: NotificationChannel, events: Event[], la
   const festivals = [...Map.groupBy(events, (event) => event.festivalId).values()].map((group) => {
     // Long artist lists come last, so that a shortened message still names a moved date.
     const lines = group.toSorted(artistsLast).map((event) => describe(event, language));
+    // A state that returned is named once, at its last place: the message ends with the current state.
+    const latestFirst = lines.toReversed().map((line) => [JSON.stringify(line), line] as const);
     return {
       name: group[0].title,
       url: group[0].url ?? undefined,
-      changes: [...new Map(lines.map((line) => [JSON.stringify(line), line])).values()],
+      changes: [...new Map(latestFirst).values()].reverse(),
     };
   });
   const single = festivals.length === 1;

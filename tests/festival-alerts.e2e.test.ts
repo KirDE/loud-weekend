@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import type { NotificationFrequency } from "@prisma/client";
+import type { NotificationChannel, NotificationFrequency } from "@prisma/client";
 import { db } from "../lib/db.ts";
 import {
   publishAdminFestivalChange,
@@ -16,7 +16,7 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const slug = `festival-alert-${randomUUID()}`;
 const edition = `${slug}:2027`;
 const originalFetch = globalThis.fetch;
-const recipients: string[] = [];
+const messages: { to: string; text: string }[] = [];
 
 const address = (name: string) => `${name}-${slug}@example.test`;
 /** The settings page stores the bare festival slug, or null for all festivals. */
@@ -35,13 +35,32 @@ const follow = (name: string, ...scopes: [string | null, NotificationFrequency][
       },
     },
   });
+const [onSale, soldOut] = ["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"] as const;
+const followTickets = (name: string, ...channels: [NotificationChannel, NotificationFrequency][]) =>
+  db.user.create({
+    data: {
+      email: address(name),
+      emailVerifiedAt: new Date(),
+      notificationPreferences: {
+        create: channels.flatMap(([channel, frequency]) =>
+          [onSale, soldOut].map((eventType) => ({
+            festivalId: slug,
+            eventType,
+            channel,
+            frequency,
+            activatedAt: new Date(0),
+          })),
+        ),
+      },
+    },
+  });
 const removeFollowers = () => db.user.deleteMany({ where: { email: { endsWith: address("") } } });
 
 test.before(() => {
   process.env.EMAIL_WEBHOOK_URL = "https://provider.example.test/email";
   globalThis.fetch = async (input, init) => {
     assert.equal(String(input), process.env.EMAIL_WEBHOOK_URL);
-    recipients.push(JSON.parse(String(init?.body)).to);
+    messages.push(JSON.parse(String(init?.body)));
     return new Response("fixture receiver", { status: 202 });
   };
 });
@@ -70,6 +89,37 @@ const publishTickets = (before: string, after: string) =>
       actorLabel: "fixture-editor",
     }),
   );
+
+const hours = (count: number) => new Date(Date.now() - count * 3_600_000);
+/** Another publication of the same state, for example after a state that this test leaves out. */
+const onSaleAgain = () =>
+  recordChange({
+    dedupeKey: randomUUID(),
+    festivalId: edition,
+    type: onSale,
+    title: "Fixture",
+    message: "Tickets are on sale.",
+    occurredAt: new Date(),
+  });
+const ticketAlerts = async (name: string, channel: NotificationChannel = "EMAIL") => {
+  await drainIngestionNotificationOutbox(db);
+  const deliveries = await db.notificationDelivery.findMany({
+    where: { channel, event: { festivalId: edition }, user: { email: address(name) } },
+    select: { event: { select: { type: true } } },
+    orderBy: { event: { createdAt: "asc" } },
+  });
+  return deliveries.map(({ event }) => event.type);
+};
+/** Sends the waiting messages now and returns the changes that each follower reads. */
+async function dispatchMessages() {
+  messages.length = 0;
+  await db.notificationDelivery.updateMany({
+    where: { status: "PENDING", event: { festivalId: edition } },
+    data: { nextAttemptAt: new Date(0) },
+  });
+  await dispatchDue();
+  return Object.fromEntries(messages.map(({ to, text }) => [to, text.split(/\n(?=https:|\n)/)[0]]));
+}
 
 test("a published change reaches the followers of its festival once, by their closest scope", async () => {
   const festival = await db.festival.create({
@@ -181,7 +231,10 @@ test("a queued alert is sent only while a matching preference is still enabled",
 
   await dispatchDue();
 
-  assert.deepEqual(recipients.toSorted(), [address("kept"), address("still-all")]);
+  assert.deepEqual(messages.map(({ to }) => to).toSorted(), [
+    address("kept"),
+    address("still-all"),
+  ]);
   const skipped = await db.notificationDelivery.findMany({
     where: { eventId: event.id, status: "SKIPPED" },
     select: { lastError: true, user: { select: { email: true } } },
@@ -199,64 +252,69 @@ test("a queued alert is sent only while a matching preference is still enabled",
 test("tickets that return alert again, the same state at most once in 24 hours", async () => {
   await publishTickets("unknown", "available");
   await drainIngestionNotificationOutbox(db);
-  await db.notificationEvent.deleteMany({ where: { festivalId: edition } });
-  await db.user.create({
-    data: {
-      email: address("returning"),
-      emailVerifiedAt: new Date(),
-      notificationPreferences: {
-        create: (["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"] as const).map((eventType) => ({
-          festivalId: slug,
-          eventType,
-          channel: "EMAIL",
-        })),
-      },
-    },
-  });
-  const alerts = async () => {
-    await drainIngestionNotificationOutbox(db);
-    const deliveries = await db.notificationDelivery.findMany({
-      where: { event: { festivalId: edition } },
-      select: { event: { select: { type: true } } },
-      orderBy: { event: { createdAt: "asc" } },
-    });
-    return deliveries.map(({ event }) => event.type);
-  };
-  const [onSale, soldOut] = ["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"];
+  await followTickets("returning", ["EMAIL", "IMMEDIATE"]);
+  const alerts = () => ticketAlerts("returning");
   await publishTickets("available", "sold_out");
   await publishTickets("sold_out", "available");
   assert.deepEqual(await alerts(), [soldOut, onSale]);
-  await drainIngestionNotificationOutbox(db);
   assert.deepEqual(await alerts(), [soldOut, onSale], "a repeated run adds nothing");
-
   await publishTickets("available", "sold_out");
-  assert.deepEqual(await alerts(), [soldOut, onSale], "sold out was reported a moment ago");
-  const onSaleAlerts = async () => (await alerts()).filter((type) => type === onSale).length;
-  const told = { event: { festivalId: edition } };
-  const hours = (count: number) => new Date(Date.now() - count * 3_600_000);
-  const again = () =>
-    recordChange({
-      dedupeKey: randomUUID(),
-      festivalId: edition,
-      type: "TICKETS_ON_SALE",
-      title: "Fixture",
-      message: "Fixture",
-      occurredAt: new Date(),
-    });
-  await db.notificationEvent.updateMany({
-    where: { festivalId: edition },
-    data: { createdAt: hours(200) },
-  });
   await publishTickets("sold_out", "available");
-  assert.equal(await onSaleAlerts(), 1, "an old alert that still waits is enough");
+  assert.deepEqual(await alerts(), [soldOut, onSale, soldOut, onSale]);
 
+  const told = { event: { festivalId: edition } };
+  await db.$executeRaw`UPDATE "NotificationEvent"
+    SET "createdAt" = "createdAt" - INTERVAL '200 hours' WHERE "festivalId" = ${edition}`;
+  await onSaleAgain();
+  assert.equal((await alerts()).length, 4, "an old alert that still waits is enough");
   await db.notificationDelivery.updateMany({
     where: told,
     data: { status: "SENT", sentAt: hours(23) },
   });
-  await again();
-  assert.equal(await onSaleAlerts(), 1, "the time of sending counts, not the time of the change");
+  await onSaleAgain();
+  assert.equal((await alerts()).length, 4, "the time of sending counts, not that of the change");
   await db.notificationDelivery.updateMany({ where: told, data: { sentAt: hours(25) } });
-  await Promise.all([again(), again(), again(), again()]);
-  assert.equal(await onSaleAlerts(), 2, "publications at the same time alert once");
+  await Promise.all([onSaleAgain(), onSaleAgain(), onSaleAgain(), onSaleAgain()]);
+  assert.equal((await alerts()).length, 5, "publications at the same time alert once");
+});
+
+test("a digest ends with the current ticket state", async () => {
+  await publishTickets("available", "sold_out");
+  await drainIngestionNotificationOutbox(db);
+  await followTickets("weekly", ["EMAIL", "WEEKLY"]);
+  await followTickets("daily", ["EMAIL", "DAILY"]);
+  await publishTickets("sold_out", "available");
+  assert.deepEqual(await ticketAlerts("daily"), [onSale]);
+  await db.notificationDelivery.updateMany({
+    where: { user: { email: address("daily") } },
+    data: { status: "SENT", sentAt: hours(12) },
+  });
+  await publishTickets("available", "sold_out");
+  await publishTickets("sold_out", "available");
+  await drainIngestionNotificationOutbox(db);
+  const text = "The festival pass is sold out.\nTickets are on sale.";
+  assert.deepEqual(await dispatchMessages(), {
+    [address("weekly")]: text,
+    [address("daily")]: text,
+  });
+});
+
+test("a digest on another channel or an alert that was turned off holds back nothing", async () => {
+  await followTickets("two-channels", ["EMAIL", "WEEKLY"], ["WEB_PUSH", "IMMEDIATE"]);
+  await followTickets("restarted", ["EMAIL", "WEEKLY"]);
+  await onSaleAgain();
+  await db.notificationDelivery.updateMany({
+    where: { channel: "WEB_PUSH", user: { email: address("two-channels") } },
+    data: { status: "SENT", sentAt: hours(48) },
+  });
+  const restarted = { user: { email: address("restarted") } };
+  await db.notificationPreference.updateMany({ where: restarted, data: { enabled: false } });
+  await db.notificationPreference.updateMany({
+    where: restarted,
+    data: { enabled: true, frequency: "IMMEDIATE" },
+  });
+  await onSaleAgain();
+  assert.deepEqual(await ticketAlerts("two-channels", "WEB_PUSH"), [onSale, onSale]);
+  assert.deepEqual(await ticketAlerts("two-channels"), [onSale]);
+  assert.equal((await dispatchMessages())[address("restarted")], "Tickets are on sale.");
 });

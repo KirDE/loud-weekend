@@ -3,7 +3,7 @@
 Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. The [timetable import](timetables.md) creates `TIMETABLE_PUBLISHED` once, for the first timetable of a current edition. A changed start or end date produces one event with the resulting interval.
 Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT`, also when day tickets are on sale; a change between these two states is not a second sellout. A change from low to available is not a new sale.
 Keys contain the festival slug, edition year, event type and normalized changed value. A date or a ticket state can return, so its key also contains the publication. A repeated check publishes nothing and creates no event.
-Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits, for example for a weekly digest, also holds back another one; a skipped or failed delivery does not, and a different state is never held back. Newly created
+Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits on the same channel, for example for a weekly digest, also holds back another one. A skipped or failed delivery does not, and neither does a waiting one whose alert was turned off in the meantime. A different state is never held back. While an alert about a different, later state still waits on the channel, neither rule applies: a return to the earlier state is queued even within the 24 hours, so that the message ends with the current state. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
@@ -186,6 +186,8 @@ test from the settings, and end it with `/stop`.
 A run combines the due changes of one user, channel and frequency. A daily or weekly message has a section for each
 festival. Immediate alerts are combined for each festival edition, so the changes of one publication arrive together.
 A change that is queued after a run has claimed the message goes into the next one.
+
+A date or a ticket state that returned is named once, at its latest place, so the message ends with the current state.
 
 Artists of a festival alert share a line, for example "New artists (12): …". An alert for a followed artist keeps its
 own line. Artists come after the other changes of their festival, and every festival keeps its link.

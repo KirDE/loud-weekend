@@ -67,6 +67,23 @@ test("every kind of change has a text without internal values in each language",
   assert.equal(text("en", [{ ...moved, after: "2027-07-02" }]), "New dates: 2 July 2027");
 });
 
+test("a state that returned is named once, at the end", () => {
+  // Each publication has events of its own.
+  const text = (changes) =>
+    composeMessage(
+      "EMAIL",
+      changes.flatMap((change) => events("one", [change])),
+      "en",
+    ).message;
+  const dates = ["2027-07-15", "2027-07-08", "2027-07-15"].map((after) => ({ ...moved, after }));
+  assert.equal(text(dates), "New dates: 8 July 2027\nNew dates: 15 July 2027");
+  const tickets = ["available", "sold_out", "available"].map((after) => ({
+    kind: "ticket_status_changed",
+    after,
+  }));
+  assert.equal(text(tickets), "The festival pass is sold out.\nTickets are on sale.");
+});
+
 test("artists are listed together, after the other changes of their festival", () => {
   const changes = [
     ...added(2),
