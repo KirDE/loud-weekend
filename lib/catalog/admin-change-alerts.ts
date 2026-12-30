@@ -21,7 +21,7 @@ type AppliedChange = {
 type Receipt = Pick<CatalogPublication, "festivalSlug" | "editionYear"> & { evidence: unknown };
 type CurrentEdition = { startDate?: string; endDate?: string; announced: string[] };
 
-/** The other date or list of the same draft: whether it is undecided, and its publication. */
+/** The other date or list of the same draft: its value, whether it is undecided, and its publication. */
 export async function readOtherHalf(
   db: Prisma.TransactionClient,
   change: { draftId?: string | null; field: string },
@@ -32,6 +32,8 @@ export async function readOtherHalf(
   if (!other) return null;
   const sourceId = `admin:${other.id}`;
   return {
+    field,
+    afterValue: other.afterValue,
     pending: other.status === "PENDING",
     publication: await db.catalogPublication.findUnique({ where: { sourceId } }),
   };

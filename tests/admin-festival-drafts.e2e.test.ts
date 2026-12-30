@@ -246,6 +246,81 @@ for (const field of ["officialUrl", "ticketsUrl"] as const)
 const approve = async ({ id }: { id: string }) =>
   assert.ok("decided" in (await decideChange(id, "approve", actor)));
 
+test("a value that no approval can publish is refused when the draft is saved", async () => {
+  const { slug } = await createFestival("refused");
+  const refused = [
+    { name: " " },
+    { city: "" },
+    { status: "cancelled" },
+    { status: "constructor" },
+    { ticketStatus: "" },
+    { startDate: "2027-06-31" },
+    { endDate: "12.06.2027" },
+    { startDate: "2027-06-13" },
+    { endDate: "2027-06-09" },
+    { endDate: "2028-01-02" },
+    { startDate: "2027-07-12", endDate: "2027-07-10" },
+    { startDate: "2028-06-10", endDate: "2028-06-12" },
+  ];
+  for (const values of refused)
+    await assert.rejects(
+      queue(slug, { country: "AT", ...values }),
+      { code: "invalid_values" },
+      JSON.stringify(values),
+    );
+  const where = { resourceKey: slug };
+  assert.equal(await db.adminDraft.count({ where }), 0);
+  assert.equal(await db.adminChange.count({ where }), 0);
+});
+
+async function readDates(slug: string) {
+  const [{ startDate, endDate }] = (await readFestival(slug)).editions;
+  return [startDate, endDate].map((date) => date?.toISOString().slice(0, 10));
+}
+
+const moves = [
+  ["later", "2027-06-17", "2027-06-19", "endDate"],
+  ["earlier", "2027-06-03", "2027-06-05", "startDate"],
+  ["open-end", "2027-06-17", "", "endDate"],
+] as const;
+for (const [name, startDate, endDate, first] of moves)
+  test(`the approval of ${name} dates names the ${first} as the first one`, async () => {
+    const { slug } = await createFestival(name);
+    const changes = await queue(slug, { startDate, endDate });
+    const [next] = changes.filter(({ field }) => field === first);
+    const [later] = changes.filter(({ field }) => field !== first);
+    await assert.rejects(decideChange(later.id, "approve", actor), {
+      code: "other_date_first",
+      message: `Approve the ${first === "endDate" ? "end" : "start"} date of this draft first`,
+    });
+    assert.deepEqual(await readDates(slug), ["2027-06-10", "2027-06-12"]);
+    await approve(next);
+    await approve(later);
+    assert.deepEqual(await readDates(slug), [startDate, endDate || undefined]);
+  });
+
+test("dates across New Year move away without an end date, because neither date can go first", async () => {
+  const { slug, editionId } = await createFestival("new-year");
+  await db.festivalEdition.update({
+    where: { id: editionId },
+    data: { startDate: new Date("2027-12-30"), endDate: new Date("2028-01-02") },
+  });
+  const startDate = "2027-06-17";
+  for (const { id } of await queue(slug, { startDate, endDate: "2027-06-19" }))
+    await assert.rejects(decideChange(id, "approve", actor), { code: "invalid_values" });
+  const [end, start] = await queue(slug, { startDate, endDate: "" });
+  await approve(end);
+  await approve(start);
+  assert.deepEqual(await readDates(slug), [startDate, undefined]);
+});
+
+test("a date that does not fit without the rejected other date is still refused", async () => {
+  const { slug } = await createFestival("half-move");
+  const [end, start] = await queue(slug, { startDate: "2027-06-17", endDate: "2027-06-19" });
+  await decideChange(end.id, "reject", actor);
+  await assert.rejects(decideChange(start.id, "approve", actor), { code: "invalid_values" });
+});
+
 test("an empty ticket link removes the link, but the official link is required", async () => {
   const { slug } = await createFestival("emptied");
   await assert.rejects(queue(slug, { officialUrl: "" }, "link"), { code: "invalid_values" });
