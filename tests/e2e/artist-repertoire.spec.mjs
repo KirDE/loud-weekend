@@ -10,9 +10,11 @@ const slug = "repertoire-fixture";
 const trackId = "a".repeat(22);
 const videoId = "abc-DEF_123";
 const longTitle = "UnbrokenSyntheticSongTitleThatNeedsRoomToWrapOnAPhone";
-const songs = (longTitleId, anthemId) => [
+const songs = (longTitleId, anthemId, encoreId, finaleId) => [
   { title: longTitle, trackId: longTitleId, reason: "recent_setlist" },
   { title: "Anthem", trackId: anthemId, reason: "top_track" },
+  { title: "Encore", trackId: encoreId, reason: "top_track" },
+  { title: "Finale", trackId: finaleId, reason: "top_track" },
 ];
 const checkedAt = new Date("2026-12-01T09:00:00Z");
 
@@ -33,8 +35,16 @@ test.beforeAll(async () => {
       appearances: { create: { editionId: edition.id, billing: "LINEUP", position: 80 } },
       repertoires: {
         create: [
-          { provider: "spotify", checkedAt, songs: songs("b".repeat(22), trackId) },
-          { provider: "youtube_music", checkedAt, songs: songs(null, videoId) },
+          {
+            provider: "spotify",
+            checkedAt,
+            songs: songs("b".repeat(22), trackId, "c".repeat(22), "d".repeat(22)),
+          },
+          {
+            provider: "youtube_music",
+            checkedAt,
+            songs: songs(null, videoId, "xyz_DEF-456", "123_ghi-JKL"),
+          },
         ],
       },
     },
@@ -51,6 +61,8 @@ const copy = {
   en: {
     region: "Listen to this artist",
     open: "Open player",
+    openAll: "Open player with all songs",
+    all: "All songs",
     close: "Close player",
     missing: "No verified match",
     none: "No verified songs yet.",
@@ -58,6 +70,8 @@ const copy = {
   de: {
     region: "Musik zum Reinhören",
     open: "Player öffnen",
+    openAll: "Player mit allen Titeln öffnen",
+    all: "Alle Titel",
     close: "Player schließen",
     missing: "Kein geprüfter Treffer",
     none: "Noch keine geprüften Titel.",
@@ -65,6 +79,8 @@ const copy = {
   ru: {
     region: "Послушать артиста",
     open: "Открыть плеер",
+    openAll: "Открыть плеер со всеми песнями",
+    all: "Все песни",
     close: "Закрыть плеер",
     missing: "Нет подтверждённого совпадения",
     none: "Проверенных песен пока нет.",
@@ -87,10 +103,11 @@ for (const [language, t] of Object.entries(copy)) {
     await chooseLanguage(page, language);
     await page.goto(`/artists/${slug}/`);
     const section = page.getByRole("region", { name: t.region });
-    await expect(section.getByRole("listitem")).toHaveCount(4);
-    await expect(section.getByRole("listitem").nth(2)).toHaveText(longTitle + t.missing);
-    const audit = await new AxeBuilder({ page }).include(".artistRepertoire").analyze();
-    expect(audit.violations).toEqual([]);
+    await expect(section.getByRole("listitem")).toHaveCount(8);
+    await expect(section.getByRole("listitem").nth(4)).toHaveText(longTitle + t.missing);
+    // The document inside a player belongs to the provider.
+    const audit = new AxeBuilder({ page }).include(".artistRepertoire").options({ iframes: false });
+    expect((await audit.analyze()).violations).toEqual([]);
 
     const player = section.locator("iframe");
     const spotifySong = section.getByRole("link", { name: "Anthem" }).first();
@@ -122,6 +139,18 @@ for (const [language, t] of Object.entries(copy)) {
     await expect
       .poll(() => contacted.slice(1))
       .toEqual([`https://www.youtube-nocookie.com/embed/${videoId}`]);
+
+    await section.getByRole("button", { name: `${t.openAll} (YouTube Music)` }).press("Enter");
+    await expect(page.getByTitle(`YouTube Music: ${t.all}`)).toBeVisible();
+    await expect(player).toHaveCount(1);
+    const closeAll = section.getByRole("button", { name: `${t.close} (YouTube Music)` });
+    await expect(closeAll).toBeFocused();
+    await expect
+      .poll(() => contacted.slice(2))
+      .toEqual([
+        `https://www.youtube-nocookie.com/embed/${videoId}?playlist=xyz_DEF-456,123_ghi-JKL`,
+      ]);
+    expect((await audit.analyze()).violations).toEqual([]);
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 850 });
       const { scrollWidth, clientWidth } = await page.evaluate(() => {
@@ -130,7 +159,7 @@ for (const [language, t] of Object.entries(copy)) {
       });
       expect(scrollWidth, `${width}px`).toBeLessThanOrEqual(clientWidth);
     }
-    await close.press("Enter");
+    await closeAll.press("Enter");
     await expect(player).toHaveCount(0);
 
     await page.goto("/artists/sample-artist/");
