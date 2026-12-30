@@ -9,7 +9,7 @@ import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { leadingNames } from "./festival-count.ts";
 import type { Language } from "./language-preference.ts";
 import { absoluteFileUrl, absolutePublicUrl } from "./public-url.ts";
-import { socialPreviewImageUrl } from "./social-preview.ts";
+import { hasPreviewImage, socialPreviewImageUrl } from "./social-preview.ts";
 
 type SeoFestival = Festival | FestivalEdition;
 
@@ -96,7 +96,7 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
   if (!event) return null;
   const performers = confirmedActs(item).map((name) => ({ "@type": "MusicGroup", name }));
   const image =
-    item.editionYear && (!("recordState" in item) || item.recordState !== "tracking")
+    item.editionYear && (!("recordState" in item) || hasPreviewImage(item.recordState))
       ? socialPreviewImageUrl(
           { kind: "festivals", slug: item.slug, year: item.editionYear },
           language,

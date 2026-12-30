@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { FestivalEdition } from "./domain/edition";
 import { editionDateInterval, formatFestivalDateRange } from "./festival-dates.ts";
 import type { Language } from "./language-preference.ts";
 import { absolutePublicUrl } from "./public-url.ts";
@@ -25,11 +26,18 @@ const copy = {
 } satisfies Record<Language, Record<string, string>>;
 
 export type PreviewKind = "festivals" | "artists";
+type RecordState = FestivalEdition["recordState"];
 type PreviewEntity =
-  { kind: "festivals"; slug: string; year: number } | { kind: "artists"; slug: string };
+  | { kind: "festivals"; slug: string; year: number; recordState?: RecordState }
+  | { kind: "artists"; slug: string };
 type PreviewTarget = PreviewEntity & { name: string };
 
 export const previewSize = { width: 1200, height: 630 };
+
+/** A tracked next edition has a public page, but readSocialPreview has no image of it. */
+export function hasPreviewImage(recordState?: RecordState) {
+  return recordState !== "tracking";
+}
 
 export function socialPreviewImageUrl(target: PreviewEntity, language: Language = "en") {
   const { kind, slug } = target;
@@ -45,6 +53,9 @@ export function socialPreviewMetadata(
   language: Language = "en",
 ): Pick<Metadata, "openGraph" | "twitter"> {
   const { kind, name } = target;
+  // Next.js adds the title and description of the page.
+  const openGraph = { type: "website", url: absolutePublicUrl(canonical) } as const;
+  if (kind === "festivals" && !hasPreviewImage(target.recordState)) return { openGraph };
   const image = {
     url: socialPreviewImageUrl(target, language),
     alt: `${copy[language][kind]}: ${name}${kind === "festivals" ? ` · ${target.year}` : ""}`,
@@ -52,8 +63,7 @@ export function socialPreviewMetadata(
     ...previewSize,
   };
   return {
-    // Next.js adds the title and description of the page.
-    openGraph: { type: "website", url: absolutePublicUrl(canonical), images: [image] },
+    openGraph: { ...openGraph, images: [image] },
     twitter: { card: "summary_large_image", images: [image] },
   };
 }
