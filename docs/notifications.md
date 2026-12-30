@@ -71,9 +71,10 @@ account export includes `artistWatches` (canonical ID, channel, cadence, state a
 timestamps, including effective activation); watches cascade with account/artist deletion, without exporting endpoints.
 
 Publication compares the actual before/after lineup IDs in the existing transaction.
-Only newly added, announced **linked** artists in current, non-TBA, non-hiatus editions
-produce artist-watch events. An alias is resolved by the existing collision-checked
-identity boundary, never by notification text. Removal, promotion, a marked correction, ambiguous or
+Only newly added, announced **linked** artists in current, non-hiatus editions
+produce artist-watch events. An edition with the status `TBA` counts only when its start date is published.
+An alias is resolved by the existing collision-checked identity boundary, never by
+notification text. Removal, promotion, a marked correction, ambiguous or
 unlinked identities, archived/tracking editions and unchanged publication do not
 produce new artist-watch events. The publication, canonical event and queued
 subscriber deliveries commit or roll back together. There is no new worker, timer,

@@ -2357,6 +2357,10 @@ for (const mode of [
       await db.ingestionNotificationOutbox.count({ where: { publicationId: publication.id } }),
       2,
     );
+    // The followers of the known artist get one alert as well.
+    const { id: artistId } = await db.artist.findFirstOrThrow({ where: { name: existing } });
+    const artistAlerts = () => db.notificationEvent.count({ where: { artistId } });
+    assert.equal(await artistAlerts(), 1);
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
     if (complete) {
@@ -2376,6 +2380,7 @@ for (const mode of [
       ticketStatus: "AVAILABLE",
     });
     assert.deepEqual(next.lineup, after.lineup);
+    assert.equal(await artistAlerts(), 1);
   });
 }
 
