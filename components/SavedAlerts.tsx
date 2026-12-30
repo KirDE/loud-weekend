@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { batchSize, maxBatchAlerts, savedForAlerts, type AlertCatalogue } from "@/lib/saved-alerts";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner } from "./LocalPlanner";
@@ -131,11 +131,13 @@ function Choices({
 }
 
 /** Saves alerts for the festivals and artists of the local plan in one confirmed request. */
-export function SavedAlerts({
+export function SavedAlerts<Channel extends string>({
   catalogue,
   preferences,
   providers,
-  emailVerified,
+  defaultChannel,
+  usable,
+  channelHint,
   busy,
   labels,
   kinds,
@@ -149,21 +151,23 @@ export function SavedAlerts({
     channel: string;
     enabled: boolean;
   }[];
-  providers: Record<string, boolean>;
-  emailVerified: boolean;
+  providers: Record<Channel, boolean>;
+  defaultChannel: Channel;
+  /** Whether alerts can be saved for this channel. */
+  usable: (channel: Channel) => boolean;
+  /** Why the channel delivers nothing yet; empty if it does. */
+  channelHint: (channel: Channel) => ReactNode;
   busy: boolean;
   /** The names that the settings page already uses. */
   labels: {
     channel: string;
     frequency: string;
-    providerUnavailable: string;
-    emailUnverified: string;
     eventNames: Record<string, string>;
-    channelNames: Record<string, string>;
+    channelNames: Record<Channel, string>;
     frequencyNames: Record<string, string>;
   };
   kinds: readonly string[];
-  send: (method: "PUT" | "DELETE", body: unknown) => void;
+  send: (method: "PUT" | "DELETE", body: unknown, savedChannel?: Channel) => void;
 }) {
   const { language } = useLanguage();
   const t = copy[language];
@@ -172,11 +176,10 @@ export function SavedAlerts({
   const [festivalChoice, setFestivalChoice] = useState<string[]>();
   const [artistChoice, setArtistChoice] = useState<string[]>([]);
   const [eventTypes, setEventTypes] = useState<string[]>([]);
-  const [channelChoice, setChannelChoice] = useState<string>();
+  const [channelChoice, setChannelChoice] = useState<Channel>();
   const [frequency, setFrequency] = useState("IMMEDIATE");
-  const usable = (value: string) => providers[value] && (value !== "EMAIL" || emailVerified);
-  const channelIds = Object.keys(labels.channelNames);
-  const channel = channelChoice ?? channelIds.find(usable) ?? channelIds[0];
+  const channelIds = Object.keys(labels.channelNames) as Channel[];
+  const channel = channelChoice ?? defaultChannel;
   const batch = {
     festivalIds: saved.festivals
       .map(({ id }) => id)
@@ -206,7 +209,7 @@ export function SavedAlerts({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            send("PUT", batch);
+            send("PUT", batch, channel);
           }}
         >
           <Choices
@@ -235,7 +238,7 @@ export function SavedAlerts({
           <div className="playlistActions">
             <label>
               {labels.channel}
-              <select value={channel} onChange={(e) => setChannelChoice(e.target.value)}>
+              <select value={channel} onChange={(e) => setChannelChoice(e.target.value as Channel)}>
                 {channelIds.map((id) => (
                   <option key={id} value={id} disabled={!providers[id]}>
                     {labels.channelNames[id]}
@@ -262,9 +265,7 @@ export function SavedAlerts({
               total,
             )}
             {!!existing && ` ${t.existing(existing, labels.frequencyNames[frequency])}`}
-            {total > maxBatchAlerts && ` ${t.limit}`}
-            {!usable(channel) &&
-              ` ${providers[channel] ? labels.emailUnverified : labels.providerUnavailable}`}
+            {total > maxBatchAlerts && ` ${t.limit}`} {channelHint(channel)}
           </p>
           <button
             className="primaryButton"

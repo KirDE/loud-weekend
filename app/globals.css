@@ -118,6 +118,11 @@
   border: 1px solid var(--line);
 }
 
+.notificationForm > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .notificationPage label {
   display: grid;
   gap: 7px;
