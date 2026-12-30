@@ -2007,7 +2007,7 @@ for (const billed of ["headliners", "lineup"] as const) {
         "Object.keys(roles).slice(0,5)",
         'Object.keys(roles).filter(field=>field!=="status")',
       );
-    if (billed === "lineup")
+    if (billed === "lineup") {
       await db.lineupEntry.create({
         data: {
           edition: { connect: { id: edition.id } },
@@ -2016,6 +2016,12 @@ for (const billed of ["headliners", "lineup"] as const) {
           position: 0,
         },
       });
+      // The further act ends this record, and the receipt must stay valid.
+      await db.festivalEdition.update({
+        where: { id: edition.id },
+        data: { completeness: "COMPLETE" },
+      });
+    }
     const { targetFor } = await reviewCompleteProgram(
       fixture,
       { binding, recipe },
@@ -2049,6 +2055,7 @@ for (const billed of ["headliners", "lineup"] as const) {
       await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 }),
       approved,
     );
+    assert.equal((await baseline()).completeness, "PARTIAL");
     const [{ evidence }] = ready.additions;
     assert.equal(evidence.sourceUrl, origin + artistsPath);
     const [note, ...others] = await db.editionProvenance.findMany({
