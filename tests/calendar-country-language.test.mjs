@@ -37,14 +37,18 @@ const pages = [
   [1, h(FestivalEditionContent, { item: edition })],
   [1, h(SeasonCalendar, { year: 2027, items: [edition] })],
 ];
-const location = (ics) => ics.match(/^LOCATION:(.*)\r$/m)[1];
+/** The value of a line without its folds. */
+const read = (ics, name) =>
+  ics.replaceAll("\r\n ", "").match(new RegExp(`^${name}:(.*)\\r$`, "m"))[1];
+const location = (ics) => read(ics, "LOCATION");
 
-for (const [language, country] of [
-  ["en", "Germany"],
-  ["de", "Deutschland"],
-  ["ru", "Германия"],
+for (const [language, country, information] of [
+  ["en", "Germany", "Official information"],
+  ["de", "Deutschland", "Offizielle Informationen"],
+  ["ru", "Германия", "Официальная информация"],
 ]) {
-  test(`calendar downloads and links name the country in the page language (${language})`, () => {
+  test(`calendar downloads and links are in the page language (${language})`, () => {
+    const details = `${information}: ${festival.officialUrl}`;
     for (const [count, page] of pages) {
       const html = renderToStaticMarkup(
         h(
@@ -54,18 +58,22 @@ for (const [language, country] of [
         ),
       );
       const files = [...html.matchAll(/href="data:text\/calendar;charset=utf-8,([^"]+)"/g)];
+      const texts = files.map(([, ics]) => decodeURIComponent(ics));
+      assert.deepEqual(texts.map(location), Array(count).fill(`Sample City\\, ${country}`));
       assert.deepEqual(
-        files.map(([, ics]) => location(decodeURIComponent(ics))),
-        Array(count).fill(`Sample City\\, ${country}`),
+        texts.map((ics) => read(ics, "DESCRIPTION")),
+        Array(count).fill(details),
       );
     }
     const google = new URL(calendarUrls(festival, language).google);
     assert.equal(google.searchParams.get("location"), `Sample City, ${country}`);
+    assert.equal(google.searchParams.get("details"), details);
   });
 }
 
 test("the stored country stays without a page language or a known country code", () => {
   assert.equal(location(calendarFile([festival])), "Sample City\\, Germany");
+  assert.match(read(calendarFile([festival]), "DESCRIPTION"), /^Official information: /);
   for (const countryCode of [undefined, "", "XX"]) {
     const item = { ...festival, countryCode };
     assert.equal(location(calendarFile([item], "de")), "Sample City\\, Germany");

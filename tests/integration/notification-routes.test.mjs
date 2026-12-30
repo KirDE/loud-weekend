@@ -213,6 +213,7 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   assert.equal(providerCalls.length, 1);
   assert.equal(providerCalls[0].body.kind, "email-verification");
   assert.equal(providerCalls[0].body.to, "notify@example.com");
+  assert.equal(providerCalls[0].body.subject, "Verify your Loud Weekend email");
   const confirmationUrl = mailedLink();
   const storedToken = await db.emailVerificationToken.findFirstOrThrow({
     where: { userId: user.id },
@@ -446,6 +447,35 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     providerCalls.slice(callsBeforeSkip).some((call) => call.key === skipped.id),
     false,
   );
+});
+
+test("the confirmation mail is in the language of the account", async () => {
+  providerStatus = 200;
+  for (const [language, subject, text] of [
+    [
+      "de",
+      "Bestätige deine E-Mail-Adresse für Loud Weekend",
+      "Bestätige diese Adresse innerhalb von 30 Minuten:",
+    ],
+    [
+      "ru",
+      "Подтвердите адрес почты для Loud Weekend",
+      "Подтвердите этот адрес в течение 30 минут:",
+    ],
+  ]) {
+    const client = new Client();
+    const email = `mail-${language}@example.test`;
+    const account = { email, password: "correct horse battery staple" };
+    assert.equal((await client.json("/api/auth/register", "POST", account)).status, 201);
+    await db.user.update({ where: { email }, data: { language } });
+    const requested = await client.json("/api/auth/email-verification/request", "POST", {});
+    assert.equal(requested.status, 202);
+    const { body } = providerCalls.at(-1);
+    assert.deepEqual([body.to, body.subject], [email, subject]);
+    assert.equal(body.text, `${text} ${mailedLink()}`);
+    const token = new URLSearchParams(mailedLink().hash.slice(1)).get("token");
+    assert.equal((await client.json(confirmPath, "POST", { token })).status, 200);
+  }
 });
 
 test("a silent mail relay ends the request, and a link that arrives later still works", async () => {

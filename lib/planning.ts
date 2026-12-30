@@ -14,6 +14,7 @@ import {
   type Coordinates,
 } from "./festival-discovery.ts";
 import { announcedArtists } from "./festival-lineup.ts";
+import type { Language } from "./language-preference.ts";
 
 export function festivalArtists(item: Festival) {
   return new Set(announcedArtists(item).map((artist) => artist.toLocaleLowerCase()));
@@ -216,7 +217,7 @@ function calendarStamp(value: string | undefined, generatedAt: Date) {
 }
 
 /** The country follows the page language; the subscription feed has none and keeps the stored name. */
-function calendarLocation(language?: string) {
+function calendarLocation(language?: Language) {
   const regions =
     language && new Intl.DisplayNames([language], { type: "region", fallback: "none" });
   return ({ city, country, countryCode }: CalendarEvent) => {
@@ -225,9 +226,17 @@ function calendarLocation(language?: string) {
   };
 }
 
+const officialInformation = {
+  en: "Official information",
+  de: "Offizielle Informationen",
+  ru: "Официальная информация",
+};
+const calendarDetails = ({ officialUrl }: CalendarEvent, language: Language = "en") =>
+  `${officialInformation[language]}: ${officialUrl}`;
+
 export function calendarFile(
   items: readonly CalendarEvent[],
-  language?: string,
+  language?: Language,
   generatedAt = new Date(),
 ) {
   const locationOf = calendarLocation(language);
@@ -249,7 +258,7 @@ export function calendarFile(
       `DTEND;VALUE=DATE:${dates.end}`,
       `SUMMARY:${escapeIcs(item.name)}`,
       `LOCATION:${escapeIcs(locationOf(item))}`,
-      `DESCRIPTION:${escapeIcs(`Official information: ${item.officialUrl}`)}`,
+      `DESCRIPTION:${escapeIcs(calendarDetails(item, language))}`,
       `URL:${item.officialUrl.replace(/\r|\n/g, "")}`,
       "END:VEVENT",
     ];
@@ -268,16 +277,15 @@ export function calendarFile(
     .join("\r\n");
 }
 
-export function calendarUrls(item: Festival, language?: string) {
+export function calendarUrls(item: Festival, language?: Language) {
   const range = calendarDates(item);
   if (!range) return null;
   const dates = `${range.start}/${range.end}`;
-  const details = `Official information: ${item.officialUrl}`;
   const query = new URLSearchParams({
     action: "TEMPLATE",
     text: item.name,
     dates,
-    details,
+    details: calendarDetails(item, language),
     location: calendarLocation(language)(item),
   });
   return {

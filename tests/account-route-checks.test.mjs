@@ -40,6 +40,7 @@ async function account(path, createUser = async ({ data }) => ({ id: "synthetic"
     "@/lib/new-password": newPassword,
     "@/lib/notification-providers": {},
     "@/lib/password-attempts": passwordAttempts,
+    "@/lib/request-language": {},
     "@/lib/request-origin": { rejectUntrustedOrigin },
     bcryptjs: { hash: async () => "synthetic hash", compare: async () => false },
     zod: require("zod"),
