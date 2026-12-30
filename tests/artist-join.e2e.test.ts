@@ -338,6 +338,42 @@ test("two records of one act become one, and nothing that names the old one is l
   assert.equal(separate.slug, `${from.slug}-2`);
 });
 
+test("of two links to one site or network, a join keeps a working one, then a reviewed one", async () => {
+  const works = { verified: true, automatic: false, withdrawnReason: null };
+  const automatic = { ...works, automatic: true };
+  const gone = { ...works, withdrawnReason: "gone" };
+  for (const [old, present, stays] of [
+    [works, automatic, "old"],
+    [automatic, works, "new"],
+    [works, works, "new"],
+    [automatic, automatic, "new"],
+    [gone, automatic, "new"],
+    [automatic, gone, "old"],
+    [gone, { ...gone, automatic: true }, "old"],
+  ] as const) {
+    const withSite = (name: string, link: typeof old) =>
+      createArtist(name, {
+        links: {
+          create: {
+            label: "Official site",
+            source: "official",
+            url: `https://${name}.example/`,
+            ...link,
+          },
+        },
+      });
+    await withSite("old", old);
+    const { id } = await withSite("new", present);
+    await joinArtists(db, input, true);
+    const links = await db.artistLink.findMany({ where: { artistId: id } });
+    assert.deepEqual(
+      links.map(({ url, automatic }) => [url, automatic]),
+      [[`https://${stays}.example/`, (stays === "old" ? old : present).automatic]],
+    );
+    await removeFixtures();
+  }
+});
+
 test("a song list survives a join only if it was made under all rules", async () => {
   const [ruledAt, before, after] = [2, 1, 3].map((day) => new Date(Date.UTC(2026, 11, day)));
   const songs = (checkedAt: Date) => ({

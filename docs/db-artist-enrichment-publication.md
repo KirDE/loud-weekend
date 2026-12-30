@@ -98,10 +98,12 @@ artist into another one, its answer has another ID: the automatic links leave th
 corrected.
 
 The rule never changes an editorial decision. If an editor has queued, approved or rejected the website of an
-artist or a profile on one network, the rule leaves that website or network alone. An approved link stays
-approved, but the page leaves it out while the address is `gone` or `foreign`, and a withdrawn website is no
-source for a biography or a profile. To replace a wrong automatic website, submit the right one in the artist
-editor. Correct a wrong automatic profile in MusicBrainz or Wikidata.
+artist or a profile on one network, the rule leaves that website or network alone. This also counts for decisions
+about a record that was later [joined](../README.md#two-records-for-one-act) into the artist. If the artist
+already shows the rejected address as an automatic link, that link leaves the page and waits for the review. An
+approved link stays approved, but the page leaves it out while the address is `gone` or `foreign`, and a withdrawn
+website is no source for a biography or a profile. To replace a wrong automatic website, submit the right one in the
+artist editor. Correct a wrong automatic profile in MusicBrainz or Wikidata.
 
 Each change has the audit entry `ARTIST_LINK_PUBLICATION` with the addresses of both sources and the answers.
 
