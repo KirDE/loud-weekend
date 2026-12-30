@@ -41,9 +41,13 @@ up to five minutes late, because pages
 | Review rejected or superseded | No |
 | Page about another edition, holding page or no evidence | No |
 | Failed, blocked or deferred | No |
+| Approved [notice of a pause](design/festival-hiatus-display.md) | Only for the dates on the festival and home pages |
 
 A source whose runs all wait for a review therefore becomes overdue. Attempts of the retired importer count only
 by the first row.
+
+The page of a paused festival names the time of its approved notice, or of a later check. Later runs that read the
+same notice do not change this time. The home page names the newest date of all current editions.
 
 ## Lineup pages
 
