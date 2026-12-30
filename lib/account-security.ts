@@ -9,6 +9,18 @@ type Session = NonNullable<Awaited<ReturnType<typeof currentSession>>>;
 
 class NoSignInMethodLeft extends Error {}
 
+/**
+ * Ends every session of the user but this one, and push in every browser but the one with this endpoint.
+ * A browser that is signed out must not go on showing the alerts of the account.
+ */
+export const signOutOthers = (sessionId: string, pushEndpoint = "") =>
+  ({
+    sessions: { deleteMany: { id: { not: sessionId } } },
+    notificationSubscriptions: {
+      deleteMany: { channel: "WEB_PUSH", endpoint: { not: pushEndpoint } },
+    },
+  }) satisfies Prisma.UserUpdateInput;
+
 /** Refuses a session that is too old to change how the account signs in. */
 export function refuseOldSession(session: Pick<Session, "createdAt">) {
   return session.createdAt < recentSignInCutoff()

@@ -740,3 +740,59 @@ test("a browser that two accounts enable at the same time belongs to one of them
     assert.equal(await db.notificationSubscription.count({ where: { endpoint } }), 1, endpoint);
   }
 });
+
+test("browser push ends with the session of its browser", async () => {
+  const password = "correct horse battery staple";
+  const email = "ended-session@example.test";
+  const [client, neighbor] = [new Client(), new Client()];
+  await client.json("/api/auth/register", "POST", { email, password });
+  await neighbor.json("/api/auth/register", "POST", { email: `neighbor-${email}`, password });
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
+  const [here, elsewhere, neighbors] = ["here", "elsewhere", "neighbors"].map(
+    (name) => `https://fcm.googleapis.com/wp/${name}`,
+  );
+  const enroll = async (account, endpoint) => {
+    const subscription = { channel: "WEB_PUSH", endpoint, metadata };
+    const answer = await account.json("/api/notifications/subscriptions", "PUT", subscription);
+    assert.equal(answer.status, 200);
+  };
+  const { id: userId } = await db.user.findUniqueOrThrow({ where: { email } });
+  await db.notificationSubscription.create({
+    data: { userId, channel: "TELEGRAM", endpoint: "1002", confirmedAt: new Date() },
+  });
+  const stored = async (address) =>
+    (await db.notificationSubscription.findMany({ where: { user: { email: address } } }))
+      .map(({ endpoint }) => endpoint)
+      .sort();
+  await enroll(client, here);
+  await enroll(neighbor, neighbors);
+
+  for (const [path, method, body] of [
+    ["/api/auth/sessions", "DELETE", {}],
+    ["/api/auth/password", "PUT", { password }],
+  ]) {
+    await enroll(client, elsewhere);
+    const kept = { ...body, pushEndpoint: here };
+    assert.equal((await client.json(path, method, kept)).status, 204);
+    assert.deepEqual(await stored(email), ["1002", here], path);
+  }
+  await enroll(client, elsewhere);
+  const signOut = (body) => client.json("/api/auth/logout", "POST", body);
+  assert.equal((await signOut({ pushEndpoint: here })).status, 204);
+  assert.deepEqual(await stored(email), ["1002", elsewhere]);
+
+  // A browser without push, and an address that another account enabled.
+  for (const body of [undefined, { pushEndpoint: neighbors }]) {
+    await client.json("/api/auth/login", "POST", { email, password });
+    assert.equal((await signOut(body)).status, 204);
+    assert.equal((await client.json("/api/auth/me")).status, 401);
+  }
+  assert.deepEqual(await stored(email), ["1002", elsewhere]);
+  assert.deepEqual(await stored(`neighbor-${email}`), [neighbors]);
+
+  // This browser has no push, so every stored browser is another one.
+  await client.json("/api/auth/login", "POST", { email, password });
+  assert.equal((await client.json("/api/auth/sessions", "DELETE")).status, 204);
+  assert.deepEqual(await stored(email), ["1002"]);
+});

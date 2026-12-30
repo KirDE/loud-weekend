@@ -1,7 +1,12 @@
+import { z } from "zod";
+import { signOutOthers } from "@/lib/account-security";
 import { error } from "@/lib/api";
 import { currentSession } from "@/lib/auth";
+import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
+
+const input = z.object({ pushEndpoint: z.string().optional() });
 
 /** Signs out every other device. The session of this request stays. */
 export async function DELETE(request: Request) {
@@ -9,6 +14,10 @@ export async function DELETE(request: Request) {
   if (originError) return originError;
   const session = await currentSession();
   if (!session) return error("Authentication required.", 401);
-  await db.session.deleteMany({ where: { userId: session.userId, id: { not: session.id } } });
+  const { data } = input.safeParse(await readSmallJson(request));
+  await db.user.update({
+    where: { id: session.userId },
+    data: signOutOthers(session.id, data?.pushEndpoint),
+  });
   return new Response(null, { status: 204 });
 }

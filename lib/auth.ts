@@ -60,9 +60,21 @@ export async function currentUser() {
   };
 }
 
-export async function destroySession() {
+/** Also ends push in the browser with this endpoint, if the account of the session enabled it. */
+export async function destroySession(pushEndpoint?: string) {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (token) await db.session.deleteMany({ where: { tokenHash: sessionTokenHash(token) } });
+  if (token) {
+    const session = { tokenHash: sessionTokenHash(token) };
+    if (pushEndpoint)
+      await db.notificationSubscription.deleteMany({
+        where: {
+          channel: "WEB_PUSH",
+          endpoint: pushEndpoint,
+          user: { sessions: { some: session } },
+        },
+      });
+    await db.session.deleteMany({ where: session });
+  }
   jar.delete(SESSION_COOKIE);
 }

@@ -138,6 +138,18 @@ there is no single one, the announcements.
 `410` remove the subscription. The message is `SENT` when one browser has it and no other needs a retry, and `SKIPPED`
 when no browser is left. The push service keeps a message for up to seven days for a browser that is offline.
 
+**End.** Push in a browser ends when its session is ended on purpose. After the next sign-in, the user enables it again.
+
+- **Sign out** deletes the entry of this browser together with the session. The browser then unsubscribes and closes the
+  alerts that it still shows. It waits for its push service for at most three seconds.
+- **Sign out all other devices** and a new password delete the entries of all other browsers together with their
+  sessions. Telegram stays connected. A message that a push service already has can still arrive.
+- **Delete account** deletes all entries, and this browser unsubscribes.
+
+An expired session does not end push, because the user may still want the alerts. A browser without a session, or with
+another account that has no browser of its own, offers **Stop alerts in this browser** in the notification settings.
+This unsubscribes the browser, and the server removes the entry when the push service refuses the next message.
+
 ## Connect Telegram
 
 1. The user chooses **Connect Telegram** in the notification settings and gets a link to the bot.

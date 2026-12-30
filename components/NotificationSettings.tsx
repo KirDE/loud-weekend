@@ -6,6 +6,7 @@ import type { AlertCatalogue } from "@/lib/saved-alerts";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
 import { SavedAlerts } from "./SavedAlerts";
+import { StopBrowserPush } from "./StopBrowserPush";
 
 /** Only the types that a catalogue publication can create today; see docs/notifications.md. */
 const events = [
@@ -155,7 +156,8 @@ const copy: Record<string, Copy> = {
       "The browser blocks notifications from this site. Allow them in the browser's site settings and try again.",
     pushEnabled: "Browser push is enabled in this browser.",
     pushHelp:
-      "The message appears on this device, also when the site is closed. Enable every browser on its own. " +
+      "Until you sign out, the message appears on this device, also when the site is closed. " +
+      "Enable every browser on its own. " +
       "The push service of your browser delivers the encrypted message.",
     providerReady: "Provider ready",
     providerUnavailable: "Provider unavailable",
@@ -242,8 +244,9 @@ const copy: Record<string, Copy> = {
       "des Browsers und versuche es erneut.",
     pushEnabled: "Browser-Push ist in diesem Browser aktiv.",
     pushHelp:
-      "Die Nachricht erscheint auf diesem Gerät, auch wenn die Website geschlossen ist. Aktiviere jeden Browser " +
-      "einzeln. Der Push-Dienst deines Browsers stellt die verschlüsselte Nachricht zu.",
+      "Bis du dich abmeldest, erscheint die Nachricht auf diesem Gerät, auch wenn die Website geschlossen ist. " +
+      "Aktiviere jeden Browser einzeln. " +
+      "Der Push-Dienst deines Browsers stellt die verschlüsselte Nachricht zu.",
     providerReady: "Anbieter bereit",
     providerUnavailable: "Anbieter nicht verfügbar",
     attempts: "Versuch(e)",
@@ -328,7 +331,8 @@ const copy: Record<string, Copy> = {
       "и попробуйте ещё раз.",
     pushEnabled: "Push-уведомления включены в этом браузере.",
     pushHelp:
-      "Сообщение появится на этом устройстве, даже если сайт закрыт. Каждый браузер включается отдельно. " +
+      "Пока вы не выйдете из аккаунта, сообщения появляются на этом устройстве, даже если сайт закрыт. " +
+      "Каждый браузер включается отдельно. " +
       "Зашифрованное сообщение доставляет push-служба вашего браузера.",
     providerReady: "Провайдер готов",
     providerUnavailable: "Провайдер недоступен",
@@ -571,6 +575,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       <section className="notificationPage">
         <h1>{t.title}</h1>
         <p role="alert">{t.signIn}</p>
+        <StopBrowserPush />
       </section>
     );
   return (
@@ -791,6 +796,9 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           >
             {t.webpush}
           </button>
+          {providers.WEB_PUSH && !subscriptions.some((s) => s.channel === "WEB_PUSH") && (
+            <StopBrowserPush />
+          )}
         </section>
         <section>
           <h2>{t.health}</h2>
