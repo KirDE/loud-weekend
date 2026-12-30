@@ -5,6 +5,8 @@ import {
   introduction,
   settledRevision,
 } from "../lib/catalog/artist-media-sources.ts";
+import type { Language } from "../lib/language-preference.ts";
+import { wikimediaRequests } from "../lib/catalog/wikimedia-requests.ts";
 import {
   articleAnswer,
   commonsAnswer,
@@ -71,7 +73,7 @@ test("a picture needs a free licence and everything that this licence asks us to
 
 test("an article gives its newest revision that stood for a day", () => {
   const read = (...input: Parameters<typeof articleAnswer>) =>
-    settledRevision(articleAnswer(...input), "Q1", now);
+    settledRevision(articleAnswer(...input), "en", "Q1", now);
   const old = [7, "2027-01-02T00:00:00Z"] as const;
   assert.deepEqual(read("Q1", [[9, "2027-01-10T00:00:00Z"], old]), { title: "Band", revision: 9 });
   // Changed today, and corrected within an hour on the day before.
@@ -89,9 +91,37 @@ test("an article gives its newest revision that stood for a day", () => {
   assert.equal(read("Q1", [old], { disambiguation: "" }), null);
 });
 
+test("a German article does not give a revision that waits for its review", async () => {
+  type Revision = readonly [id: number, timestamp: string];
+  const corrected: Revision = [12, "2027-01-15T10:00:00Z"];
+  const waiting: Revision = [9, "2027-01-10T00:00:00Z"];
+  const old: Revision = [7, "2027-01-02T00:00:00Z"];
+  const read = (language: Language, reviewed: number[], revisions = [waiting, old]) =>
+    settledRevision(articleAnswer("Q1", revisions, {}, reviewed), language, "Q1", now)?.revision;
+  assert.equal(read("de", [7]), 7);
+  // The last reviewed revision can be older than all listed ones.
+  assert.equal(read("de", [3]), 3);
+  assert.equal(read("de", [9, 7]), 9);
+  assert.equal(read("de", []), 9);
+  assert.deepEqual([read("en", [7]), read("ru", [7])], [9, 9]);
+  // Somebody has just corrected the waiting edit.
+  assert.equal(read("de", [12, 7], [corrected, waiting, old]), 7);
+  assert.equal(read("de", [12], [corrected, waiting, old]), undefined);
+
+  let request = "";
+  const send = async (url: string) => {
+    request = url;
+    return Response.json({});
+  };
+  await wikimediaRequests(send).fetchArticle("de", "Band");
+  for (const name of ["prop", "rvprop"])
+    assert.ok(new URL(request).searchParams.get(name)?.split("|").includes("flagged"), name);
+});
+
+const read = (html: string, language: Language = "en") =>
+  introduction(introductionAnswer(html), language);
+
 test("an introduction is plain text that ends with a sentence", () => {
-  const read = (html: string, language: "en" | "de" | "ru" = "en") =>
-    introduction(introductionAnswer(html), language);
   assert.equal(
     read(
       `<div role="note"><p>Not to be confused with X.</p></div><table><tr><td><p>Box</p></td></tr></table>
@@ -115,4 +145,39 @@ test("an introduction is plain text that ends with a sentence", () => {
   assert.equal(read(`<p>${sentence.repeat(5)}</p>`), sentence.repeat(2).trim());
   assert.equal(read("<p>A band.</p>"), null);
   assert.equal(read("<p>This article is only a list with the following members of it:</p>"), null);
+});
+
+test("an introduction does not break off within its last sentence", () => {
+  const filler = `Die Band spielt ${"sehr ".repeat(75)}lange Lieder.`;
+  const rest = `${"und noch viel mehr ".repeat(8)}bis heute.`;
+  const endings: [Language, string][] = [
+    ["de", "Am 24. November 2007 erschien ein Album"],
+    ["de", "Sie erhielt den Preis bzw. Titel"],
+    ["de", "Sie spielt u. a. Metal"],
+    ["en", "Ten albums reached the charts (including 1989's Dr. Feelgood)"],
+    ["en", "The song topped the Billboard U.S. Mainstream Rock chart"],
+    ["en", "It was their first No. 1 Billboard hit"],
+    ["en", "One song reached the charts (as No Words! It was in 1977)"],
+    ["en", "They toured with Panic! at the Disco"],
+    ["en", "They released Whipped! (1992)"],
+    ["en", "They released No Helmets...Just Balls"],
+    ["ru", "Группа играла в театре им. Ленина"],
+  ];
+  for (const [language, ending] of endings) {
+    assert.equal(read(`<p>${filler} ${ending} ${rest}</p>`, language), filler, ending);
+    // The complete sentence stays when it fits.
+    assert.equal(read(`<p>${ending} ${rest}</p>`, language), `${ending} ${rest}`);
+  }
+  const complete: [Language, string][] = [
+    ["de", "Sie besteht seit 1999."],
+    ["de", "Sie spielt EDM."],
+    ["de", "Ein Lied kam auf Platz 1."],
+    ["en", "It began in the 1980s."],
+    ["ru", "Группа известна с 90-х."],
+  ];
+  for (const [language, ending] of complete)
+    assert.equal(
+      read(`<p>${filler} ${ending} Danach ${rest}</p>`, language),
+      `${filler} ${ending}`,
+    );
 });

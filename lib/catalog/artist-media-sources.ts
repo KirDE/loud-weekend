@@ -103,8 +103,16 @@ const articleAnswer = z.object({
           .object({ wikibase_item: z.string().optional(), disambiguation: z.string().optional() })
           .optional(),
         revisions: z
-          .array(z.object({ revid: z.number(), timestamp: z.string(), tags: z.array(z.string()) }))
+          .array(
+            z.object({
+              revid: z.number(),
+              timestamp: z.string(),
+              tags: z.array(z.string()),
+              flagged: z.object({}).optional(),
+            }),
+          )
           .optional(),
+        flagged: z.object({ stable_revid: z.number() }).optional(),
       }),
     ),
   }),
@@ -112,14 +120,20 @@ const articleAnswer = z.object({
 
 /**
  * The newest revision of an article that stood for a day and was not taken back later, so that the page does
- * not copy vandalism. `null`: this is not an article about the artist. `undefined`: no such revision was listed.
+ * not copy vandalism. The German Wikipedia hides an edit of a new or unregistered author until somebody has
+ * reviewed it, so only the reviewed revisions of a German article count.
+ * `null`: this is not an article about the artist. `undefined`: no such revision was listed.
  */
-export function settledRevision(answer: unknown, item: string, now: Date) {
+export function settledRevision(answer: unknown, language: Language, item: string, now: Date) {
   const [page] = articleAnswer.parse(answer).query.pages;
   const { wikibase_item, disambiguation } = page?.pageprops ?? {};
   if (!page || page.missing || wikibase_item !== item || disambiguation !== undefined) return null;
+  const review = language === "de" ? page.flagged : undefined;
+  const revisions = page.revisions?.filter(({ flagged }) => flagged || !review) ?? [];
+  // Every listed edit waits for its review.
+  if (review && !revisions.length) return { title: page.title, revision: review.stable_revid };
   let replacedAt = now.getTime();
-  for (const { revid, timestamp, tags } of page.revisions ?? []) {
+  for (const { revid, timestamp, tags } of revisions) {
     const writtenAt = Date.parse(timestamp);
     if (replacedAt - writtenAt >= settledMs && !tags.includes("mw-reverted"))
       return { title: page.title, revision: revid };
@@ -133,6 +147,33 @@ const minIntroduction = 40;
 const hiddenParts =
   "sup,style,script,table,.reference,.noprint,.mw-editsection,.IPA,.ext-phonos,.geo-nondefault,[role=note]," +
   "[style*='display:none'],[style*='display: none']";
+
+/**
+ * A full stop after one of these belongs to an abbreviation. A single letter stands for "U.S.", "u. a." or "г.",
+ * but "1980s." and "90-х." can end a sentence.
+ */
+const abbreviation = /(?<![\p{L}\d][-'’]?)(?:\p{L}|Dr|St|Mr|Mrs|Jr|No|vs|bzw|ca|им)\.\s*$/u;
+/** The day of a date and other ordinal numbers. A place in the charts can end a sentence. */
+const germanOrdinal = /(?<!\d|Platz )\d{1,2}\.\s*$/;
+
+/** Intl.Segmenter alone also ends a sentence within "Dr. Feelgood", "24. November" or "Panic! at the Disco". */
+function sentences(text: string, language: Language) {
+  const result: string[] = [];
+  const segments = new Intl.Segmenter(language, { granularity: "sentence" }).segment(text);
+  for (const { segment } of segments) {
+    const last = result.at(-1);
+    const continues =
+      last !== undefined &&
+      (!/\s$/.test(last) ||
+        /^[(\p{Ll}]/u.test(segment) ||
+        abbreviation.test(last) ||
+        (language === "de" && germanOrdinal.test(last)) ||
+        last.split("(").length > last.split(")").length);
+    if (continues) result[result.length - 1] += segment;
+    else result.push(segment);
+  }
+  return result;
+}
 
 /** The first complete sentences of an article as plain text, or null if they are too short to be useful. */
 export function introduction(answer: unknown, language: Language) {
@@ -152,11 +193,9 @@ export function introduction(answer: unknown, language: Language) {
     .replace(/\s+([,.;:!?])/g, "$1")
     .trim();
   let result = "";
-  for (const { segment } of new Intl.Segmenter(language, { granularity: "sentence" }).segment(
-    text,
-  )) {
-    if (result && (result + segment).trim().length > maxIntroduction) break;
-    result += segment;
+  for (const sentence of sentences(text, language)) {
+    if (result && (result + sentence).trim().length > maxIntroduction) break;
+    result += sentence;
   }
   result = result.trim();
   const complete = /[.!?…]["»“”)]?$/u.test(result);

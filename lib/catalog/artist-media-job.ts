@@ -165,7 +165,8 @@ async function readTexts(
   const texts: ArtistMedia["texts"] = {};
   for (const language of supportedLanguages) {
     const title = article(language);
-    const settled = title && settledRevision(await fetchArticle(language, title), item, now);
+    const settled =
+      title && settledRevision(await fetchArticle(language, title), language, item, now);
     if (settled === undefined) continue;
     const text =
       settled && introduction(await fetchIntroduction(language, settled.revision), language);
