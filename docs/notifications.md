@@ -213,9 +213,11 @@ the delivery becomes `FAILED` only after 29 attempts, about 24 hours after the f
 message, which becomes `FAILED` if this was at least the fifth attempt; earlier outage attempts count too. `Retry-After`
 extends each wait, up to 24 hours.
 
-After `429` or an outage answer with `Retry-After`, the rest of that channel's batch waits as well: for the requested
-time, at least one second, or for ten seconds if a `429` names no time. The run continues after a wait that fits into its
-200 seconds. Otherwise it ends for that channel, and the rest becomes due when the wait is over.
+After `429` or an outage answer with `Retry-After`, the other messages for this provider wait as well: for the requested
+time, at least one second, or for ten seconds if a `429` names no time. A run waits if that fits into its 200 seconds.
+Otherwise the messages become due when the wait is over. For email and Telegram this ends the run of the channel. Each
+[push service](#browser-push) is a provider of its own, and the run goes on with the browsers of the others. An account
+with browsers of several services gets the message there now and on the paused one after the wait.
 
 A run handles the channels at the same time. Each channel has its own batch, up to the requested number of messages,
 and stops after 200 seconds, so a silent provider does not delay the other channels. Deliveries that a run did not

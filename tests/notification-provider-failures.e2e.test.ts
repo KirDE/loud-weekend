@@ -228,6 +228,84 @@ test("a message for two browsers waits for the service that asks for the longest
   assert.ok(waiting.nextAttemptAt!.getTime() >= before + 3_600_000);
 });
 
+test("a push service that asks for a pause does not hold up the browsers of the others", async (t) => {
+  await queue(1);
+  process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
+  const p256dh = createECDH("prime256v1").generateKeys("base64url");
+  const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
+  const mozilla = "https://updates.push.services.mozilla.com/wpush/";
+  const google = "https://fcm.googleapis.com/wp/";
+  const asksToWait = (status: number, seconds: string) =>
+    new Response(null, { status, headers: { "retry-after": seconds } });
+  // The last answer of Mozilla stays.
+  let answers = [asksToWait(503, "7200")];
+  let asked: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    asked.push(url);
+    if (url.startsWith(google)) return new Response();
+    return answers.length > 1 ? answers.shift() : answers[0];
+  });
+  const removeUsers = () => db.user.deleteMany({ where: { email: { startsWith: prefix } } });
+  await removeUsers();
+  t.after(removeUsers);
+  const [{ id, eventId }] = await alerts();
+  await db.notificationDelivery.delete({ where: { id } });
+  const browsers = {
+    first: [mozilla],
+    other: [google],
+    second: [mozilla],
+    both: [mozilla, google],
+  };
+  for (const [index, [name, services]] of Object.entries(browsers).entries())
+    await db.user.create({
+      data: {
+        email: `${prefix}${name}@example.test`,
+        notificationPreferences: {
+          create: { eventType: "ARTIST_ADDED", channel: "WEB_PUSH", activatedAt: new Date(0) },
+        },
+        notificationSubscriptions: {
+          create: services.map((service) => ({
+            channel: "WEB_PUSH",
+            endpoint: service + name,
+            metadata,
+          })),
+        },
+        notificationDeliveries: {
+          create: {
+            eventId,
+            channel: "WEB_PUSH",
+            frequency: "IMMEDIATE",
+            createdAt: new Date(index),
+          },
+        },
+      },
+    });
+
+  let before = Date.now();
+  assert.deepEqual(await dispatch(), ["retry", "sent", "retry"]);
+  assert.deepEqual(asked, [`${mozilla}first`, `${google}other`, `${google}both`]);
+  const states = await alerts();
+  assert.deepEqual(
+    states.map((alert) => [alert.status, alert.attempts, alert.deliveredTo.length]),
+    [
+      ["PENDING", 1, 0],
+      ["SENT", 1, 1],
+      ["PENDING", 0, 0],
+      ["PENDING", 1, 1],
+    ],
+  );
+  for (const { status, nextAttemptAt } of states)
+    assert.ok(status === "SENT" || nextAttemptAt!.getTime() >= before + 7_200_000);
+
+  // The run waits for a short pause, and the browser that has the message is not asked again.
+  answers = [asksToWait(429, "1"), new Response()];
+  asked = [];
+  before = Date.now();
+  assert.deepEqual(await dispatch(), ["retry", "sent", "sent"]);
+  assert.deepEqual(asked, [`${mozilla}first`, `${mozilla}second`, `${mozilla}both`]);
+  assert.ok(Date.now() - before >= 1000);
+});
+
 test("a wrong provider URL is not repeated in the stored error", async () => {
   for (const [url, error] of [
     ["http://relay:hidden-value@127.0.0.1/email", "Email provider is not configured"],

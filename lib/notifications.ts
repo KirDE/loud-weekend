@@ -276,16 +276,34 @@ async function dispatchChannel(
       status: NotificationStatus.SKIPPED,
       lastError: skipReasons[reason],
     });
-  let pauseUntil: Date | undefined;
+  /** Deliveries that this run does not reach go back to the queue without a counted attempt. */
+  const release = (nextAttemptAt?: Date, ids?: string[]) =>
+    db.notificationDelivery.updateMany({
+      where: { claimToken, id: ids && { in: ids } },
+      data: {
+        status: NotificationStatus.PENDING,
+        nextAttemptAt,
+        claimToken: null,
+        claimedAt: null,
+      },
+    });
   // Finish before dispatch-production.sh gives up after 240 seconds, even when a provider is silent.
   const stopAt = Date.now() + 200_000;
+  /** When a provider that asked to slow down may get the next request. */
+  const pauses = new Map<string, Date>();
+  /** The browsers of a batch use independent push services. Email and Telegram have one provider each. */
+  const providerOf = ({ endpoint }: Recipient) =>
+    channel === NotificationChannel.WEB_PUSH ? (URL.parse(endpoint)?.host ?? endpoint) : channel;
+  /** Waits for a pause that ends within this run. Returns the end of a longer one. */
+  const waitForPause = async (provider: string) => {
+    const until = pauses.get(provider);
+    if (!until || until.getTime() >= stopAt) return until;
+    // An ordinary rate limit must not cost the rest of the batch a whole timer interval.
+    await sleep(Math.max(until.getTime() - Date.now(), 0));
+    pauses.delete(provider);
+  };
   for (const { ids: claimed } of messages) {
-    if (pauseUntil && pauseUntil.getTime() < stopAt) {
-      // An ordinary rate limit must not cost the rest of the batch a whole timer interval.
-      await sleep(pauseUntil.getTime() - Date.now());
-      pauseUntil = undefined;
-    }
-    if (pauseUntil || Date.now() >= stopAt) break;
+    if ((await waitForPause(channel)) || Date.now() >= stopAt) break;
     const deliveries = await db.notificationDelivery.findMany({
       where: { id: { in: claimed }, claimToken },
       include: {
@@ -298,6 +316,38 @@ async function dispatchChannel(
     const { userId, user } = deliveries[0];
     if (channel === NotificationChannel.EMAIL && !user.emailVerifiedAt) {
       await skip(claimed, "emailUnverified");
+      continue;
+    }
+    // Loaded with the deliveries, every change would carry its own copy of all rows of its user.
+    const recipients: Recipient[] =
+      channel === NotificationChannel.EMAIL
+        ? [{ endpoint: user.email }]
+        : await db.notificationSubscription.findMany({
+            where: {
+              userId,
+              channel,
+              enabled: true,
+              ...(channel === NotificationChannel.TELEGRAM && {
+                confirmedAt: { not: null },
+              }),
+            },
+            orderBy: { updatedAt: "desc" },
+            // Every browser gets the message, but an account has only one chat.
+            take: channel === NotificationChannel.WEB_PUSH ? maxSubscriptions : 1,
+            select: { id: true, endpoint: true, metadata: true },
+          });
+    // After a partial failure, a browser that has the message does not get it again.
+    const missing = recipients.filter(
+      ({ id }) => !id || !deliveries.every(({ deliveredTo }) => deliveredTo.includes(id)),
+    );
+    // A push service that asked for a long pause does not hold up the browsers of the other ones.
+    const paused = new Map<Recipient, Date>();
+    for (const recipient of missing) {
+      const until = await waitForPause(providerOf(recipient));
+      if (until) paused.set(recipient, until);
+    }
+    if (paused.size && paused.size === missing.length) {
+      await release(latest([...paused.values()]), claimed);
       continue;
     }
     const followed: typeof deliveries = [];
@@ -323,24 +373,6 @@ async function dispatchChannel(
     }
     if (!followed.length) continue;
     const ids = followed.map((delivery) => delivery.id);
-    // Loaded with the deliveries, every change would carry its own copy of all rows of its user.
-    const recipients: Recipient[] =
-      channel === NotificationChannel.EMAIL
-        ? [{ endpoint: user.email }]
-        : await db.notificationSubscription.findMany({
-            where: {
-              userId,
-              channel,
-              enabled: true,
-              ...(channel === NotificationChannel.TELEGRAM && {
-                confirmedAt: { not: null },
-              }),
-            },
-            orderBy: { updatedAt: "desc" },
-            // Every browser gets the message, but an account has only one chat.
-            take: channel === NotificationChannel.WEB_PUSH ? maxSubscriptions : 1,
-            select: { id: true, endpoint: true, metadata: true },
-          });
     if (!recipients.length) {
       await skip(ids, "noChannel");
       continue;
@@ -353,9 +385,7 @@ async function dispatchChannel(
       language,
     );
     const deliver = async (recipient: Recipient) => {
-      // After a partial failure, a browser that has the message does not get it again.
-      if (recipient.id && followed.every(({ deliveredTo }) => deliveredTo.includes(recipient.id!)))
-        return "sent";
+      if (!missing.includes(recipient)) return "sent";
       // A claim or a chat can disappear between loading the message and reaching its recipient.
       const current = await db.notificationDelivery.updateMany({
         where: {
@@ -383,29 +413,36 @@ async function dispatchChannel(
         });
       return "sent";
     };
-    const failures: ProviderError[] = [];
+    const failures: { provider: string; error: ProviderError }[] = [];
     const outcomes = await Promise.all(
-      recipients.map((recipient) =>
-        deliver(recipient).catch((cause) => {
-          failures.push(
-            cause instanceof ProviderError ? cause : new ProviderError("Provider request failed"),
-          );
-        }),
-      ),
+      recipients
+        .filter((recipient) => !paused.has(recipient))
+        .map((recipient) =>
+          deliver(recipient).catch((cause) => {
+            const error =
+              cause instanceof ProviderError ? cause : new ProviderError("Provider request failed");
+            failures.push({ provider: providerOf(recipient), error });
+          }),
+        ),
     );
     const reached = outcomes.includes("sent");
     const attempts = followed[0].attempts + 1;
+    const plans = failures.map(({ provider, error }) => {
+      const { pauseUntil, ...plan } = retryPlan(error, attempts);
+      if (pauseUntil) pauses.set(provider, latest([pauses.get(provider), pauseUntil])!);
+      return { error: error.message, ...plan };
+    });
+    for (const nextAttemptAt of paused.values())
+      plans.push({ error: "Provider asked to wait", exhausted: false, nextAttemptAt });
     // A browser with a temporary problem decides how long the message is tried again. The next attempt is for all
     // browsers without the message, so it waits for the service that asked for the longest time.
-    const plans = failures.map((failure) => ({ failure, ...retryPlan(failure, attempts) }));
     const plan = plans.find((item) => !item.exhausted) ?? plans[0];
-    pauseUntil = latest(plans.map((item) => item.pauseUntil));
     if (plan && !(reached && plan.exhausted))
       await finish(ids, plan.exhausted ? "failed" : "retry", {
         attempts,
         status: plan.exhausted ? NotificationStatus.FAILED : NotificationStatus.PENDING,
         nextAttemptAt: latest(plans.map((item) => item.nextAttemptAt)),
-        lastError: plan.failure.message,
+        lastError: plan.error,
       });
     else if (reached)
       await finish(ids, "sent", {
@@ -416,16 +453,7 @@ async function dispatchChannel(
       });
     else if (outcomes.includes("gone")) await skip(ids, "noChannel");
   }
-  // Deliveries this run did not reach go back to the queue without a counted attempt.
-  await db.notificationDelivery.updateMany({
-    where: { claimToken },
-    data: {
-      status: NotificationStatus.PENDING,
-      nextAttemptAt: pauseUntil,
-      claimToken: null,
-      claimedAt: null,
-    },
-  });
+  await release(pauses.get(channel));
   return results;
 }
 
