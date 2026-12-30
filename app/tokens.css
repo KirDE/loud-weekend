@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light;
+
+  --surface: #fff;
+  --solid: #171712;
+  --muted: #626058;
+  --ink: #171712;
+  --paper: #f2efe7;
+  --acid: #d7ff3f;
+  --orange: #ff5c35;
+  --accent-text-on-light: #ad3519;
+  --accent-text: var(--accent-text-on-light);
+  --status-success-text-on-light: #21623a;
+  --status-success-text: var(--status-success-text-on-light);
+  --status-error-text-on-light: #992c32;
+  --status-error-text: var(--status-error-text-on-light);
+  --line: #ccc8bc;
+  --soft: #e7e3d8;
+  --muted-on-acid: #55564d;
+  --notice: #fff0c2;
+  --field-line: #888;
+  --card-tint: rgb(255 255 255 / 9%);
+  --glow: rgb(215 255 63 / 70%);
+
+  /* On --solid, which is dark in both themes. */
+  --solid-translucent: rgb(23 23 18 / 96%);
+  --solid-glow: #574d10;
+  --on-solid: #fff;
+  --on-solid-nav: #d6d3ca;
+  --on-solid-date: #d0cdc4;
+  --on-solid-muted: #aaa79f;
+  --toggle-off: #5b5a53;
+
+  /* States with the same colours in both themes. */
+  --badge-confirmed: #e5ffc0;
+  --badge-confirmed-text: #356800;
+  --badge-safe: #dfffb8;
+  --badge-safe-text: #386800;
+  --badge-warning: #ffe0b7;
+  --badge-warning-text: #8b3700;
+  --timetable-alert: #9b2f1d;
+  --timetable-alert-text: #7c2113;
+  --approved: #579000;
+  --marker: #232320;
+  --marker-active: #883920;
+
+  /* 12, 13, 14, 18 and 20px at the default browser size. */
+  --text-xs: 0.75rem;
+  --text-s: 0.8125rem;
+  --text-m: 0.875rem;
+  --text-l: 1.125rem;
+  --text-xl: 1.25rem;
+
+  /* Gaps, margins and padding. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+
+  /* Corners. */
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 12px;
+  --radius-pill: 20px;
+  --radius-round: 50%;
+
+  /* These read --line and --ink here, not where they are used. A component that sets its own --line
+     must write its border in full. */
+  --border: 1px solid var(--line);
+  --border-strong: 3px solid var(--ink);
+  --shadow-block: 8px 8px 0 var(--ink);
+  --shadow-block-translucent: 8px 8px 0 rgb(0 0 0 / 18%);
+  --shadow-bar: 0 10px 30px rgb(0 0 0 / 16%);
+  --shadow-card: 0 15px 30px rgb(0 0 0 / 9%);
+
+  /* Every transition. Reduced motion turns them off in globals.css. */
+  --motion: 0.2s;
+}
+
+/* Before Chrome 122, Firefox 120 and Safari 17.4, ::backdrop does not inherit from :root. */
+:root,
+::backdrop {
+  --backdrop: rgb(0 0 0 / 65%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ink: #f2efe7;
+  --paper: #171815;
+  --surface: #23251f;
+  --soft: #2d3028;
+  --line: #53574b;
+  --muted: #babbb1;
+  --accent-text: #ff947a;
+  --status-success-text: #8ee6ae;
+  --status-error-text: #ff9e9e;
+  --notice: #423816;
+}

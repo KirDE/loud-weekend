@@ -4,6 +4,15 @@
   ],
   "rules": {
     "selector-class-pattern": "^[a-z][a-zA-Z0-9-]*$",
-    "font-family-name-quotes": "always-where-recommended"
-  }
+    "font-family-name-quotes": "always-where-recommended",
+    "color-named": "never",
+    "color-no-hex": true,
+    "function-disallowed-list": ["/^(rgb|hsl)a?$/", "/^(ok)?(lab|lch)$/", "hwb", "color"]
+  },
+  "overrides": [
+    {
+      "files": ["app/tokens.css"],
+      "rules": { "color-no-hex": null, "function-disallowed-list": null }
+    }
+  ]
 }

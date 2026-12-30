@@ -30,7 +30,8 @@ The Quality workflow runs independent jobs on pull requests and on pushes to `ma
   run several programs, each in a new QuickJS runtime. It replaces the process after a failed run. Runs on `main`,
   production and the tests of the sandbox itself start a new process for every program.
 - `release-tests`: build, container and archive checks, and a check of every language against a seeded disposable database.
-  It also limits [the size of the HTML](performance/catalogue-mobile.md#size-of-the-html) with a large catalogue.
+  It also limits [the size of the HTML and the style sheets](performance/catalogue-mobile.md#size-of-the-html)
+  with a large catalogue.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
   navigation and local plan persistence, locale preference, account sign-out and the admin role boundary.
   Tests use disposable fixtures, not production catalogue facts or provider calls. After applying migrations
@@ -60,6 +61,8 @@ without bypassing current-head checks.
   are allowed.
 - `lint:css` (also available as `csslint`): Stylelint with the standard modern-CSS rules. The obsolete `csslint`
   package cannot parse this application's custom properties; it is deliberately not used.
+  Colour values belong in `app/tokens.css`; Stylelint rejects them elsewhere (see
+  [visual direction](design/visual-direction.md#tokens)).
 - `lint:format`: Prettier check is part of required `npm run lint`, with the same JS/JSX/MJS/CJS/TS/TSX/MTS/CTS/CSS
   coverage as `npm run format`; formatting drift fails CI.
   `.gitattributes` checks text out with LF even when `core.autocrlf=true`, the usual Git for Windows setting.

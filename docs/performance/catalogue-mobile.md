@@ -73,6 +73,9 @@ the sizes of December 24:
 
 The sizes with `~` are calculated from the page data and the rendered content, not measured with a build.
 
+The same test limits the linked style sheets of the home page to 61,500 B without compression. In a production build
+of December 30 the global styles and fonts had 58,440 B, or about 11.6 KB with gzip. All pages share this style sheet.
+
 Find out what grew before you raise a limit. The target for the production catalogue is 200 KB per page.
 
 ## November 29 acceptance rerun

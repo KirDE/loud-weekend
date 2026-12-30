@@ -13,6 +13,7 @@ const budgets = {
   "/countries/de/": 290_000,
   "/months/07/": 290_000,
 };
+const styleSheetBudget = 61_500;
 const origin = "http://127.0.0.1:3269";
 let app;
 
@@ -48,3 +49,14 @@ for (const [path, limit] of Object.entries(budgets)) {
     assert.ok(size <= limit, `${path} sends ${size} bytes, the limit is ${limit}`);
   });
 }
+
+test(`the linked style sheets stay within ${styleSheetBudget} bytes`, async (t) => {
+  const get = (path) => fetch(new URL(path, origin), { signal: AbortSignal.timeout(30_000) });
+  const page = load(await (await get("/")).text());
+  const links = page('link[rel="stylesheet"]').map((_, link) => page(link).attr("href"));
+  const sheets = await Promise.all(links.get().map(async (href) => (await get(href)).text()));
+  assert.ok(sheets.join("").includes("--paper"), "the page must link the design tokens");
+  const size = Buffer.byteLength(sheets.join(""));
+  t.diagnostic(`${size} bytes`);
+  assert.ok(size <= styleSheetBudget, `${size} bytes, the limit is ${styleSheetBudget}`);
+});
