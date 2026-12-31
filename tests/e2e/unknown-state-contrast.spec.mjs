@@ -1,14 +1,14 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-// Synthetic South has no ticket link, playlist or setlist link.
+// Synthetic South has no ticket link and no playlist.
 const pages = [
-  { path: "/festivals/synthetic-south/", blocks: 3 },
+  { path: "/festivals/synthetic-south/", blocks: 2 },
   { path: "/festivals/synthetic-south/2027/", blocks: 1 },
 ];
 
 for (const theme of ["light", "dark"]) {
-  test(`unknown ticket, playlist and setlist states stay readable in ${theme}`, async ({
+  test(`unknown ticket and playlist states stay readable in ${theme}`, async ({
     page,
     baseURL,
   }) => {

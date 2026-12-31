@@ -140,7 +140,7 @@ test("season navigation and local attendance use verified editions without repla
         await expect(page.getByText("Synthetic Alpine 2028")).toHaveCount(0);
         await expect(select(2028)).toHaveValue("");
         await select(2028).selectOption("maybe");
-        await expect(calendar).toHaveCount(0);
+        await expect(calendar).toHaveAttribute("download", "loud-weekend-2028-plan.ics");
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
           .toBe(true);
@@ -200,7 +200,7 @@ test("season navigation and local attendance use verified editions without repla
         await expect(
           page.getByRole("heading", { name: "Synthetic Fest 2028", exact: true }),
         ).toBeVisible();
-        await expect(editionCalendar).toHaveCount(0);
+        await expect(editionCalendar).toHaveAttribute("download", "synthetic-fest-2028.ics");
         await page
           .getByRole("link")
           .filter({ hasText: /^←.*2028/ })

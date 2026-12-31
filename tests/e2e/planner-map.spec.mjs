@@ -32,6 +32,7 @@ test("the discovery map follows the card filters and uses no third-party map req
 }) => {
   const base = new URL("/", test.info().project.use.baseURL).origin;
   await page.goto("/");
+  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const external = [];
   page.on("request", (request) => {
