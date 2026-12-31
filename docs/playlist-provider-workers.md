@@ -59,6 +59,12 @@ An insertion checkpoint carries both ordered ID lists, before and after the inse
 both full lists for reservation, confirmation and explicit rejection. After an interrupted write the next
 attempt reads the existing playlist and verifies the pending insert before it can continue the same plan.
 
+A video can disappear between the search and its insert, which YouTube answers with `404 videoNotFound`. The step that
+releases this insert also stores the video under `refusedVideos` in the `youtubeState` of the job, and the run goes on
+with the next song. The staged plan stays unchanged. Progress, published counts, coverage and the songs on the artist
+pages leave the video out. A newer line-up starts a new search and tries its videos again. Every other refusal ends
+the run.
+
 The 5,000-unit local attempt bound is not 5,000 writes: reads cost 1, modifications
 cost 50. One hundred modifications is therefore an upper bound before reads and
 metadata operations. Per-attempt `quotaUsed` does not measure remaining account
@@ -173,6 +179,7 @@ They are logged and stored in the same way, and they do not change the retry del
 
 - `youtube_credentials_missing`: one of the two [login files](spotify-playlist-operations.md#credentials-and-rotation)
   is not set, or it is missing, empty or unreadable.
+- `youtube_provider_rejected_404_videoNotFound`: the last song that was left in the plan no longer exists on YouTube.
 - `youtube_unauthorized`: Google refused the refresh token, the OAuth client or the access token.
 - `youtube_search_unavailable`: the song search, which uses no login, failed or was refused.
 
