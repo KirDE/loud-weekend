@@ -387,6 +387,7 @@ test("a YouTube-only request accepts a song report without the acts that the pla
         {
           env: {
             ...process.env,
+            APP_ROOT: directory,
             PLAYLIST_PYTHON: launcher,
             YOUTUBE_MUSIC_CREDENTIALS_FILE: "must-not-read",
             YOUTUBE_MUSIC_OAUTH_FILE: "must-not-read",
