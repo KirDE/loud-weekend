@@ -299,22 +299,16 @@ for (const language of ["de", "ru"] as const) {
 
 const appearanceSeasonCopy = {
   en: {
-    heading: "FESTIVAL APPEARANCES",
-    seasonHeading: (year: number) => `${year} APPEARANCES`,
-    summary: "1 European festival announced",
-    seasonSummary: (year: number) => `1 European festival announced for ${year}`,
+    heading: "Festival appearances",
+    seasonHeading: (year: number) => `${year} appearances`,
   },
   de: {
-    heading: "FESTIVALAUFTRITTE",
-    seasonHeading: (year: number) => `AUFTRITTE ${year}`,
-    summary: "1 europäisches Festival angekündigt",
-    seasonSummary: (year: number) => `1 europäisches Festival für ${year} angekündigt`,
+    heading: "Festivalauftritte",
+    seasonHeading: (year: number) => `Auftritte ${year}`,
   },
   ru: {
-    heading: "ВЫСТУПЛЕНИЯ НА ФЕСТИВАЛЯХ",
-    seasonHeading: (year: number) => `ВЫСТУПЛЕНИЯ В ${year}`,
-    summary: "Объявлено: 1 европейский фестиваль",
-    seasonSummary: (year: number) => `Объявлено на ${year} год: 1 европейский фестиваль`,
+    heading: "Выступления на фестивалях",
+    seasonHeading: (year: number) => `Выступления в ${year} году`,
   },
 };
 
@@ -333,8 +327,7 @@ for (const language of ["en", "de", "ru"] as const) {
     for (const year of [2026, 2027, 2028]) {
       // Do not infer the edition from its event date.
       const html = render([{ ...festival, editionYear: year, startDate: "2027-06-01" }]);
-      assert.ok(html.includes(`<p>${copy.seasonSummary(year)}</p>`));
-      assert.ok(html.includes(`<div class="eyebrow">${copy.seasonHeading(year)}</div>`));
+      assert.ok(html.includes(`<h2 id="appearances-heading">${copy.seasonHeading(year)}</h2>`));
     }
   });
 
@@ -342,14 +335,8 @@ for (const language of ["en", "de", "ru"] as const) {
     const known = { ...festival, editionYear: 2028 };
     const unknown = { ...festival, slug: "unknown", editionYear: undefined };
     const older = { ...festival, slug: "older", editionYear: 2026 };
-    assert.ok(render([unknown]).includes(`<p>${copy.summary}</p>`));
-    for (const appearances of [[known, older], [known, unknown], [unknown], []]) {
-      const html = render(appearances);
-      assert.ok(html.includes(`<div class="eyebrow">${copy.heading}</div>`));
-      const summary = html.match(/class="artistHero"[^]*?<p>([^<]*)<\/p>/)?.[1];
-      assert.ok(summary);
-      assert.doesNotMatch(summary, /202[678]/);
-    }
+    for (const appearances of [[known, older], [known, unknown], [unknown], []])
+      assert.ok(render(appearances).includes(`<h2 id="appearances-heading">${copy.heading}</h2>`));
   });
 }
 

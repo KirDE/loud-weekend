@@ -151,7 +151,7 @@ for (const [language, labels] of Object.entries({
 
     await page.goto("/artists/sample-artist/");
     await expect(page.locator('.appearances a[href*="/synthetic-fest/"] strong')).toHaveText(
-      `Synthetic Fest 2027 — ${labels[3]}`,
+      `Synthetic Fest — ${labels[3]}`,
     );
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });

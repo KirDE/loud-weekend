@@ -78,7 +78,7 @@ test("artist pages have one address for every language and are rendered for each
     assert.deepEqual(alternates, { canonical: "/artists/example/" });
   }
   assert.match(artistDetail, /href="\/"/);
-  assert.match(artistDetail, /href=\{`\/festivals\/\$\{festival\.slug\}/);
+  assert.match(artistDetail, /href=\{`\/festivals\/\$\{slug\}/);
 });
 
 test("artist metadata identifies the actual published editions without inferring missing years", () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { load } from "cheerio";
 
 import { ArtistDetail } from "../components/ArtistDetail.tsx";
 import { FestivalDetail } from "../components/FestivalDetail.tsx";
@@ -47,10 +48,10 @@ const render = (language, page) =>
     h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, page)),
   );
 
-for (const [language, cancelled, sentence] of [
-  ["en", "Cancelled", "1 European festival announced for 2027"],
-  ["de", "Abgesagt", "1 europäisches Festival für 2027 angekündigt"],
-  ["ru", "Отменено", "Объявлено на 2027 год: 1 европейский фестиваль"],
+for (const [language, cancelled, count] of [
+  ["en", "Cancelled", "1 festival"],
+  ["de", "Abgesagt", "1 Festival"],
+  ["ru", "Отменено", "1 фестиваль"],
 ]) {
   test(`festival pages mark a cancelled act in the main line-up in ${language}`, () => {
     const detail = (value) =>
@@ -75,20 +76,31 @@ for (const [language, cancelled, sentence] of [
         artist,
         legacySlugs: {},
         appearances: [
-          { ...festival, cancelled: true },
+          { ...festival, ticketStatus: "sold_out", cancelled: true },
           { ...festival, slug: "other-fest", name: "Other Fest", cancelled: false },
         ],
         pastAppearances: [{ ...festival, editionYear: 2026, cancelled: true }],
       }),
     );
-    assert.ok(html.includes(`<p>${sentence}</p>`));
+    const $ = load(html);
+    // Only the coming list has a festival that takes place with this act.
     assert.deepEqual(
-      [...html.matchAll(/<strong>([^<]* Fest [^<]*)<\/strong>/g)].map(([, name]) => name),
+      $(".lineupHeading > span")
+        .toArray()
+        .map((element) => $(element).text()),
+      [count],
+    );
+    assert.deepEqual(
+      $(".appearances li a")
+        .toArray()
+        .map((link) => [$(link).attr("href"), $(link).find("strong").text()]),
       [
-        "Other Fest 2027",
-        `Synthetic Fest 2027 — ${cancelled}`,
-        `Synthetic Fest 2026 — ${cancelled}`,
+        ["/festivals/other-fest/2027/", "Other Fest"],
+        ["/festivals/synthetic-fest/2027/", `Synthetic Fest — ${cancelled}`],
+        ["/festivals/synthetic-fest/2026/", `Synthetic Fest — ${cancelled}`],
       ],
     );
+    // The tickets of a festival without this act are not its ticket state.
+    assert.equal($(".appearances li b").length, 0);
   });
 }

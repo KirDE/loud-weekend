@@ -81,7 +81,7 @@ The sizes with `~` are calculated from the page data and the rendered content, n
 The planner was measured on December 31.
 
 The same test limits the linked style sheets of the home page to 52,500 B without compression. In a production build
-of December 31 the global styles and fonts had 51,674 B, or about 11.0 KB with gzip. All pages share this style sheet.
+of December 31 the global styles and fonts had 51,172 B, or about 10.9 KB with gzip. All pages share this style sheet.
 The planner and the festival page each brought about 2 KB of it.
 
 Find out what grew before you raise a limit. The target for the production catalogue is 200 KB per page.

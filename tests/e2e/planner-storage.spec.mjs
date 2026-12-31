@@ -183,13 +183,10 @@ for (const [locale, copy] of Object.entries(unsavedCopy))
       page,
     }) => {
       const errors = await mockStorage(page, failure);
-      for (const [path, area] of [
-        ["artists/sample-artist", ".artistToolbar"],
-        ["festivals/synthetic-south", ".pageActions"],
-      ]) {
+      for (const path of ["artists/sample-artist", "festivals/synthetic-south"]) {
         await chooseLanguage(page, locale);
         await page.goto(`/${path}/`);
-        const actions = page.locator(area);
+        const actions = page.locator(".pageActions");
         const favorite = actions.locator(".favoriteButton");
         // The controls accept input once the page has tried to read the stored plan.
         await expect(actions.locator(":disabled")).toHaveCount(0);

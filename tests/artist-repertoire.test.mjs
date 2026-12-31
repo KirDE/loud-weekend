@@ -32,19 +32,16 @@ const copy = {
   en: {
     open: "Open player",
     openAll: "Open player with all songs",
-    none: "No verified songs yet.",
     missing: "No verified match",
   },
   de: {
     open: "Player öffnen",
     openAll: "Player mit allen Titeln öffnen",
-    none: "Noch keine geprüften Titel.",
     missing: "Kein geprüfter Treffer",
   },
   ru: {
     open: "Открыть плеер",
     openAll: "Открыть плеер со всеми песнями",
-    none: "Проверенных песен пока нет.",
     missing: "Нет подтверждённого совпадения",
   },
 };
@@ -67,7 +64,6 @@ for (const [language, t] of Object.entries(copy)) {
     assert.ok(html.includes(`<span>Second Hit</span><small>${t.missing}</small>`));
     for (const provider of ["Spotify", "YouTube Music"])
       assert.ok(html.includes(`aria-label="${t.open}: Anthem (${provider})"`));
-    assert.ok(!html.includes(t.none));
     assert.doesNotMatch(html, /<iframe|src="https:/, "nothing may load from a provider");
   });
 
@@ -86,18 +82,13 @@ for (const [language, t] of Object.entries(copy)) {
     assert.ok(!blocks(videoId, null).join().includes(t.openAll));
   });
 
-  test(`a provider or an artist without verified songs says so once (${language})`, () => {
-    const count = (html) => html.split(t.none).length - 1;
-    for (const repertoire of [undefined, {}, { spotify: { checkedAt, songs: [] } }]) {
-      const html = page(language, repertoire);
-      assert.equal(count(html), 1);
-      assert.doesNotMatch(html, /<h3>/);
-    }
+  test(`a provider or an artist without verified songs is left out (${language})`, () => {
+    for (const repertoire of [undefined, {}, { spotify: { checkedAt, songs: [] } }])
+      assert.doesNotMatch(page(language, repertoire), /artistRepertoire|<h3>/);
     const spotify = { checkedAt, songs: [song("Anthem", trackId)] };
     for (const youtube_music of [undefined, { checkedAt, songs: [song("Anthem", null)] }]) {
       const html = page(language, { spotify, youtube_music });
-      assert.ok(html.includes(`<h3>YouTube Music</h3><p>${t.none}</p>`));
-      assert.equal(count(html), 1);
+      assert.deepEqual(html.match(/<h3>[^<]*/g), ["<h3>Spotify"]);
     }
   });
 }

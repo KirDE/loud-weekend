@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { FestivalEdition } from "@/lib/domain/edition";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
@@ -20,6 +20,7 @@ import {
   useLocalPlanner,
   type Attendance,
 } from "./LocalPlanner";
+import { PageName } from "./PageName";
 import { SharePage } from "./SharePage";
 
 const labels = {
@@ -39,12 +40,6 @@ const labels = {
     alerts: "Включить уведомления",
   },
 };
-
-/** The characters that one line has to hold: the longest word, or a third of a long name. */
-function lineLength(title: string) {
-  const words = title.split(/\s|(?<=-)/).map((word) => word.length);
-  return Math.max(Math.ceil(title.length / 3), ...words);
-}
 
 function AttendanceSelect({
   item,
@@ -143,9 +138,7 @@ export function FestivalHeader({
       {item.hasLogo && (
         <FestivalLogo slug={item.slug} name={item.name} hasLogo language={language} large />
       )}
-      <div className="festivalName" style={{ "--line-length": lineLength(title) } as CSSProperties}>
-        <h1>{title}</h1>
-      </div>
+      <PageName name={title} />
       <div className="festivalFacts">
         {when && <p className="detailDate">{when}</p>}
         {place.length > 0 && <p>{place.join(", ")}</p>}

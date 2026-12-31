@@ -57,7 +57,7 @@ body {
 }
 
 /* Buttons are outlined, except for the main action and a control that is switched on. */
-:where(button, .primaryButton, .outlineButton, .artistActions a) {
+:where(button, .primaryButton, .outlineButton) {
   display: inline-block;
   max-width: 100%;
   padding: 10px var(--space-4);
@@ -191,13 +191,11 @@ details[open] > summary::before {
     select,
     summary,
     .outlineButton,
-    .artistActions a,
-    .artistChips a,
     .headlinerGrid a,
     .lineupGrid a,
     .calendarGrid a,
     .recommendations a,
-    .appearances > a,
+    .appearances li a,
     .festivalLocationPopup a
   ):not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible),
 :is(.playlistFestivalGrid label):is(:hover, :focus-within) {
@@ -224,18 +222,7 @@ details[open] > summary::before {
   outline-offset: 3px;
 }
 
-/* Chips and badges */
-.artistChips > * {
-  min-width: 0;
-  padding: var(--space-1) var(--space-2);
-  background: var(--soft);
-  color: var(--ink);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
+/* Badges */
 .status,
 .safe,
 .risk {
@@ -463,14 +450,6 @@ details[open] > summary::before {
   flex-wrap: wrap;
   gap: 9px;
   align-items: center;
-}
-
-.artistToolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  margin-top: 25px;
 }
 
 .plannerPage {
@@ -749,13 +728,6 @@ details[open] > summary::before {
 
 .siteInformation p {
   line-height: 1.6;
-}
-
-.artistChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin: 18px 0 25px;
 }
 
 .viewHeading {
@@ -1172,15 +1144,6 @@ main {
   font-size: var(--text-xs);
   font-weight: 800;
   letter-spacing: 0.16em;
-}
-
-.artistHero h1 {
-  font-family: var(--font-display), sans-serif;
-  font-size: clamp(45px, 7vw, 90px);
-  text-transform: uppercase;
-  letter-spacing: -0.055em;
-  line-height: 0.91;
-  margin: 19px 0;
 }
 
 .hero h1 {
@@ -1697,25 +1660,23 @@ main {
   overflow-wrap: anywhere;
 }
 
-.detailPage,
-.artistPage {
+.detailPage {
   max-width: 1280px;
   margin: auto;
   padding: 34px 44px;
-}
 
-/* Festival page and edition page */
-
-/* With a large text size a long word breaks before the page scrolls sideways. */
-.detailPage {
+  /* With a large text size a long word breaks before the page scrolls sideways. */
   overflow-wrap: break-word;
 }
 
+/* Festival page, edition page and artist page */
+
 .festivalName h1,
 .festivalFacts,
-:is(.festivalLayout, .recommendations, .sourceNote) :where(h2),
+:is(.festivalLayout, .recommendations, .sourceNote, .appearances) :where(h2),
 .lineupSection :where(h3),
-.headlinerGrid {
+.headlinerGrid,
+.appearances :where(strong, li a > :first-child) {
   font:
     700 var(--text-xl) / 1.2 var(--font-display),
     sans-serif;
@@ -1832,7 +1793,8 @@ main {
   margin-top: var(--space-6);
 }
 
-.festivalLayout > :empty {
+.festivalLayout > :empty,
+.festivalLayout:not(:has(> :not(:empty))) {
   display: none;
 }
 
@@ -1849,7 +1811,7 @@ main {
 }
 
 .festivalLayout > div > :where(* + *),
-.sourceNote + .festivalLayout > div > :where(*),
+:is(.sourceNote, .appearances) + .festivalLayout > div > :where(*),
 .festivalLayout > div + div > :where(*),
 .recommendations,
 .detailPage > .sourceNote {
@@ -1876,7 +1838,8 @@ main {
   margin: 0 0 var(--space-3);
 }
 
-.sourceNote :where(p) {
+.sourceNote :where(p),
+:where(.artistPage p) {
   max-width: 70ch;
   margin: var(--space-2) 0;
   line-height: 1.5;
@@ -2201,109 +2164,121 @@ main {
   font-size: var(--text-s);
 }
 
-.artistHero {
-  display: flex;
-  align-items: center;
-  gap: 30px;
-  padding: 65px 0 35px;
-  border-bottom: var(--border-strong);
-}
-
-.artistHeroText {
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.artistHero p {
+/* Artist page */
+.artistPage small {
   color: var(--muted);
-}
-
-.artistMonogram {
-  width: 120px;
-  height: 120px;
-  display: grid;
-  place-items: center;
-  background: var(--orange);
   font:
-    58px var(--font-display),
+    400 var(--text-m) / 1.5 var(--font-text),
     sans-serif;
-  transform: rotate(-3deg);
 }
 
 .artistPicture {
-  flex: 0 0 auto;
-  inline-size: min(100%, 320px);
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
 }
 
+/* The whole picture, never a cut one. Its credit stands beside it, or below when it is wide. */
 .artistPicture img {
-  display: block;
-  inline-size: 100%;
-  block-size: auto;
+  width: auto;
+  max-width: 60%;
+  height: auto;
+  max-height: 180px;
   border: 1px solid var(--ink);
-  background: var(--soft);
 }
 
 .artistPicture figcaption {
-  margin-top: 6px;
+  flex: 1 1 120px;
   color: var(--muted);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
-.artistSetlists {
-  margin-top: 28px;
+.appearances {
+  margin-top: var(--space-6);
 }
 
-.artistSetlists ul {
-  list-style: none;
-  margin: var(--space-3) 0 0;
+.appearances + .appearances {
+  margin-top: var(--space-7);
+}
+
+:where(.artistPage ul, .artistRepertoire ol) {
+  margin: var(--space-2) 0;
   padding: 0;
   border-top: var(--border);
+  list-style: none;
 }
 
-.artistSetlists li {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) auto;
-  gap: var(--space-4);
-  padding: var(--space-3) 0;
+.appearances ul {
+  border-top: var(--border-strong);
+}
+
+.appearances li {
   border-bottom: var(--border);
-  align-items: center;
+}
+
+/* The text lines up with the heading, and the ground of a hovered row reaches beyond it. */
+.appearances li a {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-3) var(--space-2);
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
 
-.artistSetlists time {
-  font-variant-numeric: tabular-nums;
-  font-weight: 800;
+.appearances :is(strong, li a > :first-child) {
+  flex-basis: 100%;
+}
+
+.appearances small {
+  white-space: nowrap;
+}
+
+.appearances b {
+  font-size: var(--text-m);
 }
 
 .artistRepertoire {
-  margin: 12px 0 28px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3) var(--space-6);
 }
 
-.artistRepertoire div > :where(.outlineButton) {
-  margin-bottom: 8px;
+.artistRepertoire > :is(h2, p) {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
-.artistRepertoire ol {
-  margin: 0 0 var(--space-2);
-  padding: 0;
-  border-top: var(--border);
-  list-style: none;
+/* The button for all songs stands beside the name of its provider, if there is room. */
+.artistRepertoire > :where(div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: start;
+  gap: 0 var(--space-4);
 }
 
-.artistRepertoire li {
+.artistRepertoire h3 {
+  margin: var(--space-2) 0;
+}
+
+.artistRepertoire :is(ol, div > small) {
+  flex-basis: 100%;
+}
+
+.artistRepertoire li,
+.artistSetlists li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2) var(--space-4);
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
   padding: var(--space-2) 0;
   border-bottom: var(--border);
-  align-items: center;
-  overflow-wrap: anywhere;
 }
 
 .artistRepertoire iframe {
@@ -2312,26 +2287,75 @@ main {
   border: 0;
 }
 
-.artistMostPlayed {
-  margin-top: 28px;
+.artistSetlists :where(span) {
+  grid-area: 2 / 1 / auto / -1;
 }
 
-.artistMostPlayed li {
-  margin: var(--space-2) 0;
-  overflow-wrap: anywhere;
+.artistTracks ol {
+  padding-left: var(--space-5);
+  line-height: 1.8;
+}
+
+/* What is over takes less room than what is to come. */
+.appearances + .appearances :is(h2, strong) {
+  font-size: var(--text-xl);
+}
+
+@media (width > 600px) {
+  .appearances li a {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr) 190px;
+  }
+
+  .appearances strong {
+    grid-column: 2 / -1;
+    font-size: 1.5rem;
+  }
+
+  .appearances strong + span {
+    grid-column: 2;
+  }
+}
+
+@media (width > 1100px) {
+  .appearances li a {
+    grid-template-columns: 270px minmax(0, 3fr) minmax(0, 2fr) 190px;
+  }
+
+  .appearances strong {
+    grid-column: 2;
+  }
+
+  .appearances strong + span {
+    grid-column: 3;
+  }
+
+  /* The picture stands in the corner, like the logo of a festival. */
+  .festivalHeader:has(> .artistPicture) {
+    grid-template-rows: repeat(3, auto) 1fr;
+    align-items: start;
+  }
+
+  .festivalHeader > :has(~ .artistPicture) {
+    grid-column: 1;
+  }
+
+  .festivalHeader > .artistPicture {
+    grid-area: 1 / 2 / span 4;
+    display: grid;
+    width: min-content;
+  }
+
+  .artistPicture img {
+    max-width: 356px;
+    max-height: 320px;
+  }
 }
 
 .freshnessNote {
   margin: var(--space-3) 0 0;
   color: var(--muted);
   font-size: var(--text-xs);
-}
-
-.artistActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 20px 0;
 }
 
 .seasonNavigation {
@@ -2435,112 +2459,10 @@ main {
   left: -10000px !important;
 }
 
-.artistMetadata {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 35px;
-  padding: var(--space-6) 0;
-  border-top: var(--border);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.artistMetadata p {
-  max-width: 720px;
-  line-height: 1.6;
-}
-
-.artistMetadata li {
-  margin: var(--space-2) 0;
-}
-
-.artistSources {
-  margin-top: 30px;
-  padding: 18px;
-  background: var(--soft);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.artistSources a,
-.artistSources code {
-  display: block;
-  margin-top: 10px;
-  overflow-wrap: anywhere;
-}
-
-.appearances {
-  margin-top: 50px;
-}
-
-.appearances > .eyebrow {
-  margin-bottom: 14px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.appearances > a {
-  display: grid;
-  grid-template-columns: 50px 1fr 1fr 30px;
-  padding: 19px 10px;
-  border-top: var(--border);
-  align-items: center;
-}
-
-.appearances > a:last-child {
-  border-bottom: var(--border);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.appearances span,
-.appearances em {
-  color: var(--muted);
-  font-size: var(--text-s);
-  font-style: normal;
-}
-
 @media (width <= 600px) {
-  .detailPage,
-  .artistPage {
+  .detailPage {
     padding-left: 20px;
     padding-right: 20px;
-  }
-
-  .artistHero {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .artistMonogram {
-    width: 80px;
-    height: 80px;
-    font-size: 38px;
-  }
-
-  .artistSetlists li {
-    grid-template-columns: 1fr auto;
-    gap: var(--space-1) var(--space-4);
-  }
-
-  .artistSetlists span {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
-
-  /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .siteHeader nav a:last-child.
-*/
-  .appearances > a {
-    grid-template-columns: 40px 1fr 25px;
-  }
-
-  .appearances em {
-    display: none;
   }
 
   .siteFooter {
@@ -3121,10 +3043,6 @@ form.lineupSort {
   align-items: end;
 }
 
-.artistStats {
-  margin: 1.5rem 0;
-}
-
 .groupTrips label,
 .tripBudgetEdition {
   max-width: 28rem;
@@ -3273,6 +3191,10 @@ form.lineupSort {
 .correctionReport {
   margin-block: 2rem;
   max-width: 38rem;
+}
+
+.sourceNote .correctionReport {
+  margin-block: 0;
 }
 
 .correctionReportFields {

@@ -37,7 +37,7 @@ Each point names a weakness first.
 
 - Four equal boxes for website, tickets, playlist and setlists hide the ticket link. Do as on the festival page: one
   ticket button with its state and check date (`.pageActions`), and the other links below it.
-- A letter on an orange square fills the place of a missing artist picture (`.artistMonogram`). Do: start with the
+- A letter on an orange square fills the place of a missing artist picture. Do as on the artist page: start with the
   name and the next festivals.
 - "Spotify followers: Unknown" tells nothing. Do: leave the line out.
 
@@ -54,7 +54,6 @@ class below, and add a rule for a page only when its layout needs it.
 | Link | a link in a paragraph, list or table, `.textLink` | Going to another page |
 | Field | `input`, `select`, `textarea` inside its `label` | Every input |
 | Disclosure | `details` with `summary` | Details that few visitors need |
-| Chip | `.artistChips` | Names in a row |
 | Badge | `.status` with `.confirmed`, `.partial` or `.soldOut`, `.safe`, `.risk` | A state that differs from the usual one |
 | Card | `.adminPanel`, `.compareTray` and the others in that rule | A block that belongs together |
 | Empty state | `.empty`, `.lineupEmpty` | What is missing and what to do next |
@@ -96,8 +95,9 @@ Check each headline in Russian, because it is wider and looks different.
 
 ## Pictures and logos
 
-- **Artist pictures** have a fixed place on the page. The credit line with author, licence and source link stands next
-  to them. Use a picture only with a known licence ([#1112](https://github.com/KirDE/loud-weekend/issues/1112)).
+- **Artist pictures** have a fixed place at the top of the artist page: small below the actions, and in the corner on
+  a wide screen. The credit line with author, licence and source link stands next to them. Never cut a picture, and use
+  one only with a known licence ([#1112](https://github.com/KirDE/loud-weekend/issues/1112)).
 - **Festival logos** have a fixed place at the top of the festival page and on the card. Check a logo on the light and
   on the dark ground ([publish a logo](../db-logo-serving.md#publish-a-logo)).
 - Many artists have no picture and many festivals no logo. Check every layout without them too: nothing may look

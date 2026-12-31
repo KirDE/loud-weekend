@@ -65,7 +65,6 @@ const copy = {
     all: "All songs",
     close: "Close player",
     missing: "No verified match",
-    none: "No verified songs yet.",
   },
   de: {
     region: "Musik zum Reinhören",
@@ -74,7 +73,6 @@ const copy = {
     all: "Alle Titel",
     close: "Player schließen",
     missing: "Kein geprüfter Treffer",
-    none: "Noch keine geprüften Titel.",
   },
   ru: {
     region: "Послушать артиста",
@@ -83,7 +81,6 @@ const copy = {
     all: "Все песни",
     close: "Закрыть плеер",
     missing: "Нет подтверждённого совпадения",
-    none: "Проверенных песен пока нет.",
   },
 };
 
@@ -163,7 +160,7 @@ for (const [language, t] of Object.entries(copy)) {
     await expect(player).toHaveCount(0);
 
     await page.goto("/artists/sample-artist/");
-    await expect(section.getByText(t.none)).toBeVisible();
-    await expect(section.getByRole("list")).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1, name: "Sample Artist" })).toBeVisible();
+    await expect(section).toHaveCount(0);
   });
 }

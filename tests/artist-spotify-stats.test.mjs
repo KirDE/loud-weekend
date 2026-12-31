@@ -211,7 +211,7 @@ test("expired lease rolls back stats; newer observations cannot be overwritten",
   assert.equal(await refresh(g, async () => response()), "older");
   assert.equal(g.writes, 0);
 });
-test("EN/DE/RU label followers and unknowns, keeping popularity only as a lineup sort", async () => {
+test("EN/DE/RU label followers, keeping popularity only as a lineup sort", async () => {
   const provider = await readFile(
     new URL("../components/LanguageProvider.tsx", import.meta.url),
     "utf8",
@@ -236,13 +236,11 @@ test("EN/DE/RU label followers and unknowns, keeping popularity only as a lineup
       "lineupAlphabetical",
       "lineupChronological",
       "lineupPopularity",
-      "statsUnknown",
     ])
       assert.ok(block.includes(`${key}:`));
   }
-  for (const key of ["spotifyFollowers", "statsUnknown"]) assert.ok(detail.includes(`t("${key}")`));
+  assert.ok(detail.includes('t("spotifyFollowers")'));
   assert.doesNotMatch(detail, /spotifyPopularityIndex|spotifyStats\?\.popularity/);
-  assert.match(detail, /followers == null/);
   assert.match(lineup, /useState<LineupSort>\("official"\)/);
   assert.match(lineup, /\.\.\.item\.headliners,\s*\.\.\.sortFestivalLineup\(item, sort,/);
   assert.doesNotMatch(detail, /monthly listeners|monatliche Hörer|слушател.*месяц/i);

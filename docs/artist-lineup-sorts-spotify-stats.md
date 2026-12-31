@@ -5,9 +5,9 @@ Cancelled performances and missing/invalid dates or start times do not establish
 chronological order. Unknown popularity sorts last; a returned zero is real data.
 All ties preserve the official lineup position. Headliners keep their own section.
 
-The artist page labels the Spotify followers in English, German and Russian. The
-popularity index (0–100) serves only as a sort order of the festival page.
-Neither statistic is monthly listeners. A successful
+The artist page labels the Spotify followers in English, German and Russian, and
+leaves the line out while the number is unknown. The popularity index (0–100) serves
+only as a sort order of the festival page. Neither statistic is monthly listeners. A successful
 observation carries the Spotify artist ID, Web API source URL and UTC checked time;
 followers are stored as nullable BIGINT and projected as a JSON-safe number.
 

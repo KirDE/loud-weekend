@@ -230,10 +230,12 @@ export function FavoriteButton({ value, name }: { value: string; name?: string }
 }
 
 export function ArtistFavoriteButton({
+  className = "",
   slug,
   name,
   legacySlugs,
 }: {
+  className?: string;
   slug: string;
   name: string;
   legacySlugs: Readonly<Record<string, string>>;
@@ -246,7 +248,7 @@ export function ArtistFavoriteButton({
   const label = t(selected ? (stored ? "saved" : "savedInTab") : "save");
   return (
     <button
-      className={`favoriteButton${selected ? " selected" : ""}`}
+      className={`favoriteButton ${className}`}
       type="button"
       disabled={!p.ready}
       aria-pressed={selected}

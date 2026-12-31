@@ -8,16 +8,6 @@ const nounForms = {
     de: { one: "Festival", other: "Festivals" },
     ru: { one: "фестиваль", few: "фестиваля", many: "фестивалей", other: "фестиваля" },
   },
-  europeanFestival: {
-    en: { one: "European festival", other: "European festivals" },
-    de: { one: "europäisches Festival", other: "europäische Festivals" },
-    ru: {
-      one: "европейский фестиваль",
-      few: "европейских фестиваля",
-      many: "европейских фестивалей",
-      other: "европейских фестиваля",
-    },
-  },
   savedFestival: {
     en: { one: "saved festival", other: "saved festivals" },
     de: { one: "gespeichertes Festival", other: "gespeicherte Festivals" },
