@@ -131,12 +131,22 @@ try {
           if (!plan) throw Error("Spotify song report not staged yet");
           const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
           const names = new Set((plan.report ?? []).map((r: { artist: string }) => norm(r.artist)));
-          if (
-            [...festival.headliners, ...festival.lineup].some(
-              (n) => !names.has(norm(n)) && !/ tribute/i.test(n),
-            )
-          )
-            throw Error("Song report does not cover current lineup");
+          const missing = [...festival.headliners, ...festival.lineup].filter(
+            (n) => !names.has(norm(n)),
+          );
+          if (missing.length) {
+            // The planner leaves out excluded, tribute and DJ acts. Only its own rule decides which.
+            const { spotifyTrackPolicies } = await festivalSpotifyArtists(db, missing, {
+              festivalSlug: festival.slug,
+              editionYear: publication.editionYear,
+            });
+            const acts = { ...festival, headliners: [], artists: missing, spotifyTrackPolicies };
+            const season = publication.editionYear;
+            if (!(await execute("skips-acts", { season, festivals: [acts] })))
+              throw Object.assign(Error("Song report does not cover current lineup"), {
+                code: "YOUTUBE_SONG_REPORT_INCOMPLETE",
+              });
+          }
           // A YouTube-only publication must not stage a Spotify plan: that would
           // falsely supersede the existing Spotify generation across providers.
         }

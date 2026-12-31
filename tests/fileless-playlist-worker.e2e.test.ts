@@ -8,7 +8,10 @@ import path from "node:path";
 import test from "node:test";
 import sharp from "sharp";
 import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
+import { requestPlaylistRefresh } from "../lib/catalog/playlist-refresh-request.ts";
+import { TRACK_POLICY_MIGRATION_KEY, trackPolicyKey } from "../lib/catalog/spotify-repertoire.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 test.after(async () => {
@@ -254,6 +257,156 @@ print(json.dumps({"discoveryCheckpoint": {"report": []}}))
     });
     if (festivalId) await db.festival.delete({ where: { id: festivalId } });
     if (artistId) await db.artist.delete({ where: { id: artistId } });
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a YouTube-only request accepts a song report without the acts that the planner leaves out", async () => {
+  const slugPrefix = "youtube-only-";
+  const slug = slugPrefix + randomUUID();
+  const [played, dj, excluded, later] = [
+    "Example Artist",
+    "DJ Example",
+    "Excluded Act",
+    "Later Act",
+  ];
+  const slugOf = (name: string) => `${slug}-${name.toLowerCase().replaceAll(" ", "-")}`;
+  const url = "https://music.youtube.com/playlist?list=PLsynthetic001";
+  const edition = { festivalSlug: slug, editionYear: 2027 };
+  const directory = await mkdtemp("/tmp/youtube-only-test-");
+  const launcher = path.join(directory, "python");
+  const removeFixtures = async () => {
+    await removePlaylistFixtures(db, slugPrefix);
+    await db.operationalState.deleteMany({
+      where: { key: { startsWith: trackPolicyKey(slugPrefix) } },
+    });
+    await db.artist.deleteMany({ where: { slug: { startsWith: slugPrefix } } });
+  };
+  try {
+    await removeFixtures();
+    await writeFile(launcher, await readFile("tests/fixtures/fileless-provider.py"), {
+      mode: 0o700,
+    });
+    const rules = { schemaVersion: 1, ready: true };
+    await db.operationalState.upsert({
+      where: { key: TRACK_POLICY_MIGRATION_KEY },
+      create: { key: TRACK_POLICY_MIGRATION_KEY, payload: rules },
+      update: {},
+    });
+    await db.operationalState.create({
+      data: {
+        key: trackPolicyKey(slugOf(excluded)),
+        payload: {
+          schemaVersion: 1,
+          excluded: true,
+          reviewedOriginal: false,
+          blockedPrimaryNames: [],
+          blockedVersionHints: [],
+        },
+      },
+    });
+    const act = (name: string, position: number) => ({
+      billing: "LINEUP" as const,
+      position,
+      artist: {
+        create: {
+          slug: slugOf(name),
+          name: `${name} ${slug}`,
+          aliases: [],
+          genres: [],
+          identityState: "UNRESOLVED" as const,
+          topTracks: [],
+          recentSetlists: [],
+          freshness: {},
+        },
+      },
+    });
+    await db.festival.create({
+      data: {
+        slug,
+        name: "Synthetic",
+        country: "Test",
+        countryCode: "DE",
+        genres: [],
+        officialUrl: "https://example.test/",
+        editions: {
+          create: {
+            year: 2027,
+            status: "PARTIAL",
+            ticketStatus: "UNKNOWN",
+            recordState: "CURRENT",
+            completeness: "PARTIAL",
+            sourceUpdatedAt: new Date(),
+            playlists: { create: { provider: "youtube_music", url } },
+            lineup: { create: [played, dj, excluded, later].map(act) },
+          },
+        },
+      },
+    });
+    await db.catalogPublication.create({
+      data: {
+        ...edition,
+        source: "ADMIN",
+        sourceId: slug,
+        actorLabel: "test",
+        fields: ["lineup"],
+        lineupChanged: true,
+        evidence: { providers: ["spotify"] },
+        playlistRefresh: {
+          create: {
+            festivalSlug: slug,
+            status: "SUCCEEDED",
+            desiredPlan: { edition_year: 2027, report: [{ artist: `${played} ${slug}` }] },
+          },
+        },
+      },
+    });
+    const actor = await db.user.create({ data: { email: `${slug}@example.test`, role: "ADMIN" } });
+    const { status, jobId } = await requestPlaylistRefresh(db, { ...edition, actor });
+    assert.equal(status, "queued");
+    await db.catalogPlaylistRefresh.update({
+      where: { id: jobId },
+      data: {
+        requestedAt: new Date("1900-01-01"),
+        youtubePlan: {
+          slug,
+          editionYear: 2027,
+          expectedUrl: url,
+          title: "Synthetic 2027",
+          description: "Synthetic description",
+          videoIds: ["00000000001"],
+          artists: 1,
+          sourceTracks: 1,
+        },
+      },
+    });
+    const runWorker = () =>
+      promisify(execFile)(
+        process.execPath,
+        ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", "youtube_music"],
+        {
+          env: {
+            ...process.env,
+            PLAYLIST_PYTHON: launcher,
+            YOUTUBE_MUSIC_CREDENTIALS_FILE: "must-not-read",
+            YOUTUBE_MUSIC_OAUTH_FILE: "must-not-read",
+          },
+          timeout: 120_000,
+        },
+      ).catch((error: { stdout: string }) => error);
+    const run = { provider: "youtube_music", jobId };
+    // The song report was finished before this act joined the line-up.
+    assert.deepEqual(JSON.parse((await runWorker()).stdout), {
+      ...run,
+      status: "FAILED",
+      diagnostic: "playlist_worker_failed stage=setup reason=youtube_song_report_incomplete",
+    });
+    await db.lineupEntry.deleteMany({ where: { artist: { slug: slugOf(later) } } });
+    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+      WHERE key = ${"playlist-provider:v1:youtube_music:" + jobId}`;
+    assert.deepEqual(JSON.parse((await runWorker()).stdout), { ...run, status: "SUCCEEDED" });
+  } finally {
+    await removeFixtures();
     await rm(directory, { recursive: true, force: true });
   }
 });

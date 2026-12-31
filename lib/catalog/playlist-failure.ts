@@ -24,6 +24,7 @@ const reasons = [
   "spotify_not_found",
   "spotify_plan_superseded",
   "playlist_no_eligible_artist",
+  "youtube_song_report_incomplete",
   "playlist_rpc_failed",
   "playlist_rpc_timeout",
   "spotify_discovery_checkpoint",
@@ -97,6 +98,7 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
   const reason =
     code === "SPOTIFY_DISCOVERY_CHECKPOINT" ||
     code === "SPOTIFY_DISCOVERY_EMPTY" ||
+    code === "YOUTUBE_SONG_REPORT_INCOMPLETE" ||
     code === "SPOTIFY_PAUSED"
       ? code.toLowerCase()
       : failure?.message === "Spotify plan superseded"
