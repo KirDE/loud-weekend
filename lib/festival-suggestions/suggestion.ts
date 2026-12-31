@@ -39,5 +39,8 @@ export function readFestivalSuggestion(audit: { action: string; detail: unknown 
 /** The proposed address of a festival page. The reviewer can change it. */
 export function suggestedSlug(name: string, officialUrl: string) {
   const slug = latinSlug(name);
-  return /[a-z]/.test(slug) ? slug : latinSlug(officialSiteHost(officialUrl)?.split(".")[0] ?? "");
+  // One letter can become two, so the slug of a valid name can be too long.
+  return /[a-z]/.test(slug) && newFestivalEvidence.shape.slug.safeParse(slug).success
+    ? slug
+    : latinSlug(officialSiteHost(officialUrl)?.split(".")[0] ?? "");
 }

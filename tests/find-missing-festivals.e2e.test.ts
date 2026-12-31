@@ -68,7 +68,9 @@ const page = (text: string): PublicAnswer => ({
 
 type Options = {
   days?: number;
+  /** By label, or by label and path for a page below the home page. */
   pages?: Record<string, PublicAnswer>;
+  onRead?: (label: string) => unknown;
   dryRun?: boolean;
   maxPages?: number;
   maxWaiting?: number;
@@ -77,7 +79,7 @@ type Options = {
 /** One run. It returns the labels of the home pages that were read. Without its own page, a site names 2031. */
 async function search(
   festivals: WikidataFestival[],
-  { days = 0, pages = {}, dryRun = false, ...limits }: Options = {},
+  { days = 0, pages = {}, onRead, dryRun = false, ...limits }: Options = {},
 ) {
   const read: string[] = [];
   const lease = dryRun ? undefined : await claimOperationalState(db, key);
@@ -96,7 +98,8 @@ async function search(
         if (pathname === "/robots.txt") return { status: 404 };
         const [label] = hostname.split(".");
         read.push(label);
-        return pages[label] ?? page("See you in 2031");
+        await onRead?.(label);
+        return pages[label + pathname] ?? pages[label] ?? page("See you in 2031");
       },
       ...limits,
     });
@@ -278,6 +281,60 @@ test("a rejected suggestion stays away, and a page is read again only after 60 d
   assert.deepEqual([late.read, late.counts.rejected, late.counts.new], [["silent"], 3, 1]);
 });
 
+test("a look at a page counts for its address, not for the entry in the open data", async () => {
+  const pages = { moved: page("Thanks for 2030"), shared: { status: 403 } };
+  const twin = festival("twin", { officialUrl: site("shared") });
+  const first = await search([festival("moved"), festival("shared"), twin], { pages });
+  assert.deepEqual([first.read, first.of("twin")], [["moved", "shared"], "unreadable"]);
+  assert.deepEqual((await search([twin], { pages, days: 1 })).read, []);
+
+  const corrected = festival("moved", { officialUrl: site("corrected") });
+  const second = await search([corrected], { pages, days: 1 });
+  assert.deepEqual([second.read, second.of("moved")], [["corrected"], "new"]);
+});
+
+test("one festival that cannot become a suggestion does not stop the search", async () => {
+  // Every "ß" becomes two letters, so the address of the festival page would be too long.
+  const longName = `${"Groß ".repeat(18)}${run}`;
+  const far = `/${"a".repeat(500)}`;
+  const pages = { far: { status: 301, location: far }, [`far${far}`]: page("See you in 2031") };
+  const { counts, of } = await search(
+    [festival("far"), festival("long", { name: longName }), festival("other")],
+    { pages },
+  );
+  assert.deepEqual([of("far"), of("other"), counts.new], ["unreadable", "new", 2]);
+  const long = (await suggested()).find(({ name }) => name === longName)!;
+  assert.equal(readFestivalSuggestion(long.audit)?.festival.slug, "long");
+});
+
+test("a run reads no new page after an hour", async (t) => {
+  const end = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: end - 3_600_000 });
+  const onRead = () => t.mock.timers.setTime(end);
+  const { read, counts } = await search([festival("slow"), festival("next")], { onRead });
+  assert.deepEqual([read, counts.new, counts.deferred], [["slow"], 1, 1]);
+});
+
+test("a run that has lost its lease stores nothing more", async () => {
+  const festivals = [festival("first"), festival("second")];
+  let next: Awaited<ReturnType<typeof claimOperationalState>> | undefined;
+  const onRead = async (label: string) => {
+    if (label !== "second") return;
+    await db.operationalState.update({ where: { key }, data: { leaseExpiresAt: new Date(0) } });
+    next = await claimOperationalState(db, key);
+  };
+  try {
+    await assert.rejects(search(festivals, { onRead }), /Operational state lease lost/);
+    assert.deepEqual(
+      (await suggested()).map(({ name }) => name),
+      [nameOf("first")],
+    );
+    assert.equal((await storedState())?.leaseOwner, next?.owner);
+  } finally {
+    await next?.release();
+  }
+});
+
 test("the queue and the run have a limit, and the next run goes on with the others", async () => {
   const festivals = [
     festival("unknown"),
@@ -294,7 +351,15 @@ test("the queue and the run have a limit, and the next run goes on with the othe
   assert.equal((await suggested()).length, 3);
 });
 
-test("an entry that arrives during the search is not stored twice", async () => {
+test("an entry that arrives during the search is not stored twice", async (t) => {
+  const twin = festival("twin", { officialUrl: site("arrived") });
+  const { read, counts } = await search([festival("arrived"), twin], {
+    onRead: (label) => submit(label, "PENDING", [fromForm]),
+  });
+  assert.deepEqual([read, counts.waiting], [["arrived"], 2]);
+
+  const lease = await claimOperationalState(db, key);
+  t.after(lease.release);
   const suggestion = (label: string, editionYear: number) =>
     festivalSuggestion.parse({
       festival: {
@@ -311,7 +376,7 @@ test("an entry that arrives during the search is not stored twice", async () => 
       sourceUrl: "https://www.wikidata.org/wiki/Q1",
     });
   const parallel = await Promise.all(
-    [2031, 2032].map((year) => storeFestivalSuggestion(db, suggestion("parallel", year))),
+    [2031, 2032].map((year) => storeFestivalSuggestion(db, lease, suggestion("parallel", year))),
   );
   assert.deepEqual(parallel.map(({ state }) => state).sort(), ["new", "waiting"]);
 
@@ -320,7 +385,7 @@ test("an entry that arrives during the search is not stored twice", async () => 
   const officialUrl = site("port").replace(".test/", ".test:8443/");
   const fingerprint = submissionFingerprint(nameOf("port"), 2031, officialUrl);
   await db.festivalSubmission.update({ where: { id }, data: { officialUrl, fingerprint } });
-  assert.deepEqual(await storeFestivalSuggestion(db, suggestion("port", 2031)), {
+  assert.deepEqual(await storeFestivalSuggestion(db, lease, suggestion("port", 2031)), {
     state: "rejected",
     match: publicReference,
   });

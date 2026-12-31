@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { expect, test } from "@playwright/test";
+import { claimOperationalState } from "../../lib/catalog/operational-state.ts";
 import { festivalOutcomes, festivalSearchKey } from "../../lib/festival-suggestions/last-search.ts";
 import { storeFestivalSuggestion } from "../../lib/festival-suggestions/queue.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
@@ -405,7 +406,8 @@ test("a reviewer sees the evidence of a suggestion and saves it without retyping
   const name = `Suggested Festival ${run}`;
   const identity = { slug: `suggested-festival-${run}`, name, countryCode: "DE", officialUrl };
   const edition = { url: `${officialUrl}news/`, excerpt: `${name} 2030 takes place in Germany` };
-  const { match: reference } = await storeFestivalSuggestion(db, {
+  const lease = await claimOperationalState(db, festivalSearchKey);
+  const { match: reference } = await storeFestivalSuggestion(db, lease, {
     festival: identity,
     countryCodes: [identity.countryCode],
     editionYear: 2030,
@@ -415,9 +417,8 @@ test("a reviewer sees the evidence of a suggestion and saves it without retyping
     sourceUrl: `https://www.wikidata.org/wiki/${"Q2".repeat(40)}`,
   });
   const counts = Object.fromEntries(festivalOutcomes.map((outcome, index) => [outcome, index]));
-  const payload = { finishedAt: "2030-01-03T05:00:00.000Z", counts };
-  const where = { key: festivalSearchKey };
-  await db.operationalState.upsert({ where, create: { ...where, payload }, update: { payload } });
+  await lease.save({ finishedAt: "2030-01-03T05:00:00.000Z", counts });
+  await lease.release();
 
   const email = "browser-onboarding-editor@example.test";
   const password = "synthetic onboarding browser password";
@@ -458,6 +459,6 @@ test("a reviewer sees the evidence of a suggestion and saves it without retyping
   } finally {
     // Submission audit rows are append-only in this disposable test database.
     await db.festival.deleteMany({ where: { slug: identity.slug } });
-    await db.operationalState.deleteMany({ where });
+    await db.operationalState.deleteMany({ where: { key: festivalSearchKey } });
   }
 });

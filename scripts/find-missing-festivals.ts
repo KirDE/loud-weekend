@@ -27,6 +27,8 @@ import { sameFestival } from "../lib/submission-new-festival.ts";
 
 const smallestSize = 10_000;
 const pageCheckMs = 60 * 86_400_000;
+/** The lease ends after two hours, and one slow site can need several minutes. */
+const longestRunMs = 60 * 60_000;
 type Result = { outcome: FestivalOutcome; match?: string } & Partial<
   Exclude<UpcomingEdition, string>
 >;
@@ -43,7 +45,7 @@ export async function findMissingFestivals({
   maxWaiting = 20,
 }: {
   db: PrismaClient;
-  lease?: Pick<Awaited<ReturnType<typeof claimOperationalState>>, "payload" | "save">;
+  lease?: Omit<Awaited<ReturnType<typeof claimOperationalState>>, "release">;
   festivals: WikidataFestival[];
   requestPage?: typeof requestPublic;
   now?: Date;
@@ -52,33 +54,36 @@ export async function findMissingFestivals({
 }) {
   const state =
     lease ?? (await db.operationalState.findUnique({ where: { key: festivalSearchKey } }));
+  /** By the address of the page. An entry of the open data can get another address, and two can share one. */
   const earlier = (state?.payload as { checks?: Record<string, PageCheck> } | undefined)?.checks;
   const checks: Record<string, PageCheck> = {};
   const known = await readKnownFestivals(db);
   let places = maxWaiting - (await countWaitingSuggestions(db));
   let pages = maxPages;
+  const deadline = Date.now() + longestRunMs;
 
   async function settle(festival: WikidataFestival): Promise<Result> {
-    const { id, name, aliases, countryCodes, officialUrl, genres, size, sourceUrl } = festival;
+    const { name, aliases, countryCodes, officialUrl, genres, size, sourceUrl } = festival;
     if (festival.ended) return { outcome: "ended" };
     if (!officialUrl) return { outcome: "noOfficialSite" };
     const names = [name, ...aliases];
     const found = known.find(sameFestival(names, officialUrl));
     if (found) return { outcome: found.state, match: found.match };
     if (size && size.visitors < smallestSize) return { outcome: "belowThreshold" };
-    const last = earlier?.[id];
-    if (last) checks[id] = last;
+    const last = checks[officialUrl] ?? earlier?.[officialUrl];
+    if (last) checks[officialUrl] = last;
     if (last && now.getTime() - Date.parse(last.checkedAt) < pageCheckMs)
       return { outcome: last.outcome };
-    if (pages <= 0 || places <= 0) return { outcome: "deferred" };
+    if (pages <= 0 || places <= 0 || Date.now() >= deadline) return { outcome: "deferred" };
 
     pages--;
     const page = await readUpcomingEdition(officialUrl, names, { request: requestPage, now });
-    if (typeof page === "string") {
-      checks[id] = { checkedAt: now.toISOString(), outcome: page };
-      return { outcome: page };
-    }
-    const suggestion = festivalSuggestion.parse({
+    const withoutSuggestion = (outcome: PageCheck["outcome"]) => {
+      checks[officialUrl] = { checkedAt: now.toISOString(), outcome };
+      return { outcome };
+    };
+    if (typeof page === "string") return withoutSuggestion(page);
+    const suggestion = festivalSuggestion.safeParse({
       festival: {
         slug: suggestedSlug(name, officialUrl),
         name,
@@ -91,19 +96,20 @@ export async function findMissingFestivals({
       genres,
       size,
       sourceUrl,
-    });
+    }).data;
+    // Facts that do not fit into a suggestion must not stop the search for the other festivals.
+    if (!suggestion) return withoutSuggestion("unreadable");
     const { state, match } = lease
-      ? await storeFestivalSuggestion(db, suggestion)
+      ? await storeFestivalSuggestion(db, lease, suggestion)
       : { state: "new" as const, match: sourceUrl };
-    if (state === "new") {
-      places--;
-      // The open data can have a second entry for the same festival.
-      known.push({ state: "waiting", match, names, officialUrl });
-    }
+    if (state === "new") places--;
+    // The open data can have a second entry for the same festival.
+    known.push({ state: state === "new" ? "waiting" : state, match, names, officialUrl });
     return { outcome: state, match, ...page };
   }
 
-  const lastCheck = ({ id }: WikidataFestival) => earlier?.[id]?.checkedAt ?? "";
+  const lastCheck = ({ officialUrl }: WikidataFestival) =>
+    earlier?.[officialUrl ?? ""]?.checkedAt ?? "";
   const visitors = ({ size }: WikidataFestival) => size?.visitors ?? 0;
   const results: (Partial<WikidataFestival> & Result)[] = [];
   for (const festival of festivals.toSorted(

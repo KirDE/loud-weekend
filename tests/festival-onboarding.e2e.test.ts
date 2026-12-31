@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { decideSubmission } from "../lib/admin-store.ts";
+import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { publicEditionWhere } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
@@ -594,11 +595,17 @@ test("the submission review adds the first festival of a country once", async ()
   assert.equal(country, "Nauru");
 });
 
-test("an approved suggestion becomes the onboarding request without retyping", async () => {
+test("an approved suggestion becomes the onboarding request without retyping", async (t) => {
+  const lease = await claimOperationalState(db, `suggestion-${run}`);
+  t.after(async () => {
+    await lease.release();
+    await db.operationalState.delete({ where: { key: lease.key } });
+  });
   const f = festival("suggested");
   const { evidenceUrl, excerpt, city, ...identity } = f.command.festival;
   const stored = await storeFestivalSuggestion(
     db,
+    lease,
     festivalSuggestion.parse({
       festival: identity,
       countryCodes: [identity.countryCode],
