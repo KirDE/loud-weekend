@@ -5,7 +5,6 @@ import {
   announcedArtists,
   hasAnnouncedLineup,
   lineupDayProfileSlugs,
-  lineupPreviewArtists,
 } from "../lib/festival-lineup.ts";
 
 const lineupOnly = { headliners: [], lineup: ["VNV Nation", "The Sisters of Mercy"] };
@@ -22,22 +21,21 @@ test("day allocations only link to profiles for their exact canonical slugs", ()
   assert.deepEqual(lineupDayProfileSlugs(appearances, [{ name: sameName, slug: "other" }]), []);
 });
 
-test("lineup-only festivals count as announced and preview their published acts", () => {
+test("lineup-only festivals count as announced", () => {
   assert.equal(hasAnnouncedLineup(lineupOnly), true);
   assert.deepEqual(announcedArtists(lineupOnly), ["VNV Nation", "The Sisters of Mercy"]);
-  assert.deepEqual(lineupPreviewArtists(lineupOnly), ["VNV Nation", "The Sisters of Mercy"]);
   assert.equal(hasAnnouncedLineup({ headliners: [], lineup: [] }), false);
 });
 
-test("headliners retain preview priority when official tiers are available", () => {
+test("headliners come first when official tiers are available", () => {
   const tiered = { headliners: ["Headliner"], lineup: ["Other act"] };
   assert.deepEqual(announcedArtists(tiered), ["Headliner", "Other act"]);
-  assert.deepEqual(lineupPreviewArtists(tiered), ["Headliner"]);
 });
 
 test("all discovery surfaces use the complete announced lineup predicate", async () => {
-  const [explorer, home, detail] = await Promise.all([
+  const [explorer, card, home, detail] = await Promise.all([
     readFile(new URL("../components/FestivalExplorer.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/FestivalCard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../components/HomeContent.tsx", import.meta.url), "utf8"),
     readFile(new URL("../components/FestivalDetail.tsx", import.meta.url), "utf8"),
   ]);
@@ -45,7 +43,7 @@ test("all discovery surfaces use the complete announced lineup predicate", async
     explorer,
     /!announcedOnly \|\| \(!editionOnHiatus\(item\) && hasAnnouncedLineup\(item\)\)/,
   );
-  assert.match(explorer, /const previewArtists = lineupPreviewArtists\(item\)/);
+  assert.match(card, /const acts = announcedArtists\(item\)/);
   assert.match(home, /festivals\.filter\(hasAnnouncedLineup\)/);
   assert.match(detail, /!hasArtists &&/);
   assert.doesNotMatch(

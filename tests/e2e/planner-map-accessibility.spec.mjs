@@ -91,6 +91,7 @@ for (const [lang, [left, right, up, down, fit]] of Object.entries(panLabels)) {
     await page.setViewportSize({ width: 320, height: 844 });
     await chooseLanguage(page, lang);
     await page.goto("/");
+    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const countryFilter = page
       .locator("select")
       .filter({ has: page.locator('option[value="AT"]') });

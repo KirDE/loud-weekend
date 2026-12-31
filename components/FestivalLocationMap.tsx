@@ -11,8 +11,8 @@ import { useLanguage } from "./LanguageProvider";
 
 const festivalMapLabels = {
   en: {
-    show: "Show festival map",
-    hide: "Hide festival map",
+    show: "Show map",
+    hide: "Hide map",
     loading: "Loading map…",
     unavailable: "Map unavailable. Use the festival list below.",
     empty: "No coordinates for these festivals.",
@@ -34,8 +34,8 @@ const festivalMapLabels = {
     attribution: "Map data: Natural Earth",
   },
   de: {
-    show: "Festivalkarte anzeigen",
-    hide: "Festivalkarte ausblenden",
+    show: "Karte anzeigen",
+    hide: "Karte ausblenden",
     loading: "Karte wird geladen…",
     unavailable: "Karte nicht verfügbar. Nutze die Festivalliste unten.",
     empty: "Für diese Festivals fehlen Koordinaten.",
@@ -57,8 +57,8 @@ const festivalMapLabels = {
     attribution: "Kartendaten: Natural Earth",
   },
   ru: {
-    show: "Показать карту фестивалей",
-    hide: "Скрыть карту фестивалей",
+    show: "Показать карту",
+    hide: "Скрыть карту",
     loading: "Загрузка карты…",
     unavailable: "Карта недоступна. Используйте список фестивалей ниже.",
     empty: "Координаты этих фестивалей неизвестны.",

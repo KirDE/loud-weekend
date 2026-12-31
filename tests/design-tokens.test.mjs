@@ -24,7 +24,7 @@ test("only the token file contains colour values", () => {
 
 test("the token file defines every custom property that the site uses", () => {
   const scripts = globSync("{app,components}/**/*.{ts,tsx}", { cwd: root }).map(read).join("\n");
-  // next/font and useOversizedBar name the properties that they set in a string.
+  // next/font names the properties that it sets in a string.
   const set = [...scripts.matchAll(/"(--[\w-]+)"/g)].map(([, name]) => name);
   const known = new Set([...Object.keys(light), ...set]);
   const used = [...(css + tokenFile + scripts).matchAll(/var\((--[\w-]+)/g)].map(
@@ -77,13 +77,7 @@ for (const [theme, tokens] of Object.entries({ light, dark: { ...light, ...dark 
       const reference = /^var\((.+)\)$/.exec(tokens[name]);
       return reference ? colour(reference[1]) : tokens[name];
     };
-    const texts = [
-      "--ink",
-      "--muted",
-      "--accent-text",
-      "--status-success-text",
-      "--status-error-text",
-    ];
+    const texts = ["--ink", "--muted", "--status-success-text", "--status-error-text"];
     const pairs = [
       ...["--paper", "--surface", "--soft"].flatMap((back) => texts.map((text) => [text, back])),
       ["--solid", "--acid"],

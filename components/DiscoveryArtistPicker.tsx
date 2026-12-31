@@ -36,10 +36,7 @@ export function DiscoveryArtistPicker({
     .slice(0, 8);
 
   return (
-    <details
-      className="discoveryDates discoveryArtistPicker"
-      open={selected.length > 0 || undefined}
-    >
+    <details className="discoveryArtistPicker" open={selected.length > 0 || undefined}>
       <summary ref={summary}>{t("matchArtists")}</summary>
       {selected.length > 0 && (
         <ul className="discoveryArtistChoices">

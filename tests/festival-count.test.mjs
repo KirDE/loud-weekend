@@ -94,17 +94,10 @@ const places = {
   },
   "festival card": {
     element: (count) => h(FestivalExplorer, { festivals: [{ ...festival, ...acts(count) }] }),
-    pattern: /class="cardFoot"><span>(.*?)<\/span>/,
-    en: { 1: "1 announced act", 2: "2 announced acts" },
-    de: { 1: "1 angekündigter Act", 2: "2 angekündigte Acts" },
-    ru: {
-      1: "объявлен 1 участник",
-      2: "объявлено 2 участника",
-      5: "объявлено 5 участников",
-      11: "объявлено 11 участников",
-      21: "объявлен 21 участник",
-      22: "объявлено 22 участника",
-    },
+    pattern: /class="artists">Act 0, Act 1,? (?:and |und |и )?(.*?)<\/p>/,
+    en: { 3: "Act 2", 4: "Act 2, and 1 more", 5: "Act 2, and 2 more" },
+    de: { 3: "Act 2", 4: "Act 2 und 1 weiterer", 5: "Act 2 und 2 weitere" },
+    ru: { 3: "Act 2", 4: "Act 2 и ещё 1", 5: "Act 2 и ещё 2" },
   },
   "home header countries": {
     element: (count) =>
@@ -195,6 +188,9 @@ for (const [place, { element, pattern, ...languages }] of Object.entries(places)
 for (const [language, name] of Object.entries({ en: "Countries", de: "Länder", ru: "Страны" })) {
   test(`the country filter has its own name in ${language}`, () => {
     const html = render(language, h(FestivalExplorer, { festivals: [festival] }));
-    assert.equal(html.match(/<select aria-label="([^"]*)"/)[1], name);
+    const filter = html.match(
+      /<select aria-label="([^"]*)"[^>]*>(?:(?!<select).)*<option value="DE">/,
+    );
+    assert.equal(filter[1], name);
   });
 }

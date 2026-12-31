@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { openFilters } from "../support/open-filters.mjs";
 
 const labels = {
   en: {
@@ -42,6 +43,7 @@ for (const [locale, t] of Object.entries(labels)) {
     await chooseLanguage(page, locale);
     await page.goto("/");
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+    await openFilters(page);
     const picker = page.locator(".discoveryArtistPicker");
     await picker.getByText(t.picker, { exact: true }).press("Enter");
     const search = picker.getByRole("searchbox", { name: t.search });
@@ -65,6 +67,7 @@ for (const [locale, t] of Object.entries(labels)) {
     await expect(cards).toHaveCount(4);
     await expect(cards.first()).toHaveText("Synthetic Fest");
     await page.reload();
+    await openFilters(page);
     await expect(picker.getByRole("combobox", { name: t.mode })).toHaveValue("any");
     const share = page.locator("details").filter({ has: page.getByText(t.share, { exact: true }) });
     await share.getByText(t.share, { exact: true }).press("Enter");
@@ -84,6 +87,7 @@ for (const [locale, t] of Object.entries(labels)) {
       await other.goto(link);
       await expect(other.locator(".festivalCard h2").first()).toHaveText("Synthetic Fest");
       await expect(other.locator(".festivalCard")).toHaveCount(4);
+      await openFilters(other);
       await expect(
         other.locator(".discoveryArtistPicker").getByRole("combobox", { name: t.mode }),
       ).toHaveValue("any");

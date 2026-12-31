@@ -55,6 +55,25 @@ export function availableFestivalMonths(items: readonly Dates[]): number[] {
   );
 }
 
+/** The parts of a short date, for example "Jun 10 – 12" and "Thu–Sat · 2027". Null without dates. */
+export function shortFestivalDates(item: Dates, locale: string) {
+  const interval = editionOnHiatus(item) ? null : festivalDateInterval(item);
+  if (!interval) return null;
+  // Browsers disagree about the kind of space around the dash, and React compares it with the server's.
+  const range = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
+      .formatRange(interval.start, interval.end)
+      .replace(/\s/g, " ");
+  const year = interval.start.getUTCFullYear();
+  return {
+    // Two different years are already part of this text.
+    days: range({ day: "numeric", month: "short" }),
+    details:
+      range({ weekday: "short" }).replace(" – ", "–") +
+      (year === interval.end.getUTCFullYear() ? ` · ${year}` : ""),
+  };
+}
+
 export function formatFestivalDateRange(
   item: Dates,
   locale: string,

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { closeFilters, openFilters } from "../support/open-filters.mjs";
 
 const storageKey = "festival-radar-planner-v1";
 const labels = {
@@ -11,7 +12,7 @@ const labels = {
     correctRange: "Correct the date range or clear it.",
     clearRange: "Clear date range",
     comparison: "Your comparison selections are preserved.",
-    showMap: "Show festival map",
+    showMap: "Show map",
     noCoordinates: "No coordinates for these festivals.",
     dates: "Date filters",
     from: "From",
@@ -27,7 +28,7 @@ const labels = {
     correctRange: "Korrigiere den Zeitraum oder lösche ihn.",
     clearRange: "Zeitraum löschen",
     comparison: "Deine Vergleichsauswahl bleibt erhalten.",
-    showMap: "Festivalkarte anzeigen",
+    showMap: "Karte anzeigen",
     noCoordinates: "Für diese Festivals fehlen Koordinaten.",
     dates: "Datumsfilter",
     from: "Von",
@@ -41,7 +42,7 @@ const labels = {
     correctRange: "Исправьте период или очистите его.",
     clearRange: "Очистить период",
     comparison: "Выбранные для сравнения фестивали сохранятся.",
-    showMap: "Показать карту фестивалей",
+    showMap: "Показать карту",
     noCoordinates: "Координаты этих фестивалей неизвестны.",
     dates: "Фильтры по датам",
     from: "С",
@@ -86,14 +87,15 @@ for (const [locale, t] of Object.entries(labels)) {
     const compared = page.locator(".compareHeading button");
     for (const index of [0, 1]) await cards.nth(index).locator(".compareButton").click();
     await expect(compared).toHaveCount(2);
-    const dates = page.locator(".discoveryDates").first();
-    await dates.getByText(t.dates, { exact: true }).filter({ visible: true }).click();
+    const dates = (await openFilters(page)).locator(".discoveryDates");
+    await expect(dates.getByRole("group", { name: t.dates, exact: true })).toBeVisible();
     const from = dates.getByLabel(t.from, { exact: true });
     const to = dates.getByLabel(t.to, { exact: true });
     await from.fill("2027-08-01");
     await to.fill("2027-06-30");
     await expect(cards).toHaveCount(0);
     await expect(dates.getByText(t.reversed)).toBeVisible();
+    await closeFilters(page);
     await expect(empty.locator("strong")).toHaveText(t.reversed);
     await expect(empty.locator("p")).toHaveText([t.correctRange, t.comparison]);
     await expect(empty.getByRole("button")).toHaveText([t.clearRange]);

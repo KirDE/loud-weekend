@@ -8,8 +8,6 @@
   --paper: #f2efe7;
   --acid: #d7ff3f;
   --orange: #ff5c35;
-  --accent-text-on-light: #ad3519;
-  --accent-text: var(--accent-text-on-light);
   --status-success-text-on-light: #21623a;
   --status-success-text: var(--status-success-text-on-light);
   --status-error-text-on-light: #992c32;
@@ -17,8 +15,6 @@
   --line: #ccc8bc;
   --soft: #e7e3d8;
   --muted-on-acid: #55564d;
-  --card-tint: rgb(255 255 255 / 9%);
-  --glow: rgb(215 255 63 / 70%);
 
   /* The main action of a page. */
   --action-bg: var(--orange);
@@ -28,12 +24,10 @@
   --focus: var(--ink);
 
   /* On --solid, which is dark in both themes. */
-  --solid-translucent: rgb(23 23 18 / 96%);
   --solid-glow: #574d10;
   --on-solid: #fff;
   --on-solid-date: #d0cdc4;
   --on-solid-muted: #aaa79f;
-  --toggle-off: #5b5a53;
 
   /* States with the same colours in both themes. */
   --badge-confirmed: #e5ffc0;
@@ -70,7 +64,6 @@
   --border-strong: 3px solid var(--ink);
   --border-control: 2px solid currentcolor;
   --shadow-block-translucent: 8px 8px 0 rgb(0 0 0 / 18%);
-  --shadow-bar: 0 10px 30px rgb(0 0 0 / 16%);
 
   /* Every transition. Reduced motion turns them off in globals.css. */
   --motion: 0.2s;
@@ -91,7 +84,6 @@
   --soft: #2d3028;
   --line: #53574b;
   --muted: #babbb1;
-  --accent-text: #ff947a;
   --status-success-text: #8ee6ae;
   --status-error-text: #ff9e9e;
 }

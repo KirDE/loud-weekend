@@ -40,7 +40,7 @@ for (const theme of ["light", "dark"]) {
     await inspectFocus(page, input, "search", info);
 
     const map = page.locator(".festivalLocationMap");
-    await map.getByRole("button", { name: "Show festival map" }).press("Enter");
+    await map.getByRole("button", { name: "Show map" }).press("Enter");
     const region = map.getByRole("region");
     await expect(region).toBeFocused();
     const markers = map.locator(".festivalLocationMarker");

@@ -103,6 +103,8 @@ for (const [lang, t] of Object.entries(copy)) {
 
     // Saving a festival series is a separate action from viewing its edition.
     await page.goBack();
+    // The kept comparison appears above the cards and moves them.
+    await expect(page.locator(".compareHeading button")).toHaveCount(2);
     await grid
       .getByRole("link")
       .filter({ has: page.getByRole("heading", { name: "Synthetic Fest", exact: true }) })

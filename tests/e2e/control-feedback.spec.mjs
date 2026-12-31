@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { closeFilters, openFilters } from "../support/open-filters.mjs";
 
 async function expectFeedback(page, locator) {
   await locator.scrollIntoViewIfNeeded();
@@ -33,13 +34,18 @@ for (const locale of ["en", "de", "ru"]) {
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const cards = await page.locator(".festivalCard").count();
     expect(cards).toBeGreaterThan(0);
-    const selects = page.locator(".filterBar select");
+    const selects = page.locator(".filterBar > select, .filterPanelContent > label > select");
+    await expect(selects).toHaveCount(5);
+    const switches = page.locator(".filterPanel input[type=checkbox]");
+    await expect(switches).toHaveCount(3);
     for (let i = 0; i < 5; i++) {
+      if (i === 3) await openFilters(page);
       const select = selects.nth(i);
       const value = await select.locator("option").nth(1).getAttribute("value");
       await select.selectOption(value);
     }
-    for (const toggle of await page.locator(".filterBar .toggle").all()) await toggle.click();
+    for (const checkbox of await switches.all()) await checkbox.check();
+    await closeFilters(page);
     await page.locator(".search input").fill("no-such-festival-reset-test");
     await expect(page.locator(".festivalCard")).toHaveCount(0);
     const reset = page.locator(".clearFilters");
@@ -52,8 +58,7 @@ for (const locale of ["en", "de", "ru"]) {
     await expect(page.locator(".search input")).toHaveValue("");
     for (let i = 0; i < 5; i++)
       await expect(selects.nth(i)).toHaveValue(i === 3 ? "berlin" : "all");
-    for (const checkbox of await page.locator(".filterBar input[type=checkbox]").all())
-      await expect(checkbox).not.toBeChecked();
+    for (const checkbox of await switches.all()) await expect(checkbox).not.toBeChecked();
     await expect
       .poll(() =>
         page.evaluate(
@@ -92,9 +97,13 @@ for (const locale of ["en", "de", "ru"]) {
       await chooseLanguage(page, locale);
       await page.goto("/");
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
-      const artistPicker = page.locator(".discoveryArtistPicker");
+      const panel = await openFilters(page);
+      const artistPicker = panel.locator(".discoveryArtistPicker");
       await artistPicker.locator("summary").click();
       await expect(artistPicker.locator("select")).toBeVisible();
+      for (const control of await panel.locator("select:visible, summary, button:visible").all())
+        await expectFeedback(page, control);
+      await closeFilters(page);
       for (const select of await page.locator("select:visible").all())
         await expectFeedback(page, select);
       const card = page.locator(".festivalCard").first();
@@ -104,11 +113,15 @@ for (const locale of ["en", "de", "ru"]) {
       await expect
         .poll(() => card.evaluate((el) => getComputedStyle(el).backgroundColor))
         .not.toBe(normal);
-      await expectFeedback(page, card.locator("button"));
-      await card.locator("button").click();
-      await page.mouse.move(0, 0);
-      await page.evaluate(() => document.activeElement?.blur());
-      await expectFeedback(page, card.locator("button"));
+      for (const name of [".compareButton", ".favoriteButton"]) {
+        const button = card.locator(name);
+        await expectFeedback(page, button);
+        await button.click();
+        await expect(button).toHaveAttribute("aria-pressed", "true");
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.activeElement?.blur());
+        await expectFeedback(page, button);
+      }
       await page.locator(".accountButton").click();
       for (const button of await page
         .locator(".accountPopover button:visible:not(:disabled)")

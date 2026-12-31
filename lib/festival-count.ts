@@ -40,18 +40,6 @@ const nounForms = {
   },
 } satisfies Record<string, Record<Language, PluralForms>>;
 
-// Russian puts the verb before the number and inflects it too, so these forms include the count.
-const announcedActsForms: Record<Language, PluralForms> = {
-  en: { one: "{count} announced act", other: "{count} announced acts" },
-  de: { one: "{count} angekündigter Act", other: "{count} angekündigte Acts" },
-  ru: {
-    one: "объявлен {count} участник",
-    few: "объявлено {count} участника",
-    many: "объявлено {count} участников",
-    other: "объявлено {count} участника",
-  },
-};
-
 const moreForms: Record<Language, PluralForms> = {
   en: { other: "{count} more" },
   de: { one: "{count} weiterer", other: "{count} weitere" },
@@ -70,13 +58,6 @@ export function countedNoun(language: Language, count: number, noun: keyof typeo
 
 export function festivalNoun(language: Language, count: number) {
   return countedNoun(language, count, "festival");
-}
-
-export function announcedActs(language: Language, count: number) {
-  return pluralForm(language, count, announcedActsForms[language]).replace(
-    "{count}",
-    String(count),
-  );
 }
 
 /** The first three acts or festivals. A longer list ends with the number of the others. */

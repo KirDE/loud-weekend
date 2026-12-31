@@ -65,7 +65,7 @@ for (const [locale, [free, paid]] of Object.entries(copy)) {
       const button = page
         .locator(".festivalCard")
         .filter({ hasText: festival })
-        .getByRole("button", { name: new RegExp(festival) });
+        .locator(".compareButton");
       await button.click();
       await expect(button).toHaveAttribute("aria-pressed", "true");
     }

@@ -14,7 +14,7 @@ import { LanguageProvider, translate, type Language } from "../components/Langua
 import { LocalPlannerProvider } from "../components/LocalPlanner";
 import { festival } from "./support/catalog";
 import { hasAvailableTickets } from "../lib/tickets";
-import { announcedActs } from "../lib/festival-count";
+import { leadingNames } from "../lib/festival-count";
 import { homeMetadata } from "../lib/home-metadata";
 
 const similar = { ...festival, slug: "similar-fest", name: "Similar Fest" };
@@ -524,21 +524,30 @@ for (const language of ["en", "de", "ru"] as const) {
     const verified = { ...announced, finalLineup: true as const };
     for (const item of [announced, verified, noActs]) {
       const hasActs = item !== noActs;
-      const html = renderToStaticMarkup(
-        <LanguageProvider initialLanguage={language}>
-          <LocalPlannerProvider>
-            <FestivalExplorer festivals={[item]} />
-            <FestivalDetail item={item} festivals={[item]} artistSlugs={{}} />
-          </LocalPlannerProvider>
-        </LanguageProvider>,
+      const [card, detail] = [
+        <FestivalExplorer key="card" festivals={[item]} />,
+        <FestivalDetail key="detail" item={item} festivals={[item]} artistSlugs={{}} />,
+      ].map((element) =>
+        renderToStaticMarkup(
+          <LanguageProvider initialLanguage={language}>
+            <LocalPlannerProvider>{element}</LocalPlannerProvider>
+          </LanguageProvider>,
+        ),
       );
       const badge = translate(
         language,
         item === verified ? "finalLineup" : hasActs ? "actsAnnounced" : "noCurrentActs",
       );
-      assert.equal(html.split(`>${badge}</span>`).length - 1, 2);
-      assert.equal(html.includes(translate(language, "datesTba")), hasActs);
-      if (hasActs) assert.ok(html.includes(`<span>${announcedActs(language, 48)}</span>`));
+      assert.equal(detail.split(`>${badge}</span>`).length - 1, 1);
+      // The card has no badge for the usual state.
+      assert.equal(card.includes(`>${badge}<`), item !== announced);
+      for (const html of [card, detail])
+        assert.equal(html.includes(translate(language, "datesTba")), hasActs);
+      if (hasActs) {
+        const names = leadingNames(language, [...item.headliners, ...item.lineup]);
+        assert.ok(names.includes("45"));
+        assert.ok(card.includes(`<p class="artists">${names}`));
+      }
     }
   });
 }

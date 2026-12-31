@@ -37,8 +37,6 @@ Each point names a present weakness first.
 
 - Four equal boxes for website, tickets, playlist and setlists hide the ticket link (`.actionGrid` on the festival
   page). Do: one ticket button with its state and check date, and the other links below it.
-- The badge "Acts announced" is on nearly every card. Do: a badge only for what differs, such as
-  "Festival pass sold out".
 - A letter on an orange square fills the place of a missing artist picture (`.artistMonogram`). Do: start with the
   name and the next festivals.
 - "Spotify followers: Unknown" tells nothing. Do: leave the line out.
@@ -56,8 +54,8 @@ class below, and add a rule for a page only when its layout needs it.
 | Link | a link in a paragraph, list or table, `.textLink` | Going to another page |
 | Field | `input`, `select`, `textarea` inside its `label` | Every input |
 | Disclosure | `details` with `summary` | Details that few visitors need |
-| Chip | `.artists span`, `.artistChips` | Names in a row |
-| Badge | `.status` with `.confirmed` or `.partial`, `.safe`, `.risk` | A state that differs from the usual one |
+| Chip | `.artistChips` | Names in a row |
+| Badge | `.status` with `.confirmed`, `.partial` or `.soldOut`, `.safe`, `.risk` | A state that differs from the usual one |
 | Card | `.adminPanel`, `.compareTray` and the others in that rule | A block that belongs together |
 | Empty state | `.empty`, `.lineupEmpty` | What is missing and what to do next |
 | Message | `role="alert"` for errors, `.notificationMessage`, `.playlistStatus` | The result of an action |

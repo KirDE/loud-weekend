@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { closeFilters, openFilters } from "../support/open-filters.mjs";
 
 const storageKey = "festival-radar-planner-v1";
 const legacyFilters = {
@@ -31,22 +32,26 @@ async function expectFilters(page, filters) {
   await expect(
     page.getByRole("textbox", { name: "Search festivals, artists or cities" }),
   ).toHaveValue(filters.query);
-  const expectedSelects = {
+  const expectSelects = async (values) => {
+    for (const [name, value] of Object.entries(values))
+      await expect(page.getByRole("combobox", { name, exact: true })).toHaveValue(value);
+  };
+  await expectSelects({
     Countries: filters.country,
     "Filter by month": filters.month,
     "Filter by genre": filters.genre,
+  });
+  const panel = await openFilters(page);
+  await expectSelects({
     "Distance origin": filters.origin,
     "Maximum distance": filters.maxDistance,
-  };
-  for (const [name, value] of Object.entries(expectedSelects)) {
-    await expect(page.getByRole("combobox", { name, exact: true })).toHaveValue(value);
-  }
-  await expect(page.locator(".filterToggles input").nth(0)).toBeChecked({
-    checked: filters.announcedOnly,
   });
-  await expect(page.locator(".filterToggles input").nth(1)).toBeChecked({
-    checked: filters.ticketsOnly,
-  });
+  for (const [name, checked] of [
+    ["With announced acts", filters.announcedOnly],
+    ["Official tickets only", filters.ticketsOnly],
+  ])
+    await expect(panel.getByRole("checkbox", { name, exact: true })).toBeChecked({ checked });
+  await closeFilters(page);
 }
 
 test("legacy discovery filters migrate, persist and sync to an independent browser context", async ({
@@ -75,6 +80,7 @@ test("legacy discovery filters migrate, persist and sync to an independent brows
   await expect(page.locator(".festivalCard h2")).toHaveText(["Synthetic Fest"]);
 
   await page.getByRole("combobox", { name: "Filter by genre" }).selectOption(activeFilters.genre);
+  await openFilters(page);
   await page.getByRole("combobox", { name: "Distance origin" }).selectOption(activeFilters.origin);
   await page
     .getByRole("combobox", { name: "Maximum distance" })

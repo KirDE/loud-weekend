@@ -676,10 +676,12 @@ export function CountryContent({
   const { t, locale } = usePublicCopy();
   const name = new Intl.DisplayNames([locale], { type: "region" }).of(countryCode) || country;
   return (
-    <div className="directoryPage">
-      <h1>{t.country(name)}</h1>
+    <>
+      <div className="hero">
+        <h1>{t.country(name)}</h1>
+      </div>
       <FestivalExplorer festivals={festivals} discoveryLineups={discoveryLineups} />
-    </div>
+    </>
   );
 }
 
@@ -714,9 +716,11 @@ export function MonthContent({
           new Date("2027-" + month + "-01T12:00:00Z"),
         );
   return (
-    <div className="directoryPage">
-      <h1>{t.month(name || month)}</h1>
+    <>
+      <div className="hero">
+        <h1>{t.month(name || month)}</h1>
+      </div>
       <FestivalExplorer festivals={festivals} discoveryLineups={discoveryLineups} />
-    </div>
+    </>
   );
 }

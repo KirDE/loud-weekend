@@ -32,6 +32,7 @@ test("the discovery map follows the card filters and uses no third-party map req
 }) => {
   const base = new URL("/", test.info().project.use.baseURL).origin;
   await page.goto("/");
+  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const external = [];
   page.on("request", (request) => {
@@ -41,7 +42,7 @@ test("the discovery map follows the card filters and uses no third-party map req
   await expect(page.locator(".festivalLocationCanvas")).toHaveCount(0);
   const countryFilter = page.locator("select").filter({ has: page.locator('option[value="AT"]') });
   await countryFilter.selectOption("AT");
-  await page.getByRole("button", { name: "Show festival map" }).press("Enter");
+  await page.getByRole("button", { name: "Show map" }).press("Enter");
   await expect(
     page.getByRole("region", { name: "Map of Europe with festival locations" }),
   ).toBeFocused();
@@ -76,7 +77,7 @@ test("a failed WebGL initialization leaves the list and its links available", as
     };
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Show festival map" }).press("Enter");
+  await page.getByRole("button", { name: "Show map" }).press("Enter");
   await expect(page.getByText("Map unavailable. Use the festival list below.")).toBeVisible(
     mapLoad,
   );

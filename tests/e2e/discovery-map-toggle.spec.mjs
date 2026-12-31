@@ -6,8 +6,8 @@ test.use({ serviceWorkers: "block" });
 
 const labels = {
   en: {
-    show: "Show festival map",
-    hide: "Hide festival map",
+    show: "Show map",
+    hide: "Hide map",
     loading: "Loading map…",
     unavailable: "Map unavailable. Use the festival list below.",
     list: "Festivals by country (list)",
@@ -15,8 +15,8 @@ const labels = {
     width: 1280,
   },
   de: {
-    show: "Festivalkarte anzeigen",
-    hide: "Festivalkarte ausblenden",
+    show: "Karte anzeigen",
+    hide: "Karte ausblenden",
     loading: "Karte wird geladen…",
     unavailable: "Karte nicht verfügbar. Nutze die Festivalliste unten.",
     list: "Festivals nach Land (Liste)",
@@ -24,8 +24,8 @@ const labels = {
     width: 375,
   },
   ru: {
-    show: "Показать карту фестивалей",
-    hide: "Скрыть карту фестивалей",
+    show: "Показать карту",
+    hide: "Скрыть карту",
     loading: "Загрузка карты…",
     unavailable: "Карта недоступна. Используйте список фестивалей ниже.",
     list: "Фестивали по странам (список)",

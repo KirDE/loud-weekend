@@ -38,13 +38,12 @@ const open = async (page, path, theme) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 };
 
-const style = (locator, name, pseudo) =>
-  locator.evaluate(
-    (element, [name, pseudo]) => getComputedStyle(element, pseudo)[name],
-    [name, pseudo],
-  );
-const colour = async (...of) => (await style(...of)).match(/\d+/g).slice(0, 3).map(Number);
-const fill = (locator, pseudo) => colour(locator, "backgroundColor", pseudo);
+const colour = async (locator, name) =>
+  (await locator.evaluate((element, name) => getComputedStyle(element)[name], name))
+    .match(/\d+/g)
+    .slice(0, 3)
+    .map(Number);
+const fill = (locator) => colour(locator, "backgroundColor");
 
 /** The better contrast of the fill and of the border with the page: one of them has to show the shape. */
 async function shapeContrast(button) {
@@ -92,19 +91,6 @@ for (const theme of ["light", "dark"]) {
         await open(page, path, theme);
         if (path === "/") {
           await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
-          const accent = await textContrast(page.locator(".hero h1 em"));
-          expect.soft(accent, "accent of the headline").toBeGreaterThanOrEqual(3);
-
-          const track = page.locator(".filterBar .toggle span").first();
-          const positions = [];
-          for (const state of ["off", "on"]) {
-            if (state === "on") await track.click();
-            const knob = contrastRatio(await fill(track, "::after"), await fill(track));
-            expect.soft(knob, `knob of a switch that is ${state}`).toBeGreaterThanOrEqual(3);
-            positions.push(await style(track, "transform", "::after"));
-          }
-          expect.soft(positions[0], "the knob moves").not.toBe(positions[1]);
-
           // The card under the pointer is neon, so a neon button would not answer.
           const card = page.locator(".festivalCard").first();
           const compare = card.locator(".compareButton");

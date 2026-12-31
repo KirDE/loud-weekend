@@ -68,6 +68,15 @@ export function ticketPresentation(item: TicketInput): TicketPresentation {
   }
 }
 
+/** The ticket state in a few words for a card, without a link. A paused edition has none. */
+export function ticketStateLabel(item: TicketInput) {
+  const { status, label } = ticketPresentation(item);
+  if (status === "hiatus") return undefined;
+  if (status === "available") return "ticketsOnSale";
+  if (status === "unknown") return item.ticketOffers ? "ticketsByCategory" : "ticketsNotConfirmed";
+  return label;
+}
+
 export function hasAvailableTickets(item: Festival) {
   const { status, href } = ticketPresentation(item);
   return Boolean(href) && (status === "available" || status === "low");

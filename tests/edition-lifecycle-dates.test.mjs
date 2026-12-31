@@ -81,6 +81,7 @@ function explorerWithState(
       if (id === "./useKeptResults") return { useKeptResults: () => ({ selected }) };
       if (id === "./LocalPlanner")
         return {
+          ...dependencies[id],
           useLocalPlanner: () => ({
             ready: true,
             favoriteArtists: [],
@@ -167,7 +168,9 @@ for (const locale of ["en", "de", "ru"]) {
       assert.ok(html.includes(translate(locale, "editionHiatus")));
       assert.doesNotMatch(html, /Sample Artist|2027-08-25|2027-09-01|status confirmed/);
       // A hiatus has no selectable month derived from its old dates.
-      assert.doesNotMatch(html.match(/<select[^]*?<\/select>/g)[1] || "", /value="08"|value="09"/);
+      const month = html.match(/<select[^]*?<\/select>/)[0];
+      assert.ok(month.includes(translate(locale, "allMonths")));
+      assert.doesNotMatch(month, /value="08"|value="09"/);
       const compared = explorerWithState(locale);
       const table = compared.match(/<table[^]*?<\/table>/)[0];
       assert.ok(table.includes(translate(locale, "editionHiatus")));
@@ -188,8 +191,7 @@ for (const locale of ["en", "de", "ru"]) {
 const { HomeContent } = await import("../components/HomeContent.tsx");
 const { ArtistDetail } = await import("../components/ArtistDetail.tsx");
 const { artist } = await import("./support/catalog.ts");
-const { announcedArtists, hasAnnouncedLineup, lineupPreviewArtists } =
-  await import("../lib/festival-lineup.ts");
+const { announcedArtists, hasAnnouncedLineup } = await import("../lib/festival-lineup.ts");
 const { festivalArtists, similarFestivals, lineupOverlap } = await import("../lib/planning.ts");
 const { festivalDescription } = await import("../lib/seo.ts");
 
@@ -197,7 +199,6 @@ test("hiatus has no advertised roster or shared-act recommendation; stored facts
   const before = structuredClone(paused);
   assert.deepEqual(announcedArtists(paused), []);
   assert.equal(hasAnnouncedLineup(paused), false);
-  assert.deepEqual(lineupPreviewArtists(paused), []);
   assert.equal(festivalArtists(paused).size, 0);
   const options = {
     locale: "en",
@@ -223,7 +224,6 @@ test("hiatus has no advertised roster or shared-act recommendation; stored facts
     for (const read of [
       announcedArtists,
       hasAnnouncedLineup,
-      lineupPreviewArtists,
       festivalArtists,
       festivalDescription,
     ]) {

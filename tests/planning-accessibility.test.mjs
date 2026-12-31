@@ -13,6 +13,11 @@ const search = await readFile(
   new URL("../components/DiscoverySearch.tsx", import.meta.url),
   "utf8",
 );
+const panel = await readFile(
+  new URL("../components/DiscoveryFilterPanel.tsx", import.meta.url),
+  "utf8",
+);
+const card = await readFile(new URL("../components/FestivalCard.tsx", import.meta.url), "utf8");
 const provider = await readFile(
   new URL("../components/LanguageProvider.tsx", import.meta.url),
   "utf8",
@@ -66,9 +71,10 @@ test("planning filters and comparison controls expose accessible names and state
     'aria-label={t("filterSearch")}',
     'aria-label={t("filterMonth")}',
     'aria-label={t("filterGenre")}',
-    'aria-label={t("filterOrigin")}',
-    'aria-label={t("filterDistance")}',
-    "aria-pressed={isSelected}",
+    // These two have a visible label.
+    '<label>\n            {t("filterOrigin")}\n            <select',
+    '<label>\n            {t("filterDistance")}\n            <select',
+    "aria-pressed={compared}",
     'aria-label={t("compareFestival", { festival: item.name })}',
     'role="status"',
     'aria-live="polite"',
@@ -77,7 +83,7 @@ test("planning filters and comparison controls expose accessible names and state
     'className="comparisonScroll" tabIndex={0}',
   ])
     assert.ok(
-      (explorer + search + comparison).includes(marker),
+      (explorer + search + panel + card + comparison).includes(marker),
       `missing accessible behavior: ${marker}`,
     );
 });
@@ -93,6 +99,10 @@ test("planning UI has no remaining hard-coded English control or comparison copy
     "No announced lineup overlap yet",
     "Try a wider distance",
   ]) {
-    assert.equal(explorer.includes(text), false, `hard-coded planning copy remains: ${text}`);
+    assert.equal(
+      (explorer + panel + card).includes(text),
+      false,
+      `hard-coded planning copy remains: ${text}`,
+    );
   }
 });

@@ -42,7 +42,9 @@ for (const [language, label] of [
   test(`a card without acts says so and only offers to open the festival (${language})`, () => {
     const item = { ...festival, headliners: [], lineup: [] };
     const $ = render(language, h(FestivalExplorer, { festivals: [item] }));
-    assert.equal($(".festivalCard .status").text(), translate(language, "noCurrentActs"));
-    assert.equal($(".festivalCard .cardFoot").text(), `${translate(language, "explore")} →`);
+    assert.equal($(".festivalCard .artists").text(), translate(language, "noCurrentActs"));
+    const links = $(".festivalCard a");
+    assert.equal(links.length, 1);
+    assert.match(links.attr("href"), new RegExp(`^/festivals/${festival.slug}/?$`));
   });
 }

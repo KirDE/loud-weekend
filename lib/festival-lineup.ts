@@ -109,7 +109,3 @@ export function lineupPresentation(item: FestivalLineup & Pick<Festival, "finalL
     ? ({ tone: "confirmed", label: "finalLineup" } as const)
     : ({ tone: "partial", label: "actsAnnounced" } as const);
 }
-
-export function lineupPreviewArtists(item: FestivalLineup) {
-  return editionOnHiatus(item) ? [] : item.headliners.length > 0 ? item.headliners : item.lineup;
-}
