@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { endBrowserPush, pushEndpoint } from "@/lib/browser-push";
+import { endBrowserPush, findPushEndpoint } from "@/lib/browser-push";
 import { useLanguage } from "./LanguageProvider";
 
 const copy = {
@@ -38,13 +38,12 @@ export function StopBrowserPush() {
   const [state, setState] = useState<"off" | "on" | "busy" | "stopped" | "failed">("off");
   const outcome = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    void pushEndpoint().then((endpoint) => endpoint && setState("on"));
+    void findPushEndpoint().then((endpoint) => endpoint && setState("on"));
   }, []);
   useEffect(() => outcome.current?.focus(), [state]);
   async function stop() {
     setState("busy");
-    await endBrowserPush();
-    setState((await pushEndpoint()) ? "failed" : "stopped");
+    setState((await endBrowserPush()) ? "stopped" : "failed");
   }
   if (state === "off") return null;
   if (state === "stopped")

@@ -31,13 +31,18 @@ const answerOfPushService = (page, answer) =>
 /** A test browser has no push service. A real subscription would contact one. */
 async function openWithPush(page, path) {
   await page.addInitScript((value) => {
+    const answers = (answer) => localStorage.getItem("pushService") === answer;
     const unsubscribe = async () => {
-      if (localStorage.getItem("pushService") === "silent") await new Promise(() => {});
+      if (answers("silent")) await new Promise(() => {});
       localStorage.removeItem("subscribed");
       return true;
     };
-    PushManager.prototype.getSubscription = async () =>
-      localStorage.getItem("subscribed") && { endpoint: value, unsubscribe };
+    PushManager.prototype.getSubscription = async () => {
+      if (answers("silent lookup")) await new Promise(() => {});
+      if (answers("late lookup")) await new Promise((resolve) => setTimeout(resolve, 4_000));
+      if (answers("failed lookup")) throw new DOMException("No push service", "AbortError");
+      return localStorage.getItem("subscribed") && { endpoint: value, unsubscribe };
+    };
     const close = () => localStorage.removeItem("shownAlerts");
     ServiceWorkerRegistration.prototype.getNotifications = async () => [{ close }];
   }, endpoint);
@@ -84,6 +89,36 @@ test("signing out ends push in this browser, also if the push service is silent"
   expect(await page.evaluate(() => localStorage.getItem("shownAlerts"))).toBeNull();
 });
 
+test("a silent push lookup holds back no change of the sessions", async ({ page, baseURL }) => {
+  test.slow();
+  const { id, email } = await register(page, baseURL);
+  await openWithPush(page, "/account-data/");
+  await answerOfPushService(page, "silent lookup");
+  const sessions = () => db.session.count({ where: { userId: id } });
+  const actions = {
+    "Sign out all other devices": "All other devices are signed out.",
+    "Save new password": "Your new password is saved. All other devices are signed out.",
+  };
+  await page.getByLabel("New password").fill("another synthetic push password");
+  for (const [name, done] of Object.entries(actions)) {
+    const login = { tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60_000) };
+    await db.session.create({ data: { userId: id, ...login } });
+    await page.getByRole("button", { name }).click();
+    await expect(page.getByText(done, { exact: true })).toBeVisible();
+    expect(await sessions()).toBe(1);
+    // The server does not know which browser this is, so none keeps push.
+    expect(await stored(id)).toEqual([]);
+  }
+
+  await page.locator(".accountButton", { hasText: email }).click();
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.getByRole("button", { name: "Sign out", exact: true }).click(),
+  ]);
+  await expect(page.locator(".accountButton")).toHaveText("Account");
+  expect(await sessions()).toBe(0);
+});
+
 test("push ends in the other browsers with their sessions, and here with the account", async ({
   page,
   baseURL,
@@ -118,11 +153,16 @@ test("a browser with push from an earlier account can stop it in EN/DE/RU", asyn
     await page.setViewportSize({ width, height: 900 });
     await chooseLanguage(page, language);
     await openWithPush(page, "/notifications/");
-    await answerOfPushService(page, "silent");
+    await answerOfPushService(page, "late lookup");
     await page.reload();
     const stop = page.getByRole("main").getByRole("button", { name });
-    await stop.press("Enter");
-    await expect(page.getByRole("main").getByText(failed)).toBeFocused();
+    await expect(stop).toBeVisible();
+    for (const answer of ["failed lookup", "silent lookup", "silent"]) {
+      await answerOfPushService(page, answer);
+      await stop.press("Enter");
+      await expect(page.getByRole("main").getByText(failed), answer).toBeFocused();
+    }
+    expect(await subscribed(page)).toBe("yes");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
