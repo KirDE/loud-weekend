@@ -87,6 +87,7 @@ A run normally writes one line with its `status`:
   - `spotify_discovery_checkpoint`: the progress is saved, and a later run continues the search. Until then the query
     below shows the job as `FAILED`. A long wait that Spotify asks for during the artist search has this reason too. The
     row `playlist-provider-quota:spotify:v1` then shows when it ends.
+  - `youtube_discovery_checkpoint`: the same for the song search of YouTube Music. A large line-up needs several runs.
   - `spotify_plan_superseded`: a newer line-up publication already has its own plan.
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.

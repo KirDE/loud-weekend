@@ -17,6 +17,7 @@ from youtube_playlist_plan import (
     ReconciliationRequired,
     QuotaBoundReached,
     ProviderWriteRejected,
+    NamedFailure,
 )
 
 PLAYLIST = "PLsynthetic001"
@@ -865,6 +866,54 @@ class YoutubePlanTests(unittest.TestCase):
         self.assertTrue(provider.progress[-1]["complete"])
         self.assertEqual(provider.writes(), [("POST", "playlistItems")])
         self.assertEqual(provider.plan, plan)
+
+    def test_long_search_continues_over_several_runs_without_repeating_a_song(self):
+        source = song_report(1472)
+        seconds, searched = 0, []
+
+        def search(query):
+            nonlocal seconds
+            seconds += 0.5
+            searched.append(query["label"])
+            number = int(query["title"].removeprefix("Song "))
+            # Some songs have no result, and some return the video of an earlier song.
+            return {"videoId": f"{number - (number % 7 == 0):011}"} if number % 5 else None
+
+        def run(**options):
+            return discover_plan(source, search, clock=lambda: seconds, **options)
+
+        uninterrupted = run(budget=10_000)
+        self.assertEqual(len(searched), 1472)
+        searched.clear()
+        runs = 1
+        while "discoveryCheckpoint" in (reply := run()):
+            source["discoveryCheckpoint"] = json.loads(json.dumps(reply["discoveryCheckpoint"]))
+            self.assertEqual(len(searched), 240 * runs)
+            runs += 1
+        self.assertEqual(runs, 7)
+        self.assertEqual(len(searched), len(set(searched)))
+        self.assertEqual(reply, uninterrupted)
+
+    def test_failed_search_keeps_the_finished_songs(self):
+        source = song_report(3)
+        broken, searched = ["Song 1"], []
+
+        def search(query):
+            searched.append(query["title"])
+            if query["title"] in broken:
+                raise NamedFailure("youtube_search_unavailable")
+            return {"videoId": query["title"].removeprefix("Song ").zfill(11)}
+
+        reply = discover_plan(source, search)
+        self.assertEqual(reply, {"discoveryCheckpoint": {"Act 0 - Song 0": "00000000000"}})
+        source.update(reply)
+        # No progress at all is an ordinary failure with a growing delay.
+        with self.assertRaisesRegex(NamedFailure, "youtube_search_unavailable"):
+            discover_plan(source, search)
+        broken.clear()
+        plan = discover_plan(source, search)
+        self.assertEqual(plan["videoIds"], ["00000000000", "00000000001", "00000000002"])
+        self.assertEqual(searched, ["Song 0", "Song 1", "Song 1", "Song 1", "Song 2"])
 
     def test_large_report_bounds_reject_before_search_or_provider_access(self):
         source = song_report(5000)

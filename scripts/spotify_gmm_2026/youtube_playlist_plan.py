@@ -116,7 +116,8 @@ def validate_plan(plan):
         raise ValueError("Invalid YouTube artist count")
 
 
-def discover_plan(source, search=None):
+def discover_plan(source, search=None, *, budget=120, clock=time.monotonic):
+    """Return the plan, or after `budget` seconds the songs searched so far for the next run."""
     from youtube_music_transfer import load_ytmusic, parse_report_tracks, search_youtube_track
 
     report = source["sourceReport"]
@@ -139,9 +140,29 @@ def discover_plan(source, search=None):
                 raise NamedFailure("youtube_search_unavailable")
             return candidate
 
+    searched = dict(source.get("discoveryCheckpoint") or {})
+    earlier, started = len(searched), clock()
+    for query in queries:
+        if query["label"] in searched:
+            continue
+        progress = len(searched) > earlier
+        if progress and clock() - started >= budget:
+            return {"discoveryCheckpoint": searched}
+        try:
+            candidate = search(query)
+        except NamedFailure:
+            # The next run starts with this song. If it fails again, the retry delay grows.
+            if not progress:
+                raise
+            return {"discoveryCheckpoint": searched}
+        video = candidate.get("videoId") if candidate else None
+        if candidate and (not isinstance(video, str) or not VIDEO_ID.fullmatch(video)):
+            raise ValueError("Invalid discovered video")
+        searched[query["label"]] = video
+
     ids, seen, artists, duplicate_artists, matches = [], set(), set(), set(), []
     for query in queries:
-        candidate = search(query)
+        video = searched[query["label"]]
         match = {
             "artist": query.get("lineup_artist") or query["artist"],
             "title": query["title"],
@@ -149,11 +170,8 @@ def discover_plan(source, search=None):
             "videoId": None,
         }
         matches.append(match)
-        if not candidate:
+        if not video:
             continue
-        video = candidate.get("videoId")
-        if not isinstance(video, str) or not VIDEO_ID.fullmatch(video):
-            raise ValueError("Invalid discovered video")
         if video in seen:
             duplicate_artists.add(match["artist"])
             continue

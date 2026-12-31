@@ -29,6 +29,7 @@ const reasons = [
   "spotify_discovery_checkpoint",
   "spotify_discovery_empty",
   "spotify_paused",
+  "youtube_discovery_checkpoint",
   "youtube_discovery_empty",
   "youtube_search_unavailable",
   "youtube_credentials_missing",
@@ -54,7 +55,7 @@ export function isPlaylistRefreshFailure(value: unknown): boolean {
   return (
     typeof value === "string" &&
     diagnostic.test(value) &&
-    !value.endsWith("reason=spotify_discovery_checkpoint") &&
+    playlistFailureCause(value) !== "waiting" &&
     !value.endsWith("reason=spotify_plan_superseded")
   );
 }
@@ -64,6 +65,7 @@ export type PlaylistFailureCause =
   "waiting" | "providerLimit" | "tooFewSongs" | "identity" | "login" | "failed";
 const causes: Record<string, PlaylistFailureCause> = {
   spotify_discovery_checkpoint: "waiting",
+  youtube_discovery_checkpoint: "waiting",
   spotify_rate_limited: "providerLimit",
   spotify_paused: "providerLimit",
   youtube_quota_bound_reached: "providerLimit",
@@ -95,6 +97,7 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
   const lines = typeof failure?.stderr === "string" ? failure.stderr.split("\n") : [];
   const code = (error as { code?: unknown } | null)?.code;
   const reason =
+    code === "YOUTUBE_DISCOVERY_CHECKPOINT" ||
     code === "SPOTIFY_DISCOVERY_CHECKPOINT" ||
     code === "SPOTIFY_DISCOVERY_EMPTY" ||
     code === "SPOTIFY_PAUSED"
@@ -111,4 +114,9 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
             ? "playlist_rpc_timeout"
             : (lines.findLast((line) => reasons.includes(line)) ?? "unclassified")));
   return `playlist_worker_failed stage=${stage} reason=${reason}`;
+}
+
+/** The run ended early with saved progress, and the next one continues it. This is not a failure. */
+export function isSavedProgress(error: unknown) {
+  return playlistFailureCause(playlistFailure("setup", error)) === "waiting";
 }
