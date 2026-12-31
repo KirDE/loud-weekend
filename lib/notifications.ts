@@ -303,7 +303,10 @@ async function dispatchChannel(
     pauses.delete(provider);
   };
   for (const { ids: claimed } of messages) {
-    if ((await waitForPause(channel)) || Date.now() >= stopAt) break;
+    if (await waitForPause(channel)) break;
+    const late = Date.now() >= stopAt;
+    // Without any pause, all messages that are left keep their time. Otherwise each one needs a look at its browsers.
+    if (late && !pauses.size) break;
     const deliveries = await db.notificationDelivery.findMany({
       where: { id: { in: claimed }, claimToken },
       include: {
@@ -346,10 +349,11 @@ async function dispatchChannel(
       const until = await waitForPause(providerOf(recipient));
       if (until) paused.set(recipient, until);
     }
-    if (paused.size && paused.size === missing.length) {
+    if (paused.size && (late || paused.size === missing.length)) {
       await release(latest([...paused.values()]), claimed);
       continue;
     }
+    if (late) continue;
     const followed: typeof deliveries = [];
     for (const delivery of deliveries) {
       if (!delivery.event.dedupeKey.startsWith(channelTestKey(userId))) {

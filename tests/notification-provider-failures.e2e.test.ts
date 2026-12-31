@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { db } from "../lib/db.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -228,35 +228,22 @@ test("a message for two browsers waits for the service that asks for the longest
   assert.ok(waiting.nextAttemptAt!.getTime() >= before + 3_600_000);
 });
 
-test("a push service that asks for a pause does not hold up the browsers of the others", async (t) => {
+const mozilla = "https://updates.push.services.mozilla.com/wpush/";
+const google = "https://fcm.googleapis.com/wp/";
+const asksToWait = (status: number, seconds: string) =>
+  new Response(null, { status, headers: { "retry-after": seconds } });
+/** One browser push message for each account, in this order. Its browsers use these services. */
+async function queuePushes(t: TestContext, accounts: Record<string, string[]>) {
   await queue(1);
   process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
   const p256dh = createECDH("prime256v1").generateKeys("base64url");
   const metadata = { keys: { p256dh, auth: "a".repeat(22) } };
-  const mozilla = "https://updates.push.services.mozilla.com/wpush/";
-  const google = "https://fcm.googleapis.com/wp/";
-  const asksToWait = (status: number, seconds: string) =>
-    new Response(null, { status, headers: { "retry-after": seconds } });
-  // The last answer of Mozilla stays.
-  let answers = [asksToWait(503, "7200")];
-  let asked: string[] = [];
-  t.mock.method(globalThis, "fetch", async (url: string) => {
-    asked.push(url);
-    if (url.startsWith(google)) return new Response();
-    return answers.length > 1 ? answers.shift() : answers[0];
-  });
   const removeUsers = () => db.user.deleteMany({ where: { email: { startsWith: prefix } } });
   await removeUsers();
   t.after(removeUsers);
   const [{ id, eventId }] = await alerts();
   await db.notificationDelivery.delete({ where: { id } });
-  const browsers = {
-    first: [mozilla],
-    other: [google],
-    second: [mozilla],
-    both: [mozilla, google],
-  };
-  for (const [index, [name, services]] of Object.entries(browsers).entries())
+  for (const [index, [name, services]] of Object.entries(accounts).entries())
     await db.user.create({
       data: {
         email: `${prefix}${name}@example.test`,
@@ -280,6 +267,23 @@ test("a push service that asks for a pause does not hold up the browsers of the 
         },
       },
     });
+}
+
+test("a push service that asks for a pause does not hold up the browsers of the others", async (t) => {
+  await queuePushes(t, {
+    first: [mozilla],
+    other: [google],
+    second: [mozilla],
+    both: [mozilla, google],
+  });
+  // The last answer of Mozilla stays.
+  let answers = [asksToWait(503, "7200")];
+  let asked: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    asked.push(url);
+    if (url.startsWith(google)) return new Response();
+    return answers.length > 1 ? answers.shift() : answers[0];
+  });
 
   let before = Date.now();
   assert.deepEqual(await dispatch(), ["retry", "sent", "retry"]);
@@ -304,6 +308,42 @@ test("a push service that asks for a pause does not hold up the browsers of the 
   assert.deepEqual(await dispatch(), ["retry", "sent", "sent"]);
   assert.deepEqual(asked, [`${mozilla}first`, `${mozilla}second`, `${mozilla}both`]);
   assert.ok(Date.now() - before >= 1000);
+});
+
+test("a push service gets its pause also from messages that the run no longer reaches", async (t) => {
+  await queuePushes(t, {
+    first: [mozilla],
+    slow: [google],
+    second: [mozilla],
+    both: [google, mozilla],
+    last: [google],
+  });
+  const clock = Date.now;
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => clock() + elapsed);
+  let asked: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    asked.push(url);
+    if (url.startsWith(mozilla)) return asksToWait(503, "7200");
+    // This answer takes the rest of the run.
+    elapsed += 200_000;
+    return new Response();
+  });
+  const before = Date.now();
+  assert.deepEqual(await dispatch(), ["retry", "sent"]);
+  assert.deepEqual(asked, [`${mozilla}first`, `${google}slow`]);
+  const waiting = (await alerts()).slice(2, 4);
+  for (const { status, attempts, claimToken, nextAttemptAt } of waiting) {
+    assert.deepEqual([status, attempts, claimToken], ["PENDING", 0, null]);
+    assert.ok(nextAttemptAt!.getTime() >= before + 7_200_000);
+  }
+
+  asked = [];
+  assert.deepEqual(
+    (await dispatchDue()).map(({ status }) => status),
+    ["sent"],
+  );
+  assert.deepEqual(asked, [`${google}last`]);
 });
 
 test("a wrong provider URL is not repeated in the stored error", async () => {

@@ -221,7 +221,8 @@ with browsers of several services gets the message there now and on the paused o
 
 A run handles the channels at the same time. Each channel has its own batch, up to the requested number of messages,
 and stops after 200 seconds, so a silent provider does not delay the other channels. Deliveries that a run did not
-reach return to `PENDING` without a counted attempt.
+reach return to `PENDING` without a counted attempt. If a browser of the account uses a push service whose
+pause is not over, they become due when it ends.
 
 `/api/health/notification-scheduler` separates scheduler freshness from delivery readiness. It reports `schedulerStatus`, redacted provider booleans, `deliveryReady`, the current run counts, and the most recent non-empty delivery outcome. A fresh empty dispatcher run cannot erase the last delivery evidence, and a healthy timer with no configured provider is `degraded`/HTTP 503 rather than an overall healthy notification feature. The same applies while the most recent non-empty outcome has retries or failures and nothing sent; the next successful delivery clears it. Per-delivery attempts, timestamps and errors are retained in PostgreSQL. The user can read these errors, so they are fixed texts with at most the HTTP status, never the original error. Provider request bodies contain only the configured destination and notification content.
 
