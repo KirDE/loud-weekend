@@ -139,7 +139,7 @@ for (const name of ["country", "month"]) {
   });
 }
 
-test("the country page description counts its festival records", async (t) => {
+test("the country page names the country alone and counts its festival records", async (t) => {
   t.after(() => (catalogue.festivals = [item, elsewhere]));
   for (const [festivals, records] of [
     [[item], "1 festival record"],
@@ -147,9 +147,10 @@ test("the country page description counts its festival records", async (t) => {
   ]) {
     catalogue.festivals = festivals;
     const { metadata } = await openRoute(routes.country);
+    assert.equal(metadata.title, "Rock and metal festivals: Testland");
     assert.equal(
       metadata.description,
-      `Official sources and edition information for ${records} in Testland.`,
+      `Testland: official sources and edition information for ${records}.`,
     );
   }
 });

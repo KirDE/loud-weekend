@@ -102,7 +102,7 @@ const copy = {
     noAttendance: "No attendance selections have been shared yet.",
     attendanceValues: { going: "Going", maybe: "Maybe", "not-going": "Not going" },
     unspecified: "Not specified",
-    country: (name: string) => "Festivals in " + name,
+    country: (name: string) => "Festivals: " + name,
     month: (name: string) => "Festivals in " + name,
   },
   de: {
@@ -168,7 +168,7 @@ const copy = {
     noAttendance: "Noch keine Teilnahmeangaben geteilt.",
     attendanceValues: { going: "Dabei", maybe: "Vielleicht", "not-going": "Nicht dabei" },
     unspecified: "Nicht angegeben",
-    country: (name: string) => "Festivals in " + name,
+    country: (name: string) => "Festivals: " + name,
     month: (name: string) => "Festivals im " + name,
   },
   ru: {
