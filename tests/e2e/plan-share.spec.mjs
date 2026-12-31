@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
 const copy = {
   en: [
@@ -107,4 +110,41 @@ test("the first plan link saves attendance for other seasons before it is create
     ["season-attendance", { seasonAttendance }],
     ["share"],
   ]);
+});
+
+test("a signed-in visitor downloads the account data from a shared plan", async ({
+  page,
+  baseURL,
+}) => {
+  requireLocalDisposableDatabase(process.env.DATABASE_URL);
+  const db = createPrismaClient();
+  const email = `shared-plan-${randomUUID()}@example.test`;
+  try {
+    const registration = await page.request.post("/api/auth/register/", {
+      headers: { origin: baseURL },
+      data: { email, password: "synthetic-test-password" },
+    });
+    const { user } = await registration.json();
+    const slug = `plan2-${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+    await db.syncDocument.create({
+      data: {
+        userId: user.id,
+        kind: "FESTIVAL_PLANS",
+        payload: { attendance: { "synthetic-fest": "going" } },
+        shareLink: {
+          create: { slug, userId: user.id, expiresAt: new Date(Date.now() + 86_400_000) },
+        },
+      },
+    });
+    await page.goto(`/share/${slug}/`);
+    await expect(page.getByRole("heading", { level: 1, name: "Shared plan" })).toBeVisible();
+    await page.getByRole("button", { name: email, exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download account data (JSON)", exact: true }).click();
+    expect((await download).suggestedFilename()).toBe("loud-weekend-account-data.json");
+    await expect(page).toHaveURL(`/share/${slug}/`);
+  } finally {
+    await db.user.deleteMany({ where: { email } });
+    await db.$disconnect();
+  }
 });

@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { readSharedPlan } from "@/lib/plan-share";
 
 export const dynamic = "force-dynamic";
-export const metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
+export const metadata = { robots: { index: false, follow: false }, referrer: "same-origin" };
 
 export default async function SharedPlan({ params }: { params: Promise<{ slug: string }> }) {
   const plan = await readSharedPlan((await params).slug);
