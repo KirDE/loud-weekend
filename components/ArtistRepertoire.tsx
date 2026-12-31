@@ -38,6 +38,34 @@ export function ArtistRepertoire({ repertoire = {} }: { repertoire?: Repertoire 
           <p>{t("repertoirePlayerNote")}</p>
           {providers.map(({ key, name, link, player, height }) => {
             const list = verified(key) && repertoire[key];
+            const [first, ...others] =
+              repertoire[key]?.songs.flatMap(({ trackId }) => trackId ?? []) ?? [];
+            // Without a song title it is the player for all songs.
+            const playerFor = (id: string, source: string, song?: string) => {
+              const open = openPlayer === id;
+              const openText = song ? "repertoireOpenPlayer" : "repertoireOpenAll";
+              const action = t(open ? "repertoireClosePlayer" : openText);
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="outlineButton"
+                    aria-label={`${action}${song ? `: ${song}` : ""} (${name})`}
+                    onClick={() => setOpenPlayer(open ? "" : id)}
+                  >
+                    {action}
+                  </button>
+                  {open && (
+                    <iframe
+                      src={player + source}
+                      title={`${name}: ${song ?? t("repertoireAllSongs")}`}
+                      height={height}
+                      allow="encrypted-media; fullscreen; picture-in-picture"
+                    />
+                  )}
+                </>
+              );
+            };
             return (
               <div key={key}>
                 <h3>{name}</h3>
@@ -45,11 +73,13 @@ export function ArtistRepertoire({ repertoire = {} }: { repertoire?: Repertoire 
                   <p>{t("repertoireNone")}</p>
                 ) : (
                   <>
+                    {/* Spotify has no player for a list of songs. */}
+                    {key === "youtube_music" &&
+                      others.length > 0 &&
+                      playerFor(`${key}-all`, `${first}?playlist=${others.join(",")}`)}
                     <ol>
                       {list.songs.map(({ title, trackId }, index) => {
                         const id = `${key}-${index}`;
-                        const open = openPlayer === id;
-                        const action = t(open ? "repertoireClosePlayer" : "repertoireOpenPlayer");
                         return (
                           <li key={id}>
                             {trackId ? (
@@ -57,22 +87,7 @@ export function ArtistRepertoire({ repertoire = {} }: { repertoire?: Repertoire 
                                 <a href={link + trackId} target="_blank" rel="noreferrer">
                                   {title} ↗
                                 </a>
-                                <button
-                                  type="button"
-                                  className="outlineButton"
-                                  aria-label={`${action}: ${title} (${name})`}
-                                  onClick={() => setOpenPlayer(open ? "" : id)}
-                                >
-                                  {action}
-                                </button>
-                                {open && (
-                                  <iframe
-                                    src={player + trackId}
-                                    title={`${name}: ${title}`}
-                                    height={height}
-                                    allow="encrypted-media; fullscreen; picture-in-picture"
-                                  />
-                                )}
+                                {playerFor(id, trackId, title)}
                               </>
                             ) : (
                               <>

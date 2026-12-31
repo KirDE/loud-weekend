@@ -2285,6 +2285,10 @@ main {
   margin: 12px 0 28px;
 }
 
+.artistRepertoire div > :where(.outlineButton) {
+  margin-bottom: 8px;
+}
+
 .artistRepertoire ol {
   margin: 0 0 var(--space-2);
   padding: 0;

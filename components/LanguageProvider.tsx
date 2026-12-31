@@ -650,6 +650,8 @@ const translations = {
       "These songs come from our festival playlists. " +
       "Spotify or YouTube is contacted only when you open a player.",
     repertoireOpenPlayer: "Open player",
+    repertoireOpenAll: "Open player with all songs",
+    repertoireAllSongs: "All songs",
     repertoireClosePlayer: "Close player",
     repertoireNoMatch: "No verified match",
     freshnessProfile: "Profile compared with MusicBrainz every {days} days",
@@ -906,6 +908,8 @@ const translations = {
       "Diese Titel stammen aus unseren Festival-Playlists. " +
       "Eine Verbindung zu Spotify oder YouTube entsteht erst, wenn du einen Player öffnest.",
     repertoireOpenPlayer: "Player öffnen",
+    repertoireOpenAll: "Player mit allen Titeln öffnen",
+    repertoireAllSongs: "Alle Titel",
     repertoireClosePlayer: "Player schließen",
     repertoireNoMatch: "Kein geprüfter Treffer",
     freshnessProfile: "Profil wird alle {days} Tage mit MusicBrainz abgeglichen",
@@ -1167,6 +1171,8 @@ const translations = {
       "Эти песни взяты из наших фестивальных плейлистов. " +
       "Соединение со Spotify или YouTube появится, только когда вы откроете плеер.",
     repertoireOpenPlayer: "Открыть плеер",
+    repertoireOpenAll: "Открыть плеер со всеми песнями",
+    repertoireAllSongs: "Все песни",
     repertoireClosePlayer: "Закрыть плеер",
     repertoireNoMatch: "Нет подтверждённого совпадения",
     freshnessProfile: "Профиль сверяется с MusicBrainz каждые {days} дней",
