@@ -32,6 +32,7 @@ export function useBrowserPlanner() {
   const readable = useRef(false);
   const persisted = useRef(emptyPlannerState);
   const current = useRef(emptyPlannerState);
+  const lastUpdate = useRef(Promise.resolve(true));
 
   function show(next: BrowserPlanner) {
     current.current = next;
@@ -73,7 +74,15 @@ export function useBrowserPlanner() {
   }
 
   /** Resolves to false when the browser did not store the change and only this tab keeps it. */
-  async function update(apply: Update): Promise<boolean> {
+  function update(apply: Update): Promise<boolean> {
+    lastUpdate.current = write(apply);
+    return lastUpdate.current;
+  }
+
+  /** Waits for all updates made so far. The last one also stores what earlier ones could not. */
+  const settled = () => lastUpdate.current;
+
+  async function write(apply: Update): Promise<boolean> {
     let attempted = false;
     const keepInTab = () => {
       attempted = true;
@@ -150,5 +159,5 @@ export function useBrowserPlanner() {
     });
   }
 
-  return { state, stored, persistence, update, clear, restore };
+  return { state, stored, persistence, update, settled, clear, restore };
 }
