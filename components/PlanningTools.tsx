@@ -70,6 +70,7 @@ const relatedCopy = {
     favorite: "Favorite acts",
     genres: "Shared genres",
     overlap: "Dates overlap",
+    consecutive: "No day between the festivals",
     nearby: "Days between festivals",
     straightLine: "Straight-line distance",
   },
@@ -78,6 +79,7 @@ const relatedCopy = {
     favorite: "Lieblingskünstler",
     genres: "Gemeinsame Genres",
     overlap: "Termine überschneiden sich",
+    consecutive: "Kein Tag zwischen den Festivals",
     nearby: "Tage zwischen den Festivals",
     straightLine: "Luftlinie",
   },
@@ -86,6 +88,7 @@ const relatedCopy = {
     favorite: "Избранные исполнители",
     genres: "Общие жанры",
     overlap: "Даты пересекаются",
+    consecutive: "Между фестивалями нет ни одного дня",
     nearby: "Дней между фестивалями",
     straightLine: "Расстояние по прямой",
   },
@@ -213,11 +216,14 @@ export function PlanningTools({
                     ? `${reasons.favorite}: ${numbers.format(favoriteCount)}`
                     : null,
                   sharedGenres.length ? `${reasons.genres}: ${sharedGenres.join(", ")}` : null,
+                  // gapDays is the difference of two dates, so one day fewer lies between them.
                   gapDays === 0
                     ? reasons.overlap
-                    : gapDays !== null
-                      ? `${reasons.nearby}: ${numbers.format(gapDays)}`
-                      : null,
+                    : gapDays === 1
+                      ? reasons.consecutive
+                      : gapDays !== null
+                        ? `${reasons.nearby}: ${numbers.format(gapDays - 1)}`
+                        : null,
                   distance !== null
                     ? `${reasons.straightLine}: ${kilometers.format(distance)}`
                     : null,
