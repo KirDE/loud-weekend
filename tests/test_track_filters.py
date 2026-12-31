@@ -211,6 +211,31 @@ class TrackFilterTest(unittest.TestCase):
                     playlists.should_skip_track_for_artist(query, make_track(artists=[primary]))
                 )
 
+    def test_names_without_a_latin_word_match_only_as_the_same_credit(self):
+        names = ["Кино", "Аквариум", "陰陽座", "人間椅子", "The The", "The Band", "!!!", "..."]
+        for query in names:
+            for primary in [*names, ""]:
+                with self.subTest(query=query, primary=primary):
+                    skipped = playlists.should_skip_track_for_artist(query, make_track(artists=[primary]))
+                    self.assertEqual(skipped, None if query == primary else "primary_artist_mismatch")
+        self.assertIsNone(playlists.should_skip_track_for_artist("Кино", make_track(artists=["КИНО"])))
+
+    def test_unverified_act_without_latin_letters_gets_its_top_tracks(self):
+        festival = playlists.Festival(
+            key="synthetic", display_name="Synthetic", playlist_name="Synthetic", description="",
+            lineup_fn=lambda: (["Кино"], []),
+        )
+        own, other = make_track("Own", ["Кино"]), make_track("Other", ["Аквариум"])
+        own["uri"], other["uri"] = "spotify:track:own", "spotify:track:other"
+        with (
+            patch.object(playlists, "search_artist_mbid", return_value=None),
+            patch.object(playlists, "get_followers", return_value=1),
+            patch.object(playlists, "spotify_top_tracks", return_value=({}, [other, own])),
+            patch("builtins.print"),
+        ):
+            report = playlists.build_playlist(festival, "synthetic")
+        self.assertEqual(report["track_uris"], ["spotify:track:own"])
+
     def test_canonical_alias_survives_parse_search_and_cache_boundary(self):
         _, festivals, _ = playlists.parse_canonical_festivals({
             "season": 2027, "festivals": [{
