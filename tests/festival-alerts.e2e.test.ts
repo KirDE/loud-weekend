@@ -318,3 +318,24 @@ test("a digest on another channel or an alert that was turned off holds back not
   assert.deepEqual(await ticketAlerts("two-channels"), [onSale]);
   assert.equal((await dispatchMessages())[address("restarted")], "Tickets are on sale.");
 });
+
+test("a waiting alert that was turned off does not end the 24 hours of another state", async () => {
+  for (const name of ["kept", "deleted", "disabled"]) await followTickets(name, ["EMAIL", "DAILY"]);
+  await onSaleAgain();
+  await db.notificationDelivery.updateMany({
+    where: { event: { festivalId: edition } },
+    data: { status: "SENT", sentAt: hours(12) },
+  });
+  await publishTickets("available", "sold_out");
+  await drainIngestionNotificationOutbox(db);
+  const soldOutAlert = (name: string) => ({ eventType: soldOut, user: { email: address(name) } });
+  await db.notificationPreference.deleteMany({ where: soldOutAlert("deleted") });
+  await db.notificationPreference.updateMany({
+    where: soldOutAlert("disabled"),
+    data: { enabled: false },
+  });
+  await publishTickets("sold_out", "available");
+  assert.deepEqual(await ticketAlerts("kept"), [onSale, soldOut, onSale]);
+  assert.deepEqual(await ticketAlerts("deleted"), [onSale, soldOut]);
+  assert.deepEqual(await ticketAlerts("disabled"), [onSale, soldOut]);
+});

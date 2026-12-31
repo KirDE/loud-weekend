@@ -57,7 +57,10 @@ export const subscriptionActive = (
 ) => item.enabled && (item.channel !== NotificationChannel.TELEGRAM || item.confirmedAt !== null);
 
 /** Rows `p` that follow an event. Settings store a festival slug, events carry `slug:year`. */
-function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "type">) {
+function followers(
+  event: Pick<NotificationEvent, "artistId" | "festivalId">,
+  type: NotificationEventType | Prisma.Sql,
+) {
   if (event.artistId)
     return {
       table: Prisma.sql`"ArtistWatch"`,
@@ -66,17 +69,24 @@ function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "t
   const slug = event.festivalId.replace(/:\d{4}$/, "");
   return {
     table: Prisma.sql`"NotificationPreference"`,
-    scope: Prisma.sql`p."eventType" = ${event.type}::"NotificationEventType"
+    scope: Prisma.sql`p."eventType" = ${type}::"NotificationEventType"
       AND (p."festivalId" IN (${event.festivalId}, ${slug}) OR p."festivalId" IS NULL)`,
   };
 }
 
-/** Whether delivery `d` of event `e` still has a matching preference that was active before the event. */
-function stillFollowed(event: NotificationEvent) {
-  const { table, scope } = followers(event);
+/**
+ * Whether delivery `d` of event `e` still has a matching preference that was active before the event.
+ * `event` is that event or another one about the same festival or artist.
+ */
+function stillFollowed(
+  event: Pick<NotificationEvent, "artistId" | "festivalId">,
+  d = Prisma.sql`d`,
+  e = Prisma.sql`e`,
+) {
+  const { table, scope } = followers(event, Prisma.sql`${e}.type`);
   return Prisma.sql`EXISTS (
-    SELECT 1 FROM ${table} p WHERE p."userId" = d."userId" AND p.channel = d.channel
-      AND ${scope} AND p.enabled AND p."activatedAt" <= e."createdAt")`;
+    SELECT 1 FROM ${table} p WHERE p."userId" = ${d}."userId" AND p.channel = ${d}.channel
+      AND ${scope} AND p.enabled AND p."activatedAt" <= ${e}."createdAt")`;
 }
 
 const ticketStates: NotificationEventType[] = [
@@ -87,7 +97,8 @@ const ticketStates: NotificationEventType[] = [
 /**
  * A source can change its state often: the same ticket state reaches a user at most once in 24 hours.
  * An alert that still waits on this channel, for example for a weekly digest, holds back another one as well.
- * Neither counts while a later alert about a different state waits there: its message would end with an old state.
+ * Neither counts while a later alert about a different state waits there and is still on: its message would end with
+ * an old state.
  */
 const notToldRecently = (event: NotificationEvent) =>
   ticketStates.includes(event.type)
@@ -105,7 +116,8 @@ const notToldRecently = (event: NotificationEvent) =>
             WHERE waiting."userId" = p."userId" AND waiting.channel = p.channel
               AND waiting.status = 'PENDING' AND other."festivalId" = e."festivalId"
               AND other.type <> e.type AND other."createdAt" > e."createdAt"
-              AND other.type = ANY(${ticketStates}::"NotificationEventType"[])))`
+              AND other.type = ANY(${ticketStates}::"NotificationEventType"[])
+              AND ${stillFollowed(event, Prisma.sql`waiting`, Prisma.sql`other`)}))`
     : Prisma.empty;
 
 export async function recordChange(
@@ -138,7 +150,7 @@ export async function recordChange(
     frequency: NotificationFrequency;
     emailVerifiedAt: Date | null;
   };
-  const { table, scope } = followers(event);
+  const { table, scope } = followers(event, event.type);
   const festivalScope = event.artistId ? Prisma.sql`NULL::text` : Prisma.sql`p."festivalId"`;
   const preferences = await client.$queryRaw<EligiblePreference[]>(Prisma.sql`
     SELECT p."userId", p.channel, p.frequency, ${festivalScope} AS "festivalId", u."emailVerifiedAt"

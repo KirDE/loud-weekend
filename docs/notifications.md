@@ -3,7 +3,7 @@
 Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. The [timetable import](timetables.md) creates `TIMETABLE_PUBLISHED` once, for the first timetable of a current edition. A changed start or end date produces one event with the resulting interval.
 Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT`, also when day tickets are on sale; a change between these two states is not a second sellout. A change from low to available is not a new sale.
 Keys contain the festival slug, edition year, event type and normalized changed value. A date or a ticket state can return, so its key also contains the publication. A repeated check publishes nothing and creates no event.
-Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits on the same channel, for example for a weekly digest, also holds back another one. A skipped or failed delivery does not, and neither does a waiting one whose alert was turned off in the meantime. A different state is never held back. While an alert about a different, later state still waits on the channel, neither rule applies: a return to the earlier state is queued even within the 24 hours, so that the message ends with the current state. Newly created
+Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits on the same channel, for example for a weekly digest, also holds back another one. A skipped or failed delivery does not, and neither does a waiting one whose alert was turned off in the meantime. A different state is never held back. While an alert about a different, later state still waits on the channel and is not turned off, neither rule applies: a return to the earlier state is queued even within the 24 hours, so that the message ends with the current state. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
@@ -193,8 +193,9 @@ Artists of a festival alert share a line, for example "New artists (12): …". A
 own line. Artists come after the other changes of their festival, and every festival keeps its link.
 
 The text has at most 4096 characters for Telegram, 1000 for web push and 20,000 for email. A longer message names as many
-changes of each festival as fit and counts the others, for example "and 12 more changes". Festivals without room for
-one change are counted at the end, with a link to the announcements.
+changes of each festival as fit and counts the others, for example "and 12 more changes". Dates and ticket states that a
+later change of the message replaced are left out first. Festivals without room for one change are counted at the end,
+with a link to the announcements.
 
 The text is in the language of the account and in English if it has none. `lib/notification-copy.ts` holds the wording.
 It is built from the change in the event; the English `message` of an event is for operators. Every message has a link

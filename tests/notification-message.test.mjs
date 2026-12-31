@@ -9,6 +9,16 @@ const events = (slug, changes) =>
 const added = (count) =>
   Array.from({ length: count }, (_, index) => ({ kind: "artist_added", after: `Band ${index}` }));
 const moved = { kind: "date_changed", field: "startDate", before: "2027-07-01" };
+const returnedDates = ["2027-07-15", "2027-07-08", "2027-07-15"].map((after) => ({
+  ...moved,
+  after,
+}));
+const returnedTickets = ["available", "sold_out", "available"].map((after) => ({
+  kind: "ticket_status_changed",
+  after,
+}));
+/** Each publication has events of its own. */
+const published = (slug, changes) => changes.flatMap((change) => events(slug, [change]));
 
 test("a single change keeps its own text", () => {
   assert.deepEqual(composeMessage("EMAIL", events("one", added(1)), "en"), {
@@ -68,20 +78,33 @@ test("every kind of change has a text without internal values in each language",
 });
 
 test("a state that returned is named once, at the end", () => {
-  // Each publication has events of its own.
-  const text = (changes) =>
-    composeMessage(
-      "EMAIL",
-      changes.flatMap((change) => events("one", [change])),
-      "en",
-    ).message;
-  const dates = ["2027-07-15", "2027-07-08", "2027-07-15"].map((after) => ({ ...moved, after }));
-  assert.equal(text(dates), "New dates: 8 July 2027\nNew dates: 15 July 2027");
-  const tickets = ["available", "sold_out", "available"].map((after) => ({
-    kind: "ticket_status_changed",
-    after,
-  }));
-  assert.equal(text(tickets), "The festival pass is sold out.\nTickets are on sale.");
+  const text = (changes) => composeMessage("EMAIL", published("one", changes), "en").message;
+  assert.equal(text(returnedDates), "New dates: 8 July 2027\nNew dates: 15 July 2027");
+  assert.equal(text(returnedTickets), "The festival pass is sold out.\nTickets are on sale.");
+});
+
+test("a shortened message names the current dates and ticket state before all others", () => {
+  const changes = [...returnedDates, ...returnedTickets];
+  for (const [count, shown] of [
+    [7, "New dates: 15 July 2027\nTickets are on sale.\nand 2 more changes"],
+    [9, "New dates: 15 July 2027\nand 3 more changes"],
+  ]) {
+    const slugs = Array.from({ length: count }, (_, index) => `f${index}`);
+    const list = slugs.flatMap((slug) => published(slug, changes));
+    assert.deepEqual(
+      composeMessage("WEB_PUSH", list, "en").message.split("\n\n"),
+      slugs.map((slug) => `Fest ${slug}\n${shown}\n${url(slug)}`),
+    );
+  }
+  const { message } = composeMessage(
+    "WEB_PUSH",
+    published("one", [...changes, ...added(300)]),
+    "en",
+  );
+  assert.match(
+    message,
+    /^New dates: 15 July 2027\nTickets are on sale\.\nNew artists \(\d+\): .+\nand \d+ more changes$/,
+  );
 });
 
 test("artists are listed together, after the other changes of their festival", () => {

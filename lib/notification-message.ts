@@ -8,7 +8,7 @@ type Event = Pick<
   NotificationEvent,
   "festivalId" | "type" | "title" | "message" | "url" | "payload"
 >;
-type Line = { artists?: "added" | "cancelled"; text: string };
+type Line = { artists?: "added" | "cancelled"; state?: "dates" | "tickets"; text: string };
 
 /** Telegram refuses longer texts, a push message has 4 KB for everything, and a mail stays readable. */
 const maxLength: Record<NotificationChannel, number> = {
@@ -38,11 +38,13 @@ function describe({ type, message, payload }: Event, language: Language): Line {
   if (type === "FESTIVAL_DATE_MOVED")
     // Events recorded before December 2026 have their dates only in the English message.
     return {
+      state: "dates",
       text: copy[message.includes("moved") ? "datesMoved" : "datesAnnounced"](
         dateRange(dates ?? message.match(/\d{4}-\d{2}-\d{2}/g) ?? [], language),
       ),
     };
   return {
+    state: type === "TIMETABLE_PUBLISHED" ? undefined : "tickets",
     text: {
       TICKETS_ON_SALE: copy.onSale,
       TICKETS_LOW: copy.low,
@@ -72,10 +74,14 @@ export function composeMessage(channel: NotificationChannel, events: Event[], la
     const lines = group.toSorted(artistsLast).map((event) => describe(event, language));
     // A state that returned is named once, at its last place: the message ends with the current state.
     const latestFirst = lines.toReversed().map((line) => [JSON.stringify(line), line] as const);
+    const changes = [...new Map(latestFirst).values()].reverse();
+    // Only the last dates and the last ticket state still hold: a shortened message leaves out earlier ones first.
+    const current = new Map(changes.map((line) => [line.state ?? line, line] as const)).values();
     return {
       name: group[0].title,
       url: group[0].url ?? undefined,
-      changes: [...new Map(latestFirst).values()].reverse(),
+      changes,
+      currentFirst: [...new Set([...current, ...changes])],
     };
   });
   const single = festivals.length === 1;
@@ -90,7 +96,8 @@ export function composeMessage(channel: NotificationChannel, events: Event[], la
   const render = (festivalCount: number, changeCount: number) => {
     const sections = festivals.slice(0, festivalCount).map((festival) => {
       const hidden = festival.changes.length - changeCount;
-      const lines = mergeArtists(festival.changes.slice(0, changeCount));
+      const named = new Set(festival.currentFirst.slice(0, changeCount));
+      const lines = mergeArtists(festival.changes.filter((change) => named.has(change)));
       if (hidden > 0) lines.push(copy.more(hidden));
       return (single ? lines : [festival.name, ...lines, festival.url]).filter(Boolean).join("\n");
     });
