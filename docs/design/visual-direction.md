@@ -33,10 +33,10 @@ The site looks like a concert poster.
 
 ## Do and don't
 
-Each point names a present weakness first.
+Each point names a weakness first.
 
-- Four equal boxes for website, tickets, playlist and setlists hide the ticket link (`.actionGrid` on the festival
-  page). Do: one ticket button with its state and check date, and the other links below it.
+- Four equal boxes for website, tickets, playlist and setlists hide the ticket link. Do as on the festival page: one
+  ticket button with its state and check date (`.pageActions`), and the other links below it.
 - A letter on an orange square fills the place of a missing artist picture (`.artistMonogram`). Do: start with the
   name and the next festivals.
 - "Spotify followers: Unknown" tells nothing. Do: leave the line out.

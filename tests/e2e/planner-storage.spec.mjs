@@ -185,7 +185,7 @@ for (const [locale, copy] of Object.entries(unsavedCopy))
       const errors = await mockStorage(page, failure);
       for (const [path, area] of [
         ["artists/sample-artist", ".artistToolbar"],
-        ["festivals/synthetic-south", ".localActions"],
+        ["festivals/synthetic-south", ".pageActions"],
       ]) {
         await chooseLanguage(page, locale);
         await page.goto(`/${path}/`);
@@ -196,10 +196,10 @@ for (const [locale, copy] of Object.entries(unsavedCopy))
         await favorite.click();
         await expect(favorite).toHaveText(copy.tabOnly);
         await expect(favorite).toHaveAttribute("aria-pressed", "true");
-        await expect(actions.getByRole("status")).toContainText(copy.unsaved);
+        await expect(actions.getByText(copy.unsaved)).toHaveRole("status");
       }
 
-      await page.locator('.localActions a[href*="planner"]').click();
+      await page.locator('.festivalLinks a[href*="planner"]').click();
       await expect(
         page.locator(".planList").getByRole("link", { name: "Synthetic South", exact: true }),
       ).toBeVisible();
@@ -219,15 +219,16 @@ for (const [locale, copy] of Object.entries(unsavedCopy))
 test("the messages disappear after a later successful write", async ({ page }) => {
   await mockStorage(page, "set");
   await page.goto("/festivals/synthetic-fest/2027/");
-  const actions = page.locator(".localActions");
+  const actions = page.locator(".pageActions");
   const attendance = actions.getByRole("combobox");
+  const unsaved = actions.getByRole("status").filter({ hasText: unsavedCopy.en.unsaved });
   await attendance.selectOption("going");
-  await expect(actions.getByRole("status")).toContainText(unsavedCopy.en.unsaved);
+  await expect(unsaved).toBeVisible();
   // This festival was stored earlier. Another failed change must not question it.
   await expect(actions.locator(".favoriteButton")).toHaveText("★ Saved");
   await page.evaluate(() => window.freeStorage());
   await attendance.selectOption("maybe");
-  await expect(actions.getByRole("status")).toBeEmpty();
+  await expect(unsaved).toHaveCount(0);
 
   await page.goto("/planner/budget/");
   const budget = budgetForm(page, unsavedCopy.en);

@@ -38,9 +38,11 @@ export function EditionLifecycleNotice({
       <p>
         {t("lifecycleObserved")}: <time dateTime={notice.observedAt}>{observed}</time>
       </p>
-      <a href={notice.sourceUrl} target="_blank" rel="noreferrer">
-        {t("primarySource")}
-      </a>
+      <p>
+        <a href={notice.sourceUrl} target="_blank" rel="noreferrer">
+          {t("primarySource")}
+        </a>
+      </p>
     </section>
   );
 }

@@ -317,8 +317,10 @@ test("published days and stages can be filtered without hiding cancellations or 
     expect(await planPage.evaluate((key) => localStorage.getItem(key), otherEditionKey)).toBe(
       '["fixture:other-year"]',
     );
+    // Nothing is left to recover, and a missing timetable needs no section.
     await planPage.reload();
-    await expect(runningOrder).toHaveCount(0);
+    await expect(planPage.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(timetable).toHaveCount(0);
   } finally {
     await savedContext?.close();
     if (importedEditionId)

@@ -2,9 +2,9 @@
 
 Timetables are published only from a reviewed official-festival source. The
 catalog intentionally stays empty until a schedule exists for the tracked
-edition; the UI states that no verified timetable is published instead of
-guessing times from posters or third-party listings. For an archived edition it
-does not promise a later schedule.
+edition, instead of guessing times from posters or third-party listings. Until
+then the festival page has no timetable section. The section returns for a visitor
+whose saved performances are no longer listed, so that they can be removed.
 
 Prepare an input document outside the repository:
 
@@ -88,6 +88,9 @@ canonical artist and the date for the **selected edition**. An undated lineup,
 poster order, or another year's announcement cannot provide an allocation.
 Use calendar dates at the festival, not timestamps converted to the editor's
 timezone. An artist can appear on several published dates.
+
+The festival page then offers a choice of the day next to the search in the line-up. "All days" shows the bill in
+the order of the source. A day, or the line-up by day, shows the official source of the days.
 
 ### From the pages of a source
 

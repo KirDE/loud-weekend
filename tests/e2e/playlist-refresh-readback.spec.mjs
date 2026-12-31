@@ -131,10 +131,14 @@ test("only the latest requested-provider failure is shown without replacing the 
     ];
     await page.goto(`/festivals/${slug}/`);
     await expect(page.getByText(failed[0][1], { exact: true })).toHaveCount(0);
-    const spotify = page.locator("a[href*='open.spotify.com/playlist']");
+    const details = (target, address) =>
+      target
+        .locator(".playlistDetails")
+        .filter({ has: target.locator(`a[href*='${address}/playlist']`) });
+    const spotify = details(page, "open.spotify.com");
     await expect(spotify).toContainText("Artists matched: 103 / 110");
     await expect(spotify).toContainText("Without a verified match: 7");
-    const youtube = page.locator("a[href*='music.youtube.com/playlist']");
+    const youtube = details(page, "music.youtube.com");
     await expect(youtube).toContainText("Artists matched: 8 / 21");
     await expect(youtube).toContainText("Without a verified match: 13");
 
@@ -156,13 +160,11 @@ test("only the latest requested-provider failure is shown without replacing the 
         await chooseLanguage(detail, locale);
         await detail.goto(`/festivals/${slug}/`);
         await expect(detail.getByText(status, { exact: true })).toHaveCount(1);
-        const youtube = detail.locator("a[href*='music.youtube.com/playlist']");
+        const youtube = details(detail, "music.youtube.com");
         await expect(youtube.getByText(status, { exact: true })).toBeVisible();
         await expect(youtube.getByText(`${noMatch}: 12`, { exact: true })).toBeVisible();
         await expect(youtube.getByText(`${duplicate}: 1`, { exact: true })).toBeVisible();
-        await expect(detail.locator("a[href*='open.spotify.com/playlist']")).not.toContainText(
-          noMatch,
-        );
+        await expect(details(detail, "open.spotify.com")).not.toContainText(noMatch);
         await expect(youtube.locator("time")).toHaveAttribute(
           "datetime",
           "2026-11-19T10:00:00.000Z",

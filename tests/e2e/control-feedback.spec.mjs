@@ -129,19 +129,18 @@ for (const locale of ["en", "de", "ru"]) {
         await expectFeedback(page, button);
       await page.goto(`/festivals/${process.env.FEEDBACK_FESTIVAL_SLUG || "synthetic-fest"}/`);
       for (const selector of [
-        ".localActions select",
-        ".favoriteButton",
-        ".lineupSort select",
+        ".pageActions select",
+        ".pageActions button",
+        ".pageActions a",
         ".recommendations a",
-        ".actionGrid > a",
         ".headlinerGrid a",
         ".lineupGrid a",
-        ".planningActions a",
       ]) {
         for (const control of await page.locator(selector).all())
           await expectFeedback(page, control);
       }
       expect(await page.locator(".recommendations a").count()).toBeGreaterThan(0);
+      expect(await page.locator(".pageActions button").count()).toBe(2);
       const geometry = await page.evaluate(() => ({
         width: innerWidth,
         document: document.documentElement.scrollWidth,

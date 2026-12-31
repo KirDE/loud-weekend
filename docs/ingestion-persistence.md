@@ -109,7 +109,9 @@ An edition page lists its stored `EditionProvenance` notes together with the new
 field. `lib/catalog/field-changes.ts` reads that change from its `CatalogPublication` receipt and shows the
 field, the public source page and the observation time of that field's own evidence. Excerpts, capture
 addresses and administrator drafts stay private. Candidates without a publication are never read, so a
-pending review or a preview changes nothing here.
+pending review or a preview changes nothing here. The newest evidence for `ticketStatus` is also the check date
+beside the ticket state at the top of the festival page and the edition page. Without such evidence they show no
+date, because a check of the whole source proves nothing about tickets.
 
 An accepted check that confirms published dates of its exact edition stores one note for each confirmed date,
 with the public source page and the observation time but no excerpt. A later check of the same page moves the

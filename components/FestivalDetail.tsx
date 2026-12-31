@@ -1,52 +1,32 @@
 "use client";
 
-import { sendProductEvent } from "@/lib/product-events";
+import type { ReactNode } from "react";
+import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
-
-import { useState } from "react";
+import type { DiscoveryLineups } from "@/lib/discovery-sort";
+import type {
+  Festival,
+  PlaylistStatus,
+  PublicArrivalFact,
+  PublicCampingFact,
+} from "@/lib/domain/festival";
+import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import { formatFreshnessDate } from "@/lib/freshness-date";
+import type { RelatedFestival } from "@/lib/planning";
 import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
-import type { Festival } from "@/lib/domain/festival";
-import type { DiscoveryLineups } from "@/lib/discovery-sort";
-import type { RelatedFestival } from "@/lib/planning";
-import { FestivalTicketOffers } from "./FestivalTicketOffers";
-import { CancelledMark, LineupByDay } from "./LineupByDay";
-import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
-import { FestivalOverview } from "./FestivalOverview";
-import { OfflineTripDownload } from "./OfflineTrip";
-import { FestivalLogo } from "./FestivalLogo";
-import type { PublicCampingFact } from "@/lib/domain/festival";
-import { FestivalCamping } from "./FestivalCamping";
-import { useLanguage } from "./LanguageProvider";
-import type { PublicArrivalFact } from "@/lib/domain/festival";
-import { FestivalArrival } from "./FestivalArrival";
-import { PlanningTools, useSavedDirectionsOrigin } from "./PlanningTools";
-import { FestivalPlaylistActions } from "./FestivalPlaylistActions";
-import type { PlaylistStatus } from "@/lib/domain/festival";
-import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
-import { formatFreshnessDate } from "@/lib/freshness-date";
-import { ticketPresentation } from "@/lib/tickets";
-import { festivalDateInterval } from "@/lib/festival-dates";
-import {
-  announcedArtists,
-  cancelledNames,
-  hasAnnouncedLineup,
-  lineupPresentation,
-  sortFestivalLineup,
-  type LineupSort,
-} from "@/lib/festival-lineup";
-import {
-  FavoriteButton,
-  UnsavedPlanNotice,
-  useLocalPlanner,
-  type Attendance,
-} from "./LocalPlanner";
+import { FestivalHeader } from "./FestivalHeader";
+import { FestivalSections } from "./FestivalSections";
+import { useLanguage } from "./LanguageProvider";
+import { useLocalPlanner } from "./LocalPlanner";
+import { OfflineTripDownload } from "./OfflineTrip";
+import { RelatedFestivals } from "./PlanningTools";
 
 const editionLinkLabel = {
-  en: (year: number) => `Open ${year} edition`,
-  de: (year: number) => `Ausgabe ${year} öffnen`,
-  ru: (year: number) => `Открыть выпуск ${year} года`,
+  en: (year: number) => `All facts and sources for ${year}`,
+  de: (year: number) => `Alle Angaben und Quellen zu ${year}`,
+  ru: (year: number) => `Все сведения и источники за ${year} год`,
 };
 
 export function FestivalDetail({
@@ -61,6 +41,9 @@ export function FestivalDetail({
   artistPopularity = {},
   arrivalFacts = [],
   campingFacts = [],
+  ticketsChecked,
+  alertsAvailable = false,
+  children,
 }: {
   item: Festival;
   festivals: RelatedFestival[];
@@ -73,265 +56,92 @@ export function FestivalDetail({
   arrivalFacts?: readonly PublicArrivalFact[];
   campingFacts?: readonly PublicCampingFact[];
   artistPopularity?: Readonly<Record<string, number | null>>;
+  ticketsChecked?: string;
+  alertsAvailable?: boolean;
+  /** The change history, which follows the sources. */
+  children?: ReactNode;
 }) {
   const { language, locale, t } = useLanguage();
-  const [lineupSort, setLineupSort] = useState<LineupSort>("official");
-  const sortedLineup = sortFestivalLineup(item, lineupSort, locale, artistPopularity);
   const planner = useLocalPlanner();
-  const directionsOrigin = useSavedDirectionsOrigin();
-  const displayNames = new Intl.DisplayNames([locale], { type: "region" });
-  const prettyDate = (value: string) =>
-    new Intl.DateTimeFormat(locale, {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(new Date(`${value}T12:00:00Z`));
-  const hiatus = editionOnHiatus(item);
-  const tickets = ticketPresentation(item);
-  const cancelled = cancelledNames(item.lineupDays);
-  const artistCount = announcedArtists(item).filter((name) => !cancelled.has(name)).length;
-  const hasArtists = hasAnnouncedLineup(item);
-  const lineupStatus = lineupPresentation(item);
-  const dates = festivalDateInterval(item);
+  const { slug, editionYear, freshness } = item;
   return (
     <div className="detailPage">
-      <Link className="back" href="/">
-        ← {t("allFestivals")}
-      </Link>
-      <section className="detailHero">
-        <FestivalLogo
-          slug={item.slug}
-          name={item.name}
-          hasLogo={item.hasLogo}
-          language={language}
-          large
-        />
-        <div>
-          <div className="eyebrow">
-            {item.countryCode} · {item.city || displayNames.of(item.countryCode) || item.country}
-            {!hiatus && item.venue?.name ? ` · ${item.venue.name}` : ""}
-          </div>
-          <h1>{item.name}</h1>
-          <p className="detailDate">
-            {hiatus
-              ? t("editionHiatus")
-              : dates && item.startDate
-                ? `${prettyDate(item.startDate)}` +
-                  `${item.endDate && item.endDate !== item.startDate ? ` — ${prettyDate(item.endDate)}` : ""}`
-                : t("datesTba")}
-          </p>
-          <span className={`status ${hiatus ? "hiatus" : lineupStatus.tone}`}>
-            {t(hiatus ? "editionHiatus" : lineupStatus.label)}
-          </span>
-          {item.sourceDeprecated && (
-            <span className="status deprecated">{t("sourceDeprecated")}</span>
-          )}
-        </div>
-      </section>
-      <EditionLifecycleNotice item={item} />
-      {item.editionYear !== undefined && (
-        <p>
-          <Link className="textLink" href={`/festivals/${item.slug}/${item.editionYear}/`}>
-            {editionLinkLabel[language](item.editionYear)}
-          </Link>
-        </p>
-      )}
-      <section className="localActions">
-        <FavoriteButton value={item.slug} />
-        <select
-          aria-label={t("attendanceFor", { festival: item.name })}
-          disabled={!planner.ready || item.editionYear === undefined}
-          value={planner.editionAttendance(item.slug, item.editionYear) ?? ""}
-          onChange={(event) =>
-            planner.setEditionAttendance(
-              item.slug,
-              item.editionYear,
-              (event.target.value || undefined) as Attendance | undefined,
-            )
-          }
-        >
-          <option value="">{t("setAttendance")}</option>
-          <option value="going" disabled={hiatus}>
-            {t("going")}
-          </option>
-          <option value="maybe" disabled={hiatus}>
-            {t("maybe")}
-          </option>
-          <option value="not-going" disabled={hiatus}>
-            {t("notGoing")}
-          </option>
-        </select>
-        <Link href="/planner/">{t("openPlan")}</Link>
-        <UnsavedPlanNotice />
-      </section>
-      <div className="actionGrid">
-        <a href={item.officialUrl} target="_blank" rel="noreferrer">
-          <small>{t("official")}</small>
-          <strong>{t("festivalWebsite")}</strong>
-        </a>
-        {tickets.href ? (
-          <a
-            href={tickets.href}
-            target="_blank"
-            rel="noreferrer"
-            data-ticket-status={tickets.status}
-            onClick={() => sendProductEvent("TICKET_OUTBOUND", language)}
-          >
-            <small>{t(tickets.status === "available" ? "passes" : tickets.label)}</small>
-            <strong>
-              {t(
-                tickets.status === "available"
-                  ? tickets.label
-                  : tickets.href === item.officialUrl
-                    ? "festivalWebsite"
-                    : "ticketsInfo",
-              )}
-            </strong>
-          </a>
-        ) : (
-          <div className="disabled" data-ticket-status={tickets.status}>
-            <small>{t("passes")}</small>
-            <strong>{t(tickets.label)}</strong>
-          </div>
-        )}
-        <FestivalPlaylistActions
-          item={item}
-          playlist={playlist}
-          playlistRefreshFailures={playlistRefreshFailures}
-          showPlaceholder
-        />
-        {item.setlistUrl && (
-          <a href={item.setlistUrl} target="_blank" rel="noreferrer">
-            <small>{t("liveHistory")}</small>
-            <strong>setlist.fm ↗</strong>
-          </a>
-        )}
-      </div>
-      {!hiatus && item.ticketOffers && (
-        <FestivalTicketOffers value={item.ticketOffers} locale={language} />
-      )}
-      {!hiatus && <FestivalOverview overview={overview} />}
-      {!hiatus && item.editionYear && (
-        <OfflineTripDownload
-          key={`${item.slug}:${item.editionYear}`}
-          slug={item.slug}
-          year={item.editionYear}
-        />
-      )}
-      {!hiatus && (
-        <section className="lineupSection">
-          <div className="sectionHeading">
-            <div>
-              <div className="eyebrow">{t("discoverBill")}</div>
-              <h2>
-                {item.editionYear
-                  ? t("lineupHeadingForYear", { year: item.editionYear })
-                  : t("lineupHeading")}
-              </h2>
-            </div>
-            {hasArtists && (
-              <span>
-                {artistCount} {t("announced")}
-              </span>
-            )}
-          </div>
-          {item.headliners.length > 0 && (
-            <>
-              <h3>{t("headliners")}</h3>
-              <div className="headlinerGrid">
-                {item.headliners.map((artist) => (
-                  <Link href={`/artists/${artistSlugs[artist]}/`} key={artist}>
-                    {artist}
-                    {cancelled.has(artist) && <CancelledMark />}
-                    <span>{t("viewArtist")}</span>
-                  </Link>
-                ))}
-              </div>
-            </>
-          )}
-          {!hasArtists && (
-            <div className="lineupEmpty">
-              <strong>{t("noArtists")}</strong>
-              <span>{t("noArtistsText")}</span>
-            </div>
-          )}
-          {item.lineup.length > 0 && (
-            <>
-              <h3>{t(item.headliners.length > 0 ? "alsoAnnounced" : "announcedActs")}</h3>
-              <label className="lineupSort">
-                {t("lineupSort")}
-                <select
-                  value={lineupSort}
-                  onChange={(event) => setLineupSort(event.target.value as LineupSort)}
-                >
-                  <option value="official">{t("lineupOfficial")}</option>
-                  <option value="alphabetical">{t("lineupAlphabetical")}</option>
-                  <option value="chronological">{t("lineupChronological")}</option>
-                  <option value="popularity">{t("lineupPopularity")}</option>
-                </select>
-              </label>
-              <div className="lineupGrid">
-                {sortedLineup.map((artist) => (
-                  <Link href={`/artists/${artistSlugs[artist]}/`} key={artist}>
-                    {artist}
-                    {cancelled.has(artist) && <CancelledMark />}
-                  </Link>
-                ))}
-              </div>
-            </>
-          )}
-          {item.lineupDays && (
-            <LineupByDay
-              key={`${item.slug}:${item.editionYear}`}
-              appearances={item.lineupDays}
-              publicArtistSlugs={lineupDayArtistSlugs}
-            />
-          )}
-        </section>
-      )}
-      <PlanningTools
+      <FestivalHeader
         item={item}
-        venueAddress={arrivalFacts.find((fact) => fact.kind === "venue")?.description.en}
+        title={item.name}
+        path={`/festivals/${slug}/`}
+        back={
+          <Link className="back" href="/">
+            ← {t("allFestivals")}
+          </Link>
+        }
+        playlist={playlist}
+        ticketsChecked={ticketsChecked}
+        alertsAvailable={alertsAvailable}
+      />
+      <EditionLifecycleNotice item={item} />
+      <FestivalSections
+        item={item}
+        artistSlugs={artistSlugs}
+        lineupDayArtistSlugs={lineupDayArtistSlugs}
+        artistPopularity={artistPopularity}
+        legacyFavoriteSlugs={discoveryLineups?.legacyFavoriteSlugs}
+        arrivalFacts={arrivalFacts}
+        campingFacts={campingFacts}
+        overview={overview}
+        playlist={playlist}
+        playlistRefreshFailures={playlistRefreshFailures}
+      >
+        {!editionOnHiatus(item) && editionYear && (
+          <OfflineTripDownload key={`${slug}:${editionYear}`} slug={slug} year={editionYear} />
+        )}
+      </FestivalSections>
+      <RelatedFestivals
+        item={item}
         festivals={festivals}
         discoveryLineups={discoveryLineups}
         favorites={planner.favoriteArtists}
-        origin={directionsOrigin}
       />
-      <FestivalArrival facts={arrivalFacts} />
-      <FestivalCamping facts={campingFacts} />
-      <section className="sourceNote">
-        <strong>{t("transparency")}</strong>
+      <section className="sourceNote" aria-labelledby="sources-heading">
+        <h2 id="sources-heading">{t("transparency")}</h2>
         <p>
-          {item.freshness?.checkedAt ? (
+          {freshness?.checkedAt ? (
             <>
               {t("latestSourceCheck")} ·{" "}
-              <time dateTime={item.freshness.checkedAt}>
-                {formatFreshnessDate(item.freshness.checkedAt, locale)}
+              <time dateTime={freshness.checkedAt}>
+                {formatFreshnessDate(freshness.checkedAt, locale)}
               </time>
             </>
           ) : (
             t("sourceCheckUnavailable")
           )}
         </p>
-        {item.freshness?.sourceCheckStale && <p>{t("sourceCheckStale")}</p>}
-        {item.freshness?.lastPublishedAt && (
+        {freshness?.sourceCheckStale && <p>{t("sourceCheckStale")}</p>}
+        {freshness?.lastPublishedAt && (
           <p>
             {t("latestCatalogPublication")} ·{" "}
-            <time dateTime={item.freshness.lastPublishedAt}>
-              {formatFreshnessDate(item.freshness.lastPublishedAt, locale)}
+            <time dateTime={freshness.lastPublishedAt}>
+              {formatFreshnessDate(freshness.lastPublishedAt, locale)}
             </time>
           </p>
         )}
         <p>{item.sourceDeprecated ? t("sourceDeprecatedHelp") : t("sourceText")}</p>
-        <a href={item.officialUrl} target="_blank" rel="noreferrer">
-          {t("primarySource")}
-        </a>
+        <p>
+          <a href={item.officialUrl} target="_blank" rel="noreferrer">
+            {t("primarySource")}
+          </a>
+        </p>
+        {editionYear !== undefined && (
+          <p>
+            <Link href={`/festivals/${slug}/${editionYear}/`}>
+              {editionLinkLabel[language](editionYear)}
+            </Link>
+          </p>
+        )}
       </section>
-      {item.editionYear !== undefined && (
-        <CorrectionReportForm
-          identity={{ target: "edition", slug: item.slug, year: item.editionYear }}
-        />
+      {children}
+      {editionYear !== undefined && (
+        <CorrectionReportForm identity={{ target: "edition", slug, year: editionYear }} />
       )}
     </div>
   );

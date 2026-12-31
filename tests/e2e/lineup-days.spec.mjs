@@ -94,77 +94,54 @@ for (const [language, labels] of Object.entries({
   }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await chooseLanguage(page, language);
-    await page.goto("/festivals/synthetic-fest/");
-    const mark = ` — ${labels[3]}`;
-    await expect(page.locator(".headlinerGrid a")).toContainText(`Sample Artist${mark}`);
-    await expect(page.locator(".lineupGrid a")).toHaveText(["Second Artist"]);
-    await expect(page.locator(".lineupSection .sectionHeading > span")).toHaveText(/^1 /);
     const panel = page.getByRole("region", { name: labels[0] });
-    const filter = panel.getByRole("combobox", { name: labels[1] });
-    await expect(panel.getByRole("heading", { name: labels[2] })).toBeVisible();
-    const announcedDate = new Intl.DateTimeFormat(language, {
-      dateStyle: "full",
-      timeZone: "UTC",
-    }).format(day("2027-06-11"));
-    await expect(panel.getByRole("heading", { name: announcedDate })).toBeVisible();
-    await expect(panel.getByText(labels[3], { exact: false })).toHaveCount(2);
-    await expect(panel.locator(`a[href="${sourceUrl}"]`)).toHaveCount(2);
-    const namesakeDay = new Intl.DateTimeFormat(language, {
-      dateStyle: "full",
-      timeZone: "UTC",
-    }).format(day("2027-06-12"));
-    const namesake = panel.locator("section").filter({
-      has: page.getByRole("heading", { name: namesakeDay, exact: true }),
-    });
-    await expect(namesake.getByRole("link", { name: "Sample Artist" })).toHaveAttribute(
-      "href",
-      `/artists/${namesakeSlug}/`,
-    );
-    const original = panel.locator("section").filter({
-      has: page.getByRole("heading", { name: announcedDate, exact: true }),
-    });
-    await expect(original.getByRole("link", { name: "Sample Artist" })).toHaveAttribute(
-      "href",
-      "/artists/sample-artist/",
-    );
-    await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
-    await expect(page.locator(".timetableEmpty")).toBeVisible();
-    await expect
-      .poll(() =>
-        filter.evaluate((element) =>
-          Object.keys(element).some((key) => key.startsWith("__reactProps")),
-        ),
-      )
-      .toBe(true);
-    await filter.focus();
-    await filter.press("ArrowDown");
-    await expect(filter).toHaveValue("2027-06-11");
-    await expect(panel.getByRole("link", { name: "Second Artist" })).toHaveCount(0);
-    await filter.selectOption("unassigned");
-    await expect(panel.getByRole("link", { name: "Sample Artist" })).toHaveCount(0);
-    await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
-    expect(await panel.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(320);
+    const filter = page.getByRole("combobox", { name: labels[1] });
+    const dayOf = (date) =>
+      new Intl.DateTimeFormat(language, { dateStyle: "full", timeZone: "UTC" }).format(day(date));
+    const inDay = (date) =>
+      panel.locator("section").filter({
+        has: page.getByRole("heading", { name: dayOf(date), exact: true }),
+      });
+    for (const path of ["/festivals/synthetic-fest/", "/festivals/synthetic-fest/2027/"]) {
+      await page.goto(path);
+      // The whole bill comes first, and the page has no timetable.
+      await expect(page.locator(".headlinerGrid a")).toHaveText(`Sample Artist — ${labels[3]}`);
+      await expect(page.locator(".lineupGrid a")).toHaveText(["Second Artist"]);
+      await expect(page.locator(".lineupHeading > span")).toContainText(/(^|\D)1(\D|$)/);
+      await expect(panel).toHaveCount(0);
+      await expect(page.locator("#timetable")).toHaveCount(0);
+      // Attendance waits for the saved plan, so the page answers from here on.
+      await expect(page.locator(".pageActions select")).toBeEnabled();
 
-    await page.goto("/festivals/synthetic-fest/2027/");
-    await expect(page.locator(".lineupGrid a")).toHaveText([
-      `Sample Artist${mark}`,
-      "Second Artist",
-    ]);
-    await expect(panel.getByRole("heading", { name: announcedDate })).toBeVisible();
-    await expect(panel.getByText(labels[3], { exact: false })).toHaveCount(2);
-    await expect(panel.locator(`a[href="${sourceUrl}"]`)).toHaveCount(2);
-    await expect(namesake.getByRole("link", { name: "Sample Artist" })).toHaveAttribute(
-      "href",
-      `/artists/${namesakeSlug}/`,
-    );
-    await expect(original.getByRole("link", { name: "Sample Artist" })).toHaveAttribute(
-      "href",
-      "/artists/sample-artist/",
-    );
-    await filter.selectOption("unassigned");
-    await expect(panel.getByRole("link", { name: "Sample Artist" })).toHaveCount(0);
-    await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
-    expect(await panel.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(320);
+      await filter.selectOption({ label: labels[0] });
+      await expect(panel.getByRole("heading")).toHaveText([
+        dayOf("2027-06-11"),
+        dayOf("2027-06-12"),
+        labels[2],
+      ]);
+      await expect(panel.getByText(labels[3], { exact: false })).toHaveCount(2);
+      await expect(panel.locator(`a[href="${sourceUrl}"]`)).toHaveCount(1);
+      // Two acts share the name. Each day links to the act that it means.
+      await expect(
+        inDay("2027-06-12").getByRole("link", { name: "Sample Artist" }),
+      ).toHaveAttribute("href", `/artists/${namesakeSlug}/`);
+      await expect(
+        inDay("2027-06-11").getByRole("link", { name: "Sample Artist" }),
+      ).toHaveAttribute("href", "/artists/sample-artist/");
+      await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
+
+      await filter.focus();
+      await filter.press("ArrowDown");
+      await expect(filter).toHaveValue("2027-06-11");
+      await expect(panel.getByRole("heading")).toHaveText([dayOf("2027-06-11")]);
+      await expect(panel.getByRole("link", { name: "Second Artist" })).toHaveCount(0);
+      await filter.selectOption("unassigned");
+      await expect(panel.getByRole("link", { name: "Sample Artist" })).toHaveCount(0);
+      await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await filter.selectOption("");
+      await expect(panel).toHaveCount(0);
+    }
 
     await page.goto("/festivals/synthetic-fest/2026/");
     await expect(
@@ -174,7 +151,7 @@ for (const [language, labels] of Object.entries({
 
     await page.goto("/artists/sample-artist/");
     await expect(page.locator('.appearances a[href*="/synthetic-fest/"] strong')).toHaveText(
-      `Synthetic Fest 2027${mark}`,
+      `Synthetic Fest 2027 — ${labels[3]}`,
     );
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });

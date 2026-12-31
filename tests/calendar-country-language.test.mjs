@@ -19,7 +19,7 @@ require.cache[require.resolve("../components/LocalPlanner.tsx")].exports = {
 const { LanguageProvider } = require("../components/LanguageProvider.tsx");
 const { FestivalViews } = require("../components/FestivalViews.tsx");
 const { PlannerPage } = require("../components/PlannerPage.tsx");
-const { PlanningTools } = require("../components/PlanningTools.tsx");
+const { FestivalCalendar } = require("../components/PlanningTools.tsx");
 const { FestivalEditionContent } = require("../components/PublicCatalogPages.tsx");
 const { SeasonCalendar } = require("../components/SeasonPlan.tsx");
 const { calendarFile, calendarUrls } = require("../lib/planning.ts");
@@ -33,8 +33,8 @@ const edition = {
 const pages = [
   [1, h(PlannerPage, { festivals: [festival], years: [] })],
   [1, h(FestivalViews, { festivals: [festival] })],
-  [2, h(PlanningTools, { item: festival, festivals: [] })],
-  [1, h(FestivalEditionContent, { item: edition })],
+  [2, h(FestivalCalendar, { item: festival })],
+  [2, h(FestivalEditionContent, { item: edition })],
   [1, h(SeasonCalendar, { year: 2027, items: [edition] })],
 ];
 const location = (ics) => ics.match(/^LOCATION:(.*)\r$/m)[1];

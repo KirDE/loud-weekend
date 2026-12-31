@@ -106,8 +106,8 @@ function renderCard(page, language, item, coverage, failed) {
     ),
   );
   const card = html
-    .split(`href="${youtubeMusicUrl}"`)[1]
-    .split("</a>")[0]
+    .split(`<div class="playlistDetails"><a href="${youtubeMusicUrl}"`)[1]
+    .split("</div>")[0]
     .replaceAll("<!-- -->", "");
   return card.slice(card.indexOf('<span class="playlistCoverage">'));
 }

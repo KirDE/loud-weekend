@@ -41,7 +41,6 @@ body {
   .back,
   .textLink,
   .localActions a,
-  .sourceNote a,
   .editionHistory a,
   .siteInformation a,
   .seasonNavigation a,
@@ -53,12 +52,12 @@ body {
   text-underline-offset: 0.2em;
 }
 
-:where(.back, .textLink, .localActions a, .sourceNote a, .timetablePublished footer a) {
+:where(.back, .textLink, .localActions a, .timetablePublished footer a) {
   font-weight: 700;
 }
 
 /* Buttons are outlined, except for the main action and a control that is switched on. */
-:where(button, .primaryButton, .outlineButton, .planningActions a, .artistActions a) {
+:where(button, .primaryButton, .outlineButton, .artistActions a) {
   display: inline-block;
   max-width: 100%;
   padding: 10px var(--space-4);
@@ -192,10 +191,8 @@ details[open] > summary::before {
     select,
     summary,
     .outlineButton,
-    .planningActions a,
     .artistActions a,
     .artistChips a,
-    .actionGrid > a,
     .headlinerGrid a,
     .lineupGrid a,
     .calendarGrid a,
@@ -466,7 +463,6 @@ details[open] > summary::before {
   flex-wrap: wrap;
   gap: 9px;
   align-items: center;
-  margin: 0 0 20px;
 }
 
 .artistToolbar {
@@ -1178,9 +1174,9 @@ main {
   letter-spacing: 0.16em;
 }
 
-.detailHero h1,
 .artistHero h1 {
   font-family: var(--font-display), sans-serif;
+  font-size: clamp(45px, 7vw, 90px);
   text-transform: uppercase;
   letter-spacing: -0.055em;
   line-height: 0.91;
@@ -1618,9 +1614,8 @@ main {
 
 .festivalLogo.large {
   width: 150px;
-  height: 120px;
-  padding: 18px;
-  flex: 0 0 auto;
+  height: 110px;
+  padding: var(--space-3);
 }
 
 .festivalLogo.large span {
@@ -1709,171 +1704,356 @@ main {
   padding: 34px 44px;
 }
 
-.detailHero {
-  --focus: var(--acid);
+/* Festival page and edition page */
 
-  display: flex;
-  align-items: center;
-  gap: 45px;
-  margin: 45px 0;
-  padding: 55px;
-  background: var(--solid);
-  color: var(--on-solid);
-  background-image: radial-gradient(circle at 90% 20%, var(--solid-glow), transparent 30%);
+/* With a large text size a long word breaks before the page scrolls sideways. */
+.detailPage {
+  overflow-wrap: break-word;
 }
 
-.editionDetailBody {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.festivalName h1,
+.festivalFacts,
+:is(.festivalLayout, .recommendations, .sourceNote) :where(h2),
+.lineupSection :where(h3),
+.headlinerGrid {
+  font:
+    700 var(--text-xl) / 1.2 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
 }
 
-.detailHero h1 {
-  font-size: clamp(45px, 7vw, 96px);
-  max-width: 920px;
-}
-
-.detailDate {
-  font-size: var(--text-l);
-  color: var(--on-solid-date);
-}
-
-.detailHero .status {
-  margin-top: 15px;
-}
-
-.actionGrid {
+.festivalFacts,
+.pageActions,
+.festivalLinks,
+.planningActions,
+.lineupHeading,
+.savedActs,
+.lineupControls,
+.headlinerGrid,
+.lineupGrid {
   display: flex;
   flex-wrap: wrap;
-  border-top: var(--border);
-  border-left: var(--border);
+  gap: var(--space-2);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.actionGrid > a,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .planList article > div.
-*/
-.actionGrid > div {
-  flex: 1 1 200px;
-  min-width: 0;
-  padding: var(--space-5);
-  min-height: 96px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  border-right: var(--border);
-  border-bottom: var(--border);
+.festivalHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4) var(--space-6);
+  padding-bottom: var(--space-5);
+  border-bottom: var(--border-strong);
+}
+
+.festivalHeader > * {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.festivalHeader > .back {
+  grid-column: 1;
+  place-self: start;
+}
+
+/* The corner is the fixed place of the logo. Without one, the name takes the whole width. */
+.festivalHeader > .festivalLogo {
+  grid-area: 1 / 2 / span 2;
+}
+
+.festivalName {
+  container-type: inline-size;
+}
+
+.festivalLogo + .festivalName {
+  grid-column: 1;
+}
+
+/* An average letter is 0.7em wide at most, so the longest word stays whole. */
+.festivalName h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, min(12cqi, 100cqi / (var(--line-length) * 0.7)), 6.5rem);
+  line-height: 1;
+  letter-spacing: -0.03em;
   overflow-wrap: anywhere;
 }
 
-.actionGrid small {
+.festivalFacts {
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  font-size: clamp(1.0625rem, 2.4vw, 1.5rem);
+}
+
+.pageActions > :is(a, button, select) {
+  flex: 1 1 auto;
+  padding: var(--space-3);
+  line-height: 1.25rem;
+}
+
+/* Browsers make a select a little higher than a button. */
+.pageActions > select {
+  padding-block: 10px;
+}
+
+.pageActions > :is(.shareAddress, [role="status"]) {
+  flex-basis: 100%;
+}
+
+.pageActions > :where([role="status"]:empty) {
+  position: absolute;
+}
+
+.shareAddress > :where(input) {
+  max-width: 480px;
+}
+
+.festivalLinks,
+.planningActions {
+  gap: 0 var(--space-5);
+  margin: 0;
+}
+
+/* The target of a text link is higher than its line. */
+:where(.detailPage a:not(.outlineButton)) {
+  padding-block: var(--space-1);
+}
+
+.pageSections {
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  border-bottom: var(--border);
+}
+
+.pageSections :where(a) {
+  padding-block: var(--space-3);
+}
+
+.festivalLayout {
+  display: grid;
+  gap: var(--space-7);
+  margin-top: var(--space-6);
+}
+
+.festivalLayout > :empty {
+  display: none;
+}
+
+.festivalLayout > :where(div) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-7);
+  align-content: start;
+}
+
+.festivalLayout > :where(div + div) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-6) var(--space-7);
+}
+
+.festivalLayout > div > :where(* + *),
+.sourceNote + .festivalLayout > div > :where(*),
+.festivalLayout > div + div > :where(*),
+.recommendations,
+.detailPage > .sourceNote {
+  padding-top: var(--space-4);
+  border-top: var(--border-strong);
+}
+
+.recommendations,
+.detailPage > .sourceNote {
+  margin-top: var(--space-7);
+}
+
+/* Each block below starts with a line of its own. */
+.festivalHeader:has(+ .festivalLayout > :empty:first-child) {
+  border-bottom: 0;
+}
+
+.festivalHeader + .sourceNote {
+  margin-top: 0;
+  border-top: 0;
+}
+
+:is(.festivalLayout, .recommendations, .sourceNote) :where(h2) {
+  margin: 0 0 var(--space-3);
+}
+
+.sourceNote :where(p) {
+  max-width: 70ch;
+  margin: var(--space-2) 0;
+  line-height: 1.5;
+}
+
+.sourceNote small,
+.detailPage > .sourceNote > p {
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  font-weight: 700;
 }
 
-.actionGrid .disabled {
-  background: var(--soft);
+.sourceNote dl {
+  margin: 0;
 }
 
-.lineupSection {
-  padding: 72px 0 25px;
+.sourceNote dl > div {
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+  padding-block: var(--space-3);
+  border-bottom: var(--border);
+  line-height: 1.5;
 }
 
-.sectionHeading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  border-bottom: var(--border-strong);
-  padding-bottom: 20px;
+.sourceNote dd {
+  margin: 0;
 }
 
-.sectionHeading h2 {
-  font-family: var(--font-display), sans-serif;
-  text-transform: uppercase;
-  font-size: 50px;
-  letter-spacing: -0.05em;
-  margin: var(--space-2) 0 0;
+.playlistDetails + .playlistDetails {
+  margin-top: var(--space-4);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.sectionHeading > span {
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.lineupHeading {
+  align-items: baseline;
 }
 
-.lineupSection h3 {
-  margin: 36px 0 13px;
-  text-transform: uppercase;
-  font-size: var(--text-xs);
-  letter-spacing: 0.12em;
+:is(.festivalFacts, .lineupHeading) > :where(h2, p) {
+  margin: 0;
+}
+
+.lineupHeading > :where(h2) {
+  font-size: clamp(1.5rem, 5vw, 2rem);
+}
+
+.savedActs {
+  flex-basis: 100%;
+  align-items: center;
+}
+
+.lineupControls {
+  margin-top: var(--space-4);
+}
+
+.lineupControls > :where(*) {
+  flex: 1 1 100%;
+}
+
+.lineupSection > :where([role="status"]) {
+  min-height: 1.5em;
+  margin: var(--space-1) 0;
+}
+
+.lineupSection :where(h3) {
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+.headlinerGrid,
+.lineupGrid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .headlinerGrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.headlinerGrid a {
-  min-height: 130px;
-  padding: 22px;
-  background: var(--solid);
-  color: var(--on-solid);
-  font:
-    24px var(--font-display),
-    sans-serif;
-  text-transform: uppercase;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.headlinerGrid span {
-  font:
-    11px var(--font-text),
-    sans-serif;
-  letter-spacing: 0.06em;
+  gap: var(--space-1) var(--space-6);
+  font-size: clamp(1.625rem, 4.2vw, 3rem);
+  line-height: 1.1;
 }
 
 .lineupGrid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border-left: var(--border);
+  gap: 0 var(--space-3);
+  font-size: var(--text-l);
+  line-height: 1.5;
+}
+
+.headlinerGrid + .lineupGrid {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
   border-top: var(--border);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.lineupGrid a {
-  padding: 15px;
-  border-right: var(--border);
-  border-bottom: var(--border);
-  font-size: var(--text-s);
-  font-weight: 700;
+:is(.headlinerGrid, .lineupGrid) li {
+  max-width: 100%;
 }
 
-.collapsibleSection {
-  grid-column: 1 / -1;
-  min-width: 0;
+.lineupGrid li:not(:last-child)::after {
+  content: "/" / "";
+  margin-left: var(--space-3);
+  color: var(--muted);
+}
+
+/* The space around a name belongs to its link, but it does not move the names beside it. */
+:is(.headlinerGrid, .lineupGrid) :where(a) {
+  display: inline-block;
+  max-width: calc(100% + 12px);
+  margin-inline: -6px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* The line under the name marks it without the colour. */
+:is(.headlinerGrid, .lineupGrid, .savedActs) :where(a) {
+  padding: 2px 6px;
+}
+
+:is(.savedAct, .savedActs) > :where(a) {
+  background: var(--acid);
+  color: var(--solid);
+  box-shadow: inset 0 -3px var(--solid);
+}
+
+:is(.savedAct, .savedActs) > :where(a):is(:hover, :focus-visible) {
+  background: var(--solid);
+  color: var(--acid);
+}
+
+@media (width <= 600px) {
+  .festivalHeader > .festivalLogo {
+    grid-area: 1 / 2;
+    width: 96px;
+    height: 64px;
+    padding: var(--space-2);
+  }
+
+  .festivalLogo + .festivalName {
+    grid-column: 1 / -1;
+  }
+
+  .pageActions > .primaryButton {
+    flex-basis: 100%;
+    font-size: 1rem;
+  }
+}
+
+@media (width > 600px) {
+  .pageActions > :is(a, button, select) {
+    flex: 0 1 auto;
+    padding-inline: 20px;
+    font-size: 1rem;
+  }
+
+  .lineupControls > :where(*) {
+    flex: 0 1 auto;
+  }
+
+  .lineupControls > :where(input) {
+    flex: 1 1 260px;
+  }
+
+  .sourceNote dl > div {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+}
+
+@media (width > 1100px) {
+  .festivalLayout:not(:has(> :empty)) {
+    grid-template-columns: minmax(0, 1fr) 356px;
+  }
+
+  .festivalLayout > div:not(:empty) + div {
+    position: sticky;
+    top: var(--space-5);
+    align-self: start;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .collapsibleSection > summary {
-  font-size: 1.5em;
+  font-size: var(--text-xl);
 }
 
 .collapsibleSection > summary > h2 {
@@ -1881,46 +2061,8 @@ main {
   font: inherit;
 }
 
-.sourceNote {
-  margin-top: 60px;
-  padding: var(--space-5);
-  background: var(--soft);
-  display: grid;
-  grid-template-columns: 180px 1fr auto;
-  align-items: center;
-  gap: 20px;
-  font-size: var(--text-s);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.sourceNote p {
-  color: var(--muted);
-}
-
-.planningSection {
-  padding: 60px 0 0;
-}
-
-.planningSection .sectionHeading h2 {
-  font-size: 42px;
-}
-
-.planningActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 22px 0;
-}
-
 .timetable {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 20px;
-  background: var(--soft);
-  font-size: var(--text-s);
+  font-size: var(--text-m);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -1928,10 +2070,6 @@ main {
 */
 .timetable span {
   color: var(--muted);
-}
-
-.timetablePublished {
-  display: block;
 }
 
 .timetableHeader,
@@ -2027,45 +2165,40 @@ main {
 }
 
 @media (width <= 640px) {
-  .timetableEmpty,
   .timetableHeader,
   .timetablePublished footer {
     flex-direction: column;
   }
 }
 
-.recommendations {
+.recommendations ul {
   display: grid;
-  grid-template-columns: 180px repeat(3, 1fr);
-  margin-top: 15px;
-  border: var(--border);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0 var(--space-4);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0;
+  list-style: none;
 }
 
-.recommendations h3,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.recommendations a {
-  margin: 0;
-  padding: 18px;
-  border-right: var(--border);
+/* The name lines up with the heading, and the ground of a hovered link reaches beyond it. */
+.recommendations li {
+  margin-inline: var(--space-2);
+  border-bottom: var(--border);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.recommendations a {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.recommendations :where(a) {
+  display: grid;
+  gap: var(--space-1);
+  height: 100%;
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-3) var(--space-2);
+  text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.recommendations span {
-  font-size: 11px;
+.recommendations :where(span) {
   color: var(--muted);
+  font-size: var(--text-s);
 }
 
 .artistHero {
@@ -2080,10 +2213,6 @@ main {
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow-wrap: anywhere;
-}
-
-.artistHero h1 {
-  font-size: clamp(45px, 7vw, 90px);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2371,93 +2500,11 @@ main {
   font-style: normal;
 }
 
-@media (width <= 900px) {
-  .actionGrid > a,
-  .actionGrid > div {
-    flex-basis: 50%;
-  }
-
-  .headlinerGrid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .lineupGrid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-
-  .sourceNote {
-    grid-template-columns: 1fr;
-  }
-
-  .detailHero {
-    padding: 35px;
-  }
-
-  .festivalLogo.large {
-    width: 110px;
-    height: 90px;
-  }
-}
-
 @media (width <= 600px) {
   .detailPage,
   .artistPage {
     padding-left: 20px;
     padding-right: 20px;
-  }
-
-  .detailHero {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 30px 22px;
-    gap: 25px;
-  }
-
-  .detailHero h1 {
-    font-size: 45px;
-  }
-
-  .actionGrid > a,
-  .actionGrid > div {
-    flex-basis: 100%;
-  }
-
-  .sectionHeading h2 {
-    font-size: 38px;
-  }
-
-  .headlinerGrid,
-  .lineupGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .planningSection {
-    min-width: 0;
-  }
-
-  .recommendations {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 100%;
-  }
-
-  .recommendations h3,
-  .recommendations a {
-    min-width: 0;
-    border-right: 0;
-    border-bottom: var(--border);
-    overflow-wrap: anywhere;
-  }
-
-  .recommendations a:last-child {
-    border-bottom: 0;
-  }
-
-  .sourceNote {
-    display: block;
-  }
-
-  .sourceNote p {
-    margin: 10px 0 18px;
   }
 
   .artistHero {
@@ -2601,7 +2648,7 @@ main {
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .planningSection .sectionHeading h2.
+   -- Preserve component cascade against earlier .collapsibleSection > summary > h2.
 */
 .adminHeader h2 {
   font:
@@ -3163,6 +3210,10 @@ form.lineupSort {
   margin-block: 2rem;
 }
 
+.festivalLayout .ticketOfferSection {
+  margin: 0;
+}
+
 .ticketOfferGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
@@ -3472,6 +3523,20 @@ form.lineupSort {
 .editionHistory {
   border-top: var(--border);
   padding-block: 2rem;
+}
+
+/* The last rows of a festival page. */
+.detailPage > .editionHistory {
+  padding-block: var(--space-2);
+  border-bottom: var(--border);
+}
+
+.editionHistory + .editionHistory {
+  border-top: 0;
+}
+
+:is(.festivalLayout, .sourceNote) + .editionHistory {
+  margin-top: var(--space-5);
 }
 
 .editionHistory ol {

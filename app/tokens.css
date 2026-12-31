@@ -24,9 +24,7 @@
   --focus: var(--ink);
 
   /* On --solid, which is dark in both themes. */
-  --solid-glow: #574d10;
   --on-solid: #fff;
-  --on-solid-date: #d0cdc4;
   --on-solid-muted: #aaa79f;
 
   /* States with the same colours in both themes. */

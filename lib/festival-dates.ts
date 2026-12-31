@@ -17,6 +17,22 @@ export function festivalDateInterval(item: Dates): { start: Date; end: Date } | 
   return { start: new Date(start + "T00:00:00Z"), end: new Date(end + "T00:00:00Z") };
 }
 
+/** The first and the last day with their weekdays. */
+export function formatFestivalDays(
+  { start, end }: NonNullable<ReturnType<typeof festivalDateInterval>>,
+  locale: string,
+) {
+  const format = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  // Node puts thin spaces around the dash and browsers do not, but both must render the same text.
+  return format.formatRange(start, end).replaceAll("\u2009", " ");
+}
+
 /** Over on `today` (YYYY-MM-DD): the last day still counts, and a paused edition has no valid dates. */
 export function festivalEnded(item: Dates, today: string): boolean {
   const interval = editionOnHiatus(item) ? null : festivalDateInterval(item);

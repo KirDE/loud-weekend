@@ -4,7 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
-import { PlanningTools } from "../components/PlanningTools.tsx";
+import { RelatedFestivals } from "../components/PlanningTools.tsx";
 import { festival as fixture } from "./support/catalog.ts";
 import { relatedFestivalData, similarFestivals } from "../lib/planning.ts";
 
@@ -184,7 +184,7 @@ for (const [language, heading] of [
           h(
             LocalPlannerProvider,
             null,
-            h(PlanningTools, { item: anchorEdition, festivals: [same, previous, unknown] }),
+            h(RelatedFestivals, { item: anchorEdition, festivals: [same, previous, unknown] }),
           ),
         ),
       );

@@ -1,5 +1,6 @@
 import type { Festival } from "@/lib/domain/festival";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
+import type { FieldChange } from "./edition-source-notes.ts";
 
 type TicketLabel =
   | "editionHiatus"
@@ -80,4 +81,25 @@ export function ticketStateLabel(item: TicketInput) {
 export function hasAvailableTickets(item: Festival) {
   const { status, href } = ticketPresentation(item);
   return Boolean(href) && (status === "available" || status === "low");
+}
+
+/** Whether the link leads to tickets for the festival that somebody can buy now. */
+export function ticketsOnSale({ status, href }: TicketPresentation) {
+  return Boolean(href) && ["available", "low", "day_tickets_only"].includes(status);
+}
+
+/**
+ * The newest evidence for the ticket state of an edition. A check of the whole source says nothing about
+ * tickets, so without such evidence the date stays unknown.
+ */
+export function ticketsCheckedAt(
+  { ticketOffers }: Pick<Festival, "ticketOffers">,
+  evidence: readonly FieldChange[],
+) {
+  if (ticketOffers) return ticketOffers.observedAt;
+  return evidence
+    .filter(({ field }) => field === "ticketStatus")
+    .map(({ checkedAt }) => checkedAt)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+    .at(-1);
 }

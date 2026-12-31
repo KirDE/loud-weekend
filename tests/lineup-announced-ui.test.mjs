@@ -37,7 +37,7 @@ test("all discovery surfaces use the complete announced lineup predicate", async
     readFile(new URL("../components/FestivalExplorer.tsx", import.meta.url), "utf8"),
     readFile(new URL("../components/FestivalCard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../components/HomeContent.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../components/FestivalDetail.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/FestivalSections.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(
     explorer,
@@ -45,7 +45,7 @@ test("all discovery surfaces use the complete announced lineup predicate", async
   );
   assert.match(card, /const acts = announcedArtists\(item\)/);
   assert.match(home, /festivals\.filter\(hasAnnouncedLineup\)/);
-  assert.match(detail, /!hasArtists &&/);
+  assert.match(detail, /lineup: hasAnnouncedLineup\(item\),/);
   assert.doesNotMatch(
     `${explorer}\n${home}`,
     /headliners\.length > 0\)\.length|!announcedOnly \|\| item\.headliners\.length/,

@@ -119,7 +119,7 @@ for (const [lang, t] of Object.entries(copy)) {
     await expect(saved).toHaveAttribute("aria-pressed", "true");
     await expect(attendance).toHaveValue("going");
 
-    await page.locator(".localActions").getByRole("link", { name: t.plan, exact: true }).click();
+    await page.locator(".festivalLinks").getByRole("link", { name: t.plan, exact: true }).click();
     const plan = page.locator(".planList");
     await expect(plan.getByRole("link", { name: "Synthetic Fest", exact: true })).toBeVisible();
     await expect(plan.getByRole("combobox")).toHaveValue("going");

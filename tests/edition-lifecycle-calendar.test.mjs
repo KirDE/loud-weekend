@@ -15,7 +15,8 @@ import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { FestivalLocationMap } from "../components/FestivalLocationMap.tsx";
 import { FestivalViews } from "../components/FestivalViews.tsx";
 import { PlaylistRosterNotice } from "../components/PlaylistRosterNotice.tsx";
-import { PlanningTools } from "../components/PlanningTools.tsx";
+import { FestivalSections } from "../components/FestivalSections.tsx";
+import { FestivalCalendar } from "../components/PlanningTools.tsx";
 import { festival } from "./support/catalog.ts";
 
 const notice = {
@@ -248,13 +249,13 @@ for (const locale of ["en", "de", "ru"]) {
   });
   test(`planning downloads use the edition year rather than the current season in ${locale}`, () => {
     const item = { ...active, editionYear: 2028, startDate: "2028-07-03", endDate: "2028-07-05" };
-    const html = render(locale, h(PlanningTools, { item, festivals: [] }));
+    const html = render(locale, h(FestivalCalendar, { item }));
     assert.match(html, /download="other-event-2028\.ics"/);
     assert.match(html, /download="other-event-apple-calendar-2028\.ics"/);
     assert.match(payload(html), /UID:other-event-2028@festival-radar/);
     const withoutYear = render(
       locale,
-      h(PlanningTools, { item: { ...item, editionYear: undefined }, festivals: [] }),
+      h(FestivalCalendar, { item: { ...item, editionYear: undefined } }),
     );
     assert.match(withoutYear, /download="other-event\.ics"/);
     assert.match(payload(withoutYear), /UID:other-event-unknown-edition@festival-radar/);
@@ -337,14 +338,31 @@ for (const locale of ["en", "de", "ru"]) {
       ["ärger-fest", "zeta-fest", "late-fest"],
     );
   });
-  test(`actual planning tools suppress calendar/timetable and do not promise a pending date in ${locale}`, () => {
-    const html = render(locale, h(PlanningTools, { item: paused, festivals: [paused, active] }));
-    assert.ok(html.includes(language.translate(locale, "editionHiatus")));
-    assert.doesNotMatch(html, /data:text\/calendar|calendar.google.com|timetable/);
-    const normal = render(
-      locale,
-      h(PlanningTools, { item: { ...paused, editionLifecycle: undefined }, festivals: [active] }),
-    );
+  test(`the festival page suppresses calendar and timetable during a hiatus in ${locale}`, () => {
+    const timetable = [
+      {
+        date: paused.startDate,
+        stage: "Stage",
+        start: "18:00",
+        artist: "Sample Artist",
+        timeZone: "Europe/Paris",
+        status: "scheduled",
+        sourceUrl: notice.sourceUrl,
+        observedAt: notice.observedAt,
+      },
+    ];
+    const sections = (item) =>
+      render(
+        locale,
+        h(FestivalSections, {
+          item: { ...item, timetable },
+          artistSlugs: {},
+          arrivalFacts: [],
+          campingFacts: [],
+        }),
+      );
+    assert.doesNotMatch(sections(paused), /data:text\/calendar|calendar.google.com|timetable/);
+    const normal = sections({ ...paused, editionLifecycle: undefined });
     assert.match(normal, /data:text\/calendar/);
     assert.match(normal, /timetable/);
   });

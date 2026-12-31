@@ -14,25 +14,24 @@ for (const [language, labels] of Object.entries(locales)) {
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.locator("a.brand")).toHaveAttribute("href", "/");
     if (language !== "en") {
-      await expect(page.locator(".planningSection h2")).toHaveText(
-        language === "de" ? "Kalender & Karte" : "Календарь и карта",
+      await expect(page.locator(".festivalLayout h2")).toHaveText(
+        language === "de"
+          ? ["Line-up 2027", "Veranstaltungsort und Anreise", "Kalender", "Offline-Reisedetails"]
+          : ["Лайнап 2027", "Место проведения и проезд", "Календарь", "Данные поездки офлайн"],
       );
-      await expect(page.locator(".timetableEmpty strong")).toHaveText(
-        language === "de" ? "Bühnenplan" : "Расписание сцен",
-      );
-      await expect(page.locator(".localActions option").first()).toHaveText(
+      await expect(page.locator(".pageActions option").first()).toHaveText(
         language === "de" ? "Teilnahme wählen" : "Укажите участие",
       );
-      await expect(page.locator(".localActions option")).toHaveText(
+      await expect(page.locator(".pageActions option")).toHaveText(
         language === "de"
           ? ["Teilnahme wählen", "Dabei", "Vielleicht", "Nicht dabei"]
           : ["Укажите участие", "Пойду", "Возможно", "Не пойду"],
       );
-      await page.locator(".localActions .favoriteButton").click();
-      await expect(page.locator(".localActions .favoriteButton")).toHaveText(
+      await page.locator(".pageActions .favoriteButton").click();
+      await expect(page.locator(".pageActions .favoriteButton")).toHaveText(
         language === "de" ? "★ Gespeichert" : "★ Сохранено",
       );
-      await expect(page.locator(".localActions a[href*=planner]")).toHaveText(
+      await expect(page.locator(".festivalLinks a[href*=planner]")).toHaveText(
         language === "de" ? "Meinen Plan öffnen →" : "Открыть мой план →",
       );
     }

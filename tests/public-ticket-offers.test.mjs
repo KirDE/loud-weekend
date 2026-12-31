@@ -111,8 +111,7 @@ test("approved hiatus hides previously reviewed ticket tiers without changing th
   const before = structuredClone(item);
   for (const lang of ["en", "de", "ru"]) {
     const html = render(lang, item);
-    assert.match(html, /data-ticket-status="hiatus"/);
-    assert.doesNotMatch(html, /ticketOfferSection/);
+    assert.doesNotMatch(html, /data-ticket-status|ticketOfferSection/);
   }
   assert.deepEqual(item, before);
 });

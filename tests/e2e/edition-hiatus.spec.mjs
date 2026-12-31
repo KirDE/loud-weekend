@@ -236,7 +236,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     )
     .toBeUndefined();
   await page.goto("/festivals/pause-fixture/");
-  const detailAttendance = page.locator(".localActions select");
+  const detailAttendance = page.locator(".pageActions select");
   await expect(detailAttendance).toHaveValue("going");
   await expect(detailAttendance).toBeEnabled();
   await detailAttendance.selectOption("");

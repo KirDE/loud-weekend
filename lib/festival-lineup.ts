@@ -1,4 +1,4 @@
-import type { Festival } from "@/lib/domain/festival";
+import type { Festival, TimetableEntry } from "@/lib/domain/festival";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 
@@ -23,7 +23,7 @@ export function lineupProfiles<Artist extends { name: string }>(
 }
 
 export function sortFestivalLineup(
-  item: Pick<Festival, "lineup" | "timetable">,
+  item: { lineup: readonly string[]; timetable?: readonly TimetableEntry[] },
   sort: LineupSort,
   locale: string,
   popularity: Readonly<Record<string, number | null | undefined>> = {},
@@ -96,6 +96,15 @@ export function cancelledNames(days: Festival["lineupDays"] = []) {
 /** The same decision for one act, where its slug is known. */
 export function isCancelledAct(days: Festival["lineupDays"], artistSlug: string) {
   return days?.some((day) => day.cancelled && day.artistSlug === artistSlug) ?? false;
+}
+
+/** The acts of each day of the reviewed day list. Those without a day come last, as "unassigned". */
+export function lineupDayGroups(days: NonNullable<Festival["lineupDays"]>) {
+  const dates = [...new Set(days.flatMap((act) => act.dates))].sort();
+  return [
+    ...dates.map((date) => ({ date, acts: days.filter((act) => act.dates.includes(date)) })),
+    { date: "unassigned", acts: days.filter((act) => !act.dates.length) },
+  ].filter(({ acts }) => acts.length);
 }
 
 export function hasAnnouncedLineup(item: FestivalLineup) {

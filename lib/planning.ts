@@ -268,7 +268,7 @@ export function calendarFile(
     .join("\r\n");
 }
 
-export function calendarUrls(item: Festival, language?: string) {
+export function calendarUrls(item: CalendarEvent, language?: string) {
   const range = calendarDates(item);
   if (!range) return null;
   const dates = `${range.start}/${range.end}`;

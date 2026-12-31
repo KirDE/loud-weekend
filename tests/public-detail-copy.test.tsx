@@ -14,7 +14,7 @@ import { LanguageProvider, translate, type Language } from "../components/Langua
 import { LocalPlannerProvider } from "../components/LocalPlanner";
 import { festival } from "./support/catalog";
 import { hasAvailableTickets } from "../lib/tickets";
-import { leadingNames } from "../lib/festival-count";
+import { announcedActs, leadingNames } from "../lib/festival-count";
 import { homeMetadata } from "../lib/home-metadata";
 
 const similar = { ...festival, slug: "similar-fest", name: "Similar Fest" };
@@ -58,7 +58,8 @@ for (const language of ["en", "de", "ru"] as const) {
       festivalMusicEvent(item, language)?.location.address.addressLocality,
       festival.city,
     );
-    assert.match(render(item), /class="eyebrow">DE · Sample City · Fixture Venue<\/div>/);
+    const country = new Intl.DisplayNames([language], { type: "region" }).of("DE");
+    assert.ok(render(item).includes(`<p>Fixture Venue, Sample City, ${country}</p>`));
 
     for (const rejected of [
       { ...evidence, editionYear: 2026 },
@@ -89,7 +90,7 @@ for (const language of ["en", "de", "ru"] as const) {
     assert.doesNotMatch(render(paused), /Fixture Venue/);
   });
 
-  test(`only a stored set list page has a tile in ${language}`, () => {
+  test(`only a stored set list page has a link in ${language}`, () => {
     const render = (setlistUrl?: string) =>
       renderToStaticMarkup(
         <LanguageProvider initialLanguage={language}>
@@ -103,9 +104,8 @@ for (const language of ["en", "de", "ru"] as const) {
         </LanguageProvider>,
       );
     const page = "https://www.setlist.fm/festivals/example-fest-1a2b3c4d.html";
-    const label = `<small>${translate(language, "liveHistory")}</small>`;
-    assert.match(render(page), new RegExp(`<a href="${page}"[^>]*>${label}`));
-    assert.doesNotMatch(render(), new RegExp(`${label}|setlist\\.fm`));
+    assert.match(render(page), new RegExp(`<a href="${page}"[^>]*>setlist\\.fm ↗</a>`));
+    assert.doesNotMatch(render(), /setlist\.fm/);
   });
 }
 
@@ -131,8 +131,7 @@ for (const language of ["en", "de", "ru"] as const) {
           </LocalPlannerProvider>
         </LanguageProvider>,
       );
-      const lineup = html.split('class="lineupSection"')[1];
-      assert.equal(lineup?.match(/<h2>([^<]+)<\/h2>/)?.[1], heading);
+      assert.equal(html.match(/<h2 id="lineup-heading">([^<]+)<\/h2>/)?.[1], heading);
     }
   });
 }
@@ -151,9 +150,9 @@ for (const language of ["en", "de", "ru"] as const) {
     };
     const href = `href="/festivals/${festival.slug}/2028`;
     const labels = {
-      en: "Open 2028 edition",
-      de: "Ausgabe 2028 öffnen",
-      ru: "Открыть выпуск 2028 года",
+      en: "All facts and sources for 2028",
+      de: "Alle Angaben und Quellen zu 2028",
+      ru: "Все сведения и источники за 2028 год",
     };
     const link = new RegExp(`<a\\b(?=[^>]*${href}/?")[^>]*>${labels[language]}</a>`);
     assert.match(render(2028), link);
@@ -208,7 +207,7 @@ for (const language of ["en", "de", "ru"] as const) {
   }
 }
 
-test("missing ticket URL stays disabled for every availability state", () => {
+test("a missing ticket URL leaves the state without a link for every availability", () => {
   for (const ticketStatus of ["available", "unavailable", "unknown"] as const) {
     const item = { ...festival, ticketStatus, ticketsUrl: undefined };
     const html = renderToStaticMarkup(
@@ -218,7 +217,8 @@ test("missing ticket URL stays disabled for every availability state", () => {
         </LocalPlannerProvider>
       </LanguageProvider>,
     );
-    assert.match(html, /class="disabled" data-ticket-status="(?:unknown|unavailable)"/);
+    assert.match(html, /<p data-ticket-status="(?:unknown|unavailable)">/);
+    assert.doesNotMatch(html, /<a [^>]*data-ticket-status/);
     assert.equal(hasAvailableTickets(item), false);
     assert.doesNotMatch(html, /href="(?:undefined|#)"/);
   }
@@ -231,10 +231,9 @@ const expectations: Record<"de" | "ru", string[]> = {
     "Vielleicht",
     "Nicht dabei",
     "Meinen Plan öffnen →",
-    "REISE PLANEN",
-    "Kalender &amp; Karte",
-    "Bühnenplan",
-    "Noch kein bestätigter Zeitplan",
+    "Teilen",
+    "Kalender",
+    "Veranstaltungsort und Anreise",
     "Verwandte Festivals",
     "1 gemeinsame Künstler",
   ],
@@ -245,10 +244,9 @@ const expectations: Record<"de" | "ru", string[]> = {
     "Возможно",
     "Не пойду",
     "Открыть мой план →",
-    "ПЛАНИРОВАНИЕ ПОЕЗДКИ",
-    "Календарь и карта",
-    "Расписание сцен",
-    "Подтверждённое расписание пока не опубликовано",
+    "Поделиться",
+    "Календарь",
+    "Место проведения и проезд",
     "Связанные фестивали",
     "Общих артистов: 1",
   ],
@@ -282,10 +280,10 @@ for (const language of ["de", "ru"] as const) {
       "Maybe",
       "Not going",
       "Open my plan",
-      "PLAN THE TRIP",
-      "Calendar &amp; map",
-      "Stage timetable",
-      "No verified timetable",
+      "Share",
+      "Venue and arrival",
+      "On this page",
+      "announced act",
       "Related festivals",
       "shared act",
     ]) {
@@ -472,37 +470,33 @@ for (const [language, labels] of Object.entries({
       );
     const partial = { ...youtubeMusic, verified: { matchedArtists: 8, eligibleArtists: 110 } };
     const html = render({ spotify, youtubeMusic });
-    const spotifyCard = html.split(`href="${spotifyUrl}"`)[1].split("</a>")[0];
-    const youtubeCard = html.split(`href="${youtubeMusicUrl}"`)[1].split("</a>")[0];
+    const card = (page: string, url: string) =>
+      page.split(`<div class="playlistDetails"><a href="${url}"`)[1].split("</div>")[0];
+    const spotifyCard = card(html, spotifyUrl);
+    const youtubeCard = card(html, youtubeMusicUrl);
     assert.ok(spotifyCard.includes(`${labels[0]}: 110`));
     assert.ok(spotifyCard.includes(spotify.recordedAt));
     assert.ok(spotifyCard.includes(labels[1]), "reported totals do not prove coverage");
-    const verifiedCard = render({ spotify, youtubeMusic: partial })
-      .split(`href="${youtubeMusicUrl}"`)[1]
-      .split("</a>")[0];
+    const verifiedCard = card(render({ spotify, youtubeMusic: partial }), youtubeMusicUrl);
     assert.ok(verifiedCard.includes(labels[2]));
     assert.ok(verifiedCard.includes("8 / 110"));
     assert.ok(!verifiedCard.includes(labels[1]));
     assert.ok(youtubeCard.includes(`${labels[0]}: 8`));
     assert.ok(youtubeCard.includes(youtubeMusic.recordedAt));
-    const missingYoutubeCoverage = render({ spotify })
-      .split(`href="${youtubeMusicUrl}"`)[1]
-      .split("</a>")[0];
+    const missingYoutubeCoverage = card(render({ spotify }), youtubeMusicUrl);
     assert.ok(missingYoutubeCoverage.includes(labels[1]));
     assert.doesNotMatch(missingYoutubeCoverage, /110|220|2026-11-20/);
     const reviewedSpotify = "https://open.spotify.com/playlist/Reviewed00000000000001";
     const reviewedYoutube = "https://music.youtube.com/playlist?list=ReviewedSynthetic";
     const mixed = render({ spotify, youtubeMusic }, { spotify: reviewedSpotify });
-    assert.ok(mixed.split(`href="${reviewedSpotify}"`)[1].split("</a>")[0].includes(labels[1]));
+    assert.ok(card(mixed, reviewedSpotify).includes(labels[1]));
     assert.ok(mixed.includes(youtubeMusic.recordedAt));
     assert.ok(!mixed.includes(spotify.recordedAt));
     const reviewedOnly = render(
       { spotify, youtubeMusic },
       { spotify: spotifyUrl, youtube_music: reviewedYoutube },
     );
-    assert.ok(
-      reviewedOnly.split(`href="${reviewedYoutube}"`)[1].split("</a>")[0].includes(labels[1]),
-    );
+    assert.ok(card(reviewedOnly, reviewedYoutube).includes(labels[1]));
     assert.ok(reviewedOnly.includes(spotify.recordedAt));
     assert.ok(!reviewedOnly.includes(youtubeMusic.recordedAt));
     const legacy = render();
@@ -538,15 +532,15 @@ for (const language of ["en", "de", "ru"] as const) {
         language,
         item === verified ? "finalLineup" : hasActs ? "actsAnnounced" : "noCurrentActs",
       );
-      assert.equal(detail.split(`>${badge}</span>`).length - 1, 1);
-      // The card has no badge for the usual state.
+      // Neither has a badge for the usual state. The festival page has one only for the full line-up.
+      assert.equal(detail.split(`>${badge}</span>`).length - 1, item === verified ? 1 : 0);
       assert.equal(card.includes(`>${badge}<`), item !== announced);
-      for (const html of [card, detail])
-        assert.equal(html.includes(translate(language, "datesTba")), hasActs);
+      assert.equal(card.includes(translate(language, "datesTba")), hasActs);
       if (hasActs) {
         const names = leadingNames(language, [...item.headliners, ...item.lineup]);
         assert.ok(names.includes("45"));
         assert.ok(card.includes(`<p class="artists">${names}`));
+        assert.ok(detail.includes(`<span>${announcedActs(language, 48)}</span>`));
       }
     }
   });

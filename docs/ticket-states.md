@@ -13,6 +13,7 @@ Ticket states describe verified source observations, not the presence of a link:
 | `unavailable` | Legacy/unspecified unavailability: no ticket sale confirmed | No |
 | `unknown` | Availability not verified | No |
 
+The ticket link is the main action of a festival page only for `available`, `low` and `day_tickets_only`.
 [Free admission](ingestion/free-admission.md) has its own state. The filter also requires an official
 ticket URL. The structured data contains no Offer for any state. A known low-stock observation remains
 visible even without a usable link.

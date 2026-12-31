@@ -31,7 +31,6 @@ const text = (...args) =>
 
 const expected = {
   en: {
-    current: "CURRENT EDITION",
     archived: "ARCHIVED EDITION",
     tracking: "TRACKING EDITION",
     noTimetable: "No verified timetable is available for this archived edition.",
@@ -42,7 +41,6 @@ const expected = {
     logo: "Synthetic Fest logo",
   },
   de: {
-    current: "AKTUELLE AUSGABE",
     archived: "ARCHIVIERTE AUSGABE",
     tracking: "AUSGABE IN BEOBACHTUNG",
     noTimetable: "Für diese archivierte Ausgabe liegt kein bestätigter Zeitplan vor.",
@@ -53,7 +51,6 @@ const expected = {
     logo: "Logo von Synthetic Fest",
   },
   ru: {
-    current: "ТЕКУЩИЙ ВЫПУСК",
     archived: "АРХИВНЫЙ ВЫПУСК",
     tracking: "ОТСЛЕЖИВАЕМЫЙ ВЫПУСК",
     noTimetable: "Для этого архивного выпуска нет подтверждённого расписания.",
@@ -69,18 +66,20 @@ for (const [language, t] of Object.entries(expected)) {
   test(`an edition page names its state in one grammatical phrase (${language})`, () => {
     for (const item of [archived, current, tracking]) {
       const page = html(language, FestivalEditionContent, { item });
-      const eyebrow = page.match(/<div class="eyebrow">(.*?)<\/div>/)[1];
-      assert.equal(eyebrow, `${t[item.recordState]} · Sample City, ${t.country}`);
+      const facts = page.match(/<div class="festivalFacts">.*?<\/div>/)[0];
+      assert.ok(facts.includes(`<p>Sample City, ${t.country}</p>`));
+      // The current edition is the usual one and needs no badge.
+      const [, state] = facts.match(/<span class="status">(.*?)<\/span>/) ?? [];
+      assert.equal(state, t[item.recordState]);
     }
   });
 
-  test(`an archived edition does not promise a later timetable (${language})`, () => {
-    const page = text(language, FestivalEditionContent, { item: archived });
-    assert.ok(page.includes(t.noTimetable));
-    assert.ok(!page.includes(t.laterTimetable));
-    const upcoming = text(language, FestivalEditionContent, { item: current });
-    assert.ok(upcoming.includes(t.laterTimetable));
-    assert.ok(!upcoming.includes(t.noTimetable));
+  test(`an edition without a timetable neither mentions nor promises one (${language})`, () => {
+    for (const item of [archived, current, tracking]) {
+      const page = text(language, FestivalEditionContent, { item });
+      assert.ok(!page.includes(t.noTimetable));
+      assert.ok(!page.includes(t.laterTimetable));
+    }
   });
 
   test(`search descriptions and artist origins use translated country names (${language})`, () => {

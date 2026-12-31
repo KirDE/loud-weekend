@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PlanningTools } from "../components/PlanningTools.tsx";
+import { FestivalTravel, festivalMap } from "../components/PlanningTools.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { festival } from "./support/catalog.ts";
 
@@ -17,14 +17,16 @@ const item = {
     checkedOn: "2026-11-01",
   },
 };
-const render = (language, extra = {}) =>
-  renderToStaticMarkup(
+const render = (language, extra = {}) => {
+  const props = { item, origin, facts: [], ...extra };
+  return renderToStaticMarkup(
     h(
       LanguageProvider,
       { initialLanguage: language },
-      h(PlanningTools, { item, festivals: [item], origin, ...extra }),
+      h(FestivalTravel, { ...props, map: festivalMap(props.item, props.facts) }),
     ),
   );
+};
 for (const [language, label] of [
   ["en", "Directions from"],
   ["de", "Route ab"],
@@ -44,7 +46,13 @@ for (const [language, label] of [
 }
 test("unknown venue never becomes a city-centre route; reviewed address is allowed", () => {
   assert.doesNotMatch(render("en", { item: festival }), /google\.com\/maps\/dir/);
-  const html = render("en", { item: festival, venueAddress: "Reviewed venue, Main Street 1" });
+  const address = {
+    kind: "venue",
+    description: { en: "Reviewed venue, Main Street 1", de: "", ru: "" },
+    sourceUrl: item.venue.source,
+    checkedOn: item.venue.checkedOn,
+  };
+  const html = render("en", { item: festival, facts: [address] });
   assert.ok(html.includes("Reviewed+venue%2C+Main+Street+1"));
   assert.doesNotMatch(render("en", { origin: undefined }), /google\.com\/maps\/dir/);
   assert.doesNotMatch(

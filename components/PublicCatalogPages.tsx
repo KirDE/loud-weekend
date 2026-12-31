@@ -1,42 +1,30 @@
 "use client";
 
+import type { ReactNode } from "react";
 import Link from "./CatalogLink";
-import { calendarEligible, calendarFile } from "@/lib/planning";
 import { editionRecordCompleteness } from "@/lib/edition-status";
 import { editionSourceNotes, type FieldChange } from "@/lib/edition-source-notes";
-import {
-  editionDateInterval,
-  festivalDateInterval,
-  formatFestivalDateRange,
-} from "@/lib/festival-dates";
-import { cancelledNames, lineupPresentation } from "@/lib/festival-lineup";
-import { festivalPlace } from "@/lib/festival-place";
-import { StageTimetable } from "./StageTimetable";
-import { CancelledMark, LineupByDay } from "./LineupByDay";
-import { FestivalPlaylistActions } from "./FestivalPlaylistActions";
+import { festivalDateInterval, formatFestivalDateRange } from "@/lib/festival-dates";
+import { hasAnnouncedLineup } from "@/lib/festival-lineup";
+import { FestivalHeader } from "./FestivalHeader";
+import { FestivalSections } from "./FestivalSections";
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { FestivalEdition } from "@/lib/domain/edition";
 import { legacyPlannerYear } from "@/lib/planner-storage";
 import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
-import { FestivalDirectionLink, useSavedDirectionsOrigin } from "./PlanningTools";
-import { FestivalArrival } from "./FestivalArrival";
 import { CollapsibleSection } from "./CollapsibleSection";
-import { FestivalOverview } from "./FestivalOverview";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import type { SharedPlanFestival } from "@/lib/catalog/shared-plan-festivals";
-import { FestivalCamping } from "./FestivalCamping";
-import { FestivalTicketOffers } from "./FestivalTicketOffers";
 import { FestivalExplorer } from "./FestivalExplorer";
 import { EditionAttendance, SeasonCalendar } from "./SeasonPlan";
-import { FavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { useLanguage } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
 import { CorrectionReportForm } from "./CorrectionReportForm";
-import { ticketPresentation } from "@/lib/tickets";
+import { ticketsCheckedAt } from "@/lib/tickets";
 import { pluralForm } from "@/lib/festival-count";
 
 const copy = {
@@ -53,7 +41,6 @@ const copy = {
     archivedArtists: (n: number) =>
       n + pluralForm("en", n, { one: " archived artist", other: " archived artists" }),
     openEdition: "Open edition →",
-    editionCalendar: "Download edition calendar (.ics)",
     editionYear: "EDITION YEAR",
     editionHeading: (year: number) => year + " festival editions",
     records: (n: number) =>
@@ -69,13 +56,11 @@ const copy = {
     mainPage: "Open main festival page →",
     states: {
       archived: "ARCHIVED EDITION",
-      current: "CURRENT EDITION",
       tracking: "TRACKING EDITION",
     },
     completeRecord: "complete record",
     partialRecord: "partial record",
     pendingRecord: "Catalogue record pending",
-    lineupStatus: "Lineup status",
     noArtists: "No current acts listed",
     trackingNotice: "This is an explicit tracking state, not an empty confirmed lineup.",
     provenance: "Provenance",
@@ -119,7 +104,6 @@ const copy = {
     archivedArtists: (n: number) =>
       n + pluralForm("de", n, { one: " archivierter Künstler", other: " archivierte Künstler" }),
     openEdition: "Ausgabe öffnen →",
-    editionCalendar: "Ausgabekalender herunterladen (.ics)",
     editionYear: "AUSGABEJAHR",
     editionHeading: (year: number) => "Festivalausgaben " + year,
     records: (n: number) =>
@@ -134,13 +118,11 @@ const copy = {
     mainPage: "Hauptseite des Festivals öffnen →",
     states: {
       archived: "ARCHIVIERTE AUSGABE",
-      current: "AKTUELLE AUSGABE",
       tracking: "AUSGABE IN BEOBACHTUNG",
     },
     completeRecord: "vollständiger Datensatz",
     partialRecord: "unvollständiger Datensatz",
     pendingRecord: "Katalogeintrag noch offen",
-    lineupStatus: "Line-up-Status",
     noArtists: "Derzeit keine Acts gelistet",
     trackingNotice:
       "Dieser Status bedeutet, dass die Ausgabe beobachtet wird; das Line-up ist nicht als vollständig bestätigt.",
@@ -184,7 +166,6 @@ const copy = {
     datesTba: "Даты уточняются",
     archivedArtists: (n: number) => "Артистов в архиве: " + n,
     openEdition: "Открыть выпуск →",
-    editionCalendar: "Скачать календарь выпуска (.ics)",
     editionYear: "ГОД ВЫПУСКА",
     editionHeading: (year: number) => "Выпуски фестивалей " + year + " года",
     records: (n: number) =>
@@ -198,13 +179,11 @@ const copy = {
     mainPage: "Открыть основную страницу фестиваля →",
     states: {
       archived: "АРХИВНЫЙ ВЫПУСК",
-      current: "ТЕКУЩИЙ ВЫПУСК",
       tracking: "ОТСЛЕЖИВАЕМЫЙ ВЫПУСК",
     },
     completeRecord: "полная запись",
     partialRecord: "частичная запись",
     pendingRecord: "Запись каталога уточняется",
-    lineupStatus: "Состояние лайнапа",
     noArtists: "Артисты не указаны",
     trackingNotice: "Выпуск отслеживается; пустой лайнап не означает подтверждённый состав.",
     provenance: "Источники данных",
@@ -389,42 +368,42 @@ export function EditionYearContent({
 }
 
 export function FestivalEditionContent({
-  item,
+  item: edition,
   hasCurrentEdition = false,
   artistSlugs = {},
   lineupDayArtistSlugs = [],
+  artistPopularity,
+  legacyFavoriteSlugs,
   arrivalFacts = [],
   overview,
   campingFacts = [],
   fieldChanges = [],
   playlist,
   playlistRefreshFailures,
+  alertsAvailable = false,
+  children,
 }: {
   item: FestivalEdition;
   /** The main festival page exists only for a festival with a current edition. */
   hasCurrentEdition?: boolean;
   artistSlugs?: Readonly<Record<string, string>>;
   lineupDayArtistSlugs?: readonly string[];
+  artistPopularity?: Readonly<Record<string, number | null>>;
+  legacyFavoriteSlugs?: Readonly<Record<string, string>>;
   arrivalFacts?: readonly PublicArrivalFact[];
   overview?: PublicFestivalOverview;
   campingFacts?: readonly PublicCampingFact[];
   fieldChanges?: readonly FieldChange[];
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
+  alertsAvailable?: boolean;
+  /** The change history, which follows the sources. */
+  children?: ReactNode;
 }) {
-  const { t, date, dateTime, range, locale, translateLabel } = usePublicCopy();
-  const { language } = useLanguage();
-  const directionsOrigin = useSavedDirectionsOrigin();
-  const paused = currentEditionOnHiatus(item);
-  // A notice belongs to the current edition, so an archived one keeps its calendar entry.
-  const event = item.recordState === "current" ? item : { ...item, editionLifecycle: undefined };
-  const downloadable = !paused && editionDateInterval(item) && calendarEligible(event);
-  const tickets =
-    item.recordState === "current" && !paused && !item.ticketOffers
-      ? ticketPresentation(item)
-      : undefined;
-  const artists = [...item.headliners, ...item.lineup];
-  const cancelled = cancelledNames(item.lineupDays);
+  const { t, date, dateTime } = usePublicCopy();
+  const { slug, name, editionYear, recordState } = edition;
+  // A notice belongs to the current edition, so an archived one keeps its dates and its line-up.
+  const item = recordState === "current" ? edition : { ...edition, editionLifecycle: undefined };
   const completeness = editionRecordCompleteness(item);
   const recordLabel = {
     complete: t.completeRecord,
@@ -432,140 +411,50 @@ export function FestivalEditionContent({
     tba: t.pendingRecord,
   }[completeness];
   const recordTone = completeness === "complete" ? "confirmed" : completeness;
-  const lineup = lineupPresentation(
-    item.recordState === "current" ? item : { ...item, editionLifecycle: undefined },
-  );
   const sourceNotes = editionSourceNotes(item.provenance, fieldChanges);
+  const paused = editionOnHiatus(item);
+  const lists = recordState === "tracking" || paused ? undefined : playlist;
   return (
     <div className="detailPage">
-      <Link className="back" href={`/editions/${item.editionYear}/`}>
-        {t.backEdition(item.editionYear)}
-      </Link>
-      <section className="detailHero editionDetailHero">
-        <div className="editionDetailBody">
-          <div className="eyebrow">
-            {[t.states[item.recordState], festivalPlace(item, locale), !paused && item.venue?.name]
-              .filter(Boolean)
-              .join(" · ")}
-          </div>
-          <h1>
-            {item.name} {item.editionYear}
-          </h1>
-          <p className="detailDate">{paused ? translateLabel("editionHiatus") : range(item)}</p>
-          {!paused && <span className={"status " + recordTone}>{recordLabel}</span>}
-          {downloadable && (
-            <p>
-              <a
-                className="textLink"
-                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([event], language))}`}
-                download={`${item.slug}-${item.editionYear}.ics`}
-              >
-                {t.editionCalendar}
-              </a>
-            </p>
-          )}
-        </div>
-      </section>
-      {hasCurrentEdition && (
-        <p>
-          <Link className="textLink" href={`/festivals/${item.slug}/`}>
-            {t.mainPage}
+      <FestivalHeader
+        item={item}
+        title={name + " " + editionYear}
+        path={`/festivals/${slug}/${editionYear}/`}
+        back={
+          <Link className="back" href={`/editions/${editionYear}/`}>
+            {t.backEdition(editionYear)}
           </Link>
-        </p>
-      )}
-      {item.recordState === "current" && (
-        <section className="localActions">
-          <FavoriteButton value={item.slug} />
-          <EditionAttendance item={item} />
-          <Link href="/planner/">{translateLabel("openPlan")}</Link>
-          <UnsavedPlanNotice />
-        </section>
-      )}
-      {tickets && (
-        <div className="actionGrid">
-          {tickets.href ? (
-            <a
-              href={tickets.href}
-              target="_blank"
-              rel="noreferrer"
-              data-ticket-status={tickets.status}
-            >
-              <small>{translateLabel("passes")}</small>
-              <strong>{translateLabel(tickets.label)}</strong>
-            </a>
-          ) : (
-            <div className="disabled" data-ticket-status={tickets.status}>
-              <small>{translateLabel("passes")}</small>
-              <strong>{translateLabel(tickets.label)}</strong>
-            </div>
-          )}
-        </div>
-      )}
-      {item.recordState === "current" && (
-        <FestivalDirectionLink
-          item={item}
-          origin={directionsOrigin}
-          venueAddress={arrivalFacts.find((fact) => fact.kind === "venue")?.description.en}
-        />
-      )}
-      <FestivalOverview overview={overview} />
-      {paused ? (
-        <EditionLifecycleNotice item={item} />
-      ) : (
-        <section className="lineupSection">
-          <h2>{t.lineupStatus}</h2>
-          {artists.length > 0 && <p>{translateLabel(lineup.label)}</p>}
-          {artists.length ? (
-            <div className="lineupGrid">
-              {artists.map((artist) =>
-                artistSlugs[artist] ? (
-                  <Link key={artist} href={`/artists/${artistSlugs[artist]}/`}>
-                    {artist}
-                    {cancelled.has(artist) && <CancelledMark />}
-                  </Link>
-                ) : (
-                  <span key={artist}>
-                    {artist}
-                    {cancelled.has(artist) && <CancelledMark />}
-                  </span>
-                ),
-              )}
-            </div>
-          ) : (
-            <div className="lineupEmpty">
-              <strong>{t.noArtists}</strong>
-              {item.recordState === "tracking" && <span>{t.trackingNotice}</span>}
-            </div>
-          )}
-          {item.recordState === "current" && item.lineupDays?.length ? (
-            <LineupByDay appearances={item.lineupDays} publicArtistSlugs={lineupDayArtistSlugs} />
-          ) : null}
-        </section>
-      )}
-      {item.recordState === "current" &&
-        !paused &&
-        item.ticketOffers?.editionYear === item.editionYear && (
-          <FestivalTicketOffers value={item.ticketOffers} locale={language} />
+        }
+        badge={recordState === "current" ? undefined : t.states[recordState]}
+        playlist={lists}
+        ticketsChecked={ticketsCheckedAt(item, [...item.provenance, ...fieldChanges])}
+        alertsAvailable={alertsAvailable}
+        links={hasCurrentEdition && <Link href={`/festivals/${slug}/`}>{t.mainPage}</Link>}
+      >
+        {recordState === "tracking" && !hasAnnouncedLineup(item) && (
+          <p>
+            {t.noArtists}. {t.trackingNotice}
+          </p>
         )}
-      {!paused ? (
-        <StageTimetable
-          entries={item.timetable}
-          slug={item.slug}
-          year={item.editionYear}
-          archived={item.recordState === "archived"}
-        />
-      ) : null}
-      {item.recordState !== "tracking" && !paused && (
-        <FestivalPlaylistActions
-          item={item}
-          playlist={playlist}
-          playlistRefreshFailures={playlistRefreshFailures}
-          standalone
-        />
-      )}
-      <FestivalArrival facts={arrivalFacts} />
-      <FestivalCamping facts={campingFacts} />
-      <CollapsibleSection id="edition-provenance" title={t.provenance} className="sourceNote">
+      </FestivalHeader>
+      <EditionLifecycleNotice item={item} />
+      <FestivalSections
+        item={item}
+        recordState={recordState}
+        artistSlugs={artistSlugs}
+        lineupDayArtistSlugs={lineupDayArtistSlugs}
+        artistPopularity={artistPopularity}
+        legacyFavoriteSlugs={legacyFavoriteSlugs}
+        arrivalFacts={arrivalFacts}
+        campingFacts={campingFacts}
+        overview={overview}
+        playlist={lists}
+        playlistRefreshFailures={playlistRefreshFailures}
+      />
+      <CollapsibleSection id="edition-provenance" title={t.provenance} className="editionHistory">
+        {!paused && (item.snapshotAt || sourceNotes.length > 0) && (
+          <span className={"status " + recordTone}>{recordLabel}</span>
+        )}
         {item.snapshotAt && (
           <p>
             {t.snapshot} {dateTime(item.snapshotAt)} UTC.
@@ -587,9 +476,8 @@ export function FestivalEditionContent({
           </p>
         ))}
       </CollapsibleSection>
-      <CorrectionReportForm
-        identity={{ target: "edition", slug: item.slug, year: item.editionYear }}
-      />
+      {children}
+      <CorrectionReportForm identity={{ target: "edition", slug, year: editionYear }} />
     </div>
   );
 }

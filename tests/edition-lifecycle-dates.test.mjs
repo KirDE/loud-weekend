@@ -16,6 +16,7 @@ import { FestivalDetail } from "../components/FestivalDetail.tsx";
 import { FestivalExplorer } from "../components/FestivalExplorer.tsx";
 import { EditionLifecycleNotice } from "../components/EditionLifecycleNotice.tsx";
 import { LanguageProvider, translate } from "../components/LanguageProvider.tsx";
+import { announcedActs } from "../lib/festival-count.ts";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { festival } from "./support/catalog.ts";
 
@@ -146,7 +147,7 @@ for (const locale of ["en", "de", "ru"]) {
       );
       // Static markup has not restored the saved plan yet. The browser hiatus
       // test verifies the control is enabled after hydration and can clear a plan.
-      const attendance = html.match(/<section class="localActions"[^>]*>.*?(<select[^>]*>)/)?.[1];
+      const attendance = html.match(/<div class="pageActions"[^>]*>.*?(<select[^>]*>)/)?.[1];
       assert.ok(attendance);
       assert.match(attendance, / disabled=""/);
       assert.match(html, /<option value="going" disabled=""/);
@@ -157,7 +158,7 @@ for (const locale of ["en", "de", "ru"]) {
         h(FestivalDetail, props({ ...paused, editionLifecycle: undefined })),
       );
       assert.match(normal, /lineupSection/);
-      assert.ok(normal.includes(translate(locale, "actsAnnounced")));
+      assert.ok(normal.includes(announcedActs(locale, 1)));
       assert.deepEqual(paused, before);
     },
   );

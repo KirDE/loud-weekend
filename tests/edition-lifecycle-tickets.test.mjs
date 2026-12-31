@@ -62,7 +62,7 @@ for (const ticketStatus of statuses)
         ]) {
           const html = render(language, component);
           assert.ok(html.includes(translate(language, "editionHiatus")));
-          assert.ok(html.includes('data-ticket-status="hiatus"'));
+          assert.doesNotMatch(html, /data-ticket-status="(?!hiatus)/);
           assert.ok(!html.includes(target.ticketsUrl));
           assert.ok(!html.includes(translate(language, "officialTickets")));
         }

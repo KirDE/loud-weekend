@@ -8,6 +8,7 @@ import { FestivalDetail } from "../components/FestivalDetail.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { FestivalEditionContent } from "../components/PublicCatalogPages.tsx";
+import { announcedActs } from "../lib/festival-count.ts";
 import { cancelledNames, isCancelledAct } from "../lib/festival-lineup.ts";
 import { artist, catalogSeed, festival } from "./support/catalog.ts";
 
@@ -46,27 +47,25 @@ const render = (language, page) =>
     h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, page)),
   );
 
-for (const [language, cancelled, announced, sentence] of [
-  ["en", "Cancelled", "announced", "1 European festival announced for 2027"],
-  ["de", "Abgesagt", "angekündigt", "1 europäisches Festival für 2027 angekündigt"],
-  ["ru", "Отменено", "объявлено", "Объявлено на 2027 год: 1 европейский фестиваль"],
+for (const [language, cancelled, sentence] of [
+  ["en", "Cancelled", "1 European festival announced for 2027"],
+  ["de", "Abgesagt", "1 europäisches Festival für 2027 angekündigt"],
+  ["ru", "Отменено", "Объявлено на 2027 год: 1 европейский фестиваль"],
 ]) {
   test(`festival pages mark a cancelled act in the main line-up in ${language}`, () => {
-    // The section by day follows the main line-up and has its own mark.
-    const mainLineup = (page) => render(language, page).split('id="lineup-days-heading"')[0];
     const detail = (value) =>
-      mainLineup(h(FestivalDetail, { item: value, festivals: [], artistSlugs: {} }));
-    const edition = (value) => mainLineup(h(FestivalEditionContent, { item: value }));
+      render(language, h(FestivalDetail, { item: value, festivals: [], artistSlugs: {} }));
+    const edition = (value) => render(language, h(FestivalEditionContent, { item: value }));
     for (const html of [detail(item), edition(item)]) {
       assert.ok(html.includes(`>Sample Artist — ${cancelled}<`));
       assert.equal(html.split(cancelled).length, 2);
     }
-    assert.ok(detail(item).includes(`<span>2 ${announced}</span>`));
+    assert.ok(detail(item).includes(`<span>${announcedActs(language, 2)}</span>`));
 
     const withoutDays = { ...item, lineupDays: undefined };
     for (const html of [detail(withoutDays), edition(withoutDays)])
       assert.ok(!html.includes(cancelled));
-    assert.ok(detail(withoutDays).includes(`<span>3 ${announced}</span>`));
+    assert.ok(detail(withoutDays).includes(`<span>${announcedActs(language, 3)}</span>`));
   });
 
   test(`the artist page marks a cancelled appearance without counting it in ${language}`, () => {
