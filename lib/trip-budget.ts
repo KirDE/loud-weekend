@@ -53,8 +53,8 @@ export function parseBudgetCost(value: string): number | undefined {
 }
 
 /** A reference from the approved public projection, never proof of stock or a checkout total. */
-export function budgetTicketReference(festival: Festival | undefined) {
-  const published = festival?.ticketOffers;
+export function budgetTicketReference(festival: Festival) {
+  const published = festival.ticketOffers;
   if (
     !published ||
     published.editionYear !== festival.editionYear ||
@@ -93,4 +93,17 @@ export function budgetTotal(plan: TripBudget): number | undefined {
     ((lodging ?? 0) + (camping ?? 0)) * nights +
     (food ?? 0) * days * people
   );
+}
+
+/** Undefined while the estimate has no costs. */
+export function formatBudgetTotal(locale: string, plan: TripBudget) {
+  const cents = budgetTotal(plan);
+  return cents === undefined
+    ? undefined
+    : new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency: plan.currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(cents / 100);
 }

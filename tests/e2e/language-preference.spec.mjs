@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { hydrated } from "../support/hydrated.mjs";
 import { LANGUAGE_KEY } from "../../lib/language-preference.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { chooseLanguage } from "../support/browser-language.mjs";
@@ -19,16 +20,6 @@ const signedOut = (page) =>
   page.route("**/api/**", (route) =>
     route.fulfill({ status: 401, contentType: "application/json", body: "{}" }),
   );
-
-async function hydrated(locator) {
-  await expect
-    .poll(() =>
-      locator.evaluate((element) =>
-        Object.keys(element).some((key) => key.startsWith("__reactProps")),
-      ),
-    )
-    .toBe(true);
-}
 
 /** Changes the language with the control. The address and the document stay. */
 async function choose(page, language) {

@@ -17,6 +17,7 @@ require.cache[require.resolve("../components/LocalPlanner.tsx")].exports = {
   }),
 };
 const { LanguageProvider } = require("../components/LanguageProvider.tsx");
+const { FestivalViews } = require("../components/FestivalViews.tsx");
 const { PlannerPage } = require("../components/PlannerPage.tsx");
 const { PlanningTools } = require("../components/PlanningTools.tsx");
 const { FestivalEditionContent } = require("../components/PublicCatalogPages.tsx");
@@ -30,8 +31,8 @@ const edition = {
   provenance: [{ field: "dates", url: festival.officialUrl, note: "", checkedAt: "2026-11-01" }],
 };
 const pages = [
-  // The planner contains the plan, the personal calendar and the festival calendar.
-  [3, h(PlannerPage, { festivals: [festival], years: [] })],
+  [1, h(PlannerPage, { festivals: [festival], years: [] })],
+  [1, h(FestivalViews, { festivals: [festival] })],
   [2, h(PlanningTools, { item: festival, festivals: [] })],
   [1, h(FestivalEditionContent, { item: edition })],
   [1, h(SeasonCalendar, { year: 2027, items: [edition] })],

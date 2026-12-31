@@ -5,7 +5,7 @@ import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
 const copy = {
   en: {
-    heading: "My festival playlist",
+    heading: "My playlist",
     search: "Find a festival",
     selected: "Selected",
     saved: "Saved",
@@ -15,7 +15,7 @@ const copy = {
     fallback: "Fallback: export deduplicated artist list",
   },
   de: {
-    heading: "Meine Festival-Playlist",
+    heading: "Meine Playlist",
     search: "Festival finden",
     selected: "Ausgewählt",
     saved: "Gespeichert",
@@ -25,7 +25,7 @@ const copy = {
     fallback: "Alternative: eindeutige Künstlerliste exportieren",
   },
   ru: {
-    heading: "Мой фестивальный плейлист",
+    heading: "Мой плейлист",
     search: "Найти фестиваль",
     selected: "Выбрано",
     saved: "Сохранённые",
@@ -77,7 +77,7 @@ for (const [language, t] of Object.entries(copy))
         await expect(festivals).toHaveCount(0);
         await expect(page.getByText(t.noMatch, { exact: true })).toBeVisible();
         await expect(choice(`${t.selected} (1)`)).toBeVisible();
-        await expect(page.locator(".playlistSummary h2")).toHaveText(t.artists);
+        await expect(page.locator(".plannerCard h2")).toHaveText(t.artists);
         await page.getByText(t.fallback, { exact: true }).click();
         await expect(
           page.locator('a[download="loud-weekend-playlist-artists.txt"]'),

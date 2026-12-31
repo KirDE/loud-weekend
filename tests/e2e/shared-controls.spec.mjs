@@ -87,6 +87,9 @@ for (const theme of ["light", "dark"]) {
         "/festivals/synthetic-alpine/",
         "/artists/sample-artist/",
         "/planner/",
+        "/planner/calendar/",
+        "/planner/budget/",
+        "/planner/playlist/",
       ]) {
         await open(page, path, theme);
         if (path === "/") {

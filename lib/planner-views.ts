@@ -5,13 +5,23 @@ export const plannerViews = {
     label: { en: "My plan", de: "Mein Plan", ru: "Мой план" },
     title: { en: "My festival plan", de: "Mein Festivalplan", ru: "Мой фестивальный план" },
   },
+  calendar: {
+    path: "/planner/calendar/",
+    label: { en: "Calendar and map", de: "Kalender und Karte", ru: "Календарь и карта" },
+    title: { en: "Calendar and map", de: "Kalender und Karte", ru: "Календарь и карта" },
+  },
+  budget: {
+    path: "/planner/budget/",
+    label: { en: "Budgets", de: "Budgets", ru: "Бюджеты" },
+    title: { en: "Trip budgets", de: "Reisebudgets", ru: "Бюджеты поездок" },
+  },
   playlist: {
     path: "/planner/playlist/",
     label: { en: "Playlist", de: "Playlist", ru: "Плейлист" },
     title: {
-      en: "My festival playlist",
-      de: "Meine Festival-Playlist",
-      ru: "Мой фестивальный плейлист",
+      en: "My playlist",
+      de: "Meine Playlist",
+      ru: "Мой плейлист",
     },
   },
   artists: {

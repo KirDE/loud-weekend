@@ -9,9 +9,7 @@ import { FestivalComparison } from "../components/FestivalComparison.tsx";
 import { FestivalDetail } from "../components/FestivalDetail.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
-import { PersonalCalendar } from "../components/PersonalCalendar.tsx";
 import { FestivalEditionContent } from "../components/PublicCatalogPages.tsx";
-import { EditionAttendance } from "../components/SeasonPlan.tsx";
 import { SiteInformation } from "../components/SiteInformation.tsx";
 import { festivalDescription } from "../lib/seo.ts";
 import { artist, catalogSeed, festival } from "./support/catalog.ts";
@@ -124,11 +122,6 @@ for (const [language, t] of Object.entries(expected)) {
     assert.match(answer, new RegExp(`[“„«]${label}[”“»]`));
   });
 }
-
-test("Russian planner help names the attendance choice as its button does", () => {
-  const choice = text("ru", EditionAttendance, { item: festival }).match(/Пойду|Иду/)[0];
-  assert.ok(text("ru", PersonalCalendar, { festivals: [] }).includes(`«${choice}»`));
-});
 
 test("a Russian hiatus notice is about the festival, not about an editorial office", () => {
   const notice = text("ru", EditionLifecycleNotice, {

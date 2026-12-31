@@ -1,8 +1,9 @@
 # Private calendar subscriptions
 
-The planner's one-time attendance downloads include only editions marked Going
+The planner's one-time attendance download includes only editions marked Going
 or Maybe that have calendar-eligible dates. Favoriting a festival keeps it in
 the saved list but does not schedule it; Not going never adds it to a download.
+The planner says when the download leaves out a marked festival without dates.
 The season page names each marked festival that its download leaves out, with the
 reason: no published dates, or an edition on hiatus.
 Downloads and Google Calendar links name the country in the language of the

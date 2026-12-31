@@ -1,4 +1,4 @@
-import { PlaylistBuilder } from "@/components/PlaylistBuilder";
+import { PlaylistPage } from "@/components/PlaylistBuilder";
 import { getCatalog } from "@/lib/catalog/repository";
 import { playlistCatalogue } from "@/lib/planner-payload";
 import { plannerViews } from "@/lib/planner-views";
@@ -16,5 +16,5 @@ export async function generateMetadata() {
 }
 
 export default async function Playlist() {
-  return <PlaylistBuilder {...playlistCatalogue(await getCatalog())} />;
+  return <PlaylistPage catalogue={playlistCatalogue(await getCatalog())} />;
 }

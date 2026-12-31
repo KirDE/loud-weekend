@@ -587,9 +587,7 @@ test("signing out removes the private account view but keeps device choices", as
   });
   await page.locator(".accountButton").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(
-    panel.getByText("Sign in from the Account menu to enable cross-device sync."),
-  ).toBeVisible();
+  await expect(panel.getByText("Sign in to keep it on all your devices")).toBeVisible();
   await expect(panel.getByRole("link", { name: "Synthetic private playlist" })).toHaveCount(0);
   await expect(choice).toBeChecked();
   expect(await selection()).toEqual(saved);
@@ -675,7 +673,7 @@ test("session lookup errors are retryable and never start account sync", async (
   await page.goto("/planner/");
   const panel = page.locator(".accountSync");
   const retry = panel.getByRole("button", { name: "Retry account sync setup" });
-  const login = panel.getByText("Sign in from the Account menu to enable cross-device sync.");
+  const login = panel.getByText("Sign in to keep it on all your devices");
   await expect(retry).toBeVisible({ timeout: 4000 });
   await expect(login).toHaveCount(0);
   expect(syncRequests).toEqual([]);

@@ -1,6 +1,6 @@
 import type { CatalogSnapshot } from "./catalog/repository.ts";
 import { favoriteArtistSlug } from "./favorite-artists.ts";
-import { isCalendarAttendance } from "./planning.ts";
+import { chosenFestival } from "./personal-calendar.ts";
 
 /** Most alerts that one request may save, counted as festivals × event types + artists. */
 export const maxBatchAlerts = 1000;
@@ -49,11 +49,7 @@ export function savedForAlerts(
     else unverified.add(artist?.name ?? id ?? key);
   }
   return {
-    festivals: festivals.filter(
-      ({ id, editionYear }) =>
-        planner.favoriteFestivals.includes(id) ||
-        isCalendarAttendance(planner.editionAttendance(id, editionYear)),
-    ),
+    festivals: festivals.filter(({ id, editionYear }) => chosenFestival(planner, id, editionYear)),
     artists: [...verified.values()],
     unverified: [...unverified],
   };

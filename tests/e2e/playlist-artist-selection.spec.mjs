@@ -68,9 +68,9 @@ const copy = {
 };
 
 const depthCopy = {
-  en: ["Playlist depth", "Spotify's request limit was reached"],
-  de: ["Playlist-Umfang", "Spotify-Anfragelimit erreicht"],
-  ru: ["Объём плейлиста", "Лимит запросов Spotify исчерпан"],
+  en: ["Songs per artist", "Spotify's request limit was reached"],
+  de: ["Songs pro Künstler", "Spotify-Anfragelimit erreicht"],
+  ru: ["Треков на артиста", "Лимит запросов Spotify исчерпан"],
 };
 
 for (const [

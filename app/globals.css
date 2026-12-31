@@ -313,8 +313,7 @@ details[open] > summary::before {
 .notificationMessage,
 .playlistStatus:is(.created, .error),
 .syncConflict,
-.timetableWarning,
-.personalCalendarConflicts {
+.timetableWarning {
   padding: var(--space-3) var(--space-4);
   border-left: 5px solid currentcolor;
   background: var(--soft);
@@ -329,8 +328,7 @@ details[open] > summary::before {
 }
 
 .syncConflict,
-.timetableWarning,
-.personalCalendarConflicts {
+.timetableWarning {
   background: var(--badge-warning);
   color: var(--badge-warning-text);
 }
@@ -507,51 +505,6 @@ details[open] > summary::before {
   border-bottom: var(--border);
 }
 
-.planList {
-  margin: 25px 0;
-  container-type: inline-size;
-}
-
-.planList article {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  align-items: center;
-  padding: 18px 10px;
-  border-top: var(--border);
-}
-
-.planList article > div {
-  display: grid;
-  grid-template-columns: 110px minmax(220px, 1fr) minmax(0, 1fr);
-  gap: 15px;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.planList small,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.planList span {
-  color: var(--muted);
-}
-
-@container (width <= 600px) {
-  .planList article {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-3);
-  }
-
-  .planList article > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-}
-
 .plannerPage h2 {
   margin: 0 0 var(--space-4);
   font:
@@ -562,20 +515,175 @@ details[open] > summary::before {
   letter-spacing: -0.03em;
 }
 
-.playlistBuilder {
+/* The visitor's festivals. */
+.planList h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-6) 0 0;
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-strong);
+}
+
+.planList small {
+  color: var(--muted);
+  font:
+    1rem var(--font-text),
+    sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.planList article {
   display: grid;
-  gap: var(--space-6);
+  gap: var(--space-1) var(--space-5);
+  padding-block: var(--space-3);
+  border-bottom: var(--border);
+}
+
+:where(.planList article > *) {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.planList :is(h3, strong),
+.tripBudgetTotal output {
+  margin: 0;
+  font:
+    700 1.25rem / 1.25 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+}
+
+:where(.planList h3 a:not(:hover, :focus-visible)) {
+  text-decoration: none;
+}
+
+.planDates {
+  color: var(--muted);
+}
+
+.planDates strong {
+  margin-right: var(--space-1);
+  color: var(--ink);
+}
+
+.planPlace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-4);
+}
+
+/* Targets of at least 24px. */
+:where(.planList h3 a),
+.planPlace .textLink,
+.planMore .textLink {
+  padding-block: 3px;
+}
+
+.planList .risk {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-m);
+}
+
+.planActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.planActions select {
+  flex: 1;
+}
+
+.planMore {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* The browser reads the plan after the first paint. Until then these links would stand in its place and jump. */
+@media (scripting: enabled) {
+  .plannerHeading + .planMore {
+    visibility: hidden;
+  }
+}
+
+.planMore > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+@media (width < 600px) {
+  .planList ~ .choices > a {
+    flex: 1 0 auto;
+  }
+
+  .planList ~ .choices > .primaryButton {
+    flex-basis: 100%;
+  }
+}
+
+@media (width >= 600px) {
+  .planList article {
+    grid-template-columns: 1fr auto;
+  }
+
+  .planActions {
+    grid-area: 1 / 2 / span 3;
+    align-self: center;
+  }
+}
+
+@media (width >= 1100px) {
+  .planList article {
+    grid-template-columns: 13rem 1fr 14rem auto;
+    align-items: baseline;
+  }
+
+  .planPlace {
+    flex-direction: column;
+  }
+
+  .planActions {
+    grid-area: auto;
+    align-self: auto;
+  }
+}
+
+/* The other planner pages. */
+.plannerPage .lineupEmpty,
+.plannerView,
+.plannerColumns,
+.accountSync,
+.planMore {
   margin-top: var(--space-6);
 }
 
-.playlistBuilder > * {
+.plannerColumns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+:where(.plannerColumns > *) {
   min-width: 0;
 }
 
-.playlistSummary {
+:where(.plannerColumns p:first-child) {
+  margin-top: 0;
+}
+
+.plannerCard {
   padding: var(--space-4);
   border: 2px solid var(--ink);
   background: var(--surface);
+}
+
+.plannerCard h2 {
+  font-size: 1.375rem;
 }
 
 .choices {
@@ -585,31 +693,43 @@ details[open] > summary::before {
   margin-block: var(--space-3);
 }
 
+.choices > button {
+  padding-inline: var(--space-3);
+}
+
+.planList ~ .choices {
+  margin-top: var(--space-5);
+}
+
 @media (width >= 900px) {
-  .playlistBuilder {
+  .plannerColumns:has(> .plannerCard) {
     grid-template-columns: 1fr 22rem;
     align-items: start;
   }
 
-  .playlistSummary {
+  .plannerColumns > .plannerCard {
     position: sticky;
     top: var(--space-4);
   }
 }
 
-/* The frames overlap by one pixel, so that a row with fewer entries ends with the last one. */
 .playlistFestivalGrid {
   display: grid;
 
   /* Three columns at most, fewer once a column gets too narrow for a one-word name. */
   grid-template-columns: repeat(auto-fill, minmax(max(160px, 33%), 1fr));
-  margin: var(--space-3) 1px var(--space-4) 0;
+  gap: 1px;
+  margin: var(--space-3) 1px var(--space-4);
+}
+
+/* Lines around each cell, so that a row with fewer cells ends with the last one. */
+.playlistFestivalGrid label,
+.calendarGrid > li {
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .playlistFestivalGrid label {
-  margin: 0 -1px -1px 0;
   padding: 13px;
-  border: var(--border);
   font-size: var(--text-s);
   font-weight: 700;
   cursor: pointer;
@@ -631,16 +751,8 @@ details[open] > summary::before {
   margin-top: 1.25rem;
 }
 
-.plannerSection details {
-  margin-top: 1rem;
-}
-
 .siteInformation p {
   line-height: 1.6;
-}
-
-.plannerSection details p {
-  max-width: 54rem;
 }
 
 .artistChips {
@@ -652,39 +764,38 @@ details[open] > summary::before {
 
 .viewHeading {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: var(--space-5);
-  margin-bottom: var(--space-5);
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-4);
+  overflow-wrap: anywhere;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.viewHeading p {
-  max-width: 390px;
-  color: var(--muted);
+.viewHeading h2 {
+  margin: 0;
 }
 
 .monthNav {
   display: flex;
   align-items: center;
-  gap: 14px;
-  white-space: nowrap;
+  gap: var(--space-2);
 }
 
 .monthNav button {
   font-size: var(--text-xl);
 }
 
+.monthNav strong {
+  min-width: 9.5rem;
+  text-align: center;
+}
+
 .calendarGrid {
-  min-height: 170px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
   gap: 1px;
-  background: var(--line);
-  border: var(--border);
-  margin: 0 0 22px;
+  margin: 1px 1px var(--space-5);
   padding: 0;
   list-style: none;
 }
@@ -695,9 +806,8 @@ details[open] > summary::before {
 
 .calendarGrid a {
   display: flex;
-  gap: 14px;
-  padding: 17px;
-  background: var(--paper);
+  gap: var(--space-3);
+  padding: var(--space-4);
   text-decoration: none;
 }
 
@@ -706,33 +816,31 @@ details[open] > summary::before {
   place-items: center;
   min-width: 42px;
   height: 42px;
-  background: var(--acid);
+  background: var(--soft);
+  color: var(--ink);
   font:
     var(--text-l) var(--font-display),
     sans-serif;
+}
+
+.calendarGrid .own {
+  background: var(--acid);
   color: var(--solid);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
    -- Preserve component cascade against earlier .channelRow > span:first-child.
 */
-.calendarGrid span {
+.calendarGrid a > span {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .calendarGrid small {
   color: var(--muted);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.calendarGrid > p {
-  padding: 20px;
-  background: var(--paper);
-  grid-column: 1/-1;
 }
 
 .mapTextList {
@@ -769,14 +877,9 @@ details[open] > summary::before {
     padding: 24px 18px;
   }
 
-  .plannerHero,
-  .viewHeading {
+  .plannerHero {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .calendarGrid {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -940,6 +1043,12 @@ nav a[aria-current] {
   padding: 14px var(--space-3);
   box-shadow: 0 0 0 1px var(--line);
   text-align: center;
+}
+
+@media (width >= 900px) {
+  .plannerHeading nav a {
+    flex-basis: 0;
+  }
 }
 
 .accountPopover {
@@ -2099,6 +2208,10 @@ main {
   margin-block: var(--space-4);
 }
 
+.planMore .seasonNavigation {
+  margin: 0;
+}
+
 /* stylelint-disable-next-line no-descending-specificity -- Season links do not share map styles. */
 .seasonNavigation a {
   padding: 6px 4px;
@@ -2881,19 +2994,8 @@ main {
 }
 
 /* Account sync and sharing */
-.accountSync {
-  border: var(--border-control);
-  background: var(--surface);
-}
-
 .syncConflict {
   margin-top: var(--space-4);
-}
-
-.syncActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2907,9 +3009,9 @@ main {
 
 .syncGrid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  margin-top: var(--space-5);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2918,17 +3020,21 @@ main {
 .syncGrid > div {
   display: grid;
   align-content: start;
+  justify-items: start;
   gap: var(--space-3);
-  padding: 18px;
+  min-width: 0;
+  padding: var(--space-4);
   background: var(--soft);
+  overflow-wrap: anywhere;
 }
 
-.syncGrid h3 {
+.syncGrid :is(h3, p) {
   margin: 0;
 }
 
 .shareResult {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -2938,17 +3044,6 @@ main {
 */
 .shareResult a {
   overflow-wrap: anywhere;
-}
-
-@media (width <= 700px) {
-  .syncGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .shareResult {
-    align-items: flex-start;
-    flex-direction: column;
-  }
 }
 
 .srOnly {
@@ -2986,22 +3081,30 @@ form.lineupSort {
 
 .tripBudgetFields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 0.75rem;
-  margin: 1rem 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  align-items: end;
+  gap: var(--space-3);
+  max-width: 52rem;
+  margin: var(--space-4) 0;
 }
 
 .tripBudgetComparison {
-  padding-inline-start: 1rem;
-  overflow-wrap: anywhere;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
 }
 
 .tripBudgetComparison li {
-  margin-block: 0.5rem;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+  border-bottom: var(--border);
+  overflow-wrap: anywhere;
 }
 
 .tripBudgetComparison strong {
-  margin-inline-start: 0.75rem;
+  white-space: nowrap;
 }
 
 @media (width >= 601px) and (width <= 1100px) {
@@ -3296,18 +3399,6 @@ form.lineupSort {
   text-align: start;
   text-decoration: underline;
   overflow-wrap: anywhere;
-}
-
-.personalCalendar li {
-  margin-block: var(--space-2);
-}
-
-.personalCalendarConflicts {
-  margin-block: var(--space-4);
-}
-
-.personalCalendarConflicts h3 {
-  margin: 0;
 }
 
 .festivalLocationMap {

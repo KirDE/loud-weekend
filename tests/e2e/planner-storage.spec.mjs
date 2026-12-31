@@ -72,7 +72,8 @@ const south = (page) =>
 async function openView(page, path) {
   await page.waitForFunction(() => Object.keys(document.querySelector("title")).length > 0);
   await page.locator(`.plannerHeading a[href="${path}"]`).click();
-  await expect(page).toHaveURL(new RegExp(`${path}$`));
+  // The development server compiles a route at its first request.
+  await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 30_000 });
 }
 
 for (const [locale, copy] of Object.entries(labels)) {
@@ -202,6 +203,7 @@ for (const [locale, copy] of Object.entries(unsavedCopy))
       await expect(
         page.locator(".planList").getByRole("link", { name: "Synthetic South", exact: true }),
       ).toBeVisible();
+      await openView(page, "/planner/budget/");
       const budget = budgetForm(page, copy);
       await budget.edition.selectOption("synthetic-south:2027");
       await budget.save.click();
@@ -227,17 +229,22 @@ test("the messages disappear after a later successful write", async ({ page }) =
   await attendance.selectOption("maybe");
   await expect(actions.getByRole("status")).toBeEmpty();
 
-  await page.goto("/planner/");
+  await page.goto("/planner/budget/");
   const budget = budgetForm(page, unsavedCopy.en);
+  const warning = page.locator(".plannerHeading").getByRole("status");
   await budget.edition.selectOption("synthetic-fest:2027");
   await budget.save.click();
   await expect(budget.status).toContainText(unsavedCopy.en.unsaved);
+  await expect(warning).toContainText(unsavedCopy.en.unsaved);
   await page.evaluate(() => window.freeStorage());
+  await openView(page, "/planner/");
   await page.locator(".planList select").selectOption("going");
-  await expect(budget.status).toBeEmpty();
+  await expect(warning).toBeEmpty();
   const stored = await page.evaluate(() => window.originalPlanner());
   expect(stored.attendance).toEqual({ "synthetic-fest": "going" });
   expect(Object.keys(stored.tripBudgets)).toEqual(["synthetic-fest:2027"]);
+  await openView(page, "/planner/budget/");
+  await budget.edition.selectOption("synthetic-fest:2027");
   await budget.save.click();
   await expect(budget.status).toHaveText("Estimate saved.");
 });
@@ -248,7 +255,7 @@ test("the budget limit keeps its own message while the storage is full", async (
     Array.from({ length: 100 }, (_, index) => [`old-festival-${index}:2027`, estimate]),
   );
   await mockStorage(page, "set", { ...previous, tripBudgets });
-  await page.goto("/planner/");
+  await page.goto("/planner/budget/");
   const budget = budgetForm(page, unsavedCopy.en);
   await budget.edition.selectOption("synthetic-fest:2027");
   await budget.save.click();

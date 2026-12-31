@@ -12,8 +12,12 @@ const budgets = {
   "/festivals/mobile-fest-100/": 530_000,
   "/countries/de/": 290_000,
   "/months/07/": 290_000,
+  "/planner/": 210_000,
+  "/planner/calendar/": 520_000,
+  "/planner/budget/": 92_000,
+  "/planner/playlist/": 345_000,
 };
-const styleSheetBudget = 49_500;
+const styleSheetBudget = 52_500;
 const origin = "http://127.0.0.1:3269";
 let app;
 

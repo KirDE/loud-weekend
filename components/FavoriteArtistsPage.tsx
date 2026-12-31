@@ -6,7 +6,7 @@ import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import type { Festival } from "@/lib/domain/festival";
 import { artistLabels, namedFavorites } from "@/lib/favorite-artists";
-import { ArtistFavoriteButton, UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
+import { ArtistFavoriteButton, useLocalPlanner } from "./LocalPlanner";
 import { useLanguage } from "./LanguageProvider";
 import { PlannerHeading } from "./PlannerHeading";
 
@@ -92,10 +92,9 @@ export function FavoriteArtistsPage({
   return (
     <div className="plannerPage favoriteArtistsPage">
       <PlannerHeading view="artists" />
-      <UnsavedPlanNotice />
       {planner.ready && (
         <>
-          <section className="plannerSection" aria-labelledby="favorite-appearances">
+          <section className="plannerView" aria-labelledby="favorite-appearances">
             <h2 id="favorite-appearances">{copy.heading}</h2>
             {favorites.length === 0 && <p>{copy.empty}</p>}
             <div className="favoriteArtistList">
@@ -159,7 +158,7 @@ export function FavoriteArtistsPage({
               ))}
             </div>
           </section>
-          <section className="plannerSection" aria-labelledby="favorite-search-label">
+          <section className="plannerView" aria-labelledby="favorite-search-label">
             <h2>
               <label id="favorite-search-label" htmlFor="favorite-search">
                 {copy.search}

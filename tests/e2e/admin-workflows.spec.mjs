@@ -465,8 +465,8 @@ test("artist favorites survive canonical renames and legacy names can be removed
         ),
       )
       .toEqual(["artist:sample-artist"]);
-    await page.goto("/planner/");
-    await expect(page.getByText(renamed, { exact: true })).toBeVisible();
+    await page.goto("/planner/artists/");
+    await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
   } finally {
     await db.artist.update({
       where: { id: original.id },

@@ -35,7 +35,6 @@ test("planner exposes localized EN, DE and RU visible headings and every core co
       text,
     );
   }
-  assert.match(planner, /const \{ language \} = useLanguage\(\)/);
 });
 
 test("planner calendar and map expose localized visible and accessible copy", () => {

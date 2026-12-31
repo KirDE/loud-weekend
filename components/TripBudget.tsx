@@ -2,26 +2,26 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { formatPrice } from "@/lib/domain/currency";
-import type { Festival } from "@/lib/domain/festival";
 import {
   budgetCostFields,
   budgetCountFields,
   budgetCurrencies,
   budgetKey,
-  budgetTicketReference,
-  budgetTotal,
+  formatBudgetTotal,
   initialBudget,
   parseBudgetCost,
   tripBudgetSchema,
   type TripBudget as Estimate,
 } from "@/lib/trip-budget";
+import type { BudgetFestival } from "@/lib/planner-payload";
 import { sameValue } from "@/lib/planner-storage";
+import { plannerViews } from "@/lib/planner-views";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner } from "./LocalPlanner";
+import { PlannerHeading } from "./PlannerHeading";
 
 const labels = {
   en: {
-    title: "Trip budgets",
     festival: "Festival edition",
     intro:
       "Your estimates, not official prices. Include fees yourself. Amounts are not converted between currencies.",
@@ -56,7 +56,6 @@ const labels = {
     limit: "Remove a saved estimate before adding another.",
   },
   de: {
-    title: "Reisebudgets",
     festival: "Festival-Ausgabe",
     intro:
       "Deine Schätzungen, keine offiziellen Preise. Trage Gebühren selbst ein. Währungen werden nicht umgerechnet.",
@@ -93,7 +92,6 @@ const labels = {
     limit: "Entferne eine gespeicherte Schätzung, bevor du eine weitere hinzufügst.",
   },
   ru: {
-    title: "Бюджеты поездок",
     festival: "Выпуск фестиваля",
     intro:
       "Это ваши оценки, а не официальные цены. Учитывайте сборы самостоятельно. " +
@@ -132,20 +130,6 @@ const labels = {
 } as const;
 
 type Copy = (typeof labels)[keyof typeof labels];
-const available = (festival: Festival): festival is Festival & { editionYear: number } =>
-  festival.editionYear !== undefined;
-const money = (locale: string, plan: Estimate, missing: string) => {
-  const cents = budgetTotal(plan);
-  return cents === undefined
-    ? missing
-    : new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency: plan.currency,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(cents / 100);
-};
-
 function BudgetForm({
   stored,
   t,
@@ -162,7 +146,7 @@ function BudgetForm({
   onSave: (estimate: Estimate) => Promise<boolean>;
   status: string;
   clearStatus: () => void;
-  ticketReference: ReturnType<typeof budgetTicketReference>;
+  ticketReference: BudgetFestival["ticketReference"];
   onRemove: () => void;
 }) {
   const [error, setError] = useState("");
@@ -301,11 +285,11 @@ function BudgetForm({
         </div>
       )}
       <p id={notice}>{t.missing}</p>
-      <p>
-        {t.total}: <output>{preview ? money(locale, preview, t.none) : "—"}</output>
+      <p className="tripBudgetTotal">
+        {t.total}: <output>{preview ? (formatBudgetTotal(locale, preview) ?? t.none) : "—"}</output>
       </p>
       <div className="playlistActions">
-        <button className="outlineButton" type="submit">
+        <button className="primaryButton" type="submit">
           {t.save}
         </button>
         {stored && (
@@ -319,87 +303,92 @@ function BudgetForm({
   );
 }
 
-export function TripBudget({ festivals }: { festivals: Festival[] }) {
+export function TripBudget({
+  festivals,
+  edition = "",
+}: {
+  festivals: BudgetFestival[];
+  /** The estimate to open first. */
+  edition?: string;
+}) {
   const { language, locale, t: translate } = useLanguage();
   const t = labels[language],
     planner = useLocalPlanner();
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(edition);
   const [result, setResult] = useState<"saved" | "removed" | "unsaved" | "">("");
   let status = "";
   if (result === "saved" || result === "removed") status = t[result];
   // A later successful write also stores this change, so the message must not outlive it.
   else if (result && planner.unsaved) status = translate("planUnsaved");
-  const title = useId();
-  const options = festivals
-    .filter(available)
-    .sort((a, b) => a.name.localeCompare(b.name, locale))
-    .map(
-      (festival) =>
-        [
-          budgetKey(festival.slug, festival.editionYear),
-          `${festival.name} ${festival.editionYear}`,
-        ] as const,
-    );
-  const names = new Map<string, string>(options);
+  const options = new Map(
+    festivals.flatMap(({ slug, name, editionYear, ticketReference }) =>
+      editionYear === undefined
+        ? []
+        : [[budgetKey(slug, editionYear), { name: `${name} ${editionYear}`, ticketReference }]],
+    ),
+  );
+  const names = new Map(
+    [...options]
+      .map(([key, { name }]) => [key, name] as const)
+      .sort(([, a], [, b]) => a.localeCompare(b, locale)),
+  );
   const plans = Object.entries(planner.tripBudgets);
   for (const [key] of plans) if (!names.has(key)) names.set(key, key);
+  const open = names.has(selected) ? selected : "";
   return (
-    <section className="plannerSection" aria-labelledby={title}>
-      <h2 id={title}>{t.title}</h2>
-      <p>{t.intro}</p>
-      <p>{t.local}</p>
-      <label className="tripBudgetEdition">
-        {t.festival}
-        <select
-          value={selected}
-          onChange={(event) => {
-            setSelected(event.target.value);
-            setResult("");
-          }}
-        >
-          <option value="">—</option>
-          {[...names].map(([key, name]) => (
-            <option key={key} value={key}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {selected && names.has(selected) && (
-        <BudgetForm
-          key={selected}
-          stored={planner.tripBudgets[selected]}
-          ticketReference={budgetTicketReference(
-            festivals.find(
-              (festival) =>
-                available(festival) && budgetKey(festival.slug, festival.editionYear) === selected,
-            ),
-          )}
-          t={t}
-          locale={locale}
-          status={status}
-          clearStatus={() => setResult("")}
-          onSave={async (plan) => {
-            const outcome = await planner.setTripBudget(selected, plan);
-            setResult(outcome === "limit" ? "" : outcome);
-            return outcome !== "limit";
-          }}
-          onRemove={async () => {
-            const outcome = await planner.setTripBudget(selected, undefined);
-            if (!options.some(([key]) => key === selected)) setSelected("");
-            setResult(outcome === "unsaved" ? outcome : "removed");
-          }}
-        />
-      )}
-      {!selected && status && <p role="status">{status}</p>}
+    <section className="plannerColumns" aria-label={plannerViews.budget.title[language]}>
+      <div>
+        <p>
+          {t.intro} {t.local}
+        </p>
+        <label className="tripBudgetEdition">
+          {t.festival}
+          <select
+            value={open}
+            onChange={(event) => {
+              setSelected(event.target.value);
+              setResult("");
+            }}
+          >
+            <option value="">—</option>
+            {[...names].map(([key, name]) => (
+              <option key={key} value={key}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {open && (
+          <BudgetForm
+            key={open}
+            stored={planner.tripBudgets[open]}
+            ticketReference={options.get(open)?.ticketReference}
+            t={t}
+            locale={locale}
+            status={status}
+            clearStatus={() => setResult("")}
+            onSave={async (plan) => {
+              const outcome = await planner.setTripBudget(open, plan);
+              setResult(outcome === "limit" ? "" : outcome);
+              return outcome !== "limit";
+            }}
+            onRemove={async () => {
+              const outcome = await planner.setTripBudget(open, undefined);
+              if (!options.has(open)) setSelected("");
+              setResult(outcome === "unsaved" ? outcome : "removed");
+            }}
+          />
+        )}
+        {!open && status && <p role="status">{status}</p>}
+      </div>
       {plans.length > 0 && (
-        <>
-          <h3>{t.compare}</h3>
+        <div className="plannerCard">
+          <h2>{t.compare}</h2>
           <ul className="tripBudgetComparison">
             {plans.map(([key, plan]) => (
               <li key={key}>
-                <span>{names.get(key) ?? key}</span>
-                <strong>{money(locale, plan, t.none)}</strong>
+                <span>{names.get(key)}</span>
+                <strong>{formatBudgetTotal(locale, plan) ?? t.none}</strong>
               </li>
             ))}
           </ul>
@@ -415,8 +404,18 @@ export function TripBudget({ festivals }: { festivals: Festival[] }) {
           >
             {t.export}
           </a>
-        </>
+        </div>
       )}
     </section>
+  );
+}
+
+export function BudgetPage(props: { festivals: BudgetFestival[]; edition?: string }) {
+  const { ready } = useLocalPlanner();
+  return (
+    <div className="plannerPage">
+      <PlannerHeading view="budget" />
+      {ready && <TripBudget {...props} />}
+    </div>
   );
 }

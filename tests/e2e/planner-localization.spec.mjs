@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
 
+// The development server compiles a route at its first request.
+const firstVisit = { timeout: 30_000 };
+
 const locales = {
   en: {
     title: "My festival plan",
@@ -9,7 +12,7 @@ const locales = {
     map: "Festival map",
     clear: "Clear local data",
     account: "Account sync",
-    playlist: "My festival playlist",
+    playlist: "My playlist",
     previous: "Previous month",
   },
   de: {
@@ -19,7 +22,7 @@ const locales = {
     map: "Festivalkarte",
     clear: "Lokale Daten löschen",
     account: "Konto-Synchronisierung",
-    playlist: "Meine Festival-Playlist",
+    playlist: "Meine Playlist",
     previous: "Vorheriger Monat",
   },
   ru: {
@@ -29,7 +32,7 @@ const locales = {
     map: "Карта фестивалей",
     clear: "Удалить локальные данные",
     account: "Синхронизация аккаунта",
-    playlist: "Мой фестивальный плейлист",
+    playlist: "Мой плейлист",
     previous: "Предыдущий месяц",
   },
 };
@@ -51,12 +54,17 @@ for (const [locale, copy] of Object.entries(locales)) {
         name: locale === "en" ? "My plan" : locale === "de" ? "Mein Plan" : "Мой план",
       }),
     ).toHaveAttribute("href", "/planner/");
-    await expect(page.getByRole("heading", { level: 2, name: copy.calendar })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: copy.map })).toBeVisible();
-    await expect(page.getByRole("button", { name: copy.previous })).toBeVisible();
     await expect(page.getByRole("button", { name: copy.clear })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: copy.account })).toBeVisible();
     await page.locator('.plannerHeading a[href="/planner/playlist/"]').click();
-    await expect(page.getByRole("heading", { level: 1, name: copy.playlist })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: copy.playlist })).toBeVisible(
+      firstVisit,
+    );
+    await page.locator('.plannerHeading a[href="/planner/calendar/"]').click();
+    await expect(page.getByRole("heading", { level: 2, name: copy.calendar })).toBeVisible(
+      firstVisit,
+    );
+    await expect(page.getByRole("heading", { level: 2, name: copy.map })).toBeVisible();
+    await expect(page.getByRole("button", { name: copy.previous })).toBeVisible();
   });
 }

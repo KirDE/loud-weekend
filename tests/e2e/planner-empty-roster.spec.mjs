@@ -76,7 +76,7 @@ for (const [language, copy] of Object.entries(locales)) {
     await page.setViewportSize({ width: 320, height: 800 });
     await chooseLanguage(page, language);
     await page.goto("/planner/playlist/");
-    const section = page.locator(".playlistBuilder");
+    const section = page.locator(".plannerColumns");
     const festival = section.getByRole("checkbox", {
       name: `${name} — ${copy.unlisted}`,
       exact: true,
@@ -92,7 +92,7 @@ for (const [language, copy] of Object.entries(locales)) {
     await expect(festival).toBeChecked();
     await expect(notice).toContainText(copy.empty);
     await expect(notice).toContainText(copy.only);
-    await expect(section.locator(".playlistSummary h2")).toContainText(copy.count);
+    await expect(section.locator(".plannerCard h2")).toContainText(copy.count);
     await expect(picker).toHaveCount(0);
 
     // Synthetic West shares its whole lineup with Synthetic Fest, so it is not an empty festival.

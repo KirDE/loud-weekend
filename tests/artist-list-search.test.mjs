@@ -18,7 +18,6 @@ const artists = [
 const planner = {
   useLocalPlanner: () => ({ ready: true, favoriteArtists: [] }),
   ArtistFavoriteButton: () => null,
-  UnsavedPlanNotice: () => null,
 };
 
 /** Renders the real page with text already in its search field, without a browser interaction. */

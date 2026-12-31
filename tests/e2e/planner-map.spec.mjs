@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { hydrated } from "../support/hydrated.mjs";
 import { mapLoad } from "../support/map-load.mjs";
 
 for (const width of [320, 375, 390, 1280]) {
   test(`map results stay usable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/planner/");
+    await page.goto("/planner/calendar/");
+    const show = page.locator(".festivalLocationMap > button");
+    await hydrated(show);
+    await show.click();
     const map = page.getByRole("group", { name: "Map of Europe with festival locations" });
     const markers = map.locator(".festivalLocationMarker");
     await expect(markers.first()).toBeVisible(mapLoad);

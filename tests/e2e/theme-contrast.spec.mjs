@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { hydrated } from "../support/hydrated.mjs";
 import { focusFrameContrast, textContrast } from "../support/contrast.mjs";
 
 test.use({ serviceWorkers: "block" });
@@ -95,8 +96,8 @@ test("planner calendar cards keep readable text and a complete focus frame", asy
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/planner/");
-  await expect(page.locator(".planList")).toBeAttached(); // Rendered only after hydration.
+  await page.goto("/planner/calendar/");
+  await hydrated(page.locator(".calendarGrid a").first());
   const grid = page.locator(".calendarGrid");
   const cards = grid.getByRole("link");
   // Keep the actual component and layout; repeat its entries until the fifth card is surrounded.

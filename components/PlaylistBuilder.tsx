@@ -2,19 +2,20 @@
 
 import { sendProductEvent } from "@/lib/product-events";
 import { presentArtistSlugs } from "@/lib/favorite-artists";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
 import { maxPlaylistArtists, maxPlaylistFestivals, playlistLineup } from "@/lib/playlist-selection";
-import { discoveryFavoriteSlugs } from "@/lib/discovery-sort";
-import type { PlaylistCatalogue } from "@/lib/planner-payload";
+import { discoveryFavoriteSlugs, type DiscoveryLineups } from "@/lib/discovery-sort";
+import type { Festival } from "@/lib/domain/festival";
+import { unpackHomeCatalogue, type HomePayload } from "@/lib/home-payload";
 import { rememberPlaylistDepth, takePlaylistDepth, takeSpotifyOutcome } from "@/lib/planner-return";
-import { UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
+import { useLocalPlanner } from "./LocalPlanner";
 import { PlannerHeading } from "./PlannerHeading";
 import { PlaylistRosterNotice } from "./PlaylistRosterNotice";
 import { SearchableChoices } from "./SearchableChoices";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { countedNoun } from "@/lib/festival-count";
-import { isCalendarAttendance } from "@/lib/planning";
+import { chosenFestival } from "@/lib/personal-calendar";
 import { useLanguage, translate } from "./LanguageProvider";
 
 const createCopy = {
@@ -152,16 +153,16 @@ const playlistCopy = {
 
 const depthCopy = {
   en: {
-    label: "Playlist depth",
-    quick: "Quick discovery (1 per artist)",
-    preview: "Preview (up to 4 per artist)",
-    recent: "Recent setlists (up to 8 per artist)",
+    label: "Songs per artist",
+    quick: "1: quick discovery",
+    preview: "Up to 4: preview",
+    recent: "Up to 8: recent setlists",
     recentHelp: "Only verified songs played in the last year; missing evidence stays unresolved.",
     recentMissing:
       "No verified recent-setlist matches. Your selection is saved; export the artist list or choose another mode.",
     providerQuota:
       "The setlist provider request limit was reached. Try again later or export the artist list.",
-    deep: "Deep dive (up to 8 per artist)",
+    deep: "Up to 8: deep dive",
     help: "The number of tracks depends on verified Spotify matches.",
     quota:
       "Spotify's request limit was reached before creating the playlist. Try again later or export the artist list.",
@@ -174,17 +175,17 @@ const depthCopy = {
       "Spotify did not confirm the complete playlist. Check your Spotify library before trying again.",
   },
   de: {
-    label: "Playlist-Umfang",
-    quick: "Schnell entdecken (1 pro Künstler)",
-    preview: "Vorschau (bis zu 4 pro Künstler)",
-    recent: "Aktuelle Setlisten (bis zu 8 pro Künstler)",
+    label: "Songs pro Künstler",
+    quick: "1: schnell entdecken",
+    preview: "Bis zu 4: Vorschau",
+    recent: "Bis zu 8: aktuelle Setlisten",
     recentHelp: "Nur bestätigte Songs aus dem letzten Jahr; fehlende Belege bleiben ungeklärt.",
     recentMissing:
       "Keine bestätigten aktuellen Setlisten-Treffer. Die Auswahl bleibt gespeichert; " +
       "exportiere die Liste oder wähle einen anderen Modus.",
     providerQuota:
       "Setlisten-Anfragelimit erreicht. Versuche es später erneut oder exportiere die Künstlerliste.",
-    deep: "Vertiefen (bis zu 8 pro Künstler)",
+    deep: "Bis zu 8: vertiefen",
     help: "Die Anzahl der Titel hängt von den bestätigten Spotify-Treffern ab.",
     quota:
       "Spotify-Anfragelimit erreicht, bevor die Playlist erstellt wurde. " +
@@ -199,10 +200,10 @@ const depthCopy = {
       "Vollständige Playlist nicht bestätigt. Prüfe deine Spotify-Bibliothek vor einem erneuten Versuch.",
   },
   ru: {
-    label: "Объём плейлиста",
-    quick: "Знакомство (1 трек на артиста)",
-    preview: "Подборка (до 4 треков на артиста)",
-    recent: "Недавние сетлисты (до 8 треков на артиста)",
+    label: "Треков на артиста",
+    quick: "1: знакомство",
+    preview: "До 4: подборка",
+    recent: "До 8: недавние сетлисты",
     recentHelp:
       "Только подтверждённые песни за последний год; без данных артист остаётся неразрешённым.",
     recentMissing:
@@ -210,7 +211,7 @@ const depthCopy = {
       "экспортируйте список или выберите другой режим.",
     providerQuota:
       "Лимит запросов сервиса сетлистов исчерпан. Попробуйте позже или экспортируйте список артистов.",
-    deep: "Погружение (до 8 треков на артиста)",
+    deep: "До 8: погружение",
     help: "Число треков зависит от подтверждённых совпадений в Spotify.",
     quota:
       "Лимит запросов Spotify исчерпан до создания плейлиста. Попробуйте позже или экспортируйте список артистов.",
@@ -267,11 +268,25 @@ const spotifyCopy = {
 const connectHref = "/api/spotify/connect/?planner=playlist";
 type SpotifyAccess = "checking" | "signin" | "disconnected" | "unavailable" | "unknown" | "ready";
 
+export function PlaylistPage({ catalogue }: { catalogue: HomePayload }) {
+  const { festivals, suggestionArtists, discoveryLineups } = useMemo(
+    () => unpackHomeCatalogue(catalogue),
+    [catalogue],
+  );
+  return (
+    <PlaylistBuilder festivals={festivals} artists={suggestionArtists} lineups={discoveryLineups} />
+  );
+}
+
 export function PlaylistBuilder({
   festivals,
   artists: catalogueArtists,
   lineups,
-}: PlaylistCatalogue) {
+}: {
+  festivals: Pick<Festival, "slug" | "name" | "editionYear" | "officialUrl" | "editionLifecycle">[];
+  artists: { slug: string; name: string }[];
+  lineups: DiscoveryLineups;
+}) {
   const { language } = useLanguage();
   const t = createCopy[language];
   const p = useLocalPlanner();
@@ -349,8 +364,7 @@ export function PlaylistBuilder({
   );
   const selectedSlugs = selected.map(({ festivalSlug }) => festivalSlug);
   const isSaved = ({ slug, editionYear }: (typeof festivals)[number]) =>
-    p.favoriteFestivals.includes(slug) ||
-    isCalendarAttendance(p.editionAttendance(slug, editionYear));
+    chosenFestival(p, slug, editionYear);
   const [view, setView] = useState<"selected" | "saved" | "all">();
   // A festival that a click has just deselected stays in the list of the selected ones.
   const [listed, setListed] = useState<string[]>([]);
@@ -403,6 +417,7 @@ export function PlaylistBuilder({
     artists.length > maxPlaylistArtists || selected.length > maxPlaylistFestivals;
 
   const artistSlugs = artists.map(({ slug }) => slug);
+  const artistNames = artists.map(({ name }) => name).join("\n");
   const selectionKey = JSON.stringify([
     depth,
     selected.map(({ festivalSlug, editionYear }) => `${festivalSlug}:${editionYear}`).sort(),
@@ -522,9 +537,8 @@ export function PlaylistBuilder({
   return (
     <div className="plannerPage">
       <PlannerHeading view="playlist" />
-      <UnsavedPlanNotice />
       {p.ready && (
-        <div className="playlistBuilder">
+        <div className="plannerColumns">
           <section aria-labelledby="playlist-festivals">
             <h2 id="playlist-festivals">{copy.chooseFestivals}</h2>
             <SearchableChoices
@@ -595,7 +609,7 @@ export function PlaylistBuilder({
               </details>
             )}
           </section>
-          <section className="playlistSummary" aria-labelledby="playlist-artists">
+          <section className="plannerCard" aria-labelledby="playlist-artists">
             <h2 id="playlist-artists">
               {artists.length} {countedNoun(language, artists.length, "artist")}
             </h2>
@@ -677,22 +691,24 @@ export function PlaylistBuilder({
                 <details>
                   <summary>{t.fallback}</summary>
                   <p>{t.fallbackHelp}</p>
-                  <a
-                    className="outlineButton"
-                    href={`data:text/plain;charset=utf-8,${encodeURIComponent(artists.map((a) => a.name).join("\n"))}`}
-                    download="loud-weekend-playlist-artists.txt"
-                  >
-                    {t.downloadArtists}
-                  </a>
-                  <a
-                    className="outlineButton"
-                    href={`data:application/json;charset=utf-8,${encodeURIComponent(
-                      JSON.stringify({ version: 1, editions: selected, artists }),
-                    )}`}
-                    download="loud-weekend-playlist-artists.json"
-                  >
-                    {t.downloadArtistJson}
-                  </a>
+                  <div className="choices">
+                    <a
+                      className="outlineButton"
+                      href={`data:text/plain;charset=utf-8,${encodeURIComponent(artistNames)}`}
+                      download="loud-weekend-playlist-artists.txt"
+                    >
+                      {t.downloadArtists}
+                    </a>
+                    <a
+                      className="outlineButton"
+                      href={`data:application/json;charset=utf-8,${encodeURIComponent(
+                        JSON.stringify({ version: 1, editions: selected, artists }),
+                      )}`}
+                      download="loud-weekend-playlist-artists.json"
+                    >
+                      {t.downloadArtistJson}
+                    </a>
+                  </div>
                 </details>
               </div>
             )}

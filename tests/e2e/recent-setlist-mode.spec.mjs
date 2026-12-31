@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
 const copy = {
   en: [
-    "Playlist depth",
+    "Songs per artist",
     "Create private Spotify playlist",
     "Only verified songs played in the last year",
     "No verified recent-setlist matches",
@@ -12,7 +12,7 @@ const copy = {
     "Download artist list",
   ],
   de: [
-    "Playlist-Umfang",
+    "Songs pro Künstler",
     "Private Spotify-Playlist erstellen",
     "Nur bestätigte Songs aus dem letzten Jahr",
     "Keine bestätigten aktuellen Setlisten-Treffer",
@@ -22,7 +22,7 @@ const copy = {
     "Künstlerliste herunterladen",
   ],
   ru: [
-    "Объём плейлиста",
+    "Треков на артиста",
     "Создать приватный плейлист Spotify",
     "Только подтверждённые песни за последний год",
     "Нет подтверждённых совпадений по недавним сетлистам",

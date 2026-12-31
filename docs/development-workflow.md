@@ -114,4 +114,4 @@ after a local reset or after switching accounts.
 
 Controls report success only for a change that the browser stored. `update()` resolves to false for any other
 change, and the planner context exposes the `stored` snapshot next to the state of this tab. Pages with save
-buttons show `UnsavedPlanNotice` until a later write succeeds.
+buttons show `UnsavedPlanNotice` until a later write succeeds, and the planner pages show it in `PlannerHeading`.

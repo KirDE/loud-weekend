@@ -98,14 +98,30 @@ try {
       de: "<h1>Mein Festivalplan</h1>",
       ru: "<h1>Мой фестивальный план</h1>",
     },
-    (html, language) => {
-      const calendar = {
-        en: "Festival calendar",
-        de: "Festivalkalender",
-        ru: "Календарь фестивалей",
-      };
-      assert.ok(html.includes(calendar[language]), `${language} planner calendar`);
+    (html) => assert.ok(html.includes(canonical("/planner/"))),
+  );
+  await checkLanguages(
+    "/planner/calendar/",
+    { en: "Festival calendar", de: "Festivalkalender", ru: "Календарь фестивалей" },
+    (html) => assert.ok(html.includes(canonical("/planner/calendar/"))),
+  );
+  await checkLanguages(
+    "/planner/budget/",
+    {
+      en: "<h1>Trip budgets</h1>",
+      de: "<h1>Reisebudgets</h1>",
+      ru: "<h1>Бюджеты поездок</h1>",
     },
+    (html) => assert.ok(html.includes(canonical("/planner/budget/"))),
+  );
+  await checkLanguages(
+    "/planner/playlist/",
+    {
+      en: "<h1>My playlist</h1>",
+      de: "<h1>Meine Playlist</h1>",
+      ru: "<h1>Мой плейлист</h1>",
+    },
+    (html) => assert.ok(html.includes(canonical("/planner/playlist/"))),
   );
   // The second request reads the page again from a running server.
   for (let attempt = 0; attempt < 2; attempt += 1)

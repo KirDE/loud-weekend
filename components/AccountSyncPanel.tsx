@@ -62,7 +62,7 @@ const savedFiltersPayload = z.object({
 const labels = {
   en: {
     title: "Account sync",
-    local: "Your local plan remains available while signed out.",
+    local: "Your plan is stored in this browser.",
     migrate: "Merge this device into my account",
     replace: "Use account data on this device",
     noAccountData: "No account data to use yet.",
@@ -98,11 +98,12 @@ const labels = {
     importFailed: "Import failed. Try again later.",
     reconnect: "No valid connection to Spotify. Connect Spotify, then import again.",
     retry: "Retry account sync setup",
-    login: "Sign in from the Account menu to enable cross-device sync.",
+    login: "Sign in to keep it on all your devices or to share it with a link.",
+    signIn: "Sign in",
   },
   de: {
     title: "Konto-Synchronisierung",
-    local: "Dein lokaler Plan bleibt ohne Anmeldung verfügbar.",
+    local: "Dein Plan ist in diesem Browser gespeichert.",
     migrate: "Dieses Gerät mit meinem Konto zusammenführen",
     replace: "Kontodaten auf diesem Gerät verwenden",
     noAccountData: "Im Konto sind noch keine Daten gespeichert.",
@@ -139,11 +140,12 @@ const labels = {
     reconnect:
       "Keine gültige Verbindung zu Spotify. Verbinde Spotify und starte den Import erneut.",
     retry: "Konto-Synchronisierung erneut einrichten",
-    login: "Im Konto-Menü anmelden, um geräteübergreifend zu synchronisieren.",
+    login: "Melde dich an, um ihn auf allen deinen Geräten zu nutzen oder per Link zu teilen.",
+    signIn: "Anmelden",
   },
   ru: {
     title: "Синхронизация аккаунта",
-    local: "Без входа локальный план останется доступен.",
+    local: "Ваш план хранится в этом браузере.",
     migrate: "Объединить данные устройства с аккаунтом",
     replace: "Использовать данные аккаунта на устройстве",
     noAccountData: "В аккаунте пока нет сохранённых данных.",
@@ -181,7 +183,8 @@ const labels = {
     reconnect:
       "Нет действующего подключения к Spotify. Подключите Spotify и запустите импорт снова.",
     retry: "Повторить настройку синхронизации",
-    login: "Войдите через меню аккаунта, чтобы включить синхронизацию между устройствами.",
+    login: "Войдите, чтобы открывать его на всех своих устройствах или поделиться им по ссылке.",
+    signIn: "Войти",
   },
 } as const;
 function playlistSelection(value: unknown) {
@@ -703,11 +706,20 @@ export function AccountSyncPanel({
   const actionsDisabled = busy || disabled || baseline !== "ready";
   if (!user)
     return (
-      <section className="plannerSection accountSync">
+      <section id="account-sync" className="plannerCard accountSync">
         <h2>{t.title}</h2>
-        <p>{t.local}</p>
         {baseline === "ready" ? (
-          <strong>{t.login}</strong>
+          <>
+            <p>
+              {t.local} {t.login}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event("loud-weekend-open-sign-in"))}
+            >
+              {t.signIn}
+            </button>
+          </>
         ) : (
           <p role="status">{syncing ? t.syncing : status}</p>
         )}
@@ -715,15 +727,13 @@ export function AccountSyncPanel({
       </section>
     );
   return (
-    <section className="plannerSection accountSync" aria-busy={syncing}>
-      <div className="sectionHeading">
-        <div>
-          <div className="eyebrow">{user.email}</div>
-          <h2>{t.title}</h2>
-        </div>
-        <span aria-live="polite">{syncing ? t.syncing : status}</span>
+    <section id="account-sync" className="plannerCard accountSync" aria-busy={syncing}>
+      <div className="viewHeading">
+        <h2>{t.title}</h2>
+        <span>{user.email}</span>
       </div>
-      <div className="syncActions">
+      <p aria-live="polite">{syncing ? t.syncing : status}</p>
+      <div className="choices">
         {retryButton}
         <button disabled={actionsDisabled} onClick={() => synchronize("merge")}>
           {t.migrate}
@@ -779,7 +789,7 @@ export function AccountSyncPanel({
           {activeShare === null && <p>{t.noShare}</p>}
           {activeShare && (
             <div className="shareResult">
-              <a href={shareUrl} rel="noreferrer">
+              <a className="textLink" href={shareUrl} rel="noreferrer">
                 {shareUrl}
               </a>
               <p>

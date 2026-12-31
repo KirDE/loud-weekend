@@ -9,8 +9,7 @@ const headings = [
   ["en", "/notifications/", "Notification settings"],
   ["en", "/countries/at/", "Festivals in Austria"],
   ["ru", "/planner/", "Мой фестивальный план"],
-  ["de", "/planner/playlist/", "Meine Festival-Playlist"],
-  ["ru", "/planner/playlist/", "Мой фестивальный плейлист"],
+  ["ru", "/planner/calendar/", "Календарь и карта"],
   ["ru", "/submit/", "Предложить фестиваль"],
 ];
 

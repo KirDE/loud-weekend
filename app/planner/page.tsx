@@ -3,6 +3,7 @@ import { PlaylistReturn } from "@/components/PlaylistReturn";
 import { getCatalog } from "@/lib/catalog/repository";
 import { publicSeasonEditions, seasonYears } from "@/lib/catalog/seasons";
 import { notificationDeliveryReady } from "@/lib/notification-providers";
+import { planFestivals } from "@/lib/planner-payload";
 import { plannerViews } from "@/lib/planner-views";
 import { requestLanguage } from "@/lib/request-language";
 
@@ -24,7 +25,7 @@ export default async function Planner({
     <>
       {typeof google === "string" && <PlaylistReturn google={google} />}
       <PlannerPage
-        festivals={festivals}
+        festivals={planFestivals(festivals)}
         years={seasonYears(publicSeasonEditions(editions))}
         alertsAvailable={notificationDeliveryReady()}
       />
