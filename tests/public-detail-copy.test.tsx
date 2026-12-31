@@ -424,8 +424,16 @@ for (const language of ["en", "de", "ru"] as const) {
 
 for (const [language, labels] of Object.entries({
   en: ["Artists reported", "Verified coverage unavailable", "Partial coverage"],
-  de: ["Erfasste Künstler", "Keine verifizierten Angaben zur Abdeckung", "Teilweise Abdeckung"],
-  ru: ["Указано артистов", "Подтверждённый охват неизвестен", "Частичный охват"],
+  de: [
+    "Erfasste Künstler",
+    "Vollständigkeit nicht bestätigt",
+    "Nicht alle berücksichtigten Künstler enthalten",
+  ],
+  ru: [
+    "Указано артистов",
+    "Полнота плейлиста не подтверждена",
+    "Треки найдены не для всех учтённых артистов",
+  ],
 } as const)) {
   test(`playlist coverage reports provider-specific stored counts and times in ${language}`, () => {
     const spotifyUrl = "https://open.spotify.com/playlist/1234567890123456789012";
@@ -466,7 +474,7 @@ for (const [language, labels] of Object.entries({
     assert.ok(spotifyCard.includes(labels[1]), "reported totals do not prove coverage");
     const verifiedCard = card(render({ spotify, youtubeMusic: partial }), youtubeMusicUrl);
     assert.ok(verifiedCard.includes(labels[2]));
-    assert.ok(verifiedCard.includes("8 / 110"));
+    assert.ok(verifiedCard.includes("8/110"));
     assert.ok(!verifiedCard.includes(labels[1]));
     assert.ok(youtubeCard.includes(`${labels[0]}: 8`));
     assert.ok(youtubeCard.includes(youtubeMusic.recordedAt));

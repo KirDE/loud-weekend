@@ -23,6 +23,17 @@ const nounForms = {
     de: { other: "Künstler" },
     ru: { one: "артист", few: "артиста", many: "артистов", other: "артиста" },
   },
+  // After "73/74", which reads "73 of 74".
+  artistOfTotal: {
+    en: { one: "artist", other: "artists" },
+    de: { other: "Künstler" },
+    ru: { one: "артиста", other: "артистов" },
+  },
+  track: {
+    en: { one: "track", other: "tracks" },
+    de: { other: "Titel" },
+    ru: { one: "трек", few: "трека", many: "треков", other: "трека" },
+  },
   country: {
     en: { one: "country", other: "countries" },
     de: { one: "Land", other: "Länder" },

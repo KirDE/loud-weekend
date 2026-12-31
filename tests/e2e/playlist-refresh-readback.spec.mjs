@@ -136,10 +136,10 @@ test("only the latest requested-provider failure is shown without replacing the 
         .locator(".playlistDetails")
         .filter({ has: target.locator(`a[href*='${address}/playlist']`) });
     const spotify = details(page, "open.spotify.com");
-    await expect(spotify).toContainText("Artists matched: 103 / 110");
+    await expect(spotify).toContainText("103/110 artists · 220 tracks");
     await expect(spotify).toContainText("Without a verified match: 7");
     const youtube = details(page, "music.youtube.com");
-    await expect(youtube).toContainText("Artists matched: 8 / 21");
+    await expect(youtube).toContainText("8/21 artists · 14 tracks");
     await expect(youtube).toContainText("Without a verified match: 13");
 
     const youtubeJob = await publish(
@@ -161,6 +161,8 @@ test("only the latest requested-provider failure is shown without replacing the 
         await detail.goto(`/festivals/${slug}/`);
         await expect(detail.getByText(status, { exact: true })).toHaveCount(1);
         const youtube = details(detail, "music.youtube.com");
+        await expect(youtube.getByRole("tooltip")).toBeHidden();
+        await youtube.getByRole("button", { name: `YouTube Music: ${status}` }).focus();
         await expect(youtube.getByText(status, { exact: true })).toBeVisible();
         await expect(youtube.getByText(`${noMatch}: 12`, { exact: true })).toBeVisible();
         await expect(youtube.getByText(`${duplicate}: 1`, { exact: true })).toBeVisible();

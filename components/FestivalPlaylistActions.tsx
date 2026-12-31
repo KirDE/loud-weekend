@@ -6,7 +6,7 @@ import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { announcedArtists } from "@/lib/festival-lineup";
 import { useLanguage } from "./LanguageProvider";
-import { PlaylistCoverageLabel } from "./PlaylistCoverageLabel";
+import { PlaylistCard } from "./PlaylistCard";
 
 const headings = { en: "Playlist", de: "Playlist", ru: "Плейлист" };
 const providers = [
@@ -51,34 +51,21 @@ export function FestivalPlaylistActions({
   return (
     <section aria-labelledby="playlist-heading">
       <h2 id="playlist-heading">{headings[language]}</h2>
-      {shown.map(({ key, title }) => {
-        const link = existing.get(key);
-        const failed = playlistRefreshFailures?.[key];
-        return (
-          <div className="playlistDetails" key={key}>
-            {link ? (
-              <a href={link.href} className="textLink" target="_blank" rel="noreferrer">
-                {t(title)}
-              </a>
-            ) : (
-              <strong>{t(title).replace(" ↗", "")}</strong>
-            )}
-            {!link && failed === "tooFewSongs" ? (
-              <span className="playlistCoverage">{t("playlistTooFewSongs")}</span>
-            ) : (
-              <PlaylistCoverageLabel
-                coverage={link?.coverage}
-                announcedArtists={
-                  item.recordState === "archived" || editionOnHiatus(item)
-                    ? undefined
-                    : announcedArtists(item).length
-                }
-                failed={Boolean(failed)}
-              />
-            )}
-          </div>
-        );
-      })}
+      {shown.map(({ key, name, title }) => (
+        <PlaylistCard
+          key={key}
+          provider={name}
+          title={t(title)}
+          href={existing.get(key)?.href}
+          coverage={existing.get(key)?.coverage}
+          announcedArtists={
+            item.recordState === "archived" || editionOnHiatus(item)
+              ? undefined
+              : announcedArtists(item).length
+          }
+          failed={playlistRefreshFailures?.[key]}
+        />
+      ))}
     </section>
   );
 }

@@ -54,6 +54,7 @@ class below, and add a rule for a page only when its layout needs it.
 | Link | a link in a paragraph, list or table, `.textLink` | Going to another page |
 | Field | `input`, `select`, `textarea` inside its `label` | Every input |
 | Disclosure | `details` with `summary` | Details that few visitors need |
+| Tooltip | `components/StatusTooltip.tsx` | What an icon next to a short line means |
 | Badge | `.status` with `.confirmed`, `.partial` or `.soldOut`, `.safe`, `.risk` | A state that differs from the usual one |
 | Card | `.adminPanel`, `.compareTray` and the others in that rule | A block that belongs together |
 | Empty state | `.empty`, `.lineupEmpty` | What is missing and what to do next |

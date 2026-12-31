@@ -1019,16 +1019,20 @@ nav a[aria-current] {
   }
 }
 
-.accountPopover {
+.accountPopover,
+[role="tooltip"] {
   position: absolute;
   z-index: 20;
   right: 0;
-  top: calc(100% + var(--space-2));
-  width: min(360px, 90vw);
-  padding: 20px;
   border: var(--border-control);
   background: var(--surface);
   box-shadow: var(--shadow-block-translucent);
+}
+
+.accountPopover {
+  top: calc(100% + var(--space-2));
+  width: min(360px, 90vw);
+  padding: 20px;
 }
 
 .accountPopover form {
@@ -1866,8 +1870,33 @@ main {
   margin: 0;
 }
 
-.playlistDetails + .playlistDetails {
-  margin-top: var(--space-4);
+.playlistDetails {
+  position: relative;
+  padding-block: var(--space-1);
+  line-height: 1.5;
+}
+
+.playlistDetails > button {
+  margin: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  outline-offset: 0;
+  line-height: 0;
+  vertical-align: middle;
+}
+
+[role="tooltip"] {
+  left: 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-s);
+}
+
+[role="tooltip"] :is(p, ul) {
+  margin: var(--space-1) 0;
+}
+
+[role="tooltip"] ul {
+  padding-left: var(--space-5);
 }
 
 .lineupHeading {
@@ -2007,8 +2036,10 @@ main {
     grid-template-columns: minmax(0, 1fr) 356px;
   }
 
+  /* A sticky column is a layer of its own. Its open details have to lie above the sections that follow. */
   .festivalLayout > div:not(:empty) + div {
     position: sticky;
+    z-index: 1;
     top: var(--space-5);
     align-self: start;
     grid-template-columns: minmax(0, 1fr);
@@ -3263,21 +3294,6 @@ form.lineupSort {
 
 .errorPage .browseArtistSearch {
   flex: 1 1 260px;
-}
-
-.playlistCoverage {
-  display: grid;
-  gap: 3px;
-  margin-block-start: var(--space-2);
-  overflow-wrap: anywhere;
-  font-size: var(--text-s);
-}
-
-.playlistCoverageReasons {
-  display: grid;
-  gap: 3px;
-  margin-block-start: 3px;
-  padding-inline-start: var(--space-3);
 }
 
 .siteFooterLinks {

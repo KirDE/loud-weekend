@@ -742,9 +742,9 @@ test("current edition renders each provider's own persisted coverage and failed 
     return { youtubeMusic: true };
   };
   for (const [language, matched, failed] of [
-    ["en", "Artists matched", "Latest refresh failed"],
-    ["de", "Zugeordnete Künstler", "Letzte Aktualisierung fehlgeschlagen"],
-    ["ru", "Подобрано артистов", "Последнее обновление не удалось"],
+    ["en", "artists", "Latest refresh failed"],
+    ["de", "Künstler", "Letzte Aktualisierung fehlgeschlagen"],
+    ["ru", "артистов", "Последнее обновление не удалось"],
   ]) {
     const html = await renderEdition(item, [item], language, [], {
       editionPlaylists,
@@ -755,8 +755,8 @@ test("current edition renders each provider's own persisted coverage and failed 
     ];
     const spotifyCard = links.find(([, url]) => url === spotify)?.[2] ?? "";
     const youtubeCard = links.find(([, url]) => url === youtube)?.[2] ?? "";
-    assert.ok(spotifyCard.includes(matched + ": 110 / 110"));
-    assert.ok(youtubeCard.includes(matched + ": 8 / 110"));
+    assert.ok(spotifyCard.includes("110/110 " + matched));
+    assert.ok(youtubeCard.includes("8/110 " + matched));
     assert.ok(spotifyCard.includes(recordedAt));
     assert.ok(youtubeCard.includes(youtubeRecordedAt));
     assert.ok(!youtubeCard.includes(recordedAt));
@@ -798,7 +798,7 @@ test("current edition renders each provider's own persisted coverage and failed 
   });
   assert.ok(html.includes(override));
   assert.ok(html.includes("Verified coverage unavailable"));
-  assert.ok(!html.includes("Artists matched: 110 / 110"));
+  assert.ok(!html.includes("110/110"));
   assert.ok(!html.includes(spotify));
 });
 
@@ -811,7 +811,7 @@ test("current edition with no matching public link or refresh failure renders no
       },
     },
   });
-  assert.doesNotMatch(html, /Spotify|YouTube Music|playlistCoverage/);
+  assert.doesNotMatch(html, /Spotify|YouTube Music|playlistDetails/);
   const failed = await renderEdition(item, [item], "en", [], {
     readFailures: async () => ({ spotify: true }),
   });
@@ -860,19 +860,9 @@ test("archived edition keeps the playlists of its own year without live refresh 
     );
   const { spotifyUrl, youtubeMusicUrl } = stored("1");
   for (const [language, matched, announced, failed] of [
-    ["en", "Artists matched: 7 / 9", "Artists currently announced", "Latest refresh failed"],
-    [
-      "de",
-      "Zugeordnete Künstler: 7 / 9",
-      "Derzeit angekündigte Künstler",
-      "Letzte Aktualisierung fehlgeschlagen",
-    ],
-    [
-      "ru",
-      "Подобрано артистов: 7 / 9",
-      "Сейчас объявлено артистов",
-      "Последнее обновление не удалось",
-    ],
+    ["en", "7/9 artists", "Artists currently announced", "Latest refresh failed"],
+    ["de", "7/9 Künstler", "Derzeit angekündigte Künstler", "Letzte Aktualisierung fehlgeschlagen"],
+    ["ru", "7/9 артистов", "Сейчас объявлено артистов", "Последнее обновление не удалось"],
   ]) {
     const html = await renderEdition(archived, editions, language, [], options);
     assert.deepEqual(providerLinks(html), [spotifyUrl, youtubeMusicUrl]);
@@ -887,7 +877,7 @@ test("archived edition keeps the playlists of its own year without live refresh 
   const reviewed = { ...archived, reviewedPlaylistLinks: { spotify: override } };
   const html = await renderEdition(reviewed, [reviewed, current], "en", [], options);
   assert.deepEqual(providerLinks(html), [override, youtubeMusicUrl]);
-  assert.equal(html.split("Artists matched: 7 / 9").length, 2);
+  assert.equal(html.split("7/9 artists").length, 2);
 });
 
 test("exact-edition route emits its own metadata and factual schema, not the series URL", async () => {
