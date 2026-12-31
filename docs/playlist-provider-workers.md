@@ -64,6 +64,11 @@ cost 50. One hundred modifications is therefore an upper bound before reads and
 metadata operations. Per-attempt `quotaUsed` does not measure remaining account
 quota, and published playlist counts omit verified-but-unfinished generations.
 
+A run starts no further change after eight minutes, because the worker stops it after ten and the last change needs
+its read-back. It then ends as `youtube_time_bound_reached`. This is not counted as an attempt, and the next regular
+run continues. As after the 5,000-unit bound, the job keeps its place in the queue, so younger YouTube jobs wait until
+the playlist is complete.
+
 YouTube reconciliation retains a longest ordered subsequence of desired videos,
 then removes only incompatible items and inserts only missing items at explicit
 positions. Existing complete lists are no-ops. Full ordered readback, uniqueness,

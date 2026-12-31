@@ -885,6 +885,36 @@ test("bounded insert readback remains retryable rather than held", () =>
     assert.ok((row.payload as any).retryAt);
   }));
 
+test("a run that used up its time is no failure and continues after a minute", () =>
+  stagedFixture(async ({ id, slug }) => {
+    const provider = "youtube_music";
+    const key = `playlist-provider:v1:${provider}:${id}`;
+    const failed = {
+      version: 1,
+      provider,
+      jobId: id,
+      status: "FAILED",
+      attempts: 11,
+      retryAt: null,
+    };
+    await db.operationalState.create({ data: { key, payload: failed } });
+    const result = await runProviderWorker(
+      db,
+      provider,
+      async () => {
+        throw Object.assign(new Error("time"), { code: 1, stderr: "youtube_time_bound_reached\n" });
+      },
+      () => "youtube_apply",
+    );
+    const diagnostic =
+      "playlist_worker_failed stage=youtube_apply reason=youtube_time_bound_reached";
+    assert.deepEqual(result, { status: "UNFINISHED", provider, jobId: id, diagnostic });
+    const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key } });
+    assert.equal((payload as any).attempts, 11);
+    assert.ok(new Date((payload as any).retryAt).getTime() - Date.now() <= 60_000);
+    assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), {});
+  }));
+
 test("malformed owned discovery backs off then retries; invalid created ID stays held with durable intent", () =>
   fixture(
     async ({ id }) => {
