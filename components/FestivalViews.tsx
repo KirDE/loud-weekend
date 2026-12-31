@@ -214,7 +214,7 @@ export function FestivalViews({ festivals }: { festivals: Festival[] }) {
           </div>
         )}
         <a
-          className="primaryButton"
+          className="outlineButton"
           href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated, language))}`}
           download="loud-weekend-festivals.ics"
         >

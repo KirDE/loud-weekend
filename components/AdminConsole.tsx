@@ -476,6 +476,7 @@ export function AdminConsole({
                       {ta("reject")}
                     </button>
                     <button
+                      className="primaryButton"
                       aria-disabled={deciding[change.id]}
                       onClick={() => decide(change.id, "approved")}
                     >
@@ -540,6 +541,7 @@ export function AdminConsole({
                       {ta("reject")}
                     </button>
                     <button
+                      className="primaryButton"
                       aria-disabled={deciding[item.reference]}
                       onClick={() => decideSubmission(item.reference, "approved")}
                     >

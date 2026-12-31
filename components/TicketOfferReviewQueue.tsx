@@ -181,6 +181,7 @@ export function TicketOfferReviewQueue({
                 {t.reject}
               </button>
               <button
+                className="primaryButton"
                 type="button"
                 disabled={state !== "busy" && expired}
                 aria-disabled={state === "busy"}

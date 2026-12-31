@@ -78,7 +78,7 @@ export function PersonalCalendar({ festivals }: { festivals: Festival[] }) {
             ))}
           </ol>
           <a
-            className="primaryButton"
+            className="outlineButton"
             download="loud-weekend-my-calendar.ics"
             href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated, language))}`}
           >

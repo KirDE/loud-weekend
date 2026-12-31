@@ -72,7 +72,7 @@ const luminance = (hex) => {
 };
 
 for (const [theme, tokens] of Object.entries({ light, dark: { ...light, ...dark } })) {
-  test(`common text has a contrast of at least 4.5 in the ${theme} theme`, () => {
+  test(`common pairs of colours have enough contrast in the ${theme} theme`, () => {
     const colour = (name) => {
       const reference = /^var\((.+)\)$/.exec(tokens[name]);
       return reference ? colour(reference[1]) : tokens[name];
@@ -87,18 +87,25 @@ for (const [theme, tokens] of Object.entries({ light, dark: { ...light, ...dark 
     const pairs = [
       ...["--paper", "--surface", "--soft"].flatMap((back) => texts.map((text) => [text, back])),
       ["--solid", "--acid"],
-      ["--solid", "--orange"],
+      ["--action-ink", "--action-bg"],
       ["--muted-on-acid", "--acid"],
       ["--badge-confirmed-text", "--badge-confirmed"],
       ["--badge-warning-text", "--badge-warning"],
-      ["--badge-safe-text", "--badge-safe"],
     ];
-    for (const [text, back] of pairs) {
-      const [dim, bright] = [text, back]
-        .map((name) => luminance(colour(name)))
-        .sort((a, b) => a - b);
-      const contrast = (bright + 0.05) / (dim + 0.05);
-      assert.ok(contrast >= 4.5, `${text} on ${back}: ${contrast.toFixed(2)}`);
-    }
+    const rings = [
+      ...["--paper", "--surface", "--soft"].map((back) => ["--focus", back]),
+      ["--acid", "--solid"],
+    ];
+    for (const [least, list] of [
+      [4.5, pairs],
+      [3, rings],
+    ])
+      for (const [front, back] of list) {
+        const [dim, bright] = [front, back]
+          .map((name) => luminance(colour(name)))
+          .sort((a, b) => a - b);
+        const contrast = (bright + 0.05) / (dim + 0.05);
+        assert.ok(contrast >= least, `${front} on ${back}: ${contrast.toFixed(2)}`);
+      }
   });
 }

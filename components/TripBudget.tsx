@@ -305,7 +305,7 @@ function BudgetForm({
         {t.total}: <output>{preview ? money(locale, preview, t.none) : "—"}</output>
       </p>
       <div className="playlistActions">
-        <button className="primaryButton" type="submit">
+        <button className="outlineButton" type="submit">
           {t.save}
         </button>
         {stored && (

@@ -50,7 +50,8 @@ test("planner calendar and map expose localized visible and accessible copy", ()
 });
 
 test("primary navigation uses the translated notification label", () => {
-  assert.match(chrome, /t\("notifications"\)/);
+  assert.match(chrome, /\["\/notifications\/", "notifications",/);
+  assert.match(chrome, /<span>\{t\(label\)\}<\/span>/);
   for (const text of ["Notifications", "Benachrichtigungen", "Уведомления"])
     assert.match(language, new RegExp(text));
 });

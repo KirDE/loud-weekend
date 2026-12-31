@@ -8,6 +8,7 @@ const headings = [
   ["de", "/editions/2027/", "Festivalausgaben 2027"],
   ["en", "/notifications/", "Notification settings"],
   ["en", "/countries/at/", "Festivals in Austria"],
+  ["ru", "/planner/", "Ваш фестивальный план"],
   ["ru", "/submit/", "Предложить фестиваль"],
 ];
 

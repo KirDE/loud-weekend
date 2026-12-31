@@ -728,7 +728,6 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           {t.frequencyNames[frequency as (typeof frequencies)[number]]}
         </p>
         <button
-          className="primaryButton"
           disabled={
             busy || !artistId || !providers[channel] || (channel === "EMAIL" && !emailVerified)
           }
@@ -778,7 +777,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           </button>
           {telegramLink && (
             <p>
-              <a className="primaryButton" href={telegramLink} target="_blank" rel="noreferrer">
+              <a className="outlineButton" href={telegramLink} target="_blank" rel="noreferrer">
                 {t.telegramOpen}
               </a>
             </p>

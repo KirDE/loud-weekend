@@ -80,11 +80,11 @@ test("select options preserve canonical values while labels are localized", () =
 test("authenticated mobile header constrains long account identities", () => {
   const menu = cssDeclarations(css, ".siteHeader .accountMenu", "(width <= 600px)");
   assert.equal(menu["max-width"], "min(48%, 190px)");
-  assert.equal(menu["min-width"], "0");
-  const button = cssDeclarations(css, ".siteHeader .accountButton", "(width <= 600px)");
+  assert.equal(cssDeclarations(css, ".accountMenu")["min-width"], "0");
+  const button = cssDeclarations(css, ".accountButton");
   assert.equal(button["text-overflow"], "ellipsis");
   assert.equal(button["white-space"], "nowrap");
-  const nav = cssDeclarations(css, ".siteHeader nav", "(width <= 600px)");
+  const nav = cssDeclarations(css, ".siteHeader nav", "(width <= 1100px)");
   assert.equal(nav.order, "3");
   assert.equal(nav.width, "100%");
   assert.equal(nav["flex-wrap"], "wrap");

@@ -17,7 +17,8 @@ The site looks like a concert poster.
 - Large, heavy headlines. Flat blocks and hard lines. No soft shadows, gradients or decorative pictures.
 - Neon (`--acid`) only marks what is selected, active, focused or the visitor's own, such as a saved festival. It is a
   surface with dark text. On light paper its contrast is only 1.00:1, so a focus ring there uses `--ink`.
-- Orange (`--orange`) is only a surface with dark text, for example the main action. It is never a text colour.
+- Orange (`--orange`) is only a surface with dark text, above all the main action. It is never a text colour: on
+  light paper its contrast is only 2.67:1. For the same reason the main action keeps the dark border of a button.
 
 ## Principles
 
@@ -40,9 +41,32 @@ Each point names a present weakness first.
   "Festival pass sold out".
 - A letter on an orange square fills the place of a missing artist picture (`.artistMonogram`). Do: start with the
   name and the next festivals.
-- Orange text on paper has a contrast of only 2.67:1 (`.hero h1 em`). Do: use `--accent-text`, which has at least
-  4.5:1 in both themes.
 - "Spotify followers: Unknown" tells nothing. Do: leave the line out.
+
+## Shared basics
+
+The first part of [app/globals.css](../../app/globals.css) defines each basic once for both themes. Use the element or
+class below, and add a rule for a page only when its layout needs it.
+
+| Basic | Element or class | Use it for |
+| --- | --- | --- |
+| Main action | `.primaryButton` | The one thing that most visitors come to the page for |
+| Button | `button`, `.outlineButton` for a link | Every other action |
+| Switched on | `aria-pressed`, `aria-selected`, `aria-current` | Saved, selected, current page: neon, without a class |
+| Link | a link in a paragraph, list or table, `.textLink` | Going to another page |
+| Field | `input`, `select`, `textarea` inside its `label` | Every input |
+| Disclosure | `details` with `summary` | Details that few visitors need |
+| Chip | `.artists span`, `.artistChips` | Names in a row |
+| Badge | `.status` with `.confirmed` or `.partial`, `.safe`, `.risk` | A state that differs from the usual one |
+| Card | `.adminPanel`, `.compareTray` and the others in that rule | A block that belongs together |
+| Empty state | `.empty`, `.lineupEmpty` | What is missing and what to do next |
+| Message | `role="alert"` for errors, `.notificationMessage`, `.playlistStatus` | The result of an action |
+| Warning | `.timetableWarning`, `.syncConflict` | A problem that the visitor has to check |
+| Loading | text with `role="status"`, `aria-busy` on the region | Waiting for an answer |
+
+- Pointer and keyboard get the same answer: neon, and black for a main action, something that is switched on or a
+  button on a neon ground.
+- The focus ring and a ticked checkbox read `--focus`. A block that is dark in both themes sets it to `--acid`.
 
 ## Tokens
 
@@ -62,7 +86,8 @@ corners, borders, shadows and the motion time. Read the values there.
 New rules use three steps only: 600, 900 and 1100 px. Other steps in `app/globals.css` go when their page is redesigned.
 Start with the phone. In English, German and Russian:
 
-- The main navigation fits in one row on a phone.
+- The main navigation fits in one row on a phone from 360 px. A bell takes the place of the word for notifications,
+  which is the longest one. The word stays the name of the link for screen readers.
 - Text wraps. No label or placeholder is cut off, and no page scrolls sideways.
 
 ## Fonts

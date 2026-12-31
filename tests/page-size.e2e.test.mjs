@@ -13,7 +13,7 @@ const budgets = {
   "/countries/de/": 290_000,
   "/months/07/": 290_000,
 };
-const styleSheetBudget = 61_500;
+const styleSheetBudget = 49_500;
 const origin = "http://127.0.0.1:3269";
 let app;
 

@@ -294,7 +294,7 @@ test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow
   await expect(page.locator(".artistWatchForm [role=alert]")).toBeVisible();
   // The form waits for a typing pause instead of searching after each character.
   expect(searches).toBeLessThan(4);
-  await expect(page.locator(".artistWatchForm .primaryButton")).toBeDisabled();
+  await expect(page.locator(".artistWatchForm button")).toBeDisabled();
   await page.locator(".artistWatchForm input").fill("");
   await expect(page.locator(".artistWatchForm [role=status]")).toHaveCount(0);
 });

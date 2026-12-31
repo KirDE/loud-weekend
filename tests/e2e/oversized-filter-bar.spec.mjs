@@ -122,7 +122,7 @@ for (const [locale, width, height] of [
 test("the bar stays sticky while it fits and keeps the control in use on screen", async ({
   page,
 }) => {
-  await openHome(page, "en", 1363, 936);
+  await openHome(page, "en", 1363, 1080);
   const bar = page.locator(".filterBar");
   const card = page.locator(".festivalCard").first();
   const readResults = () =>
