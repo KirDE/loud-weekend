@@ -3,8 +3,8 @@
 [`find-missing-festivals.ts`](../scripts/find-missing-festivals.ts) looks for European rock, metal and punk festivals
 that the catalogue does not have. A festival with a coming edition becomes a pending entry of the
 [review queue](admin-access.md#review-queue). A person decides on it and then
-[brings the festival online](festival-onboarding.md). The search never approves or publishes anything and never
-creates a source. It has no schedule: it runs only when somebody starts it.
+[brings the festival online](festival-onboarding.md#start-from-a-suggestion). The search never approves or publishes
+anything and never creates a source. It has no schedule: it runs only when somebody starts it.
 
 ## Run it
 
@@ -20,7 +20,7 @@ maintain scripts/find-missing-festivals.ts
 In the report `counts` has the number of festivals for each outcome, and `festivals` lists them all. `match` is the
 slug of the known festival, the reference of the submission or, for a new festival in a dry run, its entry in Wikidata.
 Keep the references private. The numbers of the last real run and the last look at each official page stay in the
-`OperationalState` row `festival-suggestions`.
+`OperationalState` row `festival-suggestions`. The review queue shows the date and the numbers above the submissions.
 
 If Wikidata does not answer, the command ends with exit code 1, names the reason, for example `wikidata_http_429`, and
 stores nothing. It does not try again by itself. Start it again later.

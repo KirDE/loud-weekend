@@ -4,6 +4,11 @@ import type { PrismaClient } from "@prisma/client";
 import { jobFailureReason } from "../lib/catalog/job-failure.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import {
+  type FestivalOutcome,
+  festivalOutcomes,
+  festivalSearchKey,
+} from "../lib/festival-suggestions/last-search.ts";
+import {
   readUpcomingEdition,
   type UpcomingEdition,
 } from "../lib/festival-suggestions/official-page.ts";
@@ -20,24 +25,11 @@ import {
 import { requestPublic } from "../lib/public-request.ts";
 import { sameFestival } from "../lib/submission-new-festival.ts";
 
-const stateKey = "festival-suggestions";
 const smallestSize = 10_000;
 const pageCheckMs = 60 * 86_400_000;
-/** Every festival has exactly one of them. docs/festival-suggestions.md has the rules. */
-const outcomes = [
-  "ended",
-  "noOfficialSite",
-  "known",
-  "waiting",
-  "rejected",
-  "belowThreshold",
-  "silent",
-  "unreadable",
-  "new",
-  "deferred",
-] as const;
-type Outcome = (typeof outcomes)[number];
-type Result = { outcome: Outcome; match?: string } & Partial<Exclude<UpcomingEdition, string>>;
+type Result = { outcome: FestivalOutcome; match?: string } & Partial<
+  Exclude<UpcomingEdition, string>
+>;
 type PageCheck = { checkedAt: string; outcome: Extract<UpcomingEdition, string> };
 
 /** Suggests festivals that the catalogue does not have. Without a lease it is a dry run and stores nothing. */
@@ -58,7 +50,8 @@ export async function findMissingFestivals({
   maxPages?: number;
   maxWaiting?: number;
 }) {
-  const state = lease ?? (await db.operationalState.findUnique({ where: { key: stateKey } }));
+  const state =
+    lease ?? (await db.operationalState.findUnique({ where: { key: festivalSearchKey } }));
   const earlier = (state?.payload as { checks?: Record<string, PageCheck> } | undefined)?.checks;
   const checks: Record<string, PageCheck> = {};
   const known = await readKnownFestivals(db);
@@ -121,11 +114,12 @@ export async function findMissingFestivals({
     results.push({ name, countryCodes, officialUrl, size, ...(await settle(festival)) });
   }
 
-  const count = (outcome: Outcome) => results.filter((result) => result.outcome === outcome).length;
+  const count = (outcome: FestivalOutcome) =>
+    results.filter((result) => result.outcome === outcome).length;
   const report = {
     finishedAt: new Date().toISOString(),
     found: results.length,
-    counts: Object.fromEntries(outcomes.map((outcome) => [outcome, count(outcome)])),
+    counts: Object.fromEntries(festivalOutcomes.map((outcome) => [outcome, count(outcome)])),
   };
   await lease?.save({ ...report, checks });
   return { ...report, festivals: results };
@@ -136,7 +130,7 @@ async function main() {
   const { db } = await import("../lib/db.ts");
   let lease;
   try {
-    if (!values["dry-run"]) lease = await claimOperationalState(db, stateKey);
+    if (!values["dry-run"]) lease = await claimOperationalState(db, festivalSearchKey);
     const festivals = await fetchWikidataFestivals();
     console.log(JSON.stringify(await findMissingFestivals({ db, lease, festivals }), null, 2));
   } finally {

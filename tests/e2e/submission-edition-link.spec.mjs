@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { expect, test } from "@playwright/test";
+import { festivalOutcomes, festivalSearchKey } from "../../lib/festival-suggestions/last-search.ts";
+import { storeFestivalSuggestion } from "../../lib/festival-suggestions/queue.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
@@ -391,5 +393,71 @@ test("a new festival requires private reviewed identity and is published once wi
   } finally {
     // Submission audit rows are append-only in this disposable test database.
     if (createdFestivalId) await db.festival.delete({ where: { id: createdFestivalId } });
+  }
+});
+
+test("a reviewer sees the evidence of a suggestion and saves it without retyping", async ({
+  page,
+  baseURL,
+}) => {
+  const run = randomUUID().slice(0, 8);
+  const officialUrl = `https://suggested.${run}.example.test/`;
+  const name = `Suggested Festival ${run}`;
+  const identity = { slug: `suggested-festival-${run}`, name, countryCode: "DE", officialUrl };
+  const edition = { url: `${officialUrl}news/`, excerpt: `${name} 2030 takes place in Germany` };
+  const { match: reference } = await storeFestivalSuggestion(db, {
+    festival: identity,
+    countryCodes: [identity.countryCode],
+    editionYear: 2030,
+    edition,
+    genres: ["metal"],
+    size: { visitors: 12_000 },
+    sourceUrl: `https://www.wikidata.org/wiki/${"Q2".repeat(40)}`,
+  });
+  const counts = Object.fromEntries(festivalOutcomes.map((outcome, index) => [outcome, index]));
+  const payload = { finishedAt: "2030-01-03T05:00:00.000Z", counts };
+  const where = { key: festivalSearchKey };
+  await db.operationalState.upsert({ where, create: { ...where, payload }, update: { payload } });
+
+  const email = "browser-onboarding-editor@example.test";
+  const password = "synthetic onboarding browser password";
+  const passwordHash = await bcrypt.hash(password, 4);
+  await db.user.upsert({
+    where: { email },
+    create: { email, passwordHash, role: "EDITOR" },
+    update: { passwordHash, role: "EDITOR" },
+  });
+  try {
+    const login = { headers: { origin: baseURL }, data: { email, password } };
+    expect((await page.request.post("/api/auth/login/", login)).status()).toBe(200);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/admin/");
+    await page.getByRole("button", { name: "Festival submissions" }).click();
+    const search = page.getByRole("article").filter({ hasText: "Last search for missing" });
+    await expect(search).toContainText("January 3, 2030");
+    await expect(search.getByRole("listitem")).toHaveCount(festivalOutcomes.length);
+
+    const card = page.locator("article.reviewCard").filter({ hasText: reference });
+    await expect(card).toContainText("Visitors, year unknown: 12,000");
+    await expect(card.getByRole("link", { name: "The page names 2030." })).toHaveAttribute(
+      "href",
+      edition.url,
+    );
+    const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+    expect(await width()).toBe(320);
+    await card.getByRole("button", { name: "Approve submission" }).click();
+    const form = card.locator("details").filter({ hasText: "Onboard a new festival" });
+    await form.getByText("Onboard a new festival").click();
+    const values = { ...identity, evidenceUrl: edition.url, excerpt: edition.excerpt };
+    for (const [field, value] of Object.entries(values))
+      await expect(form.locator(`[name="${field}"]`)).toHaveValue(value);
+    expect(await width()).toBe(320);
+    await card.getByRole("button", { name: "Save reviewed festival identity" }).click();
+    await card.getByRole("button", { name: "Publish new festival for tracking" }).click();
+    await expect(card.getByRole("link", { name: `${identity.slug} · 2030` })).toBeVisible();
+  } finally {
+    // Submission audit rows are append-only in this disposable test database.
+    await db.festival.deleteMany({ where: { slug: identity.slug } });
+    await db.operationalState.deleteMany({ where });
   }
 });
