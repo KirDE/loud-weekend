@@ -11,6 +11,7 @@ import { RunningOrderAccount } from "./RunningOrderAccount";
 import type { TimetableEntry } from "@/lib/domain/festival";
 import { useLanguage, type Language } from "./LanguageProvider";
 import {
+  festivalDay,
   findTimetableConflicts,
   groupTimetable,
   isRepeatedTimetableTime,
@@ -231,24 +232,30 @@ export function StageTimetable({
     );
   const { conflicts: overlaps, incomplete } = assessPerformanceSelections(selected);
   const calendar = slug && year ? runningOrderCalendar(selected, slug, year) : null;
-  const dates = [...new Set(entries.map(({ date }) => date))].sort();
+  const dates = [...new Set(entries.map(festivalDay))].sort();
   const stages = [...new Set(entries.map(({ stage }) => stage))].sort((a, b) =>
     a.localeCompare(b, locale),
   );
   const dayFilter = dates.includes(selectedDay) ? selectedDay : "";
   const stageFilter = stages.includes(selectedStage) ? selectedStage : "";
   const matches = entries.filter(
-    ({ date, stage }) =>
-      (!dayFilter || dayFilter === date) && (!stageFilter || stageFilter === stage),
+    (entry) =>
+      (!dayFilter || dayFilter === festivalDay(entry)) &&
+      (!stageFilter || stageFilter === entry.stage),
   );
   const days = groupTimetable(matches);
-  const dayFormatter = new Intl.DateTimeFormat(locale, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-  const dayLabel = (date: string) => dayFormatter.format(new Date(`${date}T12:00:00Z`));
+  const dayLabels = (width: "long" | "short") => {
+    const formatter = new Intl.DateTimeFormat(locale, {
+      weekday: width,
+      month: width,
+      day: "numeric",
+      timeZone: "UTC",
+    });
+    return (date: string) => formatter.format(new Date(`${date}T12:00:00Z`));
+  };
+  const dayLabel = dayLabels("long");
+  // The time column of a set without an end time is too narrow for a long day name.
+  const shortDayLabel = dayLabels("short");
   const conflicts = findTimetableConflicts(entries);
   const newestObservation = entries
     .map(({ observedAt }) => observedAt)
@@ -399,6 +406,7 @@ export function StageTimetable({
                             {entry.start}
                             {showOffsets && ` ${start?.offset}`}
                           </time>
+                          {entry.date !== day.date && ` (${shortDayLabel(entry.date)})`}
                           {end && entry.window && (
                             <>
                               –

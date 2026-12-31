@@ -32,7 +32,11 @@ async function readSnapshot(tx: Prisma.TransactionClient, slug: string, year: nu
   const timetable = await tx.timetablePerformance.findMany({
     where: {
       editionId: edition.id,
-      date: { gte: edition.startDate ?? undefined, lte: edition.endDate ?? undefined },
+      date: {
+        gte: edition.startDate ?? undefined,
+        // The last night can end on the next calendar date. The projection checks the festival day.
+        lte: edition.endDate ? new Date(edition.endDate.getTime() + 86_400_000) : undefined,
+      },
       // Older rows without explicit evidence cannot inherit a default zone or checked time.
       ...offlineTimetableWhere(),
     },

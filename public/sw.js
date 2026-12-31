@@ -2,7 +2,7 @@
 const BASE = new URL(self.registration?.scope ?? self.location.origin).pathname.replace(/\/$/, "");
 const CACHE_SCOPE = BASE ? `:${encodeURIComponent(BASE)}` : "";
 // Raise this and ?shell= in offline.html with every change of an installed offline file.
-const VERSION = 16;
+const VERSION = 17;
 const CACHE_VERSION = `festival-radar-public-v${VERSION}${CACHE_SCOPE}`;
 const CATALOG = `${BASE}/api/offline/catalog`;
 const TRIP_MODULE = `${BASE}/offline-trips.mjs`;
@@ -149,6 +149,12 @@ function catalogPerformance(row, validTimeZones) {
   );
 }
 
+// A set before 06:00 belongs to the previous festival day, as in lib/timetables.ts.
+function festivalDay({ date, start }) {
+  const night = start < "06:00" ? 86_400_000 : 0;
+  return new Date(Date.parse(date) - night).toISOString().slice(0, 10);
+}
+
 function catalogFestival(row, validTimeZones) {
   return (
     hasFields(row, ["slug", "name", "startDate", "endDate", "timetable"]) &&
@@ -162,8 +168,8 @@ function catalogFestival(row, validTimeZones) {
     row.timetable.every(
       (performance) =>
         catalogPerformance(performance, validTimeZones) &&
-        (row.startDate === null || row.startDate <= performance.date) &&
-        (row.endDate === null || performance.date <= row.endDate),
+        (row.startDate === null || row.startDate <= festivalDay(performance)) &&
+        (row.endDate === null || festivalDay(performance) <= row.endDate),
     )
   );
 }

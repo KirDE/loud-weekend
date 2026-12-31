@@ -341,10 +341,10 @@ export function parseOfflineTrip(value) {
       !["scheduled", "cancelled"].includes(row.status)
     )
       return null;
-    if (
-      (value.startDate && row.date < value.startDate) ||
-      (value.endDate && row.date > value.endDate)
-    )
+    // A set before 06:00 belongs to the previous festival day, as in lib/timetables.ts.
+    const night = row.start < "06:00" ? 86_400_000 : 0;
+    const day = new Date(Date.parse(row.date) - night).toISOString().slice(0, 10);
+    if ((value.startDate && day < value.startDate) || (value.endDate && day > value.endDate))
       continue;
     if (!validTimeZones.has(row.timeZone)) {
       try {

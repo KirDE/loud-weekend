@@ -125,7 +125,7 @@ test("asset eviction keeps the installed trip shell, module and public catalogue
 
 test("worker activation removes only obsolete caches for its scope", async () => {
   const obsolete = "festival-radar-public-v9";
-  const current = "festival-radar-public-v16";
+  const current = "festival-radar-public-v17";
   const keys = new Set([obsolete, current, obsolete + ":%2Fradar", "unrelated-app-cache"]);
   const { listeners } = await loadWorker({
     cachesImpl: {
@@ -467,6 +467,36 @@ test("unsafe network responses are never saved and HTTP errors do not become sta
     assert.equal(await cache.match(CATALOG_URL), undefined);
     online = false;
     await assert.rejects(dispatch(listeners), /offline/);
+  }
+});
+
+test("the saved catalogue accepts a set after midnight of the last night only", async () => {
+  const night = {
+    date: "2027-06-06",
+    stage: "Main",
+    start: "05:59",
+    artist: "Example",
+    timeZone: "Europe/Berlin",
+    status: "scheduled",
+  };
+  for (const [row, status] of [
+    [night, 200],
+    [{ ...night, start: "06:00" }, 502],
+    [{ ...night, date: "2027-06-04" }, 502],
+  ]) {
+    const [festival] = payload().festivals;
+    const dates = { startDate: "2027-06-04", endDate: "2027-06-05" };
+    const body = {
+      ...payload(),
+      timetableStatus: "published",
+      festivals: [{ ...festival, ...dates, timetable: [row] }],
+    };
+    const { caches } = memoryCache();
+    const { listeners } = await loadWorker({
+      cachesImpl: caches,
+      fetchImpl: async () => catalogReply(revisionA, { body }),
+    });
+    assert.equal((await dispatch(listeners)).status, status, `${row.date} ${row.start}`);
   }
 });
 

@@ -42,6 +42,14 @@ two scheduled artists assigned to the same stage slot. A cancellation is kept
 as an explicit row so the public timetable does not silently erase a change.
 All entries for one festival must use the same timezone.
 
+`date` is the calendar date of the start, also after midnight. For a set at 00:30 that
+the official page lists under 30 July, enter 31 July. A set that starts before 06:00
+belongs to the previous festival day: the site lists it at the end of that day with its
+own date, and it may start on the day after the edition ends. A set before 06:00 on the
+first day of the edition is therefore refused. `festivalDay` in `lib/timetables.ts` owns
+this rule. `public/sw.js` and `public/offline-trips.mjs` repeat it, because they cannot
+import it.
+
 An applied change also writes a publication and an audit entry with all rows before
 and after it, in the same transaction. The edition history then shows "Timetable
 updated". The first timetable of a current edition creates one "Timetable published"

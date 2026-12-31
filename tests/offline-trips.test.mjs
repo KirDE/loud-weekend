@@ -113,6 +113,22 @@ test("legacy offline copies omit out-of-range performances without losing trip d
   assert.deepEqual(readOfflineTrip(storage, trip.slug, trip.year), read);
 });
 
+test("a download keeps a set after midnight of the last night only", async (t) => {
+  const night = { ...fact.timetable[0], date: "2027-06-13", start: "05:59" };
+  const respond = (row) =>
+    t.mock.method(globalThis, "fetch", async () => Response.json({ ...fact, timetable: [row] }));
+  respond(night);
+  const trip = await fetchOfflineTrip("", fact.slug, fact.year);
+  assert.deepEqual(trip.timetable, [night]);
+  for (const outside of [
+    { ...night, start: "06:00" },
+    { ...night, date: "2027-06-10" },
+  ]) {
+    respond(outside);
+    await assert.rejects(fetchOfflineTrip("", fact.slug, fact.year), /Unexpected trip download/);
+  }
+});
+
 test("a fresh trip response with an out-of-range performance is not usable as an update", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({
