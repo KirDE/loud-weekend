@@ -143,6 +143,7 @@ function readyPage(code, name, items, locale, overrides, props) {
     "./PlannerHeading": { PlannerHeading: () => null },
     "./PlannerReset": { PlannerReset: () => null },
     "./AccountSyncPanel": { AccountSyncPanel: () => null },
+    "./SearchableChoices": require("../components/SearchableChoices.tsx"),
     "./SeasonNavigation": { SeasonNavigation: () => null },
     "./FestivalViews": { FestivalViews: () => null },
     "./PlaylistRosterNotice": { PlaylistRosterNotice },
@@ -220,7 +221,7 @@ for (const [locale, expected] of Object.entries(plannerCounts)) {
           },
         }),
       ];
-      return [count, pages.map((html) => html.match(/<h2>(\d[^<]*)<\/h2>/)[1])];
+      return [count, pages.map((html) => html.match(/<h2[^>]*>(\d[^<]*)<\/h2>/)[1])];
     });
     assert.deepEqual(Object.fromEntries(rendered), expected);
   });
@@ -381,7 +382,8 @@ for (const [locale, noEdition, noArtists] of [
   test(`planner tells an empty roster from a hiatus and a missing edition in ${locale}`, () => {
     const missing = { ...active, slug: "missing", name: "Missing Edition", editionYear: undefined };
     const empty = { ...active, slug: "empty", name: "Empty Roster" };
-    const html = readyPlaylist([empty, missing, paused], locale);
+    const nothingSaved = { favoriteFestivals: [], attendance: {} };
+    const html = readyPlaylist([empty, missing, paused], locale, nothingSaved);
     const notes = [...html.matchAll(/<span>([^<]+ — [^<]+)<\/span>/g)].map(([, note]) => note);
     assert.equal(notes.length, 3);
     assert.deepEqual(notes.slice(0, 2), [

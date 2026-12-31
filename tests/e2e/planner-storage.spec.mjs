@@ -106,11 +106,14 @@ test("quota failure preserves the last saved plan and makes in-memory changes ex
 }) => {
   const errors = await mockStorage(page, "set");
   await page.goto("/planner/playlist/");
+  const all = page.getByRole("button", { name: "All", exact: true });
+  await all.click();
   await south(page).click();
   await expect(south(page)).toBeChecked();
   await expect(page.getByText("Changes could not be saved", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => window.originalPlanner())).toEqual(previous);
   await page.reload();
+  await all.click();
   await expect(south(page)).not.toBeChecked();
   expect(await page.evaluate(() => window.originalPlanner())).toEqual(previous);
   expect(errors).toEqual([]);

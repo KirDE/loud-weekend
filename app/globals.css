@@ -552,20 +552,64 @@ details[open] > summary::before {
   }
 }
 
+.plannerPage h2 {
+  margin: 0 0 var(--space-4);
+  font:
+    700 clamp(1.375rem, 6vw, 2rem) / 1.05 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+  text-transform: uppercase;
+  letter-spacing: -0.03em;
+}
+
+.playlistBuilder {
+  display: grid;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+
+.playlistBuilder > * {
+  min-width: 0;
+}
+
+.playlistSummary {
+  padding: var(--space-4);
+  border: 2px solid var(--ink);
+  background: var(--surface);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+}
+
+@media (width >= 900px) {
+  .playlistBuilder {
+    grid-template-columns: 1fr 22rem;
+    align-items: start;
+  }
+
+  .playlistSummary {
+    position: sticky;
+    top: var(--space-4);
+  }
+}
+
+/* The frames overlap by one pixel, so that a row with fewer entries ends with the last one. */
 .playlistFestivalGrid {
   display: grid;
 
   /* Three columns at most, fewer once a column gets too narrow for a one-word name. */
   grid-template-columns: repeat(auto-fill, minmax(max(160px, 33%), 1fr));
-  gap: 1px;
-  background: var(--line);
-  margin: 25px 0;
-  border: var(--border);
+  margin: var(--space-3) 1px var(--space-4) 0;
 }
 
 .playlistFestivalGrid label {
+  margin: 0 -1px -1px 0;
   padding: 13px;
-  background: var(--paper);
+  border: var(--border);
   font-size: var(--text-s);
   font-weight: 700;
   cursor: pointer;
@@ -612,16 +656,6 @@ details[open] > summary::before {
   align-items: flex-end;
   gap: var(--space-5);
   margin-bottom: var(--space-5);
-}
-
-.viewHeading h2 {
-  margin: var(--space-2) 0 0;
-  font:
-    700 clamp(min(32px, 8vw), 5vw, 58px)/1 var(--font-display),
-    sans-serif;
-  font-synthesis-weight: none;
-  text-transform: uppercase;
-  letter-spacing: -0.05em;
 }
 
 /* stylelint-disable-next-line no-descending-specificity

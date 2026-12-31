@@ -1,6 +1,6 @@
 # Verified user-selection playlists (#423)
 
-The planner sends canonical artist slugs and exact festival/edition identities.
+The [playlist page](../app/planner/playlist/page.tsx) of the planner sends canonical artist slugs and exact festival/edition identities.
 Before any provider activity, the server checks that every edition is current
 and not on hiatus, and every artist belongs to at least one selected published
 lineup. Artist selection and policy bindings are keyed by identity, not display
@@ -11,11 +11,15 @@ Spotify link. Explicit reviewed repertoire bindings are loaded through the same
 database validator used by the festival engine; invalid bindings fail closed.
 
 An edition without listed artists stays selectable, so its artists join the
-selection once they are published. The planner marks it in the festival list and
-names it below the list while it is selected. Hiatus and missing editions keep
+selection once they are published. The playlist page marks it in the festival list
+and names it below the list while it is selected. Hiatus and missing editions keep
 their own labels and stay disabled; an edition whose acts are all shared with
 another selected festival is not marked. When every artist is deselected, the
-planner says so instead of leaving a bare zero.
+page says so instead of leaving a bare zero.
+
+The page lists the selected, the saved or all festivals. The search covers all of
+them. A selected festival that the list does not show stays selected, and the page
+always shows how many are selected.
 
 An artist name is never proof of identity. Ordinary candidates come from the
 pinned artist's top tracks and must credit that exact ID as primary.
