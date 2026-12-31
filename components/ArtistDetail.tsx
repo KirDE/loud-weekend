@@ -68,6 +68,7 @@ export function ArtistDetail({
     language === "ru" ? `${announcement}: ${countLabel}` : `${countLabel} ${announcement}`;
   const setlists: ArtistProfile["recentSetlists"] = artist.liveSets?.shows ?? artist.recentSetlists;
   const hasText = artist.biography || artist.media?.texts[language] || artist.media?.texts.en;
+  const hasProfile = hasText || artist.origin || artist.genres.length > 0;
   const hasSources =
     Object.values(artist.identities).some(Boolean) ||
     artist.spotifyStats ||
@@ -150,22 +151,24 @@ export function ArtistDetail({
           })}
       </div>
       <ArtistRepertoire repertoire={artist.repertoire} />
-      {(hasText || artist.genres.length > 0) && (
+      {(hasProfile || artist.topTracks.length > 0) && (
         <section className="artistMetadata">
-          <div>
-            <div className="eyebrow">{t("profile")}</div>
-            <ArtistText texts={artist.media?.texts} biography={artist.biography} />
-            {artist.origin && (
-              <p>
-                <strong>{t("origin")}:</strong> {localizedCountryName(artist.origin, locale)}
-              </p>
-            )}
-            {artist.genres.length > 0 && (
-              <p>
-                <strong>{t("genres")}:</strong> {artist.genres.join(" · ")}
-              </p>
-            )}
-          </div>
+          {hasProfile && (
+            <div>
+              <div className="eyebrow">{t("profile")}</div>
+              <ArtistText texts={artist.media?.texts} biography={artist.biography} />
+              {artist.origin && (
+                <p>
+                  <strong>{t("origin")}:</strong> {localizedCountryName(artist.origin, locale)}
+                </p>
+              )}
+              {artist.genres.length > 0 && (
+                <p>
+                  <strong>{t("genres")}:</strong> {artist.genres.join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
           {artist.topTracks.length > 0 && (
             <div>
               <div className="eyebrow">{t("topTracks")}</div>

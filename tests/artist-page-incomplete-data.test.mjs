@@ -95,6 +95,26 @@ for (const language of ["en", "de", "ru"])
     assert.doesNotMatch(html, /freshnessNote|undefined|NaN/);
   });
 
+test("a stored origin or song needs no genre and no text to be shown", async () => {
+  for (const [language, origin] of [
+    ["en", "Origin:</strong> Norway"],
+    ["de", "Herkunft:</strong> Norwegen"],
+    ["ru", "Происхождение:</strong> Норвегия"],
+  ]) {
+    const [profile, topTracks] = ["profile", "topTracks"].map((key) => translate(language, key));
+    const sections = [];
+    for (const stored of [{ origin: "Norway" }, { topTracks: ["Anthem"] }, {}]) {
+      const html = await renderStoredArtist(stored, language);
+      sections.push(html.match(/<section class="artistMetadata">.*?<\/section>/)?.[0]);
+    }
+    const [onlyOrigin, onlySongs, nothing] = sections;
+    assert.ok(onlyOrigin?.includes(profile) && onlyOrigin.includes(origin), onlyOrigin);
+    assert.ok(onlySongs?.includes(topTracks) && onlySongs.includes("<li>Anthem</li>"), onlySongs);
+    assert.ok(!onlySongs.includes(profile), "no empty profile");
+    assert.equal(nothing, undefined);
+  }
+});
+
 test("a refresh interval is shown only with a real check of a resolved profile", async () => {
   const interval = { checkedAt: "2026-10-01", refreshAfter: "2026-10-01", cadenceDays: 90 };
   for (const stored of [
