@@ -75,7 +75,7 @@ for (const [language, copy] of Object.entries(locales)) {
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await chooseLanguage(page, language);
-    await page.goto("/planner/");
+    await page.goto("/planner/playlist/");
     const section = page
       .locator(".plannerSection")
       .filter({ has: page.locator(".playlistFestivalGrid") });

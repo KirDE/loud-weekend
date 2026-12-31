@@ -4,6 +4,7 @@ import { CalendarSubscription } from "./CalendarSubscription";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { planShareScope, planShareSlug } from "@/lib/plan-share-policy";
+import { takeSpotifyOutcome } from "@/lib/planner-return";
 import { readTripBudgets } from "@/lib/trip-budget";
 import { readDiscoveryPreferences } from "@/lib/discovery-preferences";
 import { readCollections, mergeCollections } from "@/lib/collections";
@@ -87,6 +88,7 @@ const labels = {
     expired: "Expired links return Not Found.",
     spotify: "Spotify",
     connect: "Connect or reconnect Spotify",
+    connectFailed: "Spotify could not be connected. Try again later.",
     import: "Import playlists",
     last: "Last successful import",
     imported: "Saved imported playlists",
@@ -126,6 +128,7 @@ const labels = {
     expired: "Abgelaufene Links zeigen „Nicht gefunden“.",
     spotify: "Spotify",
     connect: "Spotify verbinden oder neu verbinden",
+    connectFailed: "Spotify konnte nicht verbunden werden. Versuche es später erneut.",
     import: "Playlists importieren",
     last: "Letzter erfolgreicher Import",
     imported: "Gespeicherte importierte Playlists",
@@ -167,6 +170,7 @@ const labels = {
     expired: "Истёкшие ссылки возвращают «Не найдено».",
     spotify: "Spotify",
     connect: "Подключить или переподключить Spotify",
+    connectFailed: "Не удалось подключить Spotify. Повторите попытку позже.",
     import: "Импортировать плейлисты",
     last: "Последний успешный импорт",
     imported: "Сохранённые импортированные плейлисты",
@@ -282,13 +286,9 @@ function mergePayload(kind: Kind, remote: unknown, local: unknown) {
 export function AccountSyncPanel({
   disabled = false,
   onBusyChange,
-  spotifyConnectHref = "/api/spotify/connect",
-  onSpotifyConnect,
 }: {
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  spotifyConnectHref?: string;
-  onSpotifyConnect?: () => void;
 } = {}) {
   const planner = useLocalPlanner();
   const { language, locale } = useLanguage();
@@ -306,6 +306,11 @@ export function AccountSyncPanel({
     ? `${location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/share/${activeShare.slug}/`
     : "";
   const [expiry, setExpiry] = useState("");
+  const [connectFailed, setConnectFailed] = useState(false);
+  useEffect(() => {
+    const outcome = takeSpotifyOutcome();
+    if (outcome === "failed" || outcome === "unavailable") setConnectFailed(true);
+  }, []);
   function setBusy(value: boolean) {
     setBusyState(value);
     onBusyChange?.(value);
@@ -800,7 +805,8 @@ export function AccountSyncPanel({
         </div>
         <div>
           <h3>{t.spotify}</h3>
-          <a className="outlineButton" href={spotifyConnectHref} onClick={onSpotifyConnect}>
+          {connectFailed && <p role="alert">{t.connectFailed}</p>}
+          <a className="outlineButton" href="/api/spotify/connect/?planner=1">
             {t.connect}
           </a>
           <button disabled={actionsDisabled} onClick={spotifySync}>

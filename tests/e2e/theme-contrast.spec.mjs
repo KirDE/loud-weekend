@@ -192,7 +192,7 @@ for (const [language, create] of Object.entries(playlistCopy)) {
           : route.fulfill({ status: 401, json: { error: "Fixture signed out" } }),
       );
       await chooseLanguage(page, language);
-      await page.goto("/planner/");
+      await page.goto("/planner/playlist/");
       if (theme === "dark") await page.locator(".themeToggle").click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const button = page.getByRole("button", { name: create });

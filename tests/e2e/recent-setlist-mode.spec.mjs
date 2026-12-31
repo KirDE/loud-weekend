@@ -72,7 +72,7 @@ for (const [
         );
       });
       await chooseLanguage(page, language);
-      await page.goto("/planner/");
+      await page.goto("/planner/playlist/");
       const depth = page.getByRole("combobox", { name: label });
       await expect(depth.locator("option")).toHaveCount(4);
       await depth.focus();

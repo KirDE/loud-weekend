@@ -206,7 +206,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
       json: { playlistUrl: "https://example.invalid/synthetic-playlist", trackCount: 1 },
     });
   });
-  await page.goto("/planner/");
+  await page.goto("/planner/playlist/");
   const pausedPlaylist = page.getByRole("checkbox", { name: "Pause Festival — Edition on hiatus" });
   await expect(pausedPlaylist).toBeDisabled();
   await expect(pausedPlaylist).not.toBeChecked();
@@ -220,6 +220,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   expect(submitted.artistSlugs).toContain("sample-artist");
   expect(submitted.artistSlugs).not.toContain("paused-browser-roster");
   expect(submitted.editions.map((edition) => edition.festivalSlug)).not.toContain("pause-fixture");
+  await page.goto("/planner/");
   const attendance = page.locator(".planList select");
   await expect(attendance).toHaveValue("going");
   await expect(attendance).toBeEnabled();

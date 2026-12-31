@@ -338,6 +338,7 @@ details[open] > summary::before {
 /* Page headings. They scale down on phones to keep words whole; long German compounds need a smaller step. */
 .notificationPage h1,
 .plannerHero h1,
+.plannerHeading h1,
 .directoryPage > h1 {
   font:
     700 clamp(min(8vw, 42px), 7vw, 82px) / 0.95 var(--font-display),
@@ -349,7 +350,7 @@ details[open] > summary::before {
 }
 
 @media (width <= 850px) {
-  :is(.notificationPage, .plannerHero, .directoryPage) h1:lang(de) {
+  :is(.notificationPage, .plannerHero, .plannerHeading, .directoryPage) h1:lang(de) {
     font-size: 6.5vw;
   }
 }
@@ -886,6 +887,25 @@ nav a[aria-current] {
   .siteHeader .accountMenu {
     max-width: min(48%, 190px);
   }
+}
+
+.plannerHeading h1 {
+  margin: 0 0 var(--space-5);
+}
+
+/* The links fill each row, however many of them fit into it. */
+.plannerHeading nav {
+  flex-wrap: wrap;
+  gap: 1px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+}
+
+.plannerHeading nav a {
+  flex: 1 0 auto;
+  padding: 14px var(--space-3);
+  box-shadow: 0 0 0 1px var(--line);
+  text-align: center;
 }
 
 .accountPopover {
@@ -2958,9 +2978,10 @@ form.lineupSort {
   }
 }
 
-/* Draw the focus frame inside the card: neighbouring cards would cover it outside. */
-.calendarGrid a:focus-visible {
-  outline-color: var(--solid);
+/* Draw the focus frame inside: neighbouring cards and links would cover it outside. */
+.calendarGrid a:focus-visible,
+.plannerHeading nav a:focus-visible {
+  outline-color: currentcolor;
   outline-offset: -5px;
 }
 
@@ -3169,11 +3190,6 @@ form.lineupSort {
 .siteInformation details:last-of-type {
   border-block-end: var(--border);
   margin-block-end: 20px;
-}
-
-.favoriteArtistsPage .plannerHero > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .favoriteArtistsPage input[type="search"] {

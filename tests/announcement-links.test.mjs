@@ -26,12 +26,7 @@ for (const [language, label] of [
   ["ru", "Новости фестивалей"],
 ]) {
   test(`the footer and the planner each link the festival announcements (${language})`, () => {
-    const planner = h(PlannerPage, {
-      festivals: [],
-      years: [],
-      catalogueArtists: [],
-      lineups: { artistSlugsByFestival: {}, legacyFavoriteSlugs: {} },
-    });
+    const planner = h(PlannerPage, { festivals: [], years: [] });
     for (const element of [h(SiteFooter, { showLegalLinks: false }), planner]) {
       const link = render(language, element)(`a[href^="/announcements"]`);
       assert.equal(link.length, 1);

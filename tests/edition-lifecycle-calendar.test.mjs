@@ -96,13 +96,16 @@ test("bad dates and malformed or transferred lifecycle never advertise calendar 
   }
 });
 
-// Exercise the real PlannerPage JSX with a ready saved plan (SSR provider is not hydrated).
+// Exercise the real JSX of the planner pages with a ready saved plan (SSR provider is not hydrated).
 const require = createRequire(import.meta.url);
-const { code } = await transform(
-  await readFile(new URL("../components/PlannerPage.tsx", import.meta.url), "utf8"),
-  { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" },
-);
-function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
+const component = async (name) => {
+  const source = await readFile(new URL(`../components/${name}.tsx`, import.meta.url), "utf8");
+  const options = { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" };
+  return (await transform(source, options)).code;
+};
+const plannerPage = await component("PlannerPage");
+const playlistBuilder = await component("PlaylistBuilder");
+function readyPage(code, name, items, locale, overrides, props) {
   const preferences = {
     ready: true,
     favoriteFestivals: [paused.slug, active.slug],
@@ -128,6 +131,7 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "@/lib/product-events": { sendProductEvent: () => undefined },
     "@/lib/discovery-sort": require("../lib/discovery-sort.ts"),
     "@/lib/favorite-artists": require("../lib/favorite-artists.ts"),
+    "@/lib/planner-return": {},
     "./PersonalCalendar": { PersonalCalendar: () => null },
     "@/lib/playlist-depth": require("../lib/playlist-depth.ts"),
     "@/lib/playlist-selection": require("../lib/playlist-selection.ts"),
@@ -135,7 +139,8 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "@/lib/edition-lifecycle": lifecycle,
     "@/lib/festival-count": require("../lib/festival-count.ts"),
     "./LanguageProvider": language,
-    "./LocalPlanner": { useLocalPlanner: () => planner },
+    "./LocalPlanner": { useLocalPlanner: () => planner, UnsavedPlanNotice: () => null },
+    "./PlannerHeading": { PlannerHeading: () => null },
     "./PlannerReset": { PlannerReset: () => null },
     "./AccountSyncPanel": { AccountSyncPanel: () => null },
     "./SeasonNavigation": { SeasonNavigation: () => null },
@@ -151,25 +156,24 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     module,
     module.exports,
   );
-  const html = render(
-    locale,
-    h(module.exports.PlannerPage, {
-      festivals: items,
-      years: [],
-      catalogueArtists: [
-        { slug: "sample-artist", name: "Sample Artist" },
-        { slug: "paused-only", name: "Paused Only Headliner" },
-      ],
-      lineups: {
-        artistSlugsByFestival: { [active.slug]: ["sample-artist"], [paused.slug]: ["paused-only"] },
-        legacyFavoriteSlugs: {},
-      },
-      ...catalogOverrides,
-    }),
-  );
+  const html = render(locale, h(module.exports[name], { festivals: items, ...props }));
   assert.deepEqual(preferences, before);
   return html;
 }
+const readyPlanner = (items, locale, overrides) =>
+  readyPage(plannerPage, "PlannerPage", items, locale, overrides, { years: [] });
+const readyPlaylist = (items, locale, overrides, catalogOverrides) =>
+  readyPage(playlistBuilder, "PlaylistBuilder", items, locale, overrides, {
+    artists: [
+      { slug: "sample-artist", name: "Sample Artist" },
+      { slug: "paused-only", name: "Paused Only Headliner" },
+    ],
+    lineups: {
+      artistSlugsByFestival: { [active.slug]: ["sample-artist"], [paused.slug]: ["paused-only"] },
+      legacyFavoriteSlugs: {},
+    },
+    ...catalogOverrides,
+  });
 for (const locale of ["en", "de", "ru"]) {
   test(`saved festivals link to the confirmed edition or fall back to the series in ${locale}`, () => {
     const items = [
@@ -204,20 +208,19 @@ for (const [locale, expected] of Object.entries(plannerCounts)) {
   test(`the planner counts saved festivals and selected artists grammatically in ${locale}`, () => {
     const rendered = Object.keys(expected).map((count) => {
       const slugs = Array.from({ length: Number(count) }, (_, index) => `counted-${index}`);
-      const html = readyPlanner(
-        slugs.map((slug) => ({ ...active, slug })),
-        locale,
-        { favoriteFestivals: slugs, attendance: {} },
-        {
-          catalogueArtists: slugs.map((slug) => ({ slug, name: slug })),
+      const items = slugs.map((slug) => ({ ...active, slug }));
+      const saved = { favoriteFestivals: slugs, attendance: {} };
+      const pages = [
+        readyPlanner(items, locale, saved),
+        readyPlaylist(items, locale, saved, {
+          artists: slugs.map((slug) => ({ slug, name: slug })),
           lineups: {
             artistSlugsByFestival: Object.fromEntries(slugs.map((slug) => [slug, [slug]])),
             legacyFavoriteSlugs: {},
           },
-        },
-      );
-      const heading = html.match(/<h2>(\d[^<]*)<\/h2>/)[1];
-      return [count, [heading, html.match(/<\/h2><\/div><span>(\d[^<]*)<\/span>/)[1]]];
+        }),
+      ];
+      return [count, pages.map((html) => html.match(/<h2>(\d[^<]*)<\/h2>/)[1])];
     });
     assert.deepEqual(Object.fromEntries(rendered), expected);
   });
@@ -257,8 +260,6 @@ for (const locale of ["en", "de", "ru"]) {
     };
     const seasonAttendance = { ["2028:" + otherYear.slug]: "maybe" };
     const single = readyPlanner([paused, otherYear], locale, { seasonAttendance });
-    assert.match(single, /<h1>[^<]+<\/h1>/);
-    assert.doesNotMatch(single, /<h1>[^<]*2027/);
     assert.match(single, /download="loud-weekend-2028\.ics"/);
     assert.match(payload(single), /UID:other-event-2028@festival-radar/);
     assert.doesNotMatch(payload(single), /rock-en-seine/);
@@ -281,7 +282,7 @@ for (const locale of ["en", "de", "ru"]) {
       artistSlugsByFestival: Object.fromEntries(items.map(({ slug }) => [slug, ["sample-artist"]])),
       legacyFavoriteSlugs: {},
     };
-    const [, grid] = readyPlanner(items, locale, {}, { lineups }).match(
+    const [, grid] = readyPlaylist(items, locale, {}, { lineups }).match(
       /<div class="playlistFestivalGrid">(.*?)<\/div>/,
     );
     assert.deepEqual(
@@ -355,11 +356,11 @@ for (const locale of ["en", "de", "ru"])
       headliners: ["Paused Only Headliner"],
       lineup: ["Paused Only Support"],
     };
-    const empty = readyPlanner([stale], locale);
+    const empty = readyPlaylist([stale], locale);
     assert.doesNotMatch(empty, /data:text\/plain|Paused Only|selection-playlist/);
     assert.match(empty, /type="checkbox" disabled=""\/>/);
     assert.doesNotMatch(empty, /checked=""/);
-    const mixed = readyPlanner([stale, active], locale);
+    const mixed = readyPlaylist([stale, active], locale);
     const exported = decodeURIComponent(
       mixed.match(/href="data:text\/plain;charset=utf-8,([^"]+)"/)[1],
     );
@@ -380,7 +381,7 @@ for (const [locale, noEdition, noArtists] of [
   test(`planner tells an empty roster from a hiatus and a missing edition in ${locale}`, () => {
     const missing = { ...active, slug: "missing", name: "Missing Edition", editionYear: undefined };
     const empty = { ...active, slug: "empty", name: "Empty Roster" };
-    const html = readyPlanner([empty, missing, paused], locale);
+    const html = readyPlaylist([empty, missing, paused], locale);
     const notes = [...html.matchAll(/<span>([^<]+ — [^<]+)<\/span>/g)].map(([, note]) => note);
     assert.equal(notes.length, 3);
     assert.deepEqual(notes.slice(0, 2), [
@@ -401,14 +402,14 @@ for (const locale of ["en", "de", "ru"]) {
       { slug: "echo-b", name: "Echo" },
     ];
     const catalog = {
-      catalogueArtists: homonyms,
+      artists: homonyms,
       lineups: {
         artistSlugsByFestival: { [active.slug]: homonyms.map(({ slug }) => slug) },
         legacyFavoriteSlugs: {},
       },
     };
     for (const excluded of [[], ["echo-a"]]) {
-      const html = readyPlanner([active], locale, { playlistExcludedArtists: excluded }, catalog);
+      const html = readyPlaylist([active], locale, { playlistExcludedArtists: excluded }, catalog);
       assert.match(html, /Echo \(echo-a\)/);
       assert.match(html, /Echo \(echo-b\)/);
       const json = html.match(/href="data:application\/json;charset=utf-8,([^"]+)"/)[1];

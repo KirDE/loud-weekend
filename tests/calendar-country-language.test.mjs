@@ -23,7 +23,6 @@ const { FestivalEditionContent } = require("../components/PublicCatalogPages.tsx
 const { SeasonCalendar } = require("../components/SeasonPlan.tsx");
 const { calendarFile, calendarUrls } = require("../lib/planning.ts");
 
-const lineups = { artistSlugsByFestival: {}, legacyFavoriteSlugs: {} };
 const festival = { ...fixture, country: "Germany", countryCode: "DE" };
 const edition = {
   ...catalogSeed.editions[1],
@@ -32,7 +31,7 @@ const edition = {
 };
 const pages = [
   // The planner contains the plan, the personal calendar and the festival calendar.
-  [3, h(PlannerPage, { festivals: [festival], years: [], catalogueArtists: [], lineups })],
+  [3, h(PlannerPage, { festivals: [festival], years: [] })],
   [2, h(PlanningTools, { item: festival, festivals: [] })],
   [1, h(FestivalEditionContent, { item: edition })],
   [1, h(SeasonCalendar, { year: 2027, items: [edition] })],

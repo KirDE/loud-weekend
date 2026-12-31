@@ -1,6 +1,9 @@
+/** `planner` is the parameter of the link that started the connection. A cookie keeps it until the return. */
 export function spotifyPlannerReturn(
+  planner: string,
   outcome: "connected" | "signin" | "unavailable" | "failed",
   base: string,
 ) {
-  return Response.redirect(new URL(`/planner/?spotify=${outcome}`, base));
+  const path = planner === "playlist" ? "/planner/playlist/" : "/planner/";
+  return Response.redirect(new URL(`${path}?spotify=${outcome}`, base));
 }

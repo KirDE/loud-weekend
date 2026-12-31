@@ -8,6 +8,7 @@ import type { Festival } from "@/lib/domain/festival";
 import { artistLabels, namedFavorites } from "@/lib/favorite-artists";
 import { ArtistFavoriteButton, UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
 import { useLanguage } from "./LanguageProvider";
+import { PlannerHeading } from "./PlannerHeading";
 
 type Artist = { slug: string; name: string };
 type Appearance = Pick<
@@ -17,8 +18,6 @@ type Appearance = Pick<
 
 const labels = {
   en: {
-    title: "My artists",
-    plan: "Back to my plan",
     heading: "Current festival appearances",
     search: "Find an artist to save",
     noMatches: "No matching artists.",
@@ -29,8 +28,6 @@ const labels = {
     dates: "No confirmed dates yet",
   },
   de: {
-    title: "Meine Künstler",
-    plan: "Zurück zu meinem Plan",
     heading: "Aktuelle Festivalauftritte",
     search: "Künstler zum Speichern suchen",
     noMatches: "Keine passenden Künstler.",
@@ -41,8 +38,6 @@ const labels = {
     dates: "Termine offen",
   },
   ru: {
-    title: "Мои артисты",
-    plan: "Назад к моему плану",
     heading: "Актуальные выступления на фестивалях",
     search: "Найти артиста для сохранения",
     noMatches: "Нет подходящих артистов.",
@@ -96,15 +91,8 @@ export function FavoriteArtistsPage({
 
   return (
     <div className="plannerPage favoriteArtistsPage">
-      <div className="plannerHero">
-        <div>
-          <Link className="back" href="/planner/">
-            {copy.plan}
-          </Link>
-          <h1>{copy.title}</h1>
-          <UnsavedPlanNotice />
-        </div>
-      </div>
+      <PlannerHeading view="artists" />
+      <UnsavedPlanNotice />
       {planner.ready && (
         <>
           <section className="plannerSection" aria-labelledby="favorite-appearances">

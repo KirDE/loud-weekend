@@ -25,7 +25,10 @@ const planner = {
 async function searchablePage(name, props) {
   const source = await readFile(new URL(`../components/${name}.tsx`, import.meta.url), "utf8");
   const { code } = await transform(source, { loader: "tsx", jsx: "automatic", format: "cjs" });
-  const modules = { "./LocalPlanner": planner };
+  const modules = {
+    "./LocalPlanner": planner,
+    "./PlannerHeading": { PlannerHeading: () => null },
+  };
   for (const [, id] of code.matchAll(/require\("((?:@|\.)\/[^"]+)"\)/g)) {
     const path = id.replace(/^@\//, "../").replace(/^\.\//, "../components/");
     modules[id] ??= { __esModule: true, ...(await import(require.resolve(path))) };

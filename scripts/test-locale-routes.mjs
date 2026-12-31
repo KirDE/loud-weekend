@@ -94,9 +94,9 @@ try {
   await checkLanguages(
     "/planner/",
     {
-      en: "<h1>Your festival plan</h1>",
-      de: "<h1>Dein Festivalplan</h1>",
-      ru: "<h1>Ваш фестивальный план</h1>",
+      en: "<h1>My festival plan</h1>",
+      de: "<h1>Mein Festivalplan</h1>",
+      ru: "<h1>Мой фестивальный план</h1>",
     },
     (html, language) => {
       const calendar = {

@@ -4,10 +4,8 @@ import { chooseLanguage } from "../support/browser-language.mjs";
 for (const width of [320, 375, 390]) {
   test(`lineup builder stays inside the mobile page at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/planner/");
-
-    const heading = page.getByRole("heading", { level: 2, name: "Build your lineup" });
-    await expect(heading).toBeVisible();
+    await page.goto("/planner/playlist/");
+    await expect(page.locator(".playlistFestivalGrid label").first()).toBeVisible();
 
     const geometry = await page.evaluate(() => {
       const grid = document.querySelector(".playlistFestivalGrid");

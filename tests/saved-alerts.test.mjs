@@ -9,13 +9,7 @@ import { PlannerPage } from "../components/PlannerPage.tsx";
 import { alertCatalogue, savedForAlerts } from "../lib/saved-alerts.ts";
 
 function plannerLink(language, alertsAvailable) {
-  const planner = h(PlannerPage, {
-    festivals: [],
-    years: [],
-    catalogueArtists: [],
-    lineups: { artistSlugsByFestival: {}, legacyFavoriteSlugs: {} },
-    alertsAvailable,
-  });
+  const planner = h(PlannerPage, { festivals: [], years: [], alertsAvailable });
   const $ = load(
     renderToStaticMarkup(
       h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, planner)),

@@ -68,6 +68,13 @@ const south = (page) =>
     .filter({ hasText: "Synthetic South" })
     .getByRole("checkbox");
 
+/** Opens another planner page without loading a document, which would drop changes that only this tab keeps. */
+async function openView(page, path) {
+  await page.waitForFunction(() => Object.keys(document.querySelector("title")).length > 0);
+  await page.locator(`.plannerHeading a[href="${path}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
 for (const [locale, copy] of Object.entries(labels)) {
   test(`${locale}: read denial keeps the tab usable and permits a partial backup, not reset`, async ({
     page,
@@ -76,8 +83,10 @@ for (const [locale, copy] of Object.entries(labels)) {
     await chooseLanguage(page, locale);
     await page.goto("/planner/");
     await expect(page.getByText(copy.warning, { exact: false })).toBeVisible();
+    await openView(page, "/planner/playlist/");
     await south(page).click();
     await expect(south(page)).toBeChecked();
+    await openView(page, "/planner/");
     await page.getByRole("button", { name: copy.clear, exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: copy.reset, exact: true })).toBeDisabled();
@@ -96,13 +105,12 @@ test("quota failure preserves the last saved plan and makes in-memory changes ex
   page,
 }) => {
   const errors = await mockStorage(page, "set");
-  await page.goto("/planner/");
+  await page.goto("/planner/playlist/");
   await south(page).click();
   await expect(south(page)).toBeChecked();
   await expect(page.getByText("Changes could not be saved", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => window.originalPlanner())).toEqual(previous);
   await page.reload();
-  await expect(page.getByRole("button", { name: labels.en.clear, exact: true })).toBeEnabled();
   await expect(south(page)).not.toBeChecked();
   expect(await page.evaluate(() => window.originalPlanner())).toEqual(previous);
   expect(errors).toEqual([]);
@@ -222,10 +230,10 @@ test("the messages disappear after a later successful write", async ({ page }) =
   await budget.save.click();
   await expect(budget.status).toContainText(unsavedCopy.en.unsaved);
   await page.evaluate(() => window.freeStorage());
-  await south(page).click();
+  await page.locator(".planList select").selectOption("going");
   await expect(budget.status).toBeEmpty();
   const stored = await page.evaluate(() => window.originalPlanner());
-  expect(stored.attendance).toEqual({ "synthetic-fest": "maybe" });
+  expect(stored.attendance).toEqual({ "synthetic-fest": "going" });
   expect(Object.keys(stored.tripBudgets)).toEqual(["synthetic-fest:2027"]);
   await budget.save.click();
   await expect(budget.status).toHaveText("Estimate saved.");

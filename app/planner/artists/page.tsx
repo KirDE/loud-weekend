@@ -1,15 +1,16 @@
 import { FavoriteArtistsPage } from "@/components/FavoriteArtistsPage";
 import { getCatalog } from "@/lib/catalog/repository";
+import { plannerViews } from "@/lib/planner-views";
 import { requestLanguage } from "@/lib/request-language";
 
 export const dynamic = "force-dynamic";
-const title = { en: "My artists", de: "Meine Künstler", ru: "Мои артисты" };
+const { path, title } = plannerViews.artists;
 
 export async function generateMetadata() {
   return {
     title: title[await requestLanguage()],
     robots: { index: false },
-    alternates: { canonical: "/planner/artists/" },
+    alternates: { canonical: path },
   };
 }
 

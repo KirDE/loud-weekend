@@ -274,7 +274,7 @@ test("an import keeps the selection that this device never had and sends its rem
 
   // A device in sync still sends its own removals, next to a festival from another device.
   await account.write("collections", { playlistFestivals: [alpine, fest, west] });
-  await page.reload();
+  await page.goto("/planner/playlist/");
   const festival = page.getByRole("checkbox", { name: "Synthetic Alpine" });
   await festival.click();
   await expect(festival).not.toBeChecked();
@@ -282,11 +282,13 @@ test("an import keeps the selection that this device never had and sends its rem
   const artist = page.getByRole("checkbox", { name: "Sample Artist", exact: true });
   await artist.click();
   await expect(artist).toBeChecked();
+  await page.goto("/planner/");
   await expectImport([fest, west], others);
-  await page.reload();
+  await page.goto("/planner/playlist/");
   await expect(page.getByRole("checkbox", { name: "Synthetic West" })).toBeChecked();
   await expect(festival).not.toBeChecked();
 
+  await page.goto("/planner/");
   await page.getByRole("button", { name: "Clear local data", exact: true }).click();
   await page.getByRole("button", { name: "Reset local plan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Undo local reset" })).toBeVisible();

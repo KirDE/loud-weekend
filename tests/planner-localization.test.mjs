@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const planner = readFileSync(new URL("../components/PlannerPage.tsx", import.meta.url), "utf8");
+const playlist = readFileSync(
+  new URL("../components/PlaylistBuilder.tsx", import.meta.url),
+  "utf8",
+);
+const headings = readFileSync(new URL("../lib/planner-views.ts", import.meta.url), "utf8");
 const views = readFileSync(new URL("../components/FestivalViews.tsx", import.meta.url), "utf8");
 const map = readFileSync(new URL("../components/FestivalLocationMap.tsx", import.meta.url), "utf8");
 const chrome = readFileSync(new URL("../components/SiteChrome.tsx", import.meta.url), "utf8");
@@ -13,9 +18,9 @@ const language = readFileSync(
 
 test("planner exposes localized EN, DE and RU visible headings and every core control", () => {
   for (const text of [
-    "Your festival plan",
-    "Dein Festivalplan",
-    "Ваш фестивальный план",
+    "My festival plan",
+    "Mein Festivalplan",
+    "Мой фестивальный план",
     "Kalender herunterladen (.ics)",
     "Скачать календарь (.ics)",
     "Teilnahme an",
@@ -25,10 +30,12 @@ test("planner exposes localized EN, DE and RU visible headings and every core co
     "Künstlerliste herunterladen",
     "Скачать список артистов",
   ]) {
-    assert.match(planner, new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.ok(
+      [planner, playlist, headings].some((source) => source.includes(text)),
+      text,
+    );
   }
   assert.match(planner, /const \{ language \} = useLanguage\(\)/);
-  assert.match(planner, /<h1>\{t\.title\}<\/h1>/);
 });
 
 test("planner calendar and map expose localized visible and accessible copy", () => {

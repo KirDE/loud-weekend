@@ -8,7 +8,9 @@ const headings = [
   ["de", "/editions/2027/", "Festivalausgaben 2027"],
   ["en", "/notifications/", "Notification settings"],
   ["en", "/countries/at/", "Festivals in Austria"],
-  ["ru", "/planner/", "Ваш фестивальный план"],
+  ["ru", "/planner/", "Мой фестивальный план"],
+  ["de", "/planner/playlist/", "Meine Festival-Playlist"],
+  ["ru", "/planner/playlist/", "Мой фестивальный плейлист"],
   ["ru", "/submit/", "Предложить фестиваль"],
 ];
 
@@ -44,7 +46,7 @@ for (const [language, path, name] of headings) {
 
 test("lineup builder keeps one-word festival names whole on phones", async ({ page }) => {
   await chooseLanguage(page, "de");
-  await page.goto("/planner/");
+  await page.goto("/planner/playlist/");
   const names = page.locator(".playlistFestivalGrid label span");
   await expect(names.first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
