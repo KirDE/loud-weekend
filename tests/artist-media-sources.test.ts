@@ -101,6 +101,8 @@ test("a German article does not give a revision that waits for its review", asyn
   assert.equal(read("de", [7]), 7);
   // The last reviewed revision can be older than all listed ones.
   assert.equal(read("de", [3]), 3);
+  // Only the time of the next edit is known then. If that was today, the reviewed text can be from today too.
+  assert.equal(read("de", [3], [corrected]), undefined);
   assert.equal(read("de", [9, 7]), 9);
   assert.equal(read("de", []), 9);
   assert.deepEqual([read("en", [7]), read("ru", [7])], [9, 9]);

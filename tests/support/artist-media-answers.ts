@@ -51,7 +51,15 @@ export const articleAnswer = (
           tags,
           ...(reviewed.includes(revid) ? { flagged: { level: 0 } } : {}),
         })),
-        ...(reviewed.length ? { flagged: { stable_revid: reviewed[0] } } : {}),
+        ...(reviewed.length
+          ? {
+              flagged: {
+                stable_revid: reviewed[0],
+                // The first edit after the last reviewed revision.
+                pending_since: revisions.filter(([revid]) => revid > reviewed[0]).at(-1)?.[1],
+              },
+            }
+          : {}),
       },
     ],
   },

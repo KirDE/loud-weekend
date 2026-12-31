@@ -112,7 +112,9 @@ const articleAnswer = z.object({
             }),
           )
           .optional(),
-        flagged: z.object({ stable_revid: z.number() }).optional(),
+        flagged: z
+          .object({ stable_revid: z.number(), pending_since: z.string().optional() })
+          .optional(),
       }),
     ),
   }),
@@ -122,7 +124,7 @@ const articleAnswer = z.object({
  * The newest revision of an article that stood for a day and was not taken back later, so that the page does
  * not copy vandalism. The German Wikipedia hides an edit of a new or unregistered author until somebody has
  * reviewed it, so only the reviewed revisions of a German article count.
- * `null`: this is not an article about the artist. `undefined`: no such revision was listed.
+ * `null`: this is not an article about the artist. `undefined`: no such revision is known.
  */
 export function settledRevision(answer: unknown, language: Language, item: string, now: Date) {
   const [page] = articleAnswer.parse(answer).query.pages;
@@ -130,8 +132,9 @@ export function settledRevision(answer: unknown, language: Language, item: strin
   if (!page || page.missing || wikibase_item !== item || disambiguation !== undefined) return null;
   const review = language === "de" ? page.flagged : undefined;
   const revisions = page.revisions?.filter(({ flagged }) => flagged || !review) ?? [];
-  // Every listed edit waits for its review.
-  if (review && !revisions.length) return { title: page.title, revision: review.stable_revid };
+  // Every listed edit waits for its review. The reviewed revision is older than the first edit that waits.
+  if (review?.pending_since && !revisions.length)
+    revisions.push({ revid: review.stable_revid, timestamp: review.pending_since, tags: [] });
   let replacedAt = now.getTime();
   for (const { revid, timestamp, tags } of revisions) {
     const writtenAt = Date.parse(timestamp);
