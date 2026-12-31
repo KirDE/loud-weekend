@@ -38,7 +38,7 @@ Each festival gets the first outcome that fits:
 | `rejected` | A submission of the festival was rejected. |
 | `belowThreshold` | Wikidata gives fewer than 10,000 visitors. An unknown size does not exclude a festival. |
 | `silent` | The official page names no coming edition. |
-| `unreadable` | `robots.txt` forbids the page, it leads to another site or it gives no usable answer. |
+| `unreadable` | `robots.txt` forbids the page, it leads to another site or it gives no usable answer, for example one that does not fit into a suggestion. |
 | `new` | The official page names a coming edition, so the festival is a new suggestion. |
 | `deferred` | The official page is due, but the run reached a limit. The next run goes on with it. |
 
@@ -51,11 +51,14 @@ the suggestion pending.
 
 ## Limits
 
-- Only one run at a time. A dry run does not wait for another run.
+- Only one run at a time. A dry run does not wait for another run. A run that has lost its lease ends with exit
+  code 1 and `Operational state lease lost`. It keeps the suggestions stored until then and adds no others.
 - At most 20 suggestions wait for a review. A full queue stops the search until somebody decides. The hourly limit of
   the public form counts the suggestions too, so check it before you raise this number.
-- At most 100 official pages in a run, one after the other. Festivals without a check come first, starting with
-  the largest known size. A page without a coming edition is read again after 60 days.
+- At most 100 official pages in a run, one after the other, and no new page after one hour. Festivals without a
+  check come first, starting with the largest known size. A page without a coming edition is read again after 60 days.
+  This counts for its address: a second festival with the same address gets the same outcome, and a corrected address
+  in Wikidata is read in the next run.
 
 ## Wikidata
 

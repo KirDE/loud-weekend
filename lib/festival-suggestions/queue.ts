@@ -64,12 +64,23 @@ export async function readKnownFestivals(tx: Prisma.TransactionClient): Promise<
 export const countWaitingSuggestions = (db: PrismaClient) =>
   db.festivalSubmission.count({ where: { status: "PENDING", submitterHash: suggestionSource } });
 
-/** Put a suggestion into the submission queue, unless somebody has added the festival in the meantime. */
-export function storeFestivalSuggestion(db: PrismaClient, suggestion: FestivalSuggestion) {
+/**
+ * Put a suggestion into the submission queue, unless somebody has added the festival in the meantime. Only the
+ * run that holds the lease may do it: a run counts the waiting suggestions only at its start.
+ */
+export function storeFestivalSuggestion(
+  db: PrismaClient,
+  lease: { key: string; owner: string },
+  suggestion: FestivalSuggestion,
+) {
   const { festival, editionYear } = suggestion;
   const { name, aliases = [], officialUrl } = festival;
   const fingerprint = submissionFingerprint(name, editionYear, officialUrl);
   return db.$transaction(async (tx) => {
+    const held = await tx.$queryRaw<{ key: string }[]>`
+      SELECT key FROM "OperationalState" WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
+      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
+    if (held.length !== 1) throw new Error("Operational state lease lost");
     await lockNewFestivals(tx);
     const known = await readKnownFestivals(tx);
     const found = known.find(sameFestival([name, ...aliases], officialUrl));

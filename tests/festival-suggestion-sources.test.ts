@@ -96,10 +96,11 @@ test("one request asks the query service, and an error names the status", async 
   assert.equal(query.split("SELECT DISTINCT ?festival ?countryCode").length - 1, 7);
 });
 
-test("a festival without Latin letters gets its slug from the official host", () => {
+test("a name without Latin letters or with a slug that is too long leaves it to the host", () => {
   for (const [name, slug] of [
     ["Mötley Open-Air Groß", "motley-open-air-gross"],
     ["Пример 2031", "sample-fest"],
+    ["Groß ".repeat(20).trim(), "sample-fest"],
   ])
     assert.equal(suggestedSlug(name, "https://www.sample-fest.example.test/en/"), slug);
 });
