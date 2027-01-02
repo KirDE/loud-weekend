@@ -25,6 +25,7 @@ export const declineCause = z.enum([
   "outOfScope",
 ]);
 
+const festivalSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,179}$/);
 const reason = z.string().trim().min(8).max(500);
 export const requestDecision = z.discriminatedUnion("decision", [
   z.strictObject({
@@ -32,10 +33,13 @@ export const requestDecision = z.discriminatedUnion("decision", [
     reason,
     evidenceUrl: officialEvidenceUrl,
     /** The festival of the catalogue that the visitor means. Without it the festival is still to be added. */
-    slug: z
-      .string()
-      .regex(/^[a-z0-9][a-z0-9-]{0,179}$/)
-      .optional(),
+    slug: festivalSlug.optional(),
+  }),
+  z.strictObject({
+    /** Not a decision yet: read the announcement of the next edition of a known festival. */
+    decision: z.literal("prepareEdition"),
+    slug: festivalSlug,
+    evidenceUrl: officialEvidenceUrl,
   }),
   z.strictObject({
     decision: z.literal("decline"),
@@ -44,7 +48,7 @@ export const requestDecision = z.discriminatedUnion("decision", [
     evidenceUrl: officialEvidenceUrl.optional(),
   }),
 ]);
-type Decision = z.infer<typeof requestDecision>;
+type Decision = Exclude<z.infer<typeof requestDecision>, { decision: "prepareEdition" }>;
 
 const withAudit = {
   audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },

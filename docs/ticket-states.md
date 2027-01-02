@@ -55,6 +55,21 @@ Regression coverage: `tests/tickets.test.mjs` (EN/DE/RU rendering, filters and J
 and the ticket publication cases in `tests/catalog-publication.e2e.test.ts` against
 a guarded, disposable local database. No production provider calls are required.
 
+## Find a sold-out notice against an offer
+
+A ticket page can keep its price and its buy button after the last ticket. The recipe then goes on reporting
+`available`. [`find-sold-out-notices.ts`](../scripts/find-sold-out-notices.ts) searches the last stored pages of every
+edition with tickets on sale for a sentence that seems to call the whole festival sold out, in 13 languages:
+
+```bash
+maintain scripts/find-sold-out-notices.ts
+```
+
+It only prints the sentences with their pages, and it changes nothing. The
+[import agent](import-conflict-agent.md#remove-the-cause-of-a-case) runs it once a week and reads each sentence on its
+page. Most of them are about one ticket type or an earlier year. If one is true, the agent corrects the recipe, so that
+it reads the new state. `withoutPages` lists the sources without a stored page. Text in pictures is not found.
+
 ## Reviewed ticket categories
 
 An edition can have up to 20 ticket categories (full, standard and day passes, camping, VIP) with their own

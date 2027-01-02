@@ -50,7 +50,7 @@ can also mean a festival with another name, so search for it too.
 | Finding | What to do |
 | --- | --- |
 | The catalogue has the festival and the year | Accept with its `slug`. |
-| The catalogue has the festival, but not the year | Accept without `slug`, then use the [follow-on review](admin-access.md). |
+| The catalogue has the festival, but not the year | [Prepare the next edition](#the-next-edition-of-a-known-festival) first. |
 | The catalogue does not have the festival | Accept without `slug`, then [onboard it](festival-onboarding.md). |
 | The request does not fit | Decline with a `cause`. |
 | A page does not answer, or a tool fails | Decide nothing. The request comes back. |
@@ -67,9 +67,29 @@ operator POST /api/admin/submissions/<reference>/request/ <<<'{
 The causes are `noFestival`, `noOfficialSource`, `editionNotAnnounced`, `editionOver`, `cancelled` and `outOfScope`.
 `reason` is for the audit. It contains no private data of the visitor.
 
+### The next edition of a known festival
+
+The review agent can only publish a next edition when the service itself read its announcement. So name the official
+page. The service reads it and prepares the review:
+
+```bash
+operator POST /api/admin/submissions/<reference>/request/ <<<'{
+  "decision": "prepareEdition", "slug": "sample-fest", "evidenceUrl": "https://sample-fest.example.org/"}'
+```
+
+`review` in the answer has the `reference` of this review, the excerpt with the dates and the `id` of its evidence.
+Check and publish it under the [rules for the review agent](ingestion-persistence.md#what-the-review-agent-may-accept).
+Then accept the request of the visitor with the `slug`. Evidence that is too old is renewed by a repeated call.
+
+If these rules need a person, for example because the festival skips a year, report it and leave the request open.
+
+### A new festival
+
 The onboarding finds the accepted request by the name, the year and the host of the official address. If the visitor
 wrote the name or the address differently, the onboarding stores a submission of its own. Then accept the request once
 more with the `slug` of the new festival. That links it, also while the festival is still hidden.
+
+### Answers
 
 An answer has `status` `completed` or `unchanged`, so a command can be repeated after a lost answer. `refused` has
 one of these reasons:
@@ -77,7 +97,12 @@ one of these reasons:
 | Reason | Meaning |
 | --- | --- |
 | `editionMissing` | The catalogue has no edition of this year under the `slug`. |
-| `followOnReady` | The current edition is over. Open the new one with the follow-on review. |
+| `followOnReady` | The current edition is over, and the new one waits. Use `prepareEdition` to open it. |
+| `notNextEdition` | The festival has no current edition with a source in the year before. |
+| `evidenceSite` | The page is not on the official site of the festival. |
+| `pageUnavailable` | The page did not answer, or its site does not allow the visit. |
+| `editionNotAnnounced` | The page does not name the festival with the dates of this year in one short text. |
+| `reviewRejected` | The same announcement was rejected before. |
 | `alreadyLinked` | The request already belongs to an edition. |
 | `alreadyDeclined` | The request was declined before. |
 

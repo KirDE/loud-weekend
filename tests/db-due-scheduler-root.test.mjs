@@ -160,6 +160,9 @@ test("scheduled tick accepts import event counts with reason codes and nothing e
   for (const [audit, status] of [
     [drained + " import_failed=10", 1],
     [drained + " stage=capture_cleanup import_failed=0" + settled, 1],
+    [drained + " import_failed=10 request_failed=1" + settled, 1],
+    [drained + " import_failed=0 request_failed=2", 6],
+    [drained + " request_failed=1", 6],
     [drained + " import_failed=11", 6],
     [drained + settled, 6],
     [drained + " import_failed=0 import_settled=Private-text:1", 6],

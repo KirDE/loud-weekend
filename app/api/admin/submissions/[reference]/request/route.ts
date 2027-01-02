@@ -7,6 +7,7 @@ import {
   readFestivalRequest,
   requestDecision,
 } from "@/lib/festival-requests/decision";
+import { prepareRequestedEdition } from "@/lib/festival-requests/next-edition";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 type Context = { params: Promise<{ reference: string }> };
@@ -27,7 +28,12 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const input = requestDecision.safeParse(await readAdminBody(request));
     if (!input.success) return error("A decision with its reason and evidence is required", 422);
-    const result = await decideFestivalRequest(db, (await params).reference, input.data, editor.id);
+    const { reference } = await params;
+    const { data } = input;
+    const result =
+      data.decision === "prepareEdition"
+        ? await prepareRequestedEdition(db, reference, data)
+        : await decideFestivalRequest(db, reference, data, editor.id);
     if (!result) return error("No such submission", 404);
     return Response.json(result, { status: result.status === "refused" ? 409 : 200, headers });
   } catch (cause) {
