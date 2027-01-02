@@ -526,6 +526,20 @@ test("the edition facts decision covers its own event and returns only a consist
     [{ ...point, longitude: -181 }],
   ])
     assert.throws(() => inspect(venue(...facts)), JSON.stringify(facts));
+
+  const overview = (...facts) => ({
+    ...venue(...facts),
+    factKind: "overview",
+    evidence: { ...ready.evidence, field: "overview", adapter: "overview-guidance-v1" },
+  });
+  assert.deepEqual(inspect(overview({ summary: description })), overview({ summary: description }));
+  for (const facts of [
+    [{ summary: description }, { summary: description }],
+    [{ summary: { ...description, de: "" } }],
+    [shuttle],
+    [point],
+  ])
+    assert.throws(() => inspect(overview(...facts)), JSON.stringify(facts));
 });
 
 test("the roster decision crosses only the existing exact candidate capability", () => {

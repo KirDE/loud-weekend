@@ -23,6 +23,24 @@ PLAYLIST = "PLsynthetic001"
 VIDEOS = [str(i).zfill(11) for i in range(1, 105)]
 
 
+def song_report(count):
+    return {
+        "slug": "synthetic",
+        "editionYear": 2027,
+        "expectedUrl": f"https://music.youtube.com/playlist?list={PLAYLIST}",
+        "sourceReport": {
+            "playlist_name": "Synthetic festival 2027",
+            "report": [
+                {
+                    "artist": f"Act {start}",
+                    "tracks": [f"Act {start} - Song {i}" for i in range(start, min(start + 5, count))],
+                }
+                for start in range(0, count, 5)
+            ],
+        },
+    }
+
+
 class Provider:
     def __init__(self, creating=False, videos=None):
         self.plan = {
@@ -808,6 +826,66 @@ class YoutubePlanTests(unittest.TestCase):
                 provider.plan, wrong_final, provider.guard, provider.state, provider.progress.append
             )
         self.assertFalse(provider.progress[-1]["complete"])
+
+    def test_large_worker_plan_resumes_full_order_after_quota_without_replaying_insert(self):
+        from playlist_worker_rpc import execute
+
+        source = song_report(1472)
+        original = copy.deepcopy(source)
+        ids = [f"{i:011}" for i in range(1472)]
+        provider = Provider(videos=ids[1:])
+        with (
+            patch("youtube_music_transfer.load_ytmusic", return_value=object()),
+            patch("youtube_music_transfer.search_youtube_track",
+                  side_effect=[{"videoId": video} for video in ids]) as search,
+        ):
+            plan = execute("discover-youtube", source)
+        self.assertEqual(source, original)
+        self.assertEqual(search.call_count, len(ids))
+        self.assertEqual(plan["sourceTracks"], len(ids))
+        self.assertEqual(plan["videoIds"], ids)
+        self.assertEqual([m["title"] for m in plan["matches"]], [f"Song {i}" for i in range(1472)])
+        self.assertEqual([m["videoId"] for m in plan["matches"]], ids)
+        self.assertEqual(plan["artists"], 295)
+        self.assertEqual(plan["eligibleArtists"], 295)
+
+        provider.plan = copy.deepcopy(plan)
+        provider.metadata["snippet"]["description"] = plan["description"]
+        # 2 identity reads + 30 pages + one insert. No budget left for confirmation.
+        with self.assertRaises(QuotaBoundReached):
+            provider.run(quota_limit=82)
+        self.assertEqual(provider.progress[-1], {
+            "verifiedTracks": 0, "totalTracks": len(ids), "quotaUsed": 82, "complete": False,
+        })
+        intent = provider.saved["pendingInsert"]
+        self.assertEqual(intent["beforeIds"], ids[1:])
+        self.assertEqual(intent["expectedIds"], ids)
+        self.assertEqual(provider.run()["tracks"], len(ids))
+        self.assertIsNone(provider.saved["pendingInsert"])
+        self.assertTrue(provider.progress[-1]["complete"])
+        self.assertEqual(provider.writes(), [("POST", "playlistItems")])
+        self.assertEqual(provider.plan, plan)
+
+    def test_large_report_bounds_reject_before_search_or_provider_access(self):
+        source = song_report(5000)
+        ids = [f"{i:011}" for i in range(5000)]
+        videos = iter(ids)
+        plan = discover_plan(source, search=lambda query: {"videoId": next(videos)})
+        self.assertEqual(plan["videoIds"], ids)
+        source["sourceReport"]["report"][-1]["tracks"].append("Act 4995 - Extra")
+        too_many_artists = song_report(1001)
+        too_many_artists["sourceReport"]["report"] = [
+            {"artist": f"Act {i}", "tracks": [f"Act {i} - Song"]} for i in range(1001)
+        ]
+        for invalid in (song_report(0), source, too_many_artists):
+            with self.assertRaisesRegex(ValueError, "Invalid YouTube source report"):
+                discover_plan(invalid, search=lambda query: self.fail("unexpected search"))
+        provider = Provider()
+        for invalid in (ids + ["00000005000"], ids[:-1] + [ids[0]], ids[:-1] + ["invalid"]):
+            provider.plan.update(videoIds=invalid, sourceTracks=len(invalid))
+            with self.assertRaisesRegex(ValueError, "Invalid YouTube video plan"):
+                provider.run()
+        self.assertEqual(provider.calls, [])
 
     def test_discovery_uses_report_order_and_no_mapping_or_credentials(self):
         report = {
