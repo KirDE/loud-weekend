@@ -303,7 +303,8 @@ event](openclaw-lineup-review.md#stored-parser-repair) can also replace a
 withheld verifier for a dated single entry. The server derives the new
 pair authority from the unchanged source contract, not from caller input.
 Selection binds both manifests, the event, the preparation and the exact
-programs. Other verifier changes require administrator review.
+programs. Every other change of a verifier goes through
+[`replaceRecipe`](import-conflict-agent.md#switch-a-corrected-recipe-on).
 A scope approved for manual review can stage an exact change for inspection.
 A mixed roster and dates decision still requires a supported protected
 approval before moving a source that relies on positive manual publication.
@@ -1030,6 +1031,13 @@ wire limit. Submit only public-source captures, not credentials or private data.
   because the importer claims only selected recipes. Use it before `moveSource` or `retireSource`.
   A stale generation returns 409. On an uncertain response, first call
   `selectionReceipt` with the same fields instead of resubmitting the write.
+- `replaceRecipe` takes `sourceId`, a registered `revision` and a short `reason` and replaces the recipe of a
+  source in one step. The service reads the official pages, runs both programs and checks them against the fields,
+  documents and effects that were approved for the previous recipe. Without `decisionSha256` it only returns the
+  facts, the catalogue and the digest of this plan. With that digest it records the source authority of the new pair,
+  selects it and requests its first check. A changed page, catalogue or selection refuses the digest. A lost response
+  is repeated with the same request. Added artists of a complete roster still wait for their signed decision.
+  Use `select` for a source whose approved fields or effects have to change.
 - To expand a verified page roster to a separately approved full festival
   recipe for the same source and edition, include `replacesSelectionAuditId`
   alongside `expectedGeneration`. Use the current selection's `receipt.id`
@@ -1045,7 +1053,7 @@ wire limit. Submit only public-source captures, not credentials or private data.
   retry pause. They preserve the normal schedule. Automatic repairs cannot
   change scope. The audit and receipt digest bind this additional ID,
   so include it when reconciling an uncertain response.
-- When both the parser and verifier need repair, an administrator can use
+- To select a repaired pair for an exact failure and its healthy control, use
   `select` with `reviewedPageRepairCaseId` for either of these existing profiles.
   - A single HTML page with `directEntry` source authority, including an
     approved `entryFetchPath`. The `completeCandidate` verifier must require

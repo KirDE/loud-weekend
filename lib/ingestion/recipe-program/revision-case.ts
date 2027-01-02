@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { editionFactsIn } from "../edition-facts.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import { readRecipeCatalogueContext } from "../recipes/catalogue-context.ts";
@@ -142,7 +143,13 @@ export function revisedAuthority(
 ) {
   const { evidenceAuthority } = authority;
   const { storedVerification } = evidenceAuthority;
-  if (!recipe.verification || !storedVerification) return authority;
+  if (!recipe.verification) return authority;
+  const facts = editionFactsIn(evidenceAuthority);
+  if (facts) {
+    const approved = { ...facts.value, sha256: sha256Text(recipe.verification) };
+    return { ...authority, evidenceAuthority: { ...evidenceAuthority, [facts.kind]: approved } };
+  }
+  if (!storedVerification) return authority;
   const verified = { ...storedVerification, sha256: sha256Text(recipe.verification) };
   const reviewed = { ...verified, reviewLineupChanges: true as const };
   const holdsArtists =

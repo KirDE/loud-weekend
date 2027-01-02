@@ -17,7 +17,7 @@ import {
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
 import { boundCapturedProgramResult, isRecipeProgramSource } from "./protocol.ts";
 import { repairBlocked, repairTransaction, verifyRepairResult } from "./repair-case.ts";
-import { findRegisteredReplacement, registerReplacement } from "./repair-event.ts";
+import { registerReplacement } from "./repair-event.ts";
 import { replacementSourceAuthority, reviewedReplacementAuthority } from "./repair-proposal.ts";
 import { factsMissingFromPages } from "./replacement-facts.ts";
 import {
@@ -30,6 +30,7 @@ import {
   type ProgramRevisionEvent,
 } from "./revision-case.ts";
 import { runStoredProgram } from "./stored-verification.ts";
+import { replacementUnproven } from "./unproven-detail.ts";
 
 /** Stop an agent and a changing page from replacing each other's recipe without end. */
 const MAX_DAILY_REVISIONS = 4;
@@ -167,6 +168,13 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
   const code = (recipe: typeof pair) => recipe.source + "\n" + (recipe.verification ?? "");
   if (writesFactsIntoCode(result.value, code(draft.recipe), code(pair)))
     return repairBlocked("factsWrittenIntoCode");
+  const registered = await registerReplacement(db, sourceId, draft, source, verification);
+  const { revision } = registered;
+  // These limits belong to this event. The reviewer can decide the registered pair with replaceRecipe.
+  const undecided = (reason: string, fields: string[] = []) => ({
+    ...repairBlocked(reason),
+    detail: [...fields, `revision ${revision} is registered for replaceRecipe`].join(", "),
+  });
   // Only an already reviewed pair may fill missing optional admission on a held page sequence.
   const prior = candidateFacts(
     capture.programResult.status === "parsed" && capture.programResult.value,
@@ -189,24 +197,19 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
       !prior.hasWarnings ||
       hasWarnings)
   )
-    return repairBlocked("admissionClaimUnproven");
+    return undecided("admissionClaimUnproven");
 
   const missing =
     command.verification === undefined
       ? []
       : factsMissingFromPages(result.value, input.documents, draft.binding, baseline);
-  if (missing.length) return { ...repairBlocked("factsNotOnPage"), detail: missing.join(", ") };
-
-  const register = needsAdmissionReview ? findRegisteredReplacement : registerReplacement;
-  const registered = await register(db, sourceId, draft, source, verification);
-  if (!registered) return repairBlocked("admissionClaimUnproven");
-  const { revision } = registered;
+  if (missing.length) return undecided("factsNotOnPage", missing);
   const replacement = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
   const scope = revisedAuthority(current, replacement);
   const checked = verifyRepairResult(replacement, { ...capture, baseline }, result, scope, proof);
   if (checked.status !== "verified")
     return {
-      ...repairBlocked("replacementUnproven"),
+      ...replacementUnproven(result.value, proof, scope),
       ...("reason" in checked && { failure: checked.reason }),
     };
 
@@ -238,7 +241,7 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
         replacement,
         locked.scopeApproval,
       );
-      if (!approval || approval.actorId === actorId) return repairBlocked("admissionClaimUnproven");
+      if (!approval || approval.actorId === actorId) return undecided("admissionClaimUnproven");
       authorityAuditId = approval.id;
     } else {
       authorityAuditId = await replacementSourceAuthority(
