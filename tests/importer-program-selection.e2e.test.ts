@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import {
   claimNextDueSource,
@@ -73,7 +73,8 @@ import {
   datedLineupFixtureRecipe,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
-import { databaseOf, type Database } from "../lib/database.ts";
+import type { Database } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

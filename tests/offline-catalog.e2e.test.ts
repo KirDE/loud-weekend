@@ -1,7 +1,6 @@
-import { within } from "../lib/transaction-bridge.ts";
+import { within } from "./support/transaction-bridge.ts";
 import { watchStatements } from "./support/shared-connection.ts";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";

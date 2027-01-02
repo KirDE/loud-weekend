@@ -1,11 +1,11 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { adminSnapshot } from "../lib/admin-store.ts";
 import { readFreshnessEvidence } from "../lib/catalog/freshness.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
 import { markDeprecatedSources } from "../lib/ingestion/lease.ts";
 import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";

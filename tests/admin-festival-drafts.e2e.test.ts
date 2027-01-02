@@ -1,11 +1,11 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Prisma } from "@prisma/client";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { festivalMusicEvent } from "../lib/seo.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

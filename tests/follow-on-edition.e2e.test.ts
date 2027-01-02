@@ -1,4 +1,5 @@
-import { databaseOf, database } from "../lib/database.ts";
+import { database } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -9,7 +10,7 @@ import { decideSubmission } from "../lib/admin-store.ts";
 import { issueCalendarKey, readCalendarFeed } from "../lib/calendar-subscription.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
 import { prepareRequestedEdition } from "../lib/festival-requests/next-edition.ts";
 import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";

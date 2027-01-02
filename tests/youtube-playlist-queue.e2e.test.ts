@@ -7,8 +7,7 @@ import {
   stageYoutubePlan,
   youtubeProviderState,
 } from "../lib/catalog/youtube-playlist-queue.ts";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
   leasePlaylistJob,

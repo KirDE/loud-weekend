@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { adminSnapshot } from "../lib/admin-store.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { claimNextDueSource } from "../lib/ingestion/lease.ts";
 import { RECIPE_WORKER_LABEL } from "../lib/ingestion/recipes/capture-store.ts";
 import {
@@ -17,7 +17,7 @@ import { listSourceHealth, readSourceDetail } from "../lib/ingestion/source-deta
 import { selectArchiveProgram } from "./support/archive-program.ts";
 import { createCheckedSource } from "./support/checked-source.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

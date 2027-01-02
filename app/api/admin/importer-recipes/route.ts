@@ -19,7 +19,6 @@ import {
   replaceRecipeInput,
   replaceSourceRecipe,
 } from "@/lib/ingestion/recipe-program/source-replacement";
-import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -114,7 +113,7 @@ import {
   sourceMaintenanceInput,
 } from "@/lib/ingestion/source-maintenance";
 import { database } from "@/lib/database";
-import { isDuplicate } from "@/lib/database-errors";
+import { isDuplicate, isWriteConflict } from "@/lib/database-errors";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const previewCaptures = z.union([
@@ -583,7 +582,7 @@ function decision(result: { status: string }) {
 
 /** Quote only errors with fixed sentences. Other messages can contain captures or stored values. */
 function refusalDetail(error: unknown) {
-  if (isPrismaSerializationConflict(error))
+  if (isWriteConflict(error))
     return "A concurrent change stopped this request. Check the current state and repeat it";
   return error instanceof RecipeSelectionConflictError ||
     error instanceof RecipeSelectionInputError ||
@@ -622,7 +621,7 @@ export async function POST(request: Request) {
     if (
       error instanceof RecipeNotApplicableError ||
       error instanceof RecipeSelectionConflictError ||
-      isPrismaSerializationConflict(error) ||
+      isWriteConflict(error) ||
       isDuplicate(error)
     ) {
       return reply(

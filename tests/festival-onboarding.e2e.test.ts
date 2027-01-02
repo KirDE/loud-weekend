@@ -1,4 +1,5 @@
-import { database, databaseOf, type Database } from "../lib/database.ts";
+import { database, type Database } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -9,7 +10,7 @@ import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { isPublicEdition } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
 import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";

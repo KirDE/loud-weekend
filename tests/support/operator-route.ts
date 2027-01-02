@@ -7,7 +7,7 @@ import {
   OPERATOR_SESSION_MS,
   operatorTokenHash,
 } from "../../lib/admin-operator-identity.ts";
-import { db } from "../../lib/db.ts";
+import { db } from "./db.ts";
 import { newSessionToken } from "../../lib/session-token.ts";
 import { callRoute, origin } from "./site-client.ts";
 

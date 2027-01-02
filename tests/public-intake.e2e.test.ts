@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import test from "node:test";
 import { POST as submit } from "../app/api/submissions/route.ts";
 import { POST as countView } from "../app/api/analytics/page-view/route.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { plainPages } from "../lib/page-view-path.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

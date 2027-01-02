@@ -1,9 +1,8 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

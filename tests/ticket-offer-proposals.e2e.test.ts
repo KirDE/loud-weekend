@@ -1,9 +1,8 @@
-import { databaseOf } from "../lib/database.ts";
 import sitemap from "../app/sitemap.ts";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { withRefusedInserts } from "./support/refused-inserts.ts";

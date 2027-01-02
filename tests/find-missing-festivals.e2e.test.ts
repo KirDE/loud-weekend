@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import { database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { FestivalSubmissionStatus } from "@prisma/client";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { readLastFestivalSearch } from "../lib/festival-suggestions/last-search.ts";
 import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";
 import {

@@ -1,8 +1,9 @@
-import { database, databaseOf } from "../lib/database.ts";
+import { database } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import {
   publishLockedProgramCandidate,
   publishReviewedRosterAdditions,
@@ -17,7 +18,7 @@ import { catalogSeed } from "./support/catalog.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
-import { within } from "../lib/transaction-bridge.ts";
+import { within } from "./support/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const sourceCommit = "initial-playlist-test";

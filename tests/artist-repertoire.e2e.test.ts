@@ -1,4 +1,3 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -13,7 +12,7 @@ import { publishSpotifyCheckpoint } from "../lib/catalog/spotify-playlist-checkp
 import { repertoireBindingKey, trackPolicyKey } from "../lib/catalog/spotify-repertoire.ts";
 import { publishYoutubeCheckpoint } from "../lib/catalog/youtube-playlist-checkpoint.ts";
 import { validateYoutubePlan, type YoutubePlan } from "../lib/catalog/youtube-playlist-queue.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";
 

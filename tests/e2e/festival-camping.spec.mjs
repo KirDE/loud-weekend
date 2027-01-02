@@ -1,7 +1,6 @@
-import { databaseOf } from "../../lib/database.ts";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "../support/prisma-client.mjs";
 import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { editionKey } from "../../lib/catalog/freshness.ts";
 import { readSitemapPublications } from "../../lib/catalog/sitemap-publications.ts";

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
@@ -28,7 +28,7 @@ import {
   datedLineupProgram,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

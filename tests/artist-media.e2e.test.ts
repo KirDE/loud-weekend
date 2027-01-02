@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -10,7 +10,7 @@ import { withholdArtistMedia } from "../lib/catalog/artist-media-publication.ts"
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { scalePicture } from "../lib/catalog/wikimedia-requests.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { musicBrainzAnswer, spotifyIdOf, wikidataAnswer } from "./support/artist-link-answers.ts";
 import {
   articleAnswer,

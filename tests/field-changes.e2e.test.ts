@@ -1,10 +1,9 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { readFieldChanges } from "../lib/catalog/field-changes.ts";
 import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";

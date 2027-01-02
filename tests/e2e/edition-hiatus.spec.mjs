@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { randomBytes, createHash } from "node:crypto";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "../support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { storeEditionLifecycle } from "../support/stored-proposals.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";

@@ -4,7 +4,7 @@ import { createPostgresControlClient } from "@prisma/orm-postgres/control";
 import { contractFromJson } from "@prisma/orm-postgres/static";
 import emitted from "../lib/contract/contract.json" with { type: "json" };
 import { closeDatabase, contract, database } from "../lib/database.ts";
-import { connectionUrl } from "../lib/prisma-client.mjs";
+import { connectionUrl } from "../lib/database-pool.ts";
 
 // Brings the database to the contract, like `prisma db migrate`. The release does not contain that command, because
 // its package brings more than 300 MB that the server never uses.

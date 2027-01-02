@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -11,7 +11,7 @@ import {
 import { inventoryMediaType } from "../lib/ingestion/recipes/inventory-document.ts";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";

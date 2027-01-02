@@ -4,7 +4,7 @@ import test from "node:test";
 import type { AdminChangeStatus, FestivalSubmissionStatus } from "@prisma/client";
 import type { AdminChangeView } from "../lib/admin-queue.ts";
 import * as store from "../lib/admin-store.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "../support/prisma-client.mjs";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { storeEditionLifecycle } from "../support/stored-proposals.ts";

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { Prisma } from "@prisma/client";
 import { storeEditionLifecycle, storeTicketOffers } from "./support/stored-proposals.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 
@@ -11,9 +10,9 @@ const admin = { id: "admin", email: "admin@example.test", role: "ADMIN" };
 const festival = { slug: "fixture-festival", officialUrl: "https://festival.example.test/" };
 const edition = { id: "edition", year: 2031, recordState: "CURRENT", festival };
 const secret = "postgresql://radar:secret@db.example.test/radar";
-const databaseError = new Prisma.PrismaClientKnownRequestError(`Invalid invocation\n${secret}`, {
-  code: "P1001",
-  clientVersion: "fixture",
+const databaseError = Object.assign(new Error(`Invalid invocation\n${secret}`), {
+  name: "SqlQueryError",
+  sqlState: "57P01",
 });
 const fail = async () => {
   throw databaseError;
@@ -68,7 +67,7 @@ function assertLogged(logged, operation, cause = databaseError) {
   assert.equal(event, "admin_request_failed");
   assert.deepEqual(
     [detail.operation, detail.reason, detail.code],
-    [operation, cause.name, cause.code],
+    [operation, cause.name, cause.code ?? cause.sqlState],
   );
   assert.doesNotMatch(JSON.stringify(detail), /secret|Invalid invocation|proof/);
 }

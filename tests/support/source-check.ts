@@ -1,4 +1,4 @@
-import { databaseOf } from "../../lib/database.ts";
+import { databaseOf } from "./prisma-client.mjs";
 import type { PrismaClient } from "@prisma/client";
 import { readFreshnessEvidence } from "../../lib/catalog/freshness.ts";
 import { missingFactDiagnostics } from "../../lib/ingestion/missing-facts.ts";

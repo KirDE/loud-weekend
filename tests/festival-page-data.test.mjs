@@ -60,7 +60,6 @@ async function openRoute([route, params]) {
   const props = {};
   const content = () => null;
   const stubs = {
-    "@/lib/db": { db: {} },
     "@/lib/request-language": { requestLanguage: async () => "en" },
     "@/lib/catalog/repository": {
       getCatalog: async (options = {}) => {

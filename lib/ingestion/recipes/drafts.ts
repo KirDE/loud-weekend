@@ -1,7 +1,7 @@
 import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
 import { hiddenEditionField } from "../../catalog/new-edition.ts";
 import type { Database, DatabaseReader } from "../../database.ts";
-import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
+import { isWriteConflict } from "../../database-errors.ts";
 import { sha256Text, type Capture } from "./capture.ts";
 import {
   programCaptureInput,
@@ -345,7 +345,7 @@ export function recordRecipeSourceAuthority(
       { isolationLevel: "Serializable" },
     );
   return record().catch((error: unknown) => {
-    if (!isPrismaSerializationConflict(error)) throw error;
+    if (!isWriteConflict(error)) throw error;
     return record();
   });
 }

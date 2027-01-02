@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { auditEntryView } from "../lib/admin.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { callRoute, origin } from "./support/site-client.ts";
 

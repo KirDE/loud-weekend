@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   catalogueContextMatches,
@@ -11,7 +11,7 @@ import {
 import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
 import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

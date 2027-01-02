@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
 import type { LinkAnswer } from "../lib/catalog/artist-link-check.ts";
 import { runArtistLinks } from "../lib/catalog/artist-link-job.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { writeCanonicalSpotifyIdentity } from "../lib/catalog/spotify-identity-publication.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { musicBrainzAnswer, spotifyIdOf, wikidataAnswer } from "./support/artist-link-answers.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

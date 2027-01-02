@@ -1,8 +1,7 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { joinedArtistPath, readArtistPage } from "../lib/artist-page.ts";
 import { setlistKey } from "../lib/catalog/artist-setlists.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";

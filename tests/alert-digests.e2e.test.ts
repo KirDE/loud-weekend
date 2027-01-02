@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { NotificationFrequency } from "@prisma/client";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";

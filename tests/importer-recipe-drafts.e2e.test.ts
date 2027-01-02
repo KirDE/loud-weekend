@@ -60,33 +60,21 @@ import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts
 import { withRefusedInserts } from "./support/refused-inserts.ts";
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
-import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { selectArchiveProgram } from "./support/archive-program.ts";
 import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { programTarget, selectProgram } from "./support/program-selection.ts";
 import { datedLineupFixtureRecipe } from "./support/recipe-lineup-cards.ts";
-import { databaseOf, type Database } from "../lib/database.ts";
-import { within } from "../lib/transaction-bridge.ts";
+import type { Database } from "../lib/database.ts";
+import { isWriteConflict } from "../lib/database-errors.ts";
+import { within } from "./support/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The immutable fixture is the last suite before CI discards its disposable database.
 const db = createPrismaClient();
 test.after(() => db.$disconnect());
-
-test("serialization conflict classification handles both Prisma and raw PostgreSQL errors", () => {
-  const requestError = (code: string, meta?: Record<string, unknown>) =>
-    new Prisma.PrismaClientKnownRequestError("fixture", { code, meta, clientVersion: "fixture" });
-  assert.equal(isPrismaSerializationConflict(requestError("P2034")), true);
-  assert.equal(isPrismaSerializationConflict(requestError("P2010", { code: "40001" })), true);
-  const wrapped = (originalCode: string) =>
-    requestError("P2010", { driverAdapterError: { cause: { originalCode } } });
-  assert.equal(isPrismaSerializationConflict(wrapped("40001")), true);
-  assert.equal(isPrismaSerializationConflict(wrapped("42P01")), false);
-  assert.equal(isPrismaSerializationConflict(new Error("serialization failure")), false);
-});
 
 type Draft = Parameters<typeof selectProgram>[2];
 
@@ -486,8 +474,7 @@ test("drafts pin independent immutable component revisions through a rollback", 
   const loser = raced.find((result) => result.status === "rejected");
   assert.ok(loser?.status === "rejected");
   assert.ok(
-    isPrismaSerializationConflict(loser.reason) ||
-      /already identifies different/i.test(loser.reason.message),
+    isWriteConflict(loser.reason) || /already identifies different/i.test(loser.reason.message),
     String(loser.reason),
   );
 
@@ -2132,7 +2119,7 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   assert.equal(reads, 2);
   assert.equal(writes.filter(({ status }) => status === "fulfilled").length, 1);
   const lost = writes.findIndex(({ status }) => status === "rejected") as 0 | 1;
-  assert(isPrismaSerializationConflict((writes[lost] as PromiseRejectedResult).reason));
+  assert(isWriteConflict((writes[lost] as PromiseRejectedResult).reason));
   await assert.rejects(write(lost), /capture storage quota/i);
 
   // The due worker keeps the failure history, waits and lets the next source run.
@@ -2342,7 +2329,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   );
   for (const result of concurrent) {
     if (result.status === "fulfilled") assert.deepEqual(result.value, first);
-    else assert(isPrismaSerializationConflict(result.reason));
+    else assert(isWriteConflict(result.reason));
   }
   assert.deepEqual(await rejectRecipeReview(databaseOf(db), input), first);
   const { lease, pin } = claim;
@@ -2513,7 +2500,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   assert(concurrentDecisions.some((result) => result.status === "fulfilled"));
   for (const result of concurrentDecisions) {
     if (result.status === "fulfilled") assert.deepEqual(result.value, closed);
-    else assert(isPrismaSerializationConflict(result.reason));
+    else assert(isWriteConflict(result.reason));
   }
   assert(closed.status === "superseded");
   assert.deepEqual(await db.ingestionCandidate.findUniqueOrThrow({ where: staleWhere }), {

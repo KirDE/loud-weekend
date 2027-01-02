@@ -1,5 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -135,15 +134,12 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
         "--experimental-strip-types",
         "--input-type=module",
         "-e",
-        `import { databaseOf } from "./lib/database.ts";
-        import { createPrismaClient } from "./lib/prisma-client.mjs";
+        `import { closeDatabase, database } from "./lib/database.ts";
         import { claimOperationalState } from "./lib/catalog/operational-state.ts";
         import { publishArtistEnrichment } from "./lib/catalog/artist-enrichment-publication.ts";
-        const db = createPrismaClient();
-        const database = databaseOf(db);
         const lease = await claimOperationalState(database, "artist-enrichment");
         try { await publishArtistEnrichment(database, lease); }
-        finally { await lease.release(); await db.$disconnect(); }`,
+        finally { await lease.release(); await closeDatabase(); }`,
       ],
       {
         cwd: process.cwd(),

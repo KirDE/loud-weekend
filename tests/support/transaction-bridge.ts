@@ -1,14 +1,14 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import postgres from "@prisma/orm-postgres/runtime";
-import { contract, databaseOf, type Database } from "./database.ts";
-import { openConnections } from "./prisma-client.mjs";
+import { contract, type Database } from "../../lib/database.ts";
+import { databaseOf, openConnections } from "./prisma-client.mjs";
 
 /** Exported for a test that replaces the whole database. */
 export const bridges = new WeakMap<Prisma.TransactionClient, Promise<Database>>();
 
 /**
- * Prisma 8 inside an open transaction of version 7, so that a function can move before the callers that own its
- * transaction (#1524). It goes away with the last of them.
+ * Prisma 8 inside an open transaction of version 7, for a test that changes its fixtures and calls the application
+ * in one transaction (#1524).
  */
 export function within(transaction: Prisma.TransactionClient): Promise<Database> {
   const known = bridges.get(transaction);

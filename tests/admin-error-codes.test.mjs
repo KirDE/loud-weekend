@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { Prisma } from "@prisma/client";
 import { storedRows } from "./support/stored-rows.mjs";
 
 // The real routes and the real store run. Only the session and the database are replaced.
@@ -147,10 +146,8 @@ function failDatabase(t, cause) {
 test("an unexpected error returns a general 500 and is logged once without its message", async (t) => {
   const secret = "postgresql://radar:secret@db.example.test/radar";
   const message = `Invalid invocation in /srv/app/lib/admin-store.ts:1\n${secret}\n${editor.email}`;
-  failDatabase(
-    t,
-    new Prisma.PrismaClientKnownRequestError(message, { code: "P1001", clientVersion: "fixture" }),
-  );
+  const name = "SqlQueryError";
+  failDatabase(t, Object.assign(new Error(message), { name, sqlState: "57P01" }));
   for (const request of everyRoute) {
     const logged = t.mock.method(console, "error", () => {});
     const { status, body } = await send(...request);
@@ -159,8 +156,8 @@ test("an unexpected error returns a general 500 and is logged once without its m
     assert.equal(logged.mock.callCount(), 1);
     const [event, detail] = logged.mock.calls[0].arguments;
     assert.equal(event, "admin_request_failed");
-    assert.equal(detail.reason, "PrismaClientKnownRequestError");
-    assert.equal(detail.code, "P1001");
+    assert.equal(detail.reason, name);
+    assert.equal(detail.code, "57P01");
     assert.match(detail.stack, /admin-error-codes/);
     assert.doesNotMatch(JSON.stringify(detail), /secret|editor@example|Invalid invocation/);
     logged.mock.restore();
@@ -168,16 +165,10 @@ test("an unexpected error returns a general 500 and is logged once without its m
 });
 
 test("a transaction that lost against another editor is a conflict", async (t) => {
-  const commit = Object.assign(new Error("TransactionWriteConflict"), {
-    name: "DriverAdapterError",
-    cause: { originalCode: "40001" },
-  });
-  const query = new Prisma.PrismaClientKnownRequestError("write conflict", {
-    code: "P2034",
-    clientVersion: "fixture",
-  });
+  const query = Object.assign(new Error("write conflict"), { sqlState: "40001" });
+  const commit = new Error("commit failed", { cause: query });
   for (const cause of [commit, query])
-    await t.test(cause.name, async (t) => {
+    await t.test(cause.message, async (t) => {
       const logged = t.mock.method(console, "error", () => {});
       failDatabase(t, cause);
       for (const request of everyRoute) {

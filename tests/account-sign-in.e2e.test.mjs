@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { LANGUAGE_KEY } from "../lib/language-preference.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import "./support/mock-google-oidc.mjs";

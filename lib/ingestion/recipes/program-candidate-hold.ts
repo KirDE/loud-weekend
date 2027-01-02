@@ -2,7 +2,7 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Database } from "../../database.ts";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
-import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
+import { isWriteConflict } from "../../database-errors.ts";
 import { jsonDigest } from "./json-digest.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
 import {
@@ -214,7 +214,7 @@ export async function reviewProgramCandidateHold(
         },
       );
     } catch (error) {
-      if (retries >= 2 || !isPrismaSerializationConflict(error)) throw error;
+      if (retries >= 2 || !isWriteConflict(error)) throw error;
     }
   }
 }

@@ -334,7 +334,7 @@ service unit, its launcher `run-web-release` and the three web server files. If 
 web server file had changed, the web server reads the earlier one again.
 
 Quality runs the actual image with a disposable PostgreSQL database and checks a
-repeat migration, the Prisma adapter, Python dependencies and exact-commit
+repeat migration, the Prisma client, Python dependencies and exact-commit
 HTTP health. For rollout, check the exact main-push run and public
 `/api/health/deployment/`; on the host inspect `loudweekend-web` and compare
 its image revision to the deployed commit. Do not use manual workflow dispatch

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { randomUUID } from "node:crypto";
-import { db } from "../lib/db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { db } from "./support/db.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import { normalizePostalCode, searchOrigins } from "../lib/origin-gazetteer.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

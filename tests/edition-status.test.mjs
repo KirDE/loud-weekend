@@ -72,7 +72,6 @@ function loadPage(
   { editionPlaylists = {}, readFailures = async () => ({}) } = {},
 ) {
   const module = { exports: {} };
-  const db = {};
   const database = {};
   const dependencies = {
     "react/jsx-runtime": require("react/jsx-runtime"),
@@ -145,7 +144,6 @@ function loadPage(
     "@/components/EditionHistory": { EditionHistory },
     "@/components/StructuredData": { StructuredData },
     "@/lib/catalog/seasons": { parseSeasonYear, publicSeasonEditions },
-    "@/lib/db": { db },
     "@/lib/database": { database },
     "@/lib/catalog/public-history": {
       readEditionHistory: async (client, slug, year, officialUrl) => {

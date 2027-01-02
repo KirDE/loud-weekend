@@ -5,7 +5,7 @@ import http from "node:http";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { callRoute, signedInClient, SiteClient } from "./support/site-client.ts";

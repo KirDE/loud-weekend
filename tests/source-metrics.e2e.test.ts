@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";
@@ -27,7 +27,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { selectProgram } from "./support/program-selection.ts";
 import { sourceCheckedAt } from "./support/source-check.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const sourceIds: string[] = [];

@@ -1,9 +1,8 @@
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { listConfiguredSources } from "../lib/sources/repository.ts";
-import { databaseOf } from "../lib/database.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const slug = "synthetic-source";

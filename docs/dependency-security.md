@@ -1,7 +1,7 @@
 # Dependency security maintenance
 
-The Prisma CLI, client and PostgreSQL adapter share one pinned version; see the
-[Prisma 7 release contract](../README.md#prisma-7-release-contract). npm overrides in
+The packages of Prisma 8 move together, and so do those of Prisma 7, which only tests use; see
+[Prisma](../README.md#prisma). npm overrides in
 `package.json` keep a patched `effect` under `@prisma/config` 7, and patched `mysql2` and `tar`
 versions under the Prisma CLI.
 Remove an override after upstream requests a patched version directly.

@@ -3,7 +3,7 @@ import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 // @ts-expect-error The library that web-push encrypts with has no types.
 import ece from "http_ece";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { dispatchDue, maxSubscriptions } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { watchStatements } from "./support/shared-connection.ts";

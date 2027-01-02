@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { databaseOf } from "../../lib/database.ts";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "../support/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";
 

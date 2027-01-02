@@ -324,7 +324,6 @@ exec 7<"$provider_lock_dir/refresh-spotify.lock"
 flock -w 600 7 || { echo 'Spotify operation still active' >&2; exit 5; }
 exec 6<"$provider_lock_dir/refresh-youtube_music.lock"
 flock -w 600 6 || { echo 'YouTube operation still active' >&2; exit 5; }
-"$release/.runtime/node" node_modules/@prisma/prisma7/build/prisma7.js generate
 run_in_release=(docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL
   --security-opt=no-new-privileges --env DATABASE_URL "$container_image" /app/.runtime/node)
 "${run_in_release[@]}" scripts/migrate-database.ts

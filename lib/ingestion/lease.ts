@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { param } from "@prisma/orm-postgres/runtime";
 import { timestamp, type Database, type DatabaseReader } from "../database.ts";
-import { isPrismaSerializationConflict } from "../prisma-errors.ts";
+import { isWriteConflict } from "../database-errors.ts";
 import { readActiveStoredRecipe } from "./recipes/active-recipe.ts";
 import { RECIPE_WORKER_LABEL } from "./recipes/capture-store.ts";
 import { programCatalogueVersion, type ProgramAuthority } from "./recipes/program-selection.ts";
@@ -83,7 +83,7 @@ async function claimInSnapshot<T>(database: Database, claim: (tx: DatabaseReader
   } catch (error) {
     // A concurrent claim or activation may have replaced a row after the snapshot.
     // Retry an aborted transaction once, with a new snapshot, not an uncertain write.
-    if (!isPrismaSerializationConflict(error)) throw error;
+    if (!isWriteConflict(error)) throw error;
     return database.transaction(claim, { isolationLevel: "RepeatableRead" });
   }
 }

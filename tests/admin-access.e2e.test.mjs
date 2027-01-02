@@ -7,7 +7,7 @@ import {
   OPERATOR_ID,
   operatorTokenHash,
 } from "../lib/admin-operator-identity.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { adminClient, callRoute, operatorClient, SiteClient } from "./support/site-client.ts";

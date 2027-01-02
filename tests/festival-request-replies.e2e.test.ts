@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
 import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { replyAddressDays, sendRequestReplies } from "../lib/festival-requests/replies.ts";

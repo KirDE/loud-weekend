@@ -3,7 +3,7 @@ import { publishLockedProgramCandidate } from "../../lib/catalog/publication.ts"
 import type { PublishedNotificationEvent } from "../../lib/ingestion/notification-events.ts";
 import { createIngestionRun, recordIngestionCandidate } from "../../lib/ingestion/repository.ts";
 import type { IngestionResult } from "../../lib/ingestion/types.ts";
-import { within } from "../../lib/transaction-bridge.ts";
+import { within } from "./transaction-bridge.ts";
 
 /** Persist a result as the due worker does, under a stored recipe with one entry page. */
 export async function stageCandidate(
