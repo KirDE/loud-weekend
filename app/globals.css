@@ -377,6 +377,11 @@ details[open] > summary::before {
   border: var(--border);
 }
 
+.notificationForm > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .notificationGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;

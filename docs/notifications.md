@@ -14,6 +14,13 @@ A preference stored with an exact `slug:year` applies to that edition only. An e
 of one user match an event on the same channel, the narrowest scope (edition, festival, all festivals) sets the
 delivery frequency and only one delivery is queued. A disabled preference does not mute a wider enabled one.
 
+An alert for Telegram or browser push can be saved before a chat or browser is connected, for example on a computer for
+the browser of a phone. Nothing is delivered until then. Every form in the settings starts with the first connected
+channel, or else with the first one that can be used. If the chosen channel is not connected, the form and the result
+of saving say so and link to **Channel enrollment**. The list says it at each alert that delivers nothing. A channel
+without a configured provider is named as not available, in the forms and next to its disabled button, and the page
+asks for no email verification that cannot be sent.
+
 Before contacting the provider, the dispatcher checks again that an enabled matching preference, active since
 before the event, still exists. Otherwise the queued delivery becomes `SKIPPED` and its change is left out of the
 message. Nothing is sent when no change remains. The user's own channel test needs no preference.

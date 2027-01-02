@@ -71,7 +71,8 @@ test("canonical event values persist and authenticated mobile layout does not ov
   for (const [index, eventType] of events.entries()) {
     await eventSelect.selectOption(eventType);
     await scopeSelect.selectOption(index % 2 ? scopeOptions[0] : "");
-    await channelSelect.selectOption(["EMAIL", "TELEGRAM", "WEB_PUSH"][index % 3]);
+    const channel = ["EMAIL", "TELEGRAM", "WEB_PUSH"][index % 3];
+    await channelSelect.selectOption(channel);
     await frequencySelect.selectOption(["IMMEDIATE", "DAILY", "WEEKLY"][index % 3]);
     const responsePromise = page.waitForResponse(
       (response) =>
@@ -83,7 +84,9 @@ test("canonical event values persist and authenticated mobile layout does not ov
     const response = await responsePromise;
     expect(response.status(), `${eventType} should be accepted by the API`).toBe(200);
     expect((await response.json()).preference.eventType).toBe(eventType);
-    await expect(page.getByRole("status")).toHaveText("Saved.");
+    await expect(page.getByRole("status")).toHaveText(
+      channel === "EMAIL" ? "Saved." : /^Saved\. This channel is not connected\./,
+    );
   }
 
   const persisted = await (await page.request.get("/api/notifications/preferences")).json();
@@ -319,7 +322,7 @@ test("a Telegram chat is connected through the bot link in EN/DE/RU", async ({ p
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     return answer;
   };
-  const chats = page.locator(".channelRow").filter({ hasText: "chat …" });
+  const chats = page.locator(".channelRow").filter({ hasText: /…\d{4}/ });
   const status = page.locator(".notificationMessage");
   for (const [index, [lang, connect, open, connected, enabled]] of [
     ["en", "Connect Telegram", "Open the bot in Telegram", "Telegram is connected.", "Enabled"],
@@ -348,7 +351,7 @@ test("a Telegram chat is connected through the bot link in EN/DE/RU", async ({ p
 
     expect(await startBot(link, 70_010 + index)).toMatch(/^This chat is connected/);
     await expect(chats).toHaveCount(1);
-    await expect(chats).toContainText(`chat …001${index} · ${enabled}`);
+    await expect(chats).toContainText(`…001${index} · ${enabled}`);
     await expect(link).toHaveCount(0);
     await expect(status).toHaveText(connected);
     await expect(button).toBeFocused();
@@ -363,7 +366,7 @@ test("a Telegram chat is connected through the bot link in EN/DE/RU", async ({ p
 
   // A used link stays away after its chat is deleted.
   await startBot(link, 70_013);
-  await expect(chats).toContainText("chat …0013");
+  await expect(chats).toContainText("чат …0013");
   await chats.getByRole("button", { name: "Удалить" }).click();
   await expect(chats).toHaveCount(0);
   await expect(link).toHaveCount(0);
@@ -415,4 +418,89 @@ test("push is enabled only after permission, and an old key is replaced", async 
   }
   const user = { email };
   expect(await db.notificationSubscription.count({ where: { user, channel: "WEB_PUSH" } })).toBe(1);
+});
+
+test("the only available channel is preselected, and the others say why they are off", async ({
+  page,
+  baseURL,
+}) => {
+  test.slow();
+  const email = "only-channel@example.test";
+  const name = "Only Channel Artist";
+  const slug = "only-channel-artist";
+  const remove = async () => {
+    await db.user.deleteMany({ where: { email } });
+    await db.artist.deleteMany({ where: { slug } });
+  };
+  await remove();
+  const lists = { aliases: [], genres: [], topTracks: [], recentSetlists: [] };
+  const { id: artistId } = await db.artist.create({
+    data: { slug, name, identityState: "LINKED", freshness: {}, ...lists },
+  });
+  const registration = { headers: { origin: baseURL }, data: { email, password } };
+  expect((await page.request.post("/api/auth/register/", registration)).status()).toBe(201);
+  let only;
+  await page.route("**/api/notifications/status", async (route) => {
+    const response = await route.fetch();
+    const providers = { EMAIL: false, TELEGRAM: false, WEB_PUSH: false, [only]: true };
+    await route.fulfill({ response, json: { ...(await response.json()), providers } });
+  });
+  const settings = page.locator(".notificationPage");
+  const channels = settings.locator(".notificationGrid > section").first();
+  const form = page.locator(".artistWatchForm");
+  const follow = form.getByRole("button");
+  /** Opens the settings of a server with this channel only, and chooses the artist. */
+  const chooseArtist = async (channel) => {
+    only = channel;
+    await page.goto("/notifications/");
+    await form.getByRole("textbox").fill(name);
+    await form.getByRole("combobox").selectOption(artistId);
+  };
+  await page.setViewportSize({ width: 320, height: 900 });
+  for (const [language, test, telegram, off, verify] of [
+    ["en", "Send test", "Connect Telegram", "not available at the moment", "Verify your account"],
+    ["de", "Test senden", "Telegram verbinden", "derzeit nicht verfügbar", "Bestätige deine Konto"],
+    ["ru", "Отправить тест", "Подключить Telegram", "сейчас недоступны", "Подтвердите адрес"],
+  ]) {
+    await chooseLanguage(page, language);
+    await chooseArtist("WEB_PUSH");
+    const saved = page.waitForResponse(
+      (response) => response.request().method() === "PUT" && response.status() === 200,
+    );
+    await follow.click();
+    expect((await (await saved).json()).preference).toMatchObject({
+      artistId,
+      channel: "WEB_PUSH",
+    });
+    for (const button of [test, telegram])
+      await expect(
+        channels.getByRole("button", { name: button, exact: true }),
+      ).toHaveAccessibleDescription(new RegExp(off));
+    await expect(settings).not.toContainText(verify);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+    // An address that is not verified disables the button, and the form says so.
+    await chooseArtist("EMAIL");
+    await expect(follow).toBeDisabled();
+    await expect(follow).toHaveAccessibleDescription(new RegExp(verify));
+    await expect(form).toContainText(verify);
+  }
+  await page.unrouteAll({ behavior: "wait" });
+  await remove();
+});
+
+test("no channel is called unavailable while its state is unknown", async ({ page, baseURL }) => {
+  const email = "unknown-channels@example.test";
+  await db.user.deleteMany({ where: { email } });
+  const registration = { headers: { origin: baseURL }, data: { email, password } };
+  expect((await page.request.post("/api/auth/register/", registration)).status()).toBe(201);
+  let answer;
+  await page.route("**/api/notifications/status", (route) => (answer = route));
+  await page.goto("/notifications/");
+  await expect.poll(() => Boolean(answer)).toBe(true);
+  const settings = page.locator(".notificationPage");
+  await expect(settings).toHaveText("Loading…");
+  await answer.fulfill({ status: 500 });
+  await expect(settings).toHaveText("Request failed.");
+  await db.user.deleteMany({ where: { email } });
 });

@@ -139,3 +139,74 @@ test("alerts for saved festivals and artists are saved and turned off in one ste
   expect(await db.notificationPreference.count({ where: { userId, enabled: true } })).toBe(0);
   expect(await db.artistWatch.count({ where: { userId, enabled: true } })).toBe(0);
 });
+
+test("alerts for a browser that is not connected say so before and after saving", async ({
+  page,
+  baseURL,
+}) => {
+  test.slow();
+  await db.user.deleteMany({ where: { email } });
+  const data = { email, password: "correct horse battery staple" };
+  const registration = { headers: { origin: baseURL }, data };
+  expect((await page.request.post("/api/auth/register/", registration)).status()).toBe(201);
+  // Browser push is the only channel of this server.
+  await page.route("**/api/notifications/status", async (route) => {
+    const response = await route.fetch();
+    const providers = { EMAIL: false, TELEGRAM: false, WEB_PUSH: true };
+    await route.fulfill({ response, json: { ...(await response.json()), providers } });
+  });
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "festival-radar-planner-v1",
+      JSON.stringify({ favoriteFestivals: ["synthetic-west"], favoriteArtists: [] }),
+    ),
+  );
+  await page.setViewportSize({ width: 320, height: 800 });
+  const section = page.locator(".savedAlerts");
+  const single = page.locator(".notificationForm");
+  const result = page.getByRole("status");
+  const alert = page.locator(".preferenceRow");
+  const locales = [
+    ["en", "Saved.", "This channel is not connected.", "Channel enrollment"],
+    ["de", "Gespeichert.", "Dieser Kanal ist nicht verbunden.", "Kanäle verbinden"],
+    ["ru", "Сохранено.", "Этот канал не подключён.", "Подключение каналов"],
+  ];
+  const open = async (language) => {
+    await chooseLanguage(page, language);
+    await page.goto("/notifications/");
+    await section.getByRole("group").nth(1).getByRole("checkbox").nth(1).check();
+  };
+  for (const [language, saved, hint, link] of locales) {
+    await open(language);
+    for (const form of [section, single, page.locator(".artistWatchForm")]) {
+      await expect(form).toContainText(hint);
+      await expect(form.getByRole("link", { name: link })).toBeVisible();
+    }
+    for (const form of [section, single]) {
+      await form.locator(".primaryButton").press("Enter");
+      await expect(result).toContainText(`${saved} ${hint}`);
+      await expect(result).toBeFocused();
+    }
+    await expect(alert.filter({ hasText: hint })).toHaveCount(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await result.getByRole("link", { name: link }).press("Enter");
+    await expect(page.getByRole("heading", { name: link })).toBeFocused();
+  }
+
+  const endpoint = "https://fcm.googleapis.com/wp/saved-alerts";
+  await db.user.update({
+    where: { email },
+    data: { notificationSubscriptions: { create: { channel: "WEB_PUSH", endpoint } } },
+  });
+  for (const [language, saved, hint] of locales) {
+    await open(language);
+    for (const form of [section, single]) {
+      await form.locator(".primaryButton").press("Enter");
+      await expect(result).toHaveText(saved);
+    }
+    await expect(alert).toHaveCount(2);
+    await expect(page.getByText(hint)).toHaveCount(0);
+  }
+  // The page reads its state again after each save.
+  await page.unrouteAll({ behavior: "wait" });
+});

@@ -94,15 +94,12 @@ test("channel onboarding is permission-aware and endpoints stay redacted", () =>
   assert.match(component, /Notification\.requestPermission/);
   assert.match(component, /pushManager\.subscribe/);
   assert.doesNotMatch(component, /channel: "TELEGRAM",\s*endpoint/);
-  assert.match(status, /browser subscription/);
+  assert.match(status, /subscriptions\.map\(\(\{ endpoint, \.\.\.item \}\) => \(\{\s*\.\.\.item,/);
   assert.match(status, /notificationProviderState\(\)/);
   assert.match(providerState, /TELEGRAM: Boolean\(telegramBot\(\)\)/);
   assert.match(providerState, /WEB_PUSH: Boolean\(webPushKeys\(\)\)/);
   assert.doesNotMatch(status, /TELEGRAM_BOT_TOKEN/);
-  assert.match(
-    component,
-    /disabled=\{busy \|\| !providers\[channel\] \|\| \(channel === "EMAIL" && !emailVerified\)\}/,
-  );
+  assert.match(component, /disabled=\{busy \|\| !usable\(channel\)\}/);
   assert.match(component, /disabled=\{busy \|\| !providers\.TELEGRAM/);
   assert.match(component, /disabled=\{busy \|\| !providers\.WEB_PUSH \|\| !vapid\}/);
 });

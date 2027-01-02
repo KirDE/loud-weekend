@@ -3,7 +3,7 @@
 import { sendProductEvent } from "@/lib/product-events";
 import type { DeliveryReason } from "@/lib/notifications";
 import type { AlertCatalogue } from "@/lib/saved-alerts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLanguage } from "./LanguageProvider";
 import { SavedAlerts } from "./SavedAlerts";
 
@@ -33,7 +33,7 @@ type Preference = {
 type Subscription = {
   id: string;
   channel: Channel;
-  endpoint: string;
+  chat?: string;
   enabled: boolean;
   updatedAt: string;
 };
@@ -73,6 +73,8 @@ type Copy = {
   webpush: string;
   emailVerified: string;
   emailUnverified: string;
+  notConnected: string;
+  connectFirst: string;
   verifyEmail: string;
   verificationSent: string;
   verificationUnconfirmed: string;
@@ -94,11 +96,13 @@ type Copy = {
   pushHelp: string;
   providerReady: string;
   providerUnavailable: string;
+  unavailable: Record<Channel, string>;
   attempts: string;
   statusNames: Record<DeliveryStatus, string>;
   reasons: Record<DeliveryReason, string>;
   eventNames: Record<(typeof events)[number], string>;
   channelNames: Record<Channel, string>;
+  subscriptionNames: Record<Channel, string>;
   frequencyNames: Record<(typeof frequencies)[number], string>;
 };
 const copy: Record<string, Copy> = {
@@ -132,6 +136,8 @@ const copy: Record<string, Copy> = {
     webpush: "Enable browser push",
     emailVerified: "Your account email is verified for delivery.",
     emailUnverified: "Verify your account email before enabling email delivery.",
+    notConnected: "This channel is not connected.",
+    connectFirst: "Alerts arrive only after you connect it:",
     verifyEmail: "Send verification email",
     verificationSent: "Verification email sent.",
     verificationUnconfirmed:
@@ -159,6 +165,11 @@ const copy: Record<string, Copy> = {
       "The push service of your browser delivers the encrypted message.",
     providerReady: "Provider ready",
     providerUnavailable: "Provider unavailable",
+    unavailable: {
+      EMAIL: "Email alerts are not available at the moment.",
+      TELEGRAM: "Telegram alerts are not available at the moment.",
+      WEB_PUSH: "Browser push is not available at the moment.",
+    },
     attempts: "attempt(s)",
     statusNames: {
       PENDING: "Waiting",
@@ -184,6 +195,11 @@ const copy: Record<string, Copy> = {
       TIMETABLE_PUBLISHED: "Timetable published",
     },
     channelNames: { EMAIL: "Email", TELEGRAM: "Telegram", WEB_PUSH: "Browser push" },
+    subscriptionNames: {
+      EMAIL: "account email",
+      TELEGRAM: "chat",
+      WEB_PUSH: "browser subscription",
+    },
     frequencyNames: { IMMEDIATE: "Immediate", DAILY: "Daily", WEEKLY: "Weekly" },
   },
   de: {
@@ -217,6 +233,8 @@ const copy: Record<string, Copy> = {
     webpush: "Browser-Push aktivieren",
     emailVerified: "Deine Konto-Adresse ist für die Zustellung bestätigt.",
     emailUnverified: "Bestätige deine Konto-Adresse, bevor du E-Mail-Zustellung aktivierst.",
+    notConnected: "Dieser Kanal ist nicht verbunden.",
+    connectFirst: "Benachrichtigungen kommen erst an, wenn du ihn verbindest:",
     verifyEmail: "Bestätigungs-E-Mail senden",
     verificationSent: "Bestätigungs-E-Mail wurde gesendet.",
     verificationUnconfirmed:
@@ -246,6 +264,11 @@ const copy: Record<string, Copy> = {
       "einzeln. Der Push-Dienst deines Browsers stellt die verschlüsselte Nachricht zu.",
     providerReady: "Anbieter bereit",
     providerUnavailable: "Anbieter nicht verfügbar",
+    unavailable: {
+      EMAIL: "Benachrichtigungen per E-Mail sind derzeit nicht verfügbar.",
+      TELEGRAM: "Benachrichtigungen über Telegram sind derzeit nicht verfügbar.",
+      WEB_PUSH: "Browser-Push ist derzeit nicht verfügbar.",
+    },
     attempts: "Versuch(e)",
     statusNames: {
       PENDING: "Wartet",
@@ -271,6 +294,7 @@ const copy: Record<string, Copy> = {
       TIMETABLE_PUBLISHED: "Zeitplan veröffentlicht",
     },
     channelNames: { EMAIL: "E-Mail", TELEGRAM: "Telegram", WEB_PUSH: "Browser-Push" },
+    subscriptionNames: { EMAIL: "Konto-Adresse", TELEGRAM: "Chat", WEB_PUSH: "Browser-Abonnement" },
     frequencyNames: { IMMEDIATE: "Sofort", DAILY: "Täglich", WEEKLY: "Wöchentlich" },
   },
   ru: {
@@ -303,6 +327,8 @@ const copy: Record<string, Copy> = {
     webpush: "Включить push в браузере",
     emailVerified: "Адрес аккаунта подтверждён для доставки.",
     emailUnverified: "Подтвердите адрес аккаунта перед включением email-доставки.",
+    notConnected: "Этот канал не подключён.",
+    connectFirst: "Уведомления начнут приходить только после подключения:",
     verifyEmail: "Отправить письмо для подтверждения",
     verificationSent: "Письмо для подтверждения отправлено.",
     verificationUnconfirmed:
@@ -332,6 +358,11 @@ const copy: Record<string, Copy> = {
       "Зашифрованное сообщение доставляет push-служба вашего браузера.",
     providerReady: "Провайдер готов",
     providerUnavailable: "Провайдер недоступен",
+    unavailable: {
+      EMAIL: "Уведомления по email сейчас недоступны.",
+      TELEGRAM: "Уведомления в Telegram сейчас недоступны.",
+      WEB_PUSH: "Push-уведомления в браузере сейчас недоступны.",
+    },
     attempts: "попыток",
     statusNames: {
       PENDING: "Ожидает",
@@ -357,6 +388,7 @@ const copy: Record<string, Copy> = {
       TIMETABLE_PUBLISHED: "Расписание опубликовано",
     },
     channelNames: { EMAIL: "Email", TELEGRAM: "Telegram", WEB_PUSH: "Push в браузере" },
+    subscriptionNames: { EMAIL: "адрес аккаунта", TELEGRAM: "чат", WEB_PUSH: "подписка браузера" },
     frequencyNames: { IMMEDIATE: "Сразу", DAILY: "Ежедневно", WEEKLY: "Еженедельно" },
   },
 };
@@ -396,11 +428,11 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
   const [artistLoading, setArtistLoading] = useState(false);
   const [artistError, setArtistError] = useState(false);
   const [eventType, setEventType] = useState(events[0]);
-  const [channel, setChannel] = useState<Channel>("EMAIL");
+  const [channelChoice, setChannelChoice] = useState<Channel>();
   const [frequency, setFrequency] = useState("IMMEDIATE");
   const [telegramLink, setTelegramLink] = useState<string>();
   const telegramButton = useRef<HTMLButtonElement>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<ReactNode>("");
   const [busy, setBusy] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
   const focusResult = useRef(false);
@@ -411,7 +443,6 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       return;
     }
     const md = await me.json();
-    setAuthenticated(true);
     setEmailVerified(md.user?.emailVerified === true);
     const [p, s] = await Promise.all([
       fetch("/api/notifications/preferences"),
@@ -424,11 +455,13 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     setRecent(sd.recent || []);
     setProviders(sd.providers || {});
     setVapid(sd.webPushPublicKey);
+    // The page calls no channel unavailable or not connected before it knows the state.
+    setAuthenticated(true);
     if (sd.telegramLinkUnused === false) setTelegramLink(undefined);
     return sd;
   }
   useEffect(() => {
-    void load();
+    load().catch(() => setMessage(t.failed));
   }, []);
   // The two forms next to the message disable or remove the pressed button. The result then
   // receives the focus, which also scrolls it into view.
@@ -486,7 +519,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     url: string,
     method: string,
     body: unknown,
-    successMessage?: string,
+    successMessage?: ReactNode,
     recordOptIn = false,
     failures: Record<number, string> = {},
   ) {
@@ -562,8 +595,8 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
   }
   if (authenticated === null)
     return (
-      <section className="notificationPage" aria-busy="true">
-        {t.loading}
+      <section className="notificationPage" aria-busy={!message}>
+        {message ? <p role="alert">{message}</p> : t.loading}
       </section>
     );
   if (!authenticated)
@@ -573,6 +606,37 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         <p role="alert">{t.signIn}</p>
       </section>
     );
+  /** Why this channel delivers nothing to the account, or null if it does. */
+  const channelProblem = (value: Channel) => {
+    if (!providers[value]) return t.unavailable[value];
+    if (value === "EMAIL") return emailVerified ? null : t.emailUnverified;
+    const connected = subscriptions.some((s) => s.channel === value && s.enabled);
+    return connected ? null : t.notConnected;
+  };
+  const channelHint = (value: Channel) => {
+    const problem = channelProblem(value);
+    if (!problem || !providers[value]) return problem;
+    return (
+      <>
+        {problem} {value !== "EMAIL" && t.connectFirst}{" "}
+        <a className="textLink" href="#notification-channels">
+          {t.channels}
+        </a>
+      </>
+    );
+  };
+  /** Alerts can be saved before a chat or browser is connected, but not for an unverified address. */
+  const usable = (value: Channel) => providers[value] && (value !== "EMAIL" || emailVerified);
+  const defaultChannel =
+    channels.find((value) => !channelProblem(value)) ?? channels.find(usable) ?? channels[0];
+  const channel = channelChoice ?? defaultChannel;
+  const hint = channelHint(channel);
+  const savedMessage = (value: Channel) =>
+    channelProblem(value) ? (
+      <>
+        {t.saved} {channelHint(value)}
+      </>
+    ) : undefined;
   return (
     <section className="notificationPage">
       <header>
@@ -584,17 +648,19 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         catalogue={catalogue}
         preferences={preferences}
         providers={providers}
-        emailVerified={emailVerified}
+        defaultChannel={defaultChannel}
+        usable={usable}
+        channelHint={channelHint}
         busy={busy}
         labels={t}
         kinds={events}
-        send={(method, body) => {
+        send={(method, body, savedChannel) => {
           focusResult.current = true;
           void call(
             "/api/notifications/preferences/batch/",
             method,
             body,
-            undefined,
+            savedChannel && savedMessage(savedChannel),
             method === "PUT",
           );
         }}
@@ -613,7 +679,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             "/api/notifications/preferences",
             "PUT",
             { festivalId: scope || null, eventType, channel, frequency, enabled: true },
-            undefined,
+            savedMessage(channel),
             true,
           );
         }}
@@ -644,7 +710,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         </label>
         <label>
           {t.channel}
-          <select value={channel} onChange={(e) => setChannel(e.target.value as Channel)}>
+          <select value={channel} onChange={(e) => setChannelChoice(e.target.value as Channel)}>
             {channels.map((v) => (
               <option key={v} value={v} disabled={!providers[v]}>
                 {t.channelNames[v]}
@@ -662,10 +728,11 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             ))}
           </select>
         </label>
-        {!providers[channel] && <span role="alert">{t.providerUnavailable}</span>}
+        {hint && <p id="channel-hint">{hint}</p>}
         <button
           className="primaryButton"
-          disabled={busy || !providers[channel] || (channel === "EMAIL" && !emailVerified)}
+          aria-describedby="channel-hint"
+          disabled={busy || !usable(channel)}
         >
           {t.save}
         </button>
@@ -686,7 +753,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
               frequency,
               enabled: true,
             },
-            undefined,
+            savedMessage(channel),
             true,
           );
         }}
@@ -727,21 +794,23 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           {t.channel}: {t.channelNames[channel]} · {t.frequency}:{" "}
           {t.frequencyNames[frequency as (typeof frequencies)[number]]}
         </p>
+        {hint && <p>{hint}</p>}
         <button
-          disabled={
-            busy || !artistId || !providers[channel] || (channel === "EMAIL" && !emailVerified)
-          }
+          aria-describedby="channel-hint"
+          disabled={busy || !artistId || !usable(channel)}
         >
           {t.watchSave}
         </button>
       </form>
       <div className="notificationGrid">
         <section>
-          <h2>{t.channels}</h2>
-          <p>{emailVerified ? t.emailVerified : t.emailUnverified}</p>
-          {!emailVerified && (
+          <h2 id="notification-channels" tabIndex={-1}>
+            {t.channels}
+          </h2>
+          <p id="email-help">{channelProblem("EMAIL") ?? t.emailVerified}</p>
+          {providers.EMAIL && !emailVerified && (
             <button
-              disabled={busy || !providers.EMAIL}
+              disabled={busy}
               onClick={() =>
                 void call(
                   "/api/auth/email-verification/request",
@@ -760,13 +829,14 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             <strong>{t.channelNames.EMAIL}</strong>
             <span>{providers.EMAIL && emailVerified ? t.enabled : t.disabled}</span>
             <button
-              disabled={busy || !providers.EMAIL || !emailVerified}
+              disabled={busy || !usable("EMAIL")}
+              aria-describedby="email-help"
               onClick={() => void call("/api/notifications/status", "POST", { channel: "EMAIL" })}
             >
               {t.test}
             </button>
           </div>
-          <p id="telegram-help">{t.telegramHelp}</p>
+          <p id="telegram-help">{providers.TELEGRAM ? t.telegramHelp : t.unavailable.TELEGRAM}</p>
           <button
             ref={telegramButton}
             disabled={busy || !providers.TELEGRAM}
@@ -782,7 +852,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
               </a>
             </p>
           )}
-          <p id="push-help">{t.pushHelp}</p>
+          <p id="push-help">{providers.WEB_PUSH ? t.pushHelp : t.unavailable.WEB_PUSH}</p>
           <button
             disabled={busy || !providers.WEB_PUSH || !vapid}
             aria-describedby="push-help"
@@ -805,7 +875,8 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
                 <span>
                   <strong>{t.channelNames[s.channel]}</strong>
                   <small>
-                    {s.endpoint} · {s.enabled ? t.enabled : t.disabled}
+                    {t.subscriptionNames[s.channel]}
+                    {s.chat && ` …${s.chat}`} · {s.enabled ? t.enabled : t.disabled}
                   </small>
                 </span>
                 <button
@@ -867,6 +938,9 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
                   · {t.channelNames[p.channel]} ·{" "}
                   {t.frequencyNames[p.frequency as (typeof frequencies)[number]] || p.frequency}
                 </small>
+                {p.enabled && channelProblem(p.channel) && (
+                  <small>{channelProblem(p.channel)}</small>
+                )}
               </span>
               <button
                 onClick={() =>
