@@ -27,7 +27,8 @@ test("admin has complete EN, DE and RU catalogs and language control", () => {
 });
 
 test("admin exposes visible keyboard focus and responsive navigation", () => {
-  assert.match(css, /\.adminShell :is\([^}]+\):focus-visible/);
+  assert.equal(cssDeclarations(css, ":focus-visible").outline, "3px solid var(--focus)");
+  assert.equal(cssDeclarations(css, ".adminNav")["--focus"], "var(--acid)");
   assert.match(css, /overflow-wrap:\s*anywhere/);
   const nav = cssDeclarations(css, ".adminNav", "(width <= 900px)");
   assert.equal(nav.position, "relative");

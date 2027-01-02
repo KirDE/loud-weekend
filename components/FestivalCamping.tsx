@@ -111,12 +111,14 @@ export function FestivalCamping({
             ))}
           </dl>
           <p>
-            <a href={group[0].sourceUrl} rel="noreferrer">
-              {t.source}
-            </a>
-            {" · "}
-            {t.reviewed}:{" "}
-            <time dateTime={group[0].checkedOn}>{displayDate(group[0].checkedOn)}</time>
+            <small>
+              <a href={group[0].sourceUrl} rel="noreferrer">
+                {t.source}
+              </a>
+              {" · "}
+              {t.reviewed}:{" "}
+              <time dateTime={group[0].checkedOn}>{displayDate(group[0].checkedOn)}</time>
+            </small>
           </p>
         </div>
       ))}
@@ -125,7 +127,7 @@ export function FestivalCamping({
   return compact ? (
     content
   ) : (
-    <section className="sourceNote" aria-labelledby={titleId}>
+    <section id="camping" className="sourceNote" aria-labelledby={titleId}>
       <h2 id={titleId}>{t.title}</h2>
       {content}
     </section>

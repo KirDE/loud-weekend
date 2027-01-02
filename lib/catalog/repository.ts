@@ -168,12 +168,15 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     const editions = editionRows.map((row) => {
       const festival = row.archivedFestival ?? row.festival;
       const announced = row.lineup.filter(({ status }) => status === "ANNOUNCED");
-      const headliners = announced
-        .filter(({ billing }) => billing === "HEADLINER")
-        .map(({ artist }) => artist.name);
-      const lineup = announced
-        .filter(({ billing }) => billing === "LINEUP")
-        .map(({ artist }) => artist.name);
+      const billed = (as: "HEADLINER" | "LINEUP") =>
+        announced.filter(({ billing }) => billing === as).map(({ artist }) => artist);
+      const topActs = billed("HEADLINER");
+      const otherActs = billed("LINEUP");
+      const headliners = topActs.map(({ name }) => name);
+      const lineup = otherActs.map(({ name }) => name);
+      const sharedNames = [...Map.groupBy([...topActs, ...otherActs], ({ name }) => name)]
+        .filter(([, acts]) => acts.length > 1)
+        .map(([name, acts]) => [name, acts.map(({ slug }) => slug)] as const);
       const checks = freshnessEvidence?.checksByEdition.get(row.id) ?? [];
       const lastSuccessfulSourceCheckAt = latestDate(
         checks.map(({ checkedAt }) => instant(checkedAt)),
@@ -194,13 +197,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       );
       const lineupDays = row.lineup
         .filter(({ artistId, status }) => status === "ANNOUNCED" || allocations.has(artistId))
-        .map(({ artist, status }) => {
+        .map(({ artist, status, billing }) => {
           const allocation = allocations.get(artist.id);
           return {
             artist: artist.name,
             artistSlug: artist.slug,
             dates: allocation?.dates.map((date) => dateOnly(date)!) ?? [],
             cancelled: status === "CANCELLED" || allocation?.status === "CANCELLED",
+            ...(status === "ANNOUNCED" && billing === "HEADLINER" && { headliner: true as const }),
             sourceUrl: allocation?.sourceUrl,
             observedAt: allocation?.observedAt.toISOString(),
           };
@@ -262,6 +266,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
             : undefined,
         headliners,
         lineup,
+        ...(sharedNames.length && { namesakes: Object.fromEntries(sharedNames) }),
         ...(row.finalLineupFingerprint &&
         announced.length &&
         row.finalLineupFingerprint === rosterFingerprint(row.id, row.lineup)

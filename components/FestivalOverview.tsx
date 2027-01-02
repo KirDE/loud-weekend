@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import { useLanguage } from "./LanguageProvider";
 
@@ -19,20 +20,22 @@ export function FestivalOverview({ overview }: { overview?: PublicFestivalOvervi
       <h2 id="festival-overview-title">{copy.title}</h2>
       <p>{overview.summary[language]}</p>
       <p>
-        {copy.checked}:{" "}
-        <time dateTime={overview.checkedOn}>
-          {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(date)}
-        </time>
+        <small>
+          {copy.checked}:{" "}
+          <time dateTime={overview.checkedOn}>
+            {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(date)}
+          </time>
+          {overview.sources.map((source) => (
+            <Fragment key={source}>
+              {" "}
+              ·{" "}
+              <a href={source} rel="noreferrer">
+                {copy.source}: {new URL(source).hostname}
+              </a>
+            </Fragment>
+          ))}
+        </small>
       </p>
-      <ul>
-        {overview.sources.map((source) => (
-          <li key={source}>
-            <a href={source} rel="noreferrer">
-              {copy.source}: {new URL(source).hostname}
-            </a>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

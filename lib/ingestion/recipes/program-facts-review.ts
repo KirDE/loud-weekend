@@ -131,6 +131,8 @@ export async function reviewProgramFactsEvent(
       const publication = await publishAgentEditionFacts(tx, {
         sourceId: recipeReviewPublicationKey(candidateId),
         ...facts,
+        observedAt: candidate.fetchedAt,
+        actorId,
         evidence: { intent, event, fingerprint: factsFingerprint, documents },
       });
       const approval = await recordRecipeApproval(tx, {

@@ -10,6 +10,7 @@ import { readArrivalFacts } from "@/lib/catalog/arrival-facts";
 import { readCampingFacts } from "@/lib/catalog/camping-facts";
 import { readFieldChanges } from "@/lib/catalog/field-changes";
 import { editionKey } from "@/lib/catalog/freshness";
+import { notificationDeliveryReady } from "@/lib/notification-providers";
 import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { getCatalog } from "@/lib/catalog/repository";
@@ -17,6 +18,7 @@ import { parseSeasonYear, publicSeasonEditions } from "@/lib/catalog/seasons";
 import { requestLanguage } from "@/lib/request-language";
 import { canonicalPath, festivalDescription, festivalMusicEvent } from "@/lib/seo";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
+import { readSaleStart } from "@/lib/catalog/sale-start";
 import { lineupDayProfileSlugs, lineupProfiles } from "@/lib/festival-lineup";
 
 type Params = Promise<{ slug: string; year: string }>;
@@ -49,31 +51,38 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 export default async function FestivalEditionPage({ params }: { params: Params }) {
   const { slug, year: rawYear } = await params;
-  const { editions, artists, pastArtists, editionPlaylists } = await getCatalog();
+  const { editions, artists, pastArtists, editionPlaylists, discoveryLineups } = await getCatalog();
   const item = editions.find(
     (edition) => edition.slug === slug && edition.editionYear === parseSeasonYear(rawYear),
   );
   if (!item || !publicSeasonEditions([item]).length) notFound();
   const publishable = item.recordState === "current" && !editionOnHiatus(item);
-  const [history, fieldChanges, arrivalFacts, campingFacts, overview, playlistRefreshFailures] =
-    await Promise.all([
-      item.editionYear === undefined
-        ? []
-        : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
-      readFieldChanges(db, item.slug, item.editionYear),
-      readArrivalFacts(db, item),
-      publishable ? readCampingFacts(db, item) : [],
-      publishable ? readFestivalOverview(db, item) : undefined,
-      publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
-    ]);
+  const [
+    history,
+    fieldChanges,
+    arrivalFacts,
+    campingFacts,
+    overview,
+    saleStart,
+    playlistRefreshFailures,
+  ] = await Promise.all([
+    item.editionYear === undefined
+      ? []
+      : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
+    readFieldChanges(db, item.slug, item.editionYear),
+    readArrivalFacts(db, item),
+    publishable ? readCampingFacts(db, item) : [],
+    publishable ? readFestivalOverview(db, item) : undefined,
+    publishable ? readSaleStart(db, item) : undefined,
+    publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
+  ]);
   const event = festivalMusicEvent(
     item,
     await requestLanguage(),
     `/festivals/${item.slug}/${item.editionYear}`,
   );
-  const artistSlugs = Object.fromEntries(
-    lineupProfiles(item, [...artists, ...pastArtists]).map(({ name, slug }) => [name, slug]),
-  );
+  const profiles = lineupProfiles(item, [...artists, ...pastArtists]);
+  const acts = new Set(profiles.map(({ slug }) => slug));
   return (
     <>
       <StructuredData data={event} />
@@ -85,13 +94,22 @@ export default async function FestivalEditionPage({ params }: { params: Params }
         arrivalFacts={arrivalFacts}
         campingFacts={campingFacts}
         fieldChanges={fieldChanges}
-        artistSlugs={artistSlugs}
+        artistSlugs={Object.fromEntries(profiles.map(({ name, slug }) => [name, slug]))}
+        artistPopularity={Object.fromEntries(
+          profiles.map((artist) => [artist.name, artist.spotifyStats?.popularity ?? null]),
+        )}
+        legacyFavoriteSlugs={Object.fromEntries(
+          Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => acts.has(slug)),
+        )}
         overview={overview}
+        saleStart={saleStart}
         playlist={editionPlaylists[editionKey(item.slug, item.editionYear)]}
         playlistRefreshFailures={playlistRefreshFailures}
         lineupDayArtistSlugs={lineupDayProfileSlugs(item.lineupDays, artists)}
-      />
-      <EditionHistory entries={history} officialUrl={item.officialUrl} />
+        alertsAvailable={notificationDeliveryReady()}
+      >
+        <EditionHistory entries={history} officialUrl={item.officialUrl} />
+      </FestivalEditionContent>
     </>
   );
 }

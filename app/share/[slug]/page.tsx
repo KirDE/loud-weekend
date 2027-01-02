@@ -2,10 +2,18 @@ import { notFound } from "next/navigation";
 import { SharedPlanContent } from "@/components/PublicCatalogPages";
 import { readSharedPlanFestivals } from "@/lib/catalog/shared-plan-festivals";
 import { db } from "@/lib/db";
+import { sharedPlanTitle } from "@/lib/plan-page-titles";
 import { readSharedPlan } from "@/lib/plan-share";
+import { requestLanguage } from "@/lib/request-language";
 
 export const dynamic = "force-dynamic";
-export const metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
+export async function generateMetadata() {
+  return {
+    title: sharedPlanTitle[await requestLanguage()],
+    robots: { index: false, follow: false },
+    referrer: "same-origin",
+  };
+}
 
 export default async function SharedPlan({ params }: { params: Promise<{ slug: string }> }) {
   const plan = await readSharedPlan((await params).slug);

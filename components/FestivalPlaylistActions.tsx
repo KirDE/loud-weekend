@@ -4,76 +4,68 @@ import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-rea
 import type { FestivalEdition } from "@/lib/domain/edition";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
-import { announcedArtists, hasAnnouncedLineup } from "@/lib/festival-lineup";
+import { announcedArtists } from "@/lib/festival-lineup";
 import { useLanguage } from "./LanguageProvider";
-import { PlaylistCoverageLabel } from "./PlaylistCoverageLabel";
+import { PlaylistCard } from "./PlaylistCard";
 
+const headings = { en: "Playlist", de: "Playlist", ru: "Плейлист" };
+const providers = [
+  { key: "spotify", name: "Spotify", title: "spotifyPlaylist" },
+  { key: "youtubeMusic", name: "YouTube Music", title: "youtubeMusicPlaylist" },
+] as const;
+
+type PlaylistLinks = Pick<Festival, "reviewedPlaylistLinks" | "playlistUrl">;
+
+/** The playlists that exist. Only a link of our own workers has a measured coverage. */
+export function festivalPlaylists(item: PlaylistLinks, playlist?: PlaylistStatus) {
+  const reviewed = item.reviewedPlaylistLinks;
+  const links = {
+    spotify: reviewed?.spotify || playlist?.spotifyUrl || item.playlistUrl,
+    youtubeMusic: reviewed?.youtube_music || playlist?.youtubeMusicUrl,
+  };
+  const managed = { spotify: playlist?.spotifyUrl, youtubeMusic: playlist?.youtubeMusicUrl };
+  return providers.flatMap((provider) => {
+    const href = links[provider.key];
+    const coverage =
+      href === managed[provider.key] ? playlist?.coverage?.[provider.key] : undefined;
+    return href ? [{ ...provider, href, coverage }] : [];
+  });
+}
+
+/** What the playlists contain, and why a refresh failed. */
 export function FestivalPlaylistActions({
   item,
   playlist,
   playlistRefreshFailures,
-  showPlaceholder = false,
-  standalone = false,
 }: {
-  item: Pick<Festival, "reviewedPlaylistLinks" | "playlistUrl"> &
+  item: PlaylistLinks &
     Partial<Pick<FestivalEdition, "recordState">> &
     Parameters<typeof announcedArtists>[0];
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
-  showPlaceholder?: boolean;
-  standalone?: boolean;
 }) {
-  const { t } = useLanguage();
-  const providers = [
-    {
-      key: "spotify",
-      title: "spotifyPlaylist",
-      href: item.reviewedPlaylistLinks?.spotify || playlist?.spotifyUrl || item.playlistUrl,
-      managedUrl: playlist?.spotifyUrl,
-      placeholder: showPlaceholder,
-    },
-    {
-      key: "youtubeMusic",
-      title: "youtubeMusicPlaylist",
-      href: item.reviewedPlaylistLinks?.youtube_music || playlist?.youtubeMusicUrl,
-      managedUrl: playlist?.youtubeMusicUrl,
-      placeholder: false,
-    },
-  ] as const;
-  const actions = providers.flatMap(({ key, title, href, managedUrl, placeholder }) => {
-    const failed = playlistRefreshFailures?.[key];
-    if (href) {
-      return [
-        <a key={key} href={href} target="_blank" rel="noreferrer">
-          <small>{t("listen")}</small>
-          <strong>{t(title)}</strong>
-          <PlaylistCoverageLabel
-            coverage={href === managedUrl ? playlist?.coverage?.[key] : undefined}
-            announcedArtists={
-              item.recordState === "archived" || editionOnHiatus(item)
-                ? undefined
-                : announcedArtists(item).length
-            }
-            failed={Boolean(failed)}
-          />
-        </a>,
-      ];
-    }
-    if (!failed && !placeholder) return [];
-    return [
-      <div key={key} className="disabled">
-        <small>{t("listen")}</small>
-        <strong>
-          {t(failed ? title : hasAnnouncedLineup(item) ? "playlistPreparing" : "playlistSoon")}
-        </strong>
-        {failed === "tooFewSongs" ? (
-          <span className="playlistCoverage">{t("playlistTooFewSongs")}</span>
-        ) : (
-          failed && <PlaylistCoverageLabel failed />
-        )}
-      </div>,
-    ];
-  });
-  if (!actions.length) return null;
-  return standalone ? <div className="actionGrid">{actions}</div> : <>{actions}</>;
+  const { language, t } = useLanguage();
+  const existing = new Map(festivalPlaylists(item, playlist).map((link) => [link.key, link]));
+  const shown = providers.filter(({ key }) => existing.has(key) || playlistRefreshFailures?.[key]);
+  if (!shown.length) return null;
+  return (
+    <section aria-labelledby="playlist-heading">
+      <h2 id="playlist-heading">{headings[language]}</h2>
+      {shown.map(({ key, name, title }) => (
+        <PlaylistCard
+          key={key}
+          provider={name}
+          title={t(title)}
+          href={existing.get(key)?.href}
+          coverage={existing.get(key)?.coverage}
+          announcedArtists={
+            item.recordState === "archived" || editionOnHiatus(item)
+              ? undefined
+              : announcedArtists(item).length
+          }
+          failed={playlistRefreshFailures?.[key]}
+        />
+      ))}
+    </section>
+  );
 }

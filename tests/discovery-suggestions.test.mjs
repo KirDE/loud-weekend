@@ -5,6 +5,7 @@ import {
   discoverySuggestionIndex,
   discoverySuggestions,
   matchingDiscoveryFestivalSlugs,
+  recordsByName,
 } from "../lib/discovery-suggestions.ts";
 
 const festivals = [
@@ -29,6 +30,21 @@ test("normalizes punctuation and accents, preserves separate canonical aliases a
   assert.equal(get("electrique festival").festivals[0].id, "synthetic");
   assert.equal(get("koln").cities[0].value, "Köln");
   assert.deepEqual(get("x"), { festivals: [], artists: [], cities: [] });
+});
+
+test("records are found by name with the rules of the search and keep their order", () => {
+  const names = ["Zeta Festival", "Électrique-Festival", "Ångstrom", "Festival"];
+  const found = (query) =>
+    recordsByName(
+      query,
+      names.map((name) => ({ name })),
+    ).map(({ name }) => name);
+  assert.deepEqual(found(" "), names);
+  assert.deepEqual(found("festival"), ["Zeta Festival", "Électrique-Festival", "Festival"]);
+  assert.deepEqual(found("electrique f"), ["Électrique-Festival"]);
+  assert.deepEqual(found("angstorm"), ["Ångstrom"]);
+  assert.deepEqual(found("?"), []);
+  assert.deepEqual(found("nothing"), []);
 });
 
 test("festival suggestions link to the displayed edition without guessing a missing year", () => {

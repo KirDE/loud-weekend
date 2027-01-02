@@ -8,12 +8,13 @@ import { festivalNoun, pluralForm } from "@/lib/festival-count";
 import { requestLanguage } from "@/lib/request-language";
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
+// Some names need an article after "in", for example the Netherlands, so each text only names the country.
 const text = {
   en: (country: string, count: number) => ({
-    title: `Rock and metal festivals in ${country}`,
+    title: `Rock and metal festivals: ${country}`,
     description:
-      `Official sources and edition information for ${count} festival ` +
-      `${pluralForm("en", count, { one: "record", other: "records" })} in ${country}.`,
+      `${country}: official sources and edition information for ${count} festival ` +
+      `${pluralForm("en", count, { one: "record", other: "records" })}.`,
   }),
   de: (country: string, count: number) => ({
     title: `Rock- und Metal-Festivals: ${country}`,

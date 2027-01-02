@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { load } from "cheerio";
 import { ArtistDetail } from "../components/ArtistDetail.tsx";
 import { LanguageProvider, translate } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
@@ -90,10 +91,32 @@ for (const language of ["en", "de", "ru"])
     const html = await renderStoredArtist({}, language);
     assert.ok(html.includes(`<h1>${row.name}</h1>`));
     assert.ok(html.includes(`href="${row.links[0].url}"`));
-    assert.ok(html.includes(`<strong>${festival.name} ${festival.editionYear}</strong>`));
+    const appearance = load(html)(`.appearances a[href="/festivals/${festival.slug}/2027/"]`);
+    assert.equal(appearance.find("strong").text(), festival.name);
+    assert.match(appearance.text(), /10.*12.*2027.*Sample City/);
     assert.ok(html.includes(translate(language, "sourcesAndIdentities")));
     assert.doesNotMatch(html, /freshnessNote|undefined|NaN/);
   });
+
+test("a stored origin or song needs no genre and no text to be shown", async () => {
+  for (const [language, origin] of [
+    ["en", "Origin:</strong> Norway"],
+    ["de", "Herkunft:</strong> Norwegen"],
+    ["ru", "Происхождение:</strong> Норвегия"],
+  ]) {
+    const [profile, topTracks] = ["profile", "topTracks"].map((key) => translate(language, key));
+    const sections = [];
+    for (const stored of [{ origin: "Norway" }, { topTracks: ["Anthem"] }, {}]) {
+      const html = await renderStoredArtist({ ...stored, spotifyFollowers: null }, language);
+      sections.push(html.match(/<div class="festivalLayout">.*?<div class="sourceNote">/)?.[0]);
+    }
+    const [onlyOrigin, onlySongs, nothing] = sections;
+    assert.ok(onlyOrigin?.includes(profile) && onlyOrigin.includes(origin), onlyOrigin);
+    assert.ok(onlySongs?.includes(topTracks) && onlySongs.includes("<li>Anthem</li>"), onlySongs);
+    assert.ok(!onlySongs.includes(profile), "no empty profile");
+    assert.doesNotMatch(nothing, /<section|<h2/);
+  }
+});
 
 test("a refresh interval is shown only with a real check of a resolved profile", async () => {
   const interval = { checkedAt: "2026-10-01", refreshAfter: "2026-10-01", cadenceDays: 90 };

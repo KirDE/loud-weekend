@@ -72,9 +72,9 @@ function cards(festivals, { language, filters, favorites, date } = {}) {
   const explorer = h(FestivalExplorer, { festivals, discoveryLineups, matchingArtists });
   return [
     ...render(explorer, language, query, date).matchAll(
-      /<span class="status[^"]*">([^<]*)<\/span>.*?<h2>(.*?)<\/h2>/gs,
+      /<article class="festivalCard">.*?<div class="date">(.*?)<\/div><h2>(.*?)<\/h2>/gs,
     ),
-  ].map(([, status, name]) => [name, status]);
+  ].map(([, date, name]) => [name, date.match(/class="status[^"]*">([^<]*)</)?.[1]]);
 }
 const names = (...args) => cards(...args).map(([name]) => name);
 

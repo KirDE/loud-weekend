@@ -7,10 +7,10 @@ import { spotifyPlannerReturn } from "@/lib/spotify-planner-return";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const planner = url.searchParams.has("planner");
+  const planner = url.searchParams.get("planner");
   const base = process.env.APP_URL || url.origin;
   if (!(await requireUser())) {
-    if (planner) return spotifyPlannerReturn("signin", base);
+    if (planner) return spotifyPlannerReturn(planner, "signin", base);
     return error("Authentication required.", 401);
   }
   try {
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
       maxAge: 600,
     };
     jar.set("spotify_oauth_state", state, options);
-    if (planner) jar.set("spotify_planner", "1", options);
+    if (planner) jar.set("spotify_planner", planner === "playlist" ? planner : "1", options);
     else jar.delete("spotify_planner");
     const url = new URL(`${spotifyEndpoints().accounts}/authorize`);
     url.search = new URLSearchParams({
@@ -38,7 +38,7 @@ export async function GET(request: Request) {
     }).toString();
     return Response.redirect(url);
   } catch {
-    if (planner) return spotifyPlannerReturn("unavailable", base);
+    if (planner) return spotifyPlannerReturn(planner, "unavailable", base);
     return error("Spotify OAuth is not configured.", 503);
   }
 }

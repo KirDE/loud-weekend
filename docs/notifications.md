@@ -14,6 +14,13 @@ A preference stored with an exact `slug:year` applies to that edition only. An e
 of one user match an event on the same channel, the narrowest scope (edition, festival, all festivals) sets the
 delivery frequency and only one delivery is queued. A disabled preference does not mute a wider enabled one.
 
+An alert for Telegram or browser push can be saved before a chat or browser is connected, for example on a computer for
+the browser of a phone. Nothing is delivered until then. Every form in the settings starts with the first connected
+channel, or else with the first one that can be used. If the chosen channel is not connected, the form and the result
+of saving say so and link to **Channel enrollment**. The list says it at each alert that delivers nothing. A channel
+without a configured provider is named as not available, in the forms and next to its disabled button, and the page
+asks for no email verification that cannot be sent.
+
 Before contacting the provider, the dispatcher checks again that an enabled matching preference, active since
 before the event, still exists. Otherwise the queued delivery becomes `SKIPPED` and its change is left out of the
 message. Nothing is sent when no change remains. The user's own channel test needs no preference.
@@ -113,7 +120,7 @@ Production systemd owns dispatch scheduling. `festival-radar-notifications.timer
 
 Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, the three values for [Telegram](#connect-telegram), or `AUTH_SECRET` for [browser push](#browser-push), which needs no other configuration. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
 
-Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. The link opens `/notifications/confirm-email/` and carries the token in the fragment, which browsers do not send, so it does not reach access logs. Only the button on that page confirms the address, with a `POST` that passes the origin check; opening or prefetching the link changes nothing. The request to the provider ends after ten seconds. After that or any other provider error the link stays valid until it expires, because the mail may still arrive, and a new mail can be requested one minute after the last one. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Browser push needs the browser's own permission, and Telegram needs the confirmation below.
+Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. The mail is in the [language of the pages](../lib/language-preference.ts). The link opens `/notifications/confirm-email/` and carries the token in the fragment, which browsers do not send, so it does not reach access logs. Only the button on that page confirms the address, with a `POST` that passes the origin check; opening or prefetching the link changes nothing. The request to the provider ends after ten seconds. After that or any other provider error the link stays valid until it expires, because the mail may still arrive, and a new mail can be requested one minute after the last one. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Browser push needs the browser's own permission, and Telegram needs the confirmation below.
 
 ## Browser push
 

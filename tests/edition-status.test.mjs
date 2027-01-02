@@ -90,6 +90,7 @@ function loadPage(
     },
     "@/lib/catalog/playlist-refresh-readback": { getPlaylistRefreshFailures: readFailures },
     "@/lib/catalog/freshness": { editionKey },
+    "@/lib/notification-providers": { notificationDeliveryReady: () => false },
     "@/lib/edition-lifecycle": { editionOnHiatus },
     "@/lib/catalog/festival-overviews": {
       readFestivalOverview: async (client, item) => {
@@ -99,6 +100,15 @@ function loadPage(
         assert.ok(!editionOnHiatus(item));
         observations.reads?.push(item);
         return observations.overview;
+      },
+    },
+    "@/lib/catalog/sale-start": {
+      readSaleStart: async (client, item) => {
+        assert.notEqual(observations.denyReads, true);
+        assert.equal(client, db);
+        assert.equal(item.recordState, "current");
+        assert.ok(!editionOnHiatus(item));
+        return observations.saleStart;
       },
     },
     "@/lib/catalog/camping-facts": {
@@ -120,7 +130,13 @@ function loadPage(
       },
     },
     "@/lib/catalog/repository": {
-      getCatalog: async () => ({ editions, artists, pastArtists: [], editionPlaylists }),
+      getCatalog: async () => ({
+        editions,
+        artists,
+        pastArtists: [],
+        editionPlaylists,
+        discoveryLineups: { artistSlugsByFestival: {}, legacyFavoriteSlugs: {} },
+      }),
     },
     "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent },
     "@/components/PublicCatalogPages": { FestivalEditionContent },
@@ -245,12 +261,14 @@ test(
       item,
     ]);
     assert.match(html, /<h1>Rockharz 2027<\/h1>/);
-    assert.match(html, /<p class="detailDate">Jul 7, 2027 — Jul 10, 2027<\/p>/);
+    assert.match(html, /<p class="detailDate">Wed, July 7 – Sat, July 10, 2027<\/p>/);
     assert.match(html, /<span class="status partial">partial record<\/span>/);
-    const grid = html.match(/<div class="lineupGrid">(.*?)<\/div>/)[1];
-    assert.equal((grid.match(/<span>/g) ?? []).length, 30);
-    for (const artist of [...item.headliners, ...item.lineup])
-      assert.ok(grid.includes(`<span>${artist}</span>`));
+    const list = (name) => html.match(new RegExp(`<ul class="${name}"[^>]*>(.*?)</ul>`))[1];
+    assert.equal(list("headlinerGrid"), "<li><span>AMON AMARTH</span></li>");
+    assert.equal(
+      list("lineupGrid"),
+      item.lineup.map((artist) => `<li><span>${artist}</span></li>`).join(""),
+    );
     assert.doesNotMatch(html, /Catalogue record pending|complete record|No current acts listed/);
     assert.deepEqual(item, before);
   },
@@ -294,16 +312,13 @@ test("edition route keeps partial facts and localized badges in DE and RU", asyn
     headliners: ["AMON AMARTH"],
   });
   const before = structuredClone(item);
-  for (const [language, badge, locale] of [
-    ["de", "unvollständiger Datensatz", "de-DE"],
-    ["ru", "частичная запись", "ru-RU"],
+  for (const [language, badge, dates] of [
+    ["de", "unvollständiger Datensatz", /<p class="detailDate">Mi\., 7\. – Sa\., 10\. Juli 2027</],
+    ["ru", "частичная запись", /<p class="detailDate">ср, 7 – сб, 10 июля 2027\sг\.</],
   ]) {
     const html = await renderEdition(item, [item], language);
     assert.ok(html.includes('<span class="status partial">' + badge + "</span>"));
-    const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-      new Date("2027-07-07T12:00:00Z"),
-    );
-    assert.ok(html.includes(date));
+    assert.match(html, dates);
     assert.ok(html.includes("<span>AMON AMARTH</span>"));
     assert.doesNotMatch(html, /partial record|Catalogue record pending/);
   }
@@ -609,7 +624,13 @@ test("search-led current edition retains planner actions; other seasons do not",
     const item = makeEdition({ recordState: "current" });
     const html = await renderEdition(item, [item], language);
     assert.match(html, /class="favoriteButton"/);
-    assert.match(html, /class="seasonAttendance"/);
+    assert.ok(
+      html.includes(
+        `<select aria-label="${translate(language, "attendanceFor", {
+          festival: "Synthetic Fest 2027",
+        })}"`,
+      ),
+    );
     assert.match(html, /<option value="going"/);
     assert.match(html, /<option value="maybe"/);
     assert.match(html, /href="\/planner\/?"/);
@@ -617,7 +638,7 @@ test("search-led current edition retains planner actions; other seasons do not",
     for (const recordState of ["archived", "tracking"]) {
       const other = makeEdition({ recordState });
       const excluded = await renderEdition(other, [other], language);
-      assert.doesNotMatch(excluded, /class="localActions"/);
+      assert.doesNotMatch(excluded, /class="favoriteButton"|href="\/planner|value="going"/);
     }
   }
 });
@@ -730,19 +751,21 @@ test("current edition renders each provider's own persisted coverage and failed 
     return { youtubeMusic: true };
   };
   for (const [language, matched, failed] of [
-    ["en", "Artists matched", "Latest refresh failed"],
-    ["de", "Zugeordnete Künstler", "Letzte Aktualisierung fehlgeschlagen"],
-    ["ru", "Подобрано артистов", "Последнее обновление не удалось"],
+    ["en", "artists", "Latest refresh failed"],
+    ["de", "Künstler", "Letzte Aktualisierung fehlgeschlagen"],
+    ["ru", "артистов", "Последнее обновление не удалось"],
   ]) {
     const html = await renderEdition(item, [item], language, [], {
       editionPlaylists,
       readFailures,
     });
-    const links = [...html.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g)];
+    const links = [
+      ...html.matchAll(/<div class="playlistDetails"><a href="([^"]+)"[^>]*>(.*?)<\/div>/g),
+    ];
     const spotifyCard = links.find(([, url]) => url === spotify)?.[2] ?? "";
     const youtubeCard = links.find(([, url]) => url === youtube)?.[2] ?? "";
-    assert.ok(spotifyCard.includes(matched + ": 110 / 110"));
-    assert.ok(youtubeCard.includes(matched + ": 8 / 110"));
+    assert.ok(spotifyCard.includes("110/110 " + matched));
+    assert.ok(youtubeCard.includes("8/110 " + matched));
     assert.ok(spotifyCard.includes(recordedAt));
     assert.ok(youtubeCard.includes(youtubeRecordedAt));
     assert.ok(!youtubeCard.includes(recordedAt));
@@ -784,7 +807,7 @@ test("current edition renders each provider's own persisted coverage and failed 
   });
   assert.ok(html.includes(override));
   assert.ok(html.includes("Verified coverage unavailable"));
-  assert.ok(!html.includes("Artists matched: 110 / 110"));
+  assert.ok(!html.includes("110/110"));
   assert.ok(!html.includes(spotify));
 });
 
@@ -797,7 +820,7 @@ test("current edition with no matching public link or refresh failure renders no
       },
     },
   });
-  assert.doesNotMatch(html, /Spotify|YouTube Music|playlistCoverage/);
+  assert.doesNotMatch(html, /Spotify|YouTube Music|playlistDetails/);
   const failed = await renderEdition(item, [item], "en", [], {
     readFailures: async () => ({ spotify: true }),
   });
@@ -846,26 +869,15 @@ test("archived edition keeps the playlists of its own year without live refresh 
     );
   const { spotifyUrl, youtubeMusicUrl } = stored("1");
   for (const [language, matched, announced, failed] of [
-    ["en", "Artists matched: 7 / 9", "Artists currently announced", "Latest refresh failed"],
-    [
-      "de",
-      "Zugeordnete Künstler: 7 / 9",
-      "Derzeit angekündigte Künstler",
-      "Letzte Aktualisierung fehlgeschlagen",
-    ],
-    [
-      "ru",
-      "Подобрано артистов: 7 / 9",
-      "Сейчас объявлено артистов",
-      "Последнее обновление не удалось",
-    ],
+    ["en", "7/9 artists", "Artists currently announced", "Latest refresh failed"],
+    ["de", "7/9 Künstler", "Derzeit angekündigte Künstler", "Letzte Aktualisierung fehlgeschlagen"],
+    ["ru", "7/9 артистов", "Сейчас объявлено артистов", "Последнее обновление не удалось"],
   ]) {
     const html = await renderEdition(archived, editions, language, [], options);
     assert.deepEqual(providerLinks(html), [spotifyUrl, youtubeMusicUrl]);
     assert.equal(html.split(matched).length, 3);
     assert.equal(html.split(`<time dateTime="${recordedAt}">`).length, 3);
-    const live = ["playlistSoon", "playlistPreparing", "playlistTooFewSongs"];
-    for (const text of [announced, failed, ...live.map((key) => translate(language, key))])
+    for (const text of [announced, failed, translate(language, "playlistTooFewSongs")])
       assert.ok(!html.includes(text), text);
   }
   assert.deepEqual(providerLinks(await renderEdition(tracking, editions, "en", [], options)), []);
@@ -874,7 +886,7 @@ test("archived edition keeps the playlists of its own year without live refresh 
   const reviewed = { ...archived, reviewedPlaylistLinks: { spotify: override } };
   const html = await renderEdition(reviewed, [reviewed, current], "en", [], options);
   assert.deepEqual(providerLinks(html), [override, youtubeMusicUrl]);
-  assert.equal(html.split("Artists matched: 7 / 9").length, 2);
+  assert.equal(html.split("7/9 artists").length, 2);
 });
 
 test("exact-edition route emits its own metadata and factual schema, not the series URL", async () => {

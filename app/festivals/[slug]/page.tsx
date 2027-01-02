@@ -10,11 +10,15 @@ import { FestivalDetail } from "@/components/FestivalDetail";
 import { readCampingFacts } from "@/lib/catalog/camping-facts";
 import { socialPreviewMetadata } from "@/lib/social-preview";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
+import { readSaleStart } from "@/lib/catalog/sale-start";
 import { readArrivalFacts } from "@/lib/catalog/arrival-facts";
+import { readFieldChanges } from "@/lib/catalog/field-changes";
+import { notificationDeliveryReady } from "@/lib/notification-providers";
 import { getCatalog } from "@/lib/catalog/repository";
 import { relatedFestivalData } from "@/lib/planning";
 import { requestLanguage } from "@/lib/request-language";
 import { canonicalPath, festivalDescription, festivalMusicEvent } from "@/lib/seo";
+import { ticketsCheckedAt } from "@/lib/tickets";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -46,7 +50,7 @@ export async function generateMetadata({
 }
 
 export default async function FestivalPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { festivals, artists, playlists, discoveryLineups } = await getCatalog({
+  const { festivals, editions, artists, playlists, discoveryLineups } = await getCatalog({
     includeFreshness: true,
   });
   const requestedSlug = (await params).slug;
@@ -59,11 +63,20 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
   const failures = item.editionYear
     ? await getPlaylistRefreshFailures(item.slug, item.editionYear)
     : {};
-  const overview = await readFestivalOverview(db, item);
-  const history =
+  const [overview, saleStart] = await Promise.all([
+    readFestivalOverview(db, item),
+    readSaleStart(db, item),
+  ]);
+  const [history, fieldChanges] =
     item.editionYear === undefined
-      ? []
-      : await readEditionHistory(db, item.slug, item.editionYear, item.officialUrl);
+      ? [[], []]
+      : await Promise.all([
+          readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
+          readFieldChanges(db, item.slug, item.editionYear),
+        ]);
+  const provenance = editions.find(
+    ({ slug, editionYear }) => slug === item.slug && editionYear === item.editionYear,
+  )?.provenance;
   const event = festivalMusicEvent(item, await requestLanguage());
   const profiles = lineupProfiles(item, artists);
   const artistSlugs = Object.fromEntries(profiles.map(({ name, slug }) => [name, slug]));
@@ -72,6 +85,7 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
       <StructuredData data={event} />
       <FestivalDetail
         overview={overview}
+        saleStart={saleStart}
         item={item}
         arrivalFacts={arrivalFacts}
         campingFacts={campingFacts}
@@ -83,8 +97,11 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
         )}
         playlist={playlists[item.slug]}
         playlistRefreshFailures={failures}
-      />
-      <EditionHistory entries={history} officialUrl={item.officialUrl} />
+        ticketsChecked={ticketsCheckedAt(item, [...(provenance ?? []), ...fieldChanges])}
+        alertsAvailable={notificationDeliveryReady()}
+      >
+        <EditionHistory entries={history} officialUrl={item.officialUrl} />
+      </FestivalDetail>
     </>
   );
 }

@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { Fragment, type ReactNode } from "react";
 import type { LineupDayAppearance } from "@/lib/domain/festival";
+import type { lineupDayGroups } from "@/lib/festival-lineup";
 import { useLanguage } from "./LanguageProvider";
+
+type LineupDays = ReturnType<typeof lineupDayGroups>;
 
 /** Follows the name of an act that will not play. */
 export function CancelledMark() {
@@ -11,71 +13,67 @@ export function CancelledMark() {
   return <> — {t("lineupDayCancelled")}</>;
 }
 
-export function LineupByDay({
-  appearances,
-  publicArtistSlugs,
-}: {
-  appearances: LineupDayAppearance[];
-  publicArtistSlugs: readonly string[];
-}) {
+function useDayLabel() {
   const { locale, t } = useLanguage();
-  const [selection, setSelection] = useState("");
-  const publicProfiles = new Set(publicArtistSlugs);
-  const dates = [...new Set(appearances.flatMap((appearance) => appearance.dates))].sort();
-  const activeDay = dates.includes(selection) || selection === "unassigned" ? selection : "";
   const format = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
-  const label = (date: string) =>
+  return (date: string) =>
     date === "unassigned" ? t("lineupDayUnassigned") : format.format(new Date(`${date}T00:00:00Z`));
+}
 
-  const groups = [...dates, "unassigned"]
-    .filter((date) => !activeDay || date === activeDay)
-    .map((date) => ({
-      date,
-      artists: appearances.filter(({ dates }) =>
-        date === "unassigned" ? !dates.length : dates.includes(date),
-      ),
-    }));
-
+/** The whole bill (""), every day under its own date ("each"), or one day. A single day is already every day. */
+export function LineupDaySelect({
+  days,
+  value,
+  onChange,
+}: {
+  days: LineupDays;
+  value: string;
+  onChange: (day: string) => void;
+}) {
+  const { t } = useLanguage();
+  const label = useDayLabel();
   return (
-    <section aria-labelledby="lineup-days-heading">
-      <h3 id="lineup-days-heading">{t("lineupByDay")}</h3>
-      <p>{t("lineupDayHelp")}</p>
-      <label className="lineupSort">
-        {t("lineupDayFilter")}
-        <select value={activeDay} onChange={(event) => setSelection(event.target.value)}>
-          <option value="">{t("lineupDayAll")}</option>
-          {[...dates, "unassigned"].map((date) => (
-            <option value={date} key={date}>
-              {label(date)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {groups.map(({ date, artists }) => (
+    <select
+      aria-label={t("lineupDayFilter")}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">{t("lineupDayAll")}</option>
+      {days.length > 1 && <option value="each">{t("lineupByDay")}</option>}
+      {days.map(({ date }) => (
+        <option value={date} key={date}>
+          {label(date)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function LineupByDay({
+  days,
+  bill,
+}: {
+  days: LineupDays;
+  bill: (acts: readonly LineupDayAppearance[]) => ReactNode;
+}) {
+  const { t } = useLanguage();
+  const label = useDayLabel();
+  const sources = new Set(days.flatMap(({ acts }) => acts.flatMap((act) => act.sourceUrl ?? [])));
+  return (
+    <section aria-label={t("lineupByDay")}>
+      <p className="lineupSource">
+        {t("lineupDayHelp")}
+        {[...sources].map((source) => (
+          <Fragment key={source}>
+            {" "}
+            <a href={source}>{t("primarySource")}</a>
+          </Fragment>
+        ))}
+      </p>
+      {days.map(({ date, acts }) => (
         <section key={date}>
-          <h4>{label(date)}</h4>
-          {artists.length ? (
-            <ul>
-              {artists.map(({ artist, artistSlug, cancelled, sourceUrl }) => (
-                <li key={artistSlug}>
-                  {publicProfiles.has(artistSlug) ? (
-                    <Link href={`/artists/${artistSlug}/`}>{artist}</Link>
-                  ) : (
-                    artist
-                  )}
-                  {cancelled && <CancelledMark />}
-                  {sourceUrl && (
-                    <>
-                      {" "}
-                      · <a href={sourceUrl}>{t("primarySource")}</a>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{t("lineupDayNone")}</p>
-          )}
+          <h3>{label(date)}</h3>
+          {bill(acts)}
         </section>
       ))}
     </section>

@@ -24,6 +24,6 @@ test("email delivery has a durable fail-closed verification contract", async () 
     "Подтвердите адрес аккаунта",
   ])
     assert.match(component, new RegExp(copy));
-  assert.match(component, /channel === "EMAIL" && !emailVerified/);
+  assert.match(component, /providers\[value\] && \(value !== "EMAIL" \|\| emailVerified\)/);
   assert.match(component, /t\.verificationSent/);
 });

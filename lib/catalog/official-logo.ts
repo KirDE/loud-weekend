@@ -11,8 +11,8 @@ import {
   validateLogo,
 } from "./logo-assets.ts";
 
-/** The ground of a logo in the light and in the dark theme, see .festivalLogo in globals.css. */
-const surfaces = { light: "#ffffff", dark: "#23251f" };
+/** The ground of a logo in the light and in the dark theme, the same as --surface in app/tokens.css. */
+export const surfaces = { light: "#ffffff", dark: "#23251f" };
 const grounds = ["auto", "none", "light", "dark"] as const;
 const httpsUrl = z.url({ protocol: /^https$/ }).max(2048);
 export const officialLogoInput = z.strictObject({

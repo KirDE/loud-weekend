@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { closeFilters, openFilters } from "../support/open-filters.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -72,6 +73,11 @@ for (const [locale, copy] of Object.entries(locales)) {
     const origin = select("berlin");
     const limit = select("500");
     const sort = select("distance");
+    const choose = async (control, value) => {
+      await openFilters(page);
+      await control.selectOption(value);
+      await closeFilters(page);
+    };
     // The cards must name the origin exactly as the origin control does.
     const originName = async (value) => {
       const text = await origin.locator(`option[value="${value}"]`).textContent();
@@ -89,16 +95,16 @@ for (const [locale, copy] of Object.entries(locales)) {
     await expectCompactCards();
 
     // A limit alone shows the value it filters by, and a new preset origin replaces it.
-    await limit.selectOption("500");
+    await choose(limit, "500");
     await expect(page.locator(".festivalCard")).toHaveCount(1);
     await expect(location("Synthetic Fest")).toContainText(copy.distance(367, berlin));
-    await origin.selectOption("cologne");
+    await choose(origin, "cologne");
     await expect(page.locator(".festivalCard")).toHaveCount(2);
     await expect(location("Synthetic Fest")).toContainText(copy.distance(239, cologne));
     await expect(location("Synthetic West")).toContainText(copy.distance(485, cologne));
 
     // Sorting alone keeps a festival without coordinates and says that its distance is unknown.
-    await limit.selectOption("all");
+    await choose(limit, "all");
     await expectCompactCards();
     await sort.selectOption("distance");
     await expect(page.locator(".festivalCard h2")).toHaveText([

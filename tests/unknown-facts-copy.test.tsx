@@ -18,7 +18,7 @@ const copy = {
     dates: "No confirmed dates yet",
     missing:
       "we have not confirmed it yet. Check the official festival website for the latest information",
-    calendar: "Calendar export unlocks when the dates are known.",
+    open: "Dates and acts are not confirmed yet.",
     noActs: "No current acts listed",
     noLineup: "No lineup listed",
   },
@@ -28,7 +28,7 @@ const copy = {
     missing:
       "Offene Angaben haben wir noch nicht bestätigt; " +
       "den aktuellen Stand nennt die offizielle Festival-Website",
-    calendar: "Der Kalenderexport ist verfügbar, sobald die Termine bekannt sind.",
+    open: "Termine und Acts sind noch nicht bestätigt.",
     noActs: "Derzeit keine Acts gelistet",
     noLineup: "Kein Line-up gelistet",
   },
@@ -39,7 +39,7 @@ const copy = {
     missing:
       "Недостающие сведения мы пока не подтвердили; " +
       "актуальная информация — на официальном сайте фестиваля",
-    calendar: "Экспорт в календарь появится, когда даты станут известны.",
+    open: "Даты и артисты пока не подтверждены.",
     noActs: "Артисты не указаны",
     noLineup: "Лайнап не указан",
   },
@@ -78,10 +78,10 @@ for (const language of ["en", "de", "ru"] as const) {
       [detail, season, comparison, faq].flatMap((html) => html.match(t.blame) ?? []),
       [],
     );
-    for (const html of [detail, season, comparison]) assert.ok(html.includes(t.dates));
+    for (const html of [season, comparison]) assert.ok(html.includes(t.dates));
     for (const html of [season, faq]) assert.ok(html.includes(t.missing));
-    assert.ok(detail.includes(t.calendar));
-    for (const html of [detail, season]) assert.ok(html.includes(t.noActs));
+    assert.ok(detail.includes(t.open));
+    assert.ok(season.includes(t.noActs));
     assert.ok(comparison.includes(t.noLineup));
   });
 }

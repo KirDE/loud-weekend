@@ -41,7 +41,10 @@ export function packHomeCatalogue({
   festivals,
   artists,
   discoveryLineups,
-}: Pick<CatalogSnapshot, "festivals" | "artists" | "discoveryLineups">) {
+}: Pick<CatalogSnapshot, "artists" | "discoveryLineups"> & {
+  /** The playlist page passes and gets only a few fields. */
+  festivals: readonly (Pick<Festival, "slug" | "headliners"> & Partial<Festival>)[];
+}) {
   const positions = new Map(artists.map(({ slug }, position) => [slug, position]));
   const favoriteNames = uniqueFavoriteSlugs(artists, new Set(positions.keys()));
   return {

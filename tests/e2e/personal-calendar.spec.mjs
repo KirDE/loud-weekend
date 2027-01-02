@@ -3,24 +3,20 @@ import { chooseLanguage } from "../support/browser-language.mjs";
 
 const labels = {
   en: {
-    title: "My calendar",
-    conflicts: "Overlapping festival dates",
-    export: "Download my calendar",
-    all: "Festival calendar",
+    overlap: "Overlaps with Synthetic Alpine: Jun 10 – 12",
+    export: "Download calendar (.ics)",
   },
   de: {
-    title: "Mein Kalender",
-    conflicts: "Überschneidende Festivaltermine",
-    export: "Meinen Kalender herunterladen",
-    all: "Festivalkalender",
+    overlap: "Überschneidet sich mit Synthetic Alpine: 10.–12. Juni",
+    export: "Kalender herunterladen (.ics)",
   },
   ru: {
-    title: "Мой календарь",
-    conflicts: "Пересекающиеся даты фестивалей",
-    export: "Скачать мой календарь",
-    all: "Календарь фестивалей",
+    overlap: "Пересекается с Synthetic Alpine: 10–12 июн.",
+    export: "Скачать календарь (.ics)",
   },
 };
+// ICU puts narrow spaces into dates.
+const plain = (text) => text.replace(/\s+/g, " ");
 
 for (const [lang, t] of Object.entries(labels)) {
   test(`selected festivals show conflicts and a separate, current ICS export (${lang})`, async ({
@@ -44,23 +40,23 @@ for (const [lang, t] of Object.entries(labels)) {
     });
     await chooseLanguage(page, lang);
     await page.goto("/planner/");
-    const calendar = page.getByRole("region", { name: t.title, exact: true });
-    const conflict = calendar.locator(".personalCalendarConflicts");
-    await expect(conflict.getByRole("heading", { name: t.conflicts })).toBeVisible();
-    await expect(conflict.locator("li")).toHaveCount(1);
+    const overlaps = page.locator(".planList .risk");
+    // Each pair stands once, in the row of its later festival.
+    await expect(overlaps).toHaveCount(1);
+    const overlap = page
+      .locator(".planList article")
+      .filter({ has: page.getByRole("link", { name: "Synthetic Fest", exact: true }) })
+      .locator(".risk");
+    expect(plain(await overlap.innerText())).toBe(t.overlap);
     for (const [name, slug] of [
       ["Synthetic Fest", "synthetic-fest"],
       ["Synthetic Alpine", "synthetic-alpine"],
-    ]) {
-      const url = `/festivals/${slug}/2027/`;
-      await expect(conflict.getByRole("link", { name, exact: true })).toHaveAttribute("href", url);
-      await expect(calendar.locator("ol").getByRole("link", { name, exact: true })).toHaveAttribute(
+    ])
+      await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
         "href",
-        url,
+        `/festivals/${slug}/2027/`,
       );
-    }
-    await expect(page.getByRole("region", { name: t.all, exact: true })).toBeVisible();
-    const exportLink = calendar.getByRole("link", { name: t.export });
+    const exportLink = page.getByRole("link", { name: t.export });
     const data = () =>
       exportLink.getAttribute("href").then((href) => decodeURIComponent(href.split(",")[1]));
     const ics = await data();
@@ -69,14 +65,14 @@ for (const [lang, t] of Object.entries(labels)) {
     expect(ics).not.toContain("UID:synthetic-west-");
     const attendance = page
       .locator(".planList article")
-      .filter({ hasText: "Synthetic Alpine" })
+      .filter({ has: page.getByRole("link", { name: "Synthetic Alpine", exact: true }) })
       .getByRole("combobox");
     await attendance.selectOption("not-going");
-    await expect(conflict).toHaveCount(0);
+    await expect(overlaps).toHaveCount(0);
     await expect.poll(data).not.toContain("UID:synthetic-alpine-");
     await page.reload();
-    await expect(calendar).toBeVisible();
-    await expect(conflict).toHaveCount(0);
+    await expect(attendance).toHaveValue("not-going");
+    await expect(overlaps).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(375);

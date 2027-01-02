@@ -1,83 +1,355 @@
-:root {
-  color-scheme: light;
+@import url("./tokens.css");
 
-  --surface: #fff;
-  --solid: #171712;
-  --muted: #626058;
-  --ink: #171712;
-  --paper: #f2efe7;
-  --acid: #d7ff3f;
-  --orange: #ff5c35;
-  --accent-text-on-light: #ad3519;
-  --accent-text: var(--accent-text-on-light);
-  --status-success-text: #21623a;
-  --status-error-text: #992c32;
-  --line: #ccc8bc;
-  --soft: #e7e3d8;
+* {
+  box-sizing: border-box;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
+html {
+  scroll-behavior: smooth;
+}
 
-  --ink: #f2efe7;
-  --paper: #171815;
-  --surface: #23251f;
-  --soft: #2d3028;
-  --line: #53574b;
-  --muted: #babbb1;
-  --accent-text: #ff947a;
-  --status-success-text: #8ee6ae;
-  --status-error-text: #ff9e9e;
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: var(--font-text), sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/*
+ * Shared basics. docs/design/visual-direction.md says which one to use.
+ * :where() adds no weight, so a rule for one page can change a basic.
+ */
+
+/* Links */
+:where(a) {
+  color: inherit;
+  text-decoration: none;
+}
+
+:where(
+  main :is(p, li, th, td, dd, small, figcaption, h2, h3) > a,
+  .back,
+  .textLink,
+  .localActions a,
+  .editionHistory a,
+  .siteInformation a,
+  .seasonNavigation a,
+  .correctionQueueLink,
+  .festivalLocationPopup a,
+  .timetablePublished footer a
+) {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+:where(.back, .textLink, .localActions a, .timetablePublished footer a) {
+  font-weight: 700;
+}
+
+/* Buttons are outlined, except for the main action and a control that is switched on. */
+:where(button, .primaryButton, .outlineButton) {
+  display: inline-block;
+  max-width: 100%;
+  padding: 10px var(--space-4);
+  border: var(--border-control);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font:
+    700 var(--text-m) / 1.25rem var(--font-text),
+    sans-serif;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+:where(
+  .themeToggle,
+  .cardActions button,
+  .compareTray button,
+  .timetableStage button,
+  .artistRepertoire button
+) {
+  padding: 5px 10px;
+  border-width: 1px;
+}
+
+.primaryButton,
+.passkeyButton {
+  background: var(--action-bg);
+  color: var(--action-ink);
+}
+
+:is(button, nav a):is([aria-pressed="true"], [aria-selected="true"], [aria-current]) {
+  background: var(--acid);
+  color: var(--solid);
+}
+
+/* Fields. Text below 16px would make Safari on iOS zoom in. */
+:where(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-control);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font:
+    1rem / 1.5 var(--font-text),
+    sans-serif;
+}
+
+:where(textarea) {
+  min-height: 120px;
+}
+
+:where(input[type="checkbox"], input[type="radio"]) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--focus);
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+:where(label:has(> :is([type="checkbox"], [type="radio"]))) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+:where(label:has(> :is(select, textarea, input:not([type="checkbox"], [type="radio"])))) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-m);
+  font-weight: 700;
+}
+
+select option,
+select optgroup {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+:where(button, input, select, textarea):where(:disabled, [aria-disabled="true"]) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Disclosures. The marker has no text that a screen reader could add to the name. */
+:where(summary) {
+  position: relative;
+  display: block;
+  min-height: 44px;
+  padding: 10px var(--space-3) 10px 28px;
+  font-weight: 700;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before {
+  content: "";
+  position: absolute;
+  top: calc(0.75em + 6px);
+  left: 6px;
+  width: 8px;
+  height: 8px;
+  border: solid currentcolor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+
+details[open] > summary::before {
+  transform: rotate(135deg);
+}
+
+/* The same answer to pointer and keyboard for everything that can be used. */
+:where(
+    button,
+    select,
+    summary,
+    .outlineButton,
+    .headlinerGrid a,
+    .lineupGrid a,
+    .calendarGrid a,
+    .recommendations a,
+    .appearances li a,
+    .festivalLocationPopup a
+  ):not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible),
+:is(.playlistFestivalGrid label):is(:hover, :focus-within) {
+  --muted: var(--muted-on-acid);
+
+  background: var(--acid);
+  color: var(--solid);
+}
+
+/* Neon does not show on these: they are neon or orange, or they lie on neon. */
+:is(
+    .primaryButton,
+    .passkeyButton,
+    .cardActions button,
+    .adminNotice button,
+    button:is([aria-pressed="true"], [aria-selected="true"], [aria-current])
+  ):not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+  background: var(--solid);
+  color: var(--acid);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* Badges */
+.status,
+.safe,
+.risk {
+  display: inline-block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px var(--space-2);
+  border: 1px solid currentcolor;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.status.confirmed,
+.safe {
+  border-color: transparent;
+  background: var(--badge-confirmed);
+  color: var(--badge-confirmed-text);
+}
+
+.status.partial,
+.risk {
+  border-color: transparent;
+  background: var(--badge-warning);
+  color: var(--badge-warning-text);
+}
+
+.status.soldOut {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* Cards and empty states */
+.reviewCard,
+.adminPanel,
+.compareTray,
+.timetableStage,
+.festivalLocationPopup,
+.ticketOfferGrid article,
+.notificationGrid > section {
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--border);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.empty,
+.lineupEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border: var(--border-control);
+  background: var(--surface);
+}
+
+/* Messages: an error, a result, a warning. A region that loads has aria-busy. */
+:where([role="alert"]) {
+  color: var(--status-error-text);
+}
+
+:where([aria-busy="true"]) {
+  cursor: progress;
+}
+
+.playlistStatus {
+  margin: var(--space-3) 0;
+}
+
+.notificationMessage,
+.playlistStatus:is(.created, .error),
+.syncConflict,
+.timetableWarning {
+  padding: var(--space-3) var(--space-4);
+  border-left: 5px solid currentcolor;
+  background: var(--soft);
+}
+
+.playlistStatus.created {
+  color: var(--status-success-text);
+}
+
+.playlistStatus.error {
+  color: var(--status-error-text);
+}
+
+.syncConflict,
+.timetableWarning {
+  background: var(--badge-warning);
+  color: var(--badge-warning-text);
+}
+
+/* Page headings. They scale down on phones to keep words whole; long German compounds need a smaller step. */
+.notificationPage h1,
+.plannerHero h1,
+.plannerHeading h1,
+.directoryPage > h1 {
+  font:
+    700 clamp(min(8vw, 42px), 7vw, 82px) / 0.95 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+  text-transform: uppercase;
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 850px) {
+  :is(.notificationPage, .plannerHero, .plannerHeading, .directoryPage) h1:lang(de) {
+    font-size: 6.5vw;
+  }
 }
 
 .artistWatchForm {
   display: grid;
-  gap: 12px;
-  margin-block: 24px;
+  gap: var(--space-3);
+  margin-block: var(--space-5);
   max-width: 100%;
-}
-
-.artistWatchForm label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.artistWatchForm input,
-.artistWatchForm select {
-  max-width: 100%;
-  min-width: 0;
-  width: 100%;
 }
 
 .footerPreferences {
+  color: var(--ink);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px 18px;
-}
-
-.themeToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 7px 10px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  font:
-    700 12px var(--font-text),
-    sans-serif;
-  cursor: pointer;
-}
-
-.themeToggle[aria-checked="true"] {
-  border-color: var(--acid);
-}
-
-.themeToggle:is(:hover, :focus-visible) {
-  background: var(--soft);
 }
 
 .notificationPage {
@@ -88,13 +360,6 @@
 
 .notificationPage h1 {
   margin: 10px 0;
-  font:
-    700 clamp(min(11vw, 42px), 7vw, 82px)/0.95 var(--font-display),
-    sans-serif;
-  font-synthesis-weight: none;
-  text-transform: uppercase;
-  letter-spacing: -0.05em;
-  overflow-wrap: anywhere;
 }
 
 .notificationPage h2 {
@@ -102,49 +367,19 @@
   text-transform: uppercase;
 }
 
-.notificationMessage {
-  padding: 13px;
-  border-left: 5px solid var(--orange);
-  background: var(--soft);
-}
-
 .notificationForm {
   display: grid;
-  grid-template-columns: repeat(4, 1fr) auto;
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-3);
   align-items: end;
   margin: 35px 0;
   padding: 22px;
-  border: 1px solid var(--line);
+  border: var(--border);
 }
 
-.notificationPage label {
-  display: grid;
-  gap: 7px;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.notificationPage select,
-.notificationPage input,
-.notificationPage button {
-  min-height: 42px;
-  padding: 9px 11px;
-  border: 1px solid var(--ink);
-  background: var(--paper);
-  color: var(--ink);
-  font:
-    700 12px var(--font-text),
-    sans-serif;
-}
-
-.notificationPage button {
-  cursor: pointer;
-}
-
-.notificationPage button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
+.notificationForm > p {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 .notificationGrid {
@@ -153,22 +388,11 @@
   gap: 30px;
 }
 
-.notificationGrid > section {
-  padding: 20px;
-  border: 1px solid var(--line);
-}
-
 .notificationForm > *,
 .notificationGrid > *,
 .channelRow > *,
 .preferenceRow > * {
   min-width: 0;
-}
-
-.notificationPage select,
-.notificationPage input {
-  min-width: 0;
-  max-width: 100%;
 }
 
 .savedAlerts fieldset {
@@ -183,10 +407,6 @@
   font-weight: 800;
 }
 
-.savedAlerts input {
-  flex-shrink: 0;
-}
-
 .notificationPage :is(p, small, strong) {
   overflow-wrap: anywhere;
 }
@@ -195,9 +415,9 @@
 .preferenceRow {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   padding: 13px 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--border);
 }
 
 .channelRow > span:first-child,
@@ -213,10 +433,6 @@
 }
 
 @media (width <= 850px) {
-  .notificationForm {
-    grid-template-columns: 1fr 1fr;
-  }
-
   .notificationGrid {
     grid-template-columns: 1fr;
   }
@@ -227,54 +443,10 @@
     padding: 32px 18px;
   }
 
-  .notificationForm {
-    grid-template-columns: 1fr;
-  }
-
   .channelRow,
   .preferenceRow {
     align-items: stretch;
     flex-direction: column;
-  }
-}
-
-@media (width <= 600px) {
-  .siteHeader {
-    height: auto;
-    min-height: 78px;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding-top: 12px;
-    padding-bottom: 12px;
-  }
-
-  .siteHeader .brand {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .siteHeader nav {
-    order: 3;
-    width: 100%;
-    gap: 10px 16px;
-    flex-wrap: wrap;
-  }
-
-  .siteHeader nav a {
-    min-width: 0;
-  }
-
-  .siteHeader .accountMenu {
-    max-width: min(48%, 190px);
-    min-width: 0;
-  }
-
-  .siteHeader .accountButton {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 }
 
@@ -283,40 +455,6 @@
   flex-wrap: wrap;
   gap: 9px;
   align-items: center;
-  margin: 0 0 20px;
-}
-
-.localActions select,
-.favoriteButton,
-.outlineButton {
-  border: 1px solid currentcolor;
-  background: transparent;
-  color: inherit;
-  padding: 10px 13px;
-  font:
-    700 12px var(--font-text),
-    sans-serif;
-  cursor: pointer;
-}
-
-.favoriteButton.selected {
-  background: var(--acid);
-  color: var(--solid);
-  border-color: var(--acid);
-}
-
-.localActions a {
-  font-size: 12px;
-  font-weight: 800;
-  text-decoration: underline;
-}
-
-.artistToolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  margin-top: 25px;
 }
 
 .plannerPage {
@@ -331,17 +469,11 @@
   align-items: flex-end;
   gap: 30px;
   padding: 55px 0;
-  border-bottom: 3px solid var(--ink);
+  border-bottom: var(--border-strong);
 }
 
 .plannerHero h1 {
-  margin: 12px 0;
-  font:
-    700 clamp(min(45px, 11vw), 7vw, 90px)/0.95 var(--font-display),
-    sans-serif;
-  font-synthesis-weight: none;
-  text-transform: uppercase;
-  letter-spacing: -0.055em;
+  margin: var(--space-3) 0;
 }
 
 .plannerHero p {
@@ -350,62 +482,214 @@
 
 .plannerSection {
   padding: 55px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--border);
 }
 
-.planList {
-  margin: 25px 0;
-  container-type: inline-size;
+.plannerPage h2 {
+  margin: 0 0 var(--space-4);
+  font:
+    700 clamp(1.375rem, 6vw, 2rem) / 1.05 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+  text-transform: uppercase;
+  letter-spacing: -0.03em;
+}
+
+/* The visitor's festivals. */
+.planList h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-6) 0 0;
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-strong);
+}
+
+.planList small {
+  color: var(--muted);
+  font:
+    1rem var(--font-text),
+    sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .planList article {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  align-items: center;
-  padding: 18px 10px;
-  border-top: 1px solid var(--line);
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+  padding-block: var(--space-3);
+  border-bottom: var(--border);
 }
 
-.planList article > div {
-  display: grid;
-  grid-template-columns: 110px minmax(220px, 1fr) minmax(0, 1fr);
-  gap: 15px;
-  align-items: center;
-  flex: 1;
+:where(.planList article > *) {
   min-width: 0;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.planList small,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.planList span {
+.planList :is(h3, strong),
+.tripBudgetTotal output {
+  margin: 0;
+  font:
+    700 1.25rem / 1.25 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+}
+
+:where(.planList h3 a:not(:hover, :focus-visible)) {
+  text-decoration: none;
+}
+
+.planDates {
   color: var(--muted);
 }
 
-.planList select {
-  max-width: 100%;
-  padding: 9px;
-  background: transparent;
-  border: 1px solid var(--line);
+.planDates strong {
+  margin-right: var(--space-1);
+  color: var(--ink);
 }
 
-@container (width <= 600px) {
+.planPlace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-4);
+}
+
+/* Targets of at least 24px. */
+:where(.planList h3 a),
+.planPlace .textLink,
+.planMore .textLink {
+  padding-block: 3px;
+}
+
+.planList .risk {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-m);
+}
+
+.planActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.planActions select {
+  flex: 1;
+}
+
+.planMore {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* The browser reads the plan after the first paint. Until then these links would stand in its place and jump. */
+@media (scripting: enabled) {
+  .plannerHeading + .planMore {
+    visibility: hidden;
+  }
+}
+
+.planMore > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+@media (width < 600px) {
+  .planList ~ .choices > a {
+    flex: 1 0 auto;
+  }
+
+  .planList ~ .choices > .primaryButton {
+    flex-basis: 100%;
+  }
+}
+
+@media (width >= 600px) {
   .planList article {
+    grid-template-columns: 1fr auto;
+  }
+
+  .planActions {
+    grid-area: 1 / 2 / span 3;
+    align-self: center;
+  }
+}
+
+@media (width >= 1100px) {
+  .planList article {
+    grid-template-columns: 13rem 1fr 14rem auto;
+    align-items: baseline;
+  }
+
+  .planPlace {
     flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
   }
 
-  .planList article > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+  .planActions {
+    grid-area: auto;
+    align-self: auto;
+  }
+}
+
+/* The other planner pages. */
+.plannerPage .lineupEmpty,
+.plannerView,
+.plannerColumns,
+.accountSync,
+.planMore {
+  margin-top: var(--space-6);
+}
+
+.plannerColumns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+:where(.plannerColumns > *) {
+  min-width: 0;
+}
+
+:where(.plannerColumns p:first-child) {
+  margin-top: 0;
+}
+
+.plannerCard {
+  padding: var(--space-4);
+  border: 2px solid var(--ink);
+  background: var(--surface);
+}
+
+.plannerCard h2 {
+  font-size: 1.375rem;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+}
+
+.choices > button {
+  padding-inline: var(--space-3);
+}
+
+.planList ~ .choices {
+  margin-top: var(--space-5);
+}
+
+@media (width >= 900px) {
+  .plannerColumns:has(> .plannerCard) {
+    grid-template-columns: 1fr 22rem;
+    align-items: start;
   }
 
-  .planList select {
-    align-self: start;
+  .plannerColumns > .plannerCard {
+    position: sticky;
+    top: var(--space-4);
   }
 }
 
@@ -415,18 +699,18 @@
   /* Three columns at most, fewer once a column gets too narrow for a one-word name. */
   grid-template-columns: repeat(auto-fill, minmax(max(160px, 33%), 1fr));
   gap: 1px;
-  background: var(--line);
-  margin: 25px 0;
-  border: 1px solid var(--line);
+  margin: var(--space-3) 1px var(--space-4);
+}
+
+/* Lines around each cell, so that a row with fewer cells ends with the last one. */
+.playlistFestivalGrid label,
+.calendarGrid > li {
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .playlistFestivalGrid label {
-  display: flex;
-  align-items: center;
-  gap: 9px;
   padding: 13px;
-  background: var(--paper);
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 700;
   cursor: pointer;
   min-width: 0;
@@ -447,122 +731,44 @@
   margin-top: 1.25rem;
 }
 
-.playlistActions .primaryButton {
-  border: 0;
-  cursor: pointer;
-}
-
-.playlistActions .primaryButton:disabled {
-  cursor: wait;
-  opacity: 0.65;
-}
-
-.playlistStatus {
-  margin: 0.8rem 0;
-}
-
-.playlistStatus.created {
-  color: var(--status-success-text);
-}
-
-.playlistStatus.error {
-  color: var(--status-error-text);
-}
-
-.plannerSection details {
-  margin-top: 1rem;
-}
-
 .siteInformation p {
   line-height: 1.6;
 }
 
-.plannerSection details p {
-  max-width: 54rem;
-}
-
-.artistChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin: 18px 0 25px;
-}
-
-.artistChips a,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.artistChips span {
-  padding: 7px 10px;
-  background: var(--soft);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .playlistActions .primaryButton.
-*/
-.primaryButton {
-  display: inline-block;
-  padding: 12px 16px;
-  background: var(--solid);
-  color: white;
-  font-size: 12px;
-  font-weight: 800;
-}
-
 .viewHeading {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 24px;
-  margin-bottom: 24px;
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-4);
+  overflow-wrap: anywhere;
 }
 
 .viewHeading h2 {
-  margin: 8px 0 0;
-  font:
-    700 clamp(min(32px, 8vw), 5vw, 58px)/1 var(--font-display),
-    sans-serif;
-  font-synthesis-weight: none;
-  text-transform: uppercase;
-  letter-spacing: -0.05em;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.viewHeading p {
-  max-width: 390px;
-  color: var(--muted);
+  margin: 0;
 }
 
 .monthNav {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--space-2);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
 .monthNav button {
-  width: 42px;
-  height: 42px;
-  border: 1px solid var(--ink);
-  background: transparent;
-  cursor: pointer;
-  font-size: 20px;
+  font-size: var(--text-xl);
+}
+
+.monthNav strong {
+  min-width: 9.5rem;
+  text-align: center;
 }
 
 .calendarGrid {
-  min-height: 170px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
   gap: 1px;
-  background: var(--line);
-  border: 1px solid var(--line);
-  margin: 0 0 22px;
+  margin: 1px 1px var(--space-5);
   padding: 0;
   list-style: none;
 }
@@ -573,9 +779,9 @@
 
 .calendarGrid a {
   display: flex;
-  gap: 14px;
-  padding: 17px;
-  background: var(--paper);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  text-decoration: none;
 }
 
 .calendarGrid time {
@@ -583,48 +789,35 @@
   place-items: center;
   min-width: 42px;
   height: 42px;
-  background: var(--acid);
+  background: var(--soft);
+  color: var(--ink);
   font:
-    18px var(--font-display),
+    var(--text-l) var(--font-display),
     sans-serif;
+}
+
+.calendarGrid .own {
+  background: var(--acid);
   color: var(--solid);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
    -- Preserve component cascade against earlier .channelRow > span:first-child.
 */
-.calendarGrid span {
+.calendarGrid a > span {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .calendarGrid small {
   color: var(--muted);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.calendarGrid > p {
-  padding: 20px;
-  background: var(--paper);
-  grid-column: 1/-1;
-}
-
 .mapTextList {
   margin-block: 1rem;
-}
-
-.mapTextList summary {
-  cursor: pointer;
-  width: fit-content;
-  min-height: 44px;
-  padding-block: 0.6rem;
-}
-
-.mapTextList a {
-  text-decoration: underline;
 }
 
 .letterNavigation,
@@ -642,18 +835,7 @@
   min-width: 44px;
   min-height: 44px;
   padding-inline: 10px;
-  border: 1px solid var(--line);
-}
-
-.letterNavigation a[aria-current] {
-  font-weight: 800;
-  text-decoration: underline;
-  text-underline-offset: 0.3em;
-}
-
-.catalogueBrowse :where(h2) a {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+  border: var(--border);
 }
 
 .directoryList a {
@@ -661,18 +843,6 @@
   min-height: 32px;
   padding-block: 6px;
   overflow-wrap: anywhere;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.personalCalendar a:where(:not(.primaryButton)) {
-  text-decoration: underline;
-}
-
-.editionHistory a,
-.groupTripOptions a,
-.siteInformation a {
-  text-decoration: underline;
 }
 
 @media (width <= 700px) {
@@ -680,13 +850,9 @@
     padding: 24px 18px;
   }
 
-  .viewHeading {
+  .plannerHero {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .calendarGrid {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -694,41 +860,6 @@
   .plannerPage {
     overflow-x: clip;
   }
-
-  .filterBar > * {
-    min-width: 0;
-  }
-
-  .filterBar .toggle {
-    box-sizing: border-box;
-    flex: 1 1 100%;
-  }
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationForm > *.
-*/
-* {
-  box-sizing: border-box;
-}
-
-html {
-  scroll-behavior: smooth;
-}
-
-body {
-  margin: 0;
-  color: var(--ink);
-  background: var(--paper);
-  font-family: var(--font-text), sans-serif;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .localActions a.
-*/
-a {
-  color: inherit;
-  text-decoration: none;
 }
 
 .skipLink {
@@ -747,36 +878,23 @@ a {
   transform: translateY(0);
 }
 
-:focus-visible {
-  outline: 3px solid var(--orange);
-  outline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition: none !important;
-    animation: none !important;
-  }
-}
-
 .siteHeader {
-  height: 78px;
   max-width: 1440px;
+  min-height: 78px;
   margin: auto;
-  padding: 0 44px;
+  padding: var(--space-3) 44px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--line);
+  gap: var(--space-3) var(--space-4);
+  border-bottom: var(--border-strong);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: -0.03em;
@@ -790,84 +908,153 @@ a {
   background: var(--solid);
   color: var(--acid);
   font-family: var(--font-display), sans-serif;
-  font-size: 14px;
+  font-size: var(--text-m);
   transform: rotate(-3deg);
 }
 
 nav {
   display: flex;
   gap: 30px;
-  font-size: 14px;
+  font-size: var(--text-m);
   font-weight: 700;
 }
 
-.artistPicture a,
-.artistTextSource a,
-nav a:is(:hover, :focus-visible) {
+nav a:is(:hover, :focus-visible),
+nav a[aria-current] {
   text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+
+.siteHeader nav {
+  gap: var(--space-2) var(--space-3);
+}
+
+.siteHeader nav a {
+  padding: 6px var(--space-2);
+}
+
+.siteHeader nav svg {
+  display: none;
+  height: 1.25rem;
+  fill: currentcolor;
 }
 
 .accountMenu {
   position: relative;
+  min-width: 0;
 }
 
-.accountButton,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.accountPopover button {
-  border: 1px solid var(--ink);
-  background: var(--paper);
-  color: var(--ink);
-  padding: 8px 12px;
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
+.accountButton {
+  display: block;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.accountPopover {
+@media (width <= 1100px) {
+  .siteHeader nav {
+    order: 3;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .siteHeader .accountMenu {
+    flex: 1 1 0;
+    max-width: min(48%, 240px);
+    margin-left: auto;
+  }
+}
+
+@media (width <= 600px) {
+  .siteHeader {
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .siteHeader nav {
+    justify-content: space-between;
+    gap: var(--space-1) 0;
+    font-size: var(--text-s);
+  }
+
+  .siteHeader nav a {
+    padding-inline: var(--space-1);
+  }
+
+  .siteHeader nav svg {
+    display: block;
+  }
+
+  /* Still the name of the link for screen readers. */
+  .siteHeader nav svg + span {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .siteHeader .accountMenu {
+    max-width: min(48%, 190px);
+  }
+}
+
+.plannerHeading h1 {
+  margin: 0 0 var(--space-5);
+}
+
+/* The links fill each row, however many of them fit into it. */
+.plannerHeading nav {
+  flex-wrap: wrap;
+  gap: 1px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+}
+
+.plannerHeading nav a {
+  flex: 1 0 auto;
+  padding: 14px var(--space-3);
+  box-shadow: 0 0 0 1px var(--line);
+  text-align: center;
+}
+
+@media (width >= 900px) {
+  .plannerHeading nav a {
+    flex-basis: 0;
+  }
+}
+
+.accountPopover,
+[role="tooltip"] {
   position: absolute;
   z-index: 20;
   right: 0;
-  top: calc(100% + 12px);
-  width: min(340px, calc(100vw - 32px));
-  padding: 20px;
-  border: 1px solid var(--ink);
-  background: var(--paper);
-  box-shadow: 8px 8px 0 var(--ink);
+  border: var(--border-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-block-translucent);
 }
 
-.accountPopover form,
-.accountPopover label {
-  display: grid;
-  gap: 8px;
+.accountPopover {
+  top: calc(100% + var(--space-2));
+  width: min(360px, 90vw);
+  padding: 20px;
 }
 
 .accountPopover form {
-  gap: 14px;
-  margin-top: 16px;
-}
-
-.accountPopover input {
-  min-width: 0;
-  border: 1px solid var(--line);
-  padding: 10px;
-  font: inherit;
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .accountTabs {
   display: flex;
-  gap: 8px;
-}
-
-.accountTabs [aria-selected="true"] {
-  background: var(--solid);
-  color: #fff;
+  gap: 6px;
+  margin-bottom: var(--space-3);
 }
 
 .accountHint {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-xs);
 }
 
 .accountDivider {
@@ -875,7 +1062,7 @@ nav a:is(:hover, :focus-visible) {
   align-items: center;
   gap: 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   text-transform: uppercase;
 }
 
@@ -883,20 +1070,15 @@ nav a:is(:hover, :focus-visible) {
 .accountDivider::after {
   content: "";
   flex: 1;
-  border-top: 1px solid var(--line);
-}
-
-.passkeyButton {
-  background: var(--solid) !important;
-  color: #fff !important;
+  border-top: var(--border);
 }
 
 .accountClose {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  border: 0 !important;
-  font-size: 20px !important;
+  top: 8px;
+  right: 8px;
+  border: 0;
+  font-size: var(--text-xl);
 }
 
 main {
@@ -910,10 +1092,10 @@ main {
   display: grid;
   grid-template-columns: auto minmax(180px, 1fr) auto auto;
   align-items: center;
-  gap: 16px 24px;
-  border-top: 1px solid var(--line);
+  gap: var(--space-4) var(--space-5);
+  border-top: var(--border);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-s);
 }
 
 .footerAnalytics,
@@ -924,7 +1106,7 @@ main {
 .footerGuides {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 24px;
+  gap: var(--space-3) var(--space-5);
 }
 
 .languagePicker {
@@ -934,277 +1116,335 @@ main {
   font-weight: 700;
 }
 
-.languagePicker select {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  padding: 7px 28px 7px 9px;
-  font:
-    600 12px var(--font-text),
-    sans-serif;
+.hero,
+.explorer,
+.dataQualityLink {
+  max-width: 1440px;
+  margin: auto;
+  padding: var(--space-4) var(--space-4) 0;
 }
 
 .hero {
-  max-width: 1440px;
-  margin: auto;
-  padding: 74px 44px 54px;
-  border-bottom: 1px solid var(--line);
-  background: radial-gradient(circle at 88% 15%, rgb(215 255 63 / 70%) 0, rgb(215 255 63 / 0%) 24%);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: var(--space-4);
 }
 
-.eyebrow {
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
+.hero > * {
+  grid-column: 1;
 }
 
-.hero h1,
-.detailHero h1,
-.artistHero h1 {
-  font-family: var(--font-display), sans-serif;
-  text-transform: uppercase;
-  letter-spacing: -0.055em;
-  line-height: 0.91;
-  margin: 19px 0;
-}
-
-.hero h1 {
-  max-width: 1000px;
-
-  /* Let long translated words scale down on phones instead of overflowing. */
-  font-size: clamp(28px, 8.4vw, 126px);
-}
-
-.hero h1 em {
-  color: var(--orange);
-  font-style: normal;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.hero > p {
-  max-width: 650px;
-  font-size: 20px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.heroStats {
-  display: flex;
-  gap: 34px;
-  margin-top: 44px;
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-}
-
-.heroStats strong {
-  font-family: var(--font-display), sans-serif;
-  font-size: 22px;
-  margin-right: 7px;
-}
-
-.explorer {
-  max-width: 1440px;
-  margin: auto;
-  padding: 32px 44px;
-}
-
-.filterBar {
-  position: sticky;
-  top: 12px;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px;
-  background: rgb(23 23 18 / 96%);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 16%);
-}
-
-/* Set by useOversizedBar when a stuck bar would cover most of the page. */
-.filterBar[data-oversized] {
-  position: relative;
-  top: 0;
-}
-
-/* A bar that stays stuck must not hide the control that receives focus. */
-.filterBar ~ [tabindex],
-.filterBar ~ * :is(a, button, input, select, summary, [tabindex]) {
-  scroll-margin-top: var(--covered-top, 0);
-}
-
-/* Keep secondary switches together beneath the primary filter controls. */
-.filterToggles {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-@media (width >= 1101px) {
-  .filterBar {
-    display: grid;
-    grid-template-columns: minmax(160px, 1.5fr) repeat(5, minmax(0, 1fr)) auto;
-  }
-
-  .filterBar > * {
-    min-width: 0;
-  }
-
-  .filterBar .clearFilters {
-    white-space: nowrap;
-  }
-
-  .filterToggles {
+@media (width <= 600px) {
+  .hero > :not(.eyebrow) {
     grid-column: 1 / -1;
   }
 }
 
-.filterBar .search {
-  flex: 1 1 230px;
+@media (width >= 601px) {
+  .hero,
+  .explorer,
+  .dataQualityLink {
+    padding: var(--space-5) 44px 0;
+  }
 }
 
-.filterBar select {
-  flex: 1 1 145px;
-  width: auto;
+.eyebrow {
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: 0.16em;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .filterBar .search.
-*/
+.hero h1 {
+  grid-column: 1 / -1;
+  margin: var(--space-2) 0;
+
+  /* Two lines from 360px in every language, also in the wider font of Russian text. */
+  font:
+    700 clamp(22px, 6.8vw, 54px) / 0.95 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+  text-transform: uppercase;
+  letter-spacing: -0.04em;
+  overflow-wrap: break-word;
+}
+
+@media (width >= 601px) {
+  .hero h1 {
+    font-size: min(6.5vw, 54px);
+  }
+}
+
+.heroText {
+  margin: 0;
+}
+
+.heroStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-m);
+}
+
 .search {
-  background: var(--surface);
+  --focus: var(--ink);
+
   display: flex;
   align-items: center;
-  padding: 0 16px;
-  gap: 10px;
+  background: var(--surface);
 }
 
 .search input {
-  min-width: 0;
   flex: 1;
+  min-height: 48px;
+  border: 0;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
 .search > button {
-  flex: 0 0 auto;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.search > button:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.search > button span {
-  font-size: 19px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.search span {
-  font-size: 25px;
-}
-
-.search input,
-.filterBar select {
-  width: 100%;
-  border: 0;
-  outline: 0;
-  background: var(--surface);
-  font:
-    600 14px var(--font-text),
-    sans-serif;
-  padding: 15px;
 }
 
 .search input:where(:focus-visible) {
-  outline: 2px solid var(--ink, currentcolor);
-  outline-offset: -2px;
+  outline-offset: -3px;
 }
 
-.toggle {
+.filterBar {
+  --focus: var(--acid);
+
   display: flex;
-  align-items: center;
-  gap: 10px;
-  color: white;
-  padding: 0 14px;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.toggle input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.toggle span {
-  width: 38px;
-  height: 22px;
-  background: #5b5a53;
-  border-radius: 20px;
-  position: relative;
-  transition: 0.2s;
-}
-
-.toggle span::after {
-  content: "";
-  position: absolute;
-  width: 16px;
-  height: 16px;
-  top: 3px;
-  left: 3px;
-  background: var(--surface);
-  border-radius: 50%;
-  transition: 0.2s;
-}
-
-.toggle input:checked + span {
-  background: var(--acid);
-  color: var(--solid);
-}
-
-.toggle input:checked + span::after {
-  transform: translateX(16px);
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--border);
   background: var(--solid);
 }
 
-.resultMeta {
+.filterBar > .search {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.filterBar > :where(select, button) {
+  flex: 1 1 calc(50% - var(--space-2));
+  width: auto;
+  min-height: 48px;
+  padding-inline: var(--space-2);
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+
+/* Where the browser can fit a select to its value, a long value wraps the row instead of being cut. */
+@supports (field-sizing: content) {
+  .filterBar > select {
+    min-width: min-content;
+    field-sizing: content;
+  }
+}
+
+:where(.filterBar) > .clearFilters {
+  background: transparent;
+  color: var(--on-solid);
+  text-decoration: underline;
+}
+
+@media (width >= 601px) {
+  .filterBar > .search {
+    flex: 4 1 70%;
+  }
+
+  .filterBar > select {
+    flex: 1 1 130px;
+  }
+
+  .filterBar > button {
+    flex: 1 1 auto;
+    padding-inline: var(--space-3);
+  }
+}
+
+/* One row, which stays on screen. In a narrower window it has more rows and would cover too much. */
+@media (width >= 901px) {
+  .filterBar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+
+  /* Active filters can add a second row. The bar must not hide the control that receives focus. */
+  .filterBar ~ [tabindex],
+  .filterBar ~ * :is(a, button, input, select, summary, [tabindex]) {
+    scroll-margin-top: 140px;
+  }
+
+  .filterBar > .search {
+    flex-basis: 245px;
+  }
+
+  .filterBar > select {
+    flex-basis: 110px;
+    font-size: var(--text-m);
+  }
+
+  .filterBar > button {
+    flex-grow: 0;
+  }
+}
+
+.filterPanel {
+  --focus: var(--ink);
+
+  width: min(640px, 100% - 32px);
+  max-width: none;
+  max-height: min(90dvh, 800px);
+  padding: 0;
+  border: var(--border-control);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.filterPanel[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.filterPanel::backdrop {
+  background: var(--backdrop);
+}
+
+.filterPanel > :is(header, footer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+
+.filterPanel > header {
+  border-bottom: var(--border);
+}
+
+.filterPanel > footer {
+  padding-block: var(--space-3);
+  border-top: var(--border);
+}
+
+.filterPanel h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.filterPanelContent {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.filterPanelContent > * {
+  min-width: 0;
+}
+
+.filterPanelContent :where(p) {
+  margin-block: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-s);
+}
+
+@media (width <= 600px) {
+  .filterPanel {
+    width: 100%;
+    margin-bottom: 0;
+    border-width: 3px 0 0;
+  }
+}
+
+.discoveryDates fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(160px, 40%), 1fr));
+  align-items: end;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.discoveryDates legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 700;
+}
+
+.discoveryDates :where(label:nth-of-type(n + 3)) {
+  grid-column: 1 / -1;
+}
+
+.discoveryArtistChoices {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  justify-content: space-between;
-  margin: 35px 0 15px;
-  color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.discoveryArtistPicker > label {
+  margin-top: var(--space-3);
+}
+
+.dateShareFallback {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.resultTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-4) var(--space-1);
+}
+
+/* These take a row of their own below the tools: the open map and a failed save. */
+.resultTools > [role="status"],
+.resultTools > .festivalLocationMap > :not(button) {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.resultMeta {
+  margin-right: auto;
+  font-size: var(--text-l);
   font-weight: 700;
+}
+
+.discoveryOrder select {
+  field-sizing: content;
+}
+
+.resultTools > :where(.festivalLocationMap) {
+  display: contents;
+}
+
+@media (width <= 600px) {
+  .resultMeta {
+    flex: 1 0 100%;
+  }
+
+  .discoveryOrder {
+    flex: 1 1 auto;
+  }
 }
 
 .moreFestivalResults {
@@ -1215,78 +1455,70 @@ main {
 
 .festivalGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid var(--line);
-  border-left: 1px solid var(--line);
+  border-top: var(--border-strong);
+  border-left: var(--border);
+}
+
+@media (width >= 601px) {
+  .festivalGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width >= 901px) {
+  .festivalGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.festivalGrid:empty {
+  display: none;
 }
 
 .festivalCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  min-height: 390px;
-  padding: 25px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  transition: 0.18s;
-  background: rgb(255 255 255 / 9%);
+  padding: var(--space-4);
+  border: var(--border);
+  border-width: 0 1px 1px 0;
+  background: var(--surface);
+  overflow-wrap: break-word;
+  transition: background-color var(--motion);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.festivalCard > a {
-  display: flex;
+.festivalCard > :where(a) {
   flex: 1;
-  flex-direction: column;
 }
 
-.compareButton {
-  align-self: flex-end;
-  margin: -12px -10px 12px 0;
-  border: 1px solid var(--line);
-  background: transparent;
-  padding: 6px 9px;
-  font:
-    700 11px var(--font-text),
-    sans-serif;
-  cursor: pointer;
-}
-
-.compareButton.active {
-  background: var(--acid);
-  border-color: var(--solid);
-}
-
-.compareButton:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+/* The whole card opens the festival. Its buttons lie above this layer. */
+.festivalCard > a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 .compareTray {
-  display: block;
   margin: 18px 0 0;
-  padding: 12px;
-  border: 1px solid var(--ink);
-  background: var(--surface);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .compareHeading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .compareHint {
-  margin: 12px 0 0;
+  margin: var(--space-3) 0 0;
   color: var(--muted);
 }
 
 .comparisonScroll {
   overflow-x: auto;
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .comparisonTable {
@@ -1298,14 +1530,14 @@ main {
 
 .comparisonTable th,
 .comparisonTable td {
-  border: 1px solid var(--line);
+  border: var(--border);
   padding: 10px;
   vertical-align: top;
 }
 
 .comparisonTable thead th {
   background: var(--solid);
-  color: white;
+  color: var(--on-solid);
 }
 
 .comparisonTable tbody th {
@@ -1313,41 +1545,14 @@ main {
   background: var(--soft);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.comparisonTable a {
-  font-weight: 800;
-  text-decoration: underline;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.compareTray button {
-  border: 0;
-  background: var(--soft);
-  padding: 7px 9px;
-  cursor: pointer;
-}
-
 .festivalCard:is(:hover, :focus-within) {
-  --accent-text: var(--accent-text-on-light);
-  --status-success-text: #21623a;
-  --status-error-text: #992c32;
+  --status-success-text: var(--status-success-text-on-light);
+  --status-error-text: var(--status-error-text-on-light);
+  --muted: var(--muted-on-acid);
+  --focus: var(--solid);
 
   background: var(--acid);
-  transform: translateY(-4px);
-  box-shadow: 0 15px 30px rgb(0 0 0 / 9%);
-  z-index: 2;
   color: var(--solid);
-}
-
-.cardTop {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 38px;
 }
 
 .festivalLogo {
@@ -1359,8 +1564,8 @@ main {
   place-items: center;
   background: var(--surface);
   color: var(--ink);
-  border: 1px solid var(--line);
-  padding: 8px;
+  border: var(--border);
+  padding: var(--space-2);
   overflow: hidden;
 }
 
@@ -1376,331 +1581,478 @@ main {
 */
 .festivalLogo span {
   font-family: var(--font-display), sans-serif;
-  font-size: 20px;
+  font-size: var(--text-xl);
 }
 
 .festivalLogo.large {
   width: 150px;
-  height: 120px;
-  padding: 18px;
-  flex: 0 0 auto;
+  height: 110px;
+  padding: var(--space-3);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .toggle input:checked + span.
-*/
 .festivalLogo.large span {
   font-size: 40px;
 }
 
-.status {
-  display: inline-flex;
-  width: max-content;
-  border: 1px solid currentcolor;
-  padding: 5px 8px;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  font-weight: 800;
+.festivalCard .festivalLogo {
+  float: right;
+  margin: 0 0 var(--space-2) var(--space-3);
 }
 
-.status.confirmed {
-  color: #356800;
-  background: #e5ffc0;
-}
-
-.status.partial {
-  color: #8b3700;
-  background: #ffe0b7;
-}
-
-.status.tba {
-  color: var(--muted);
+.date,
+.festivalCard h2 {
+  font:
+    700 1.375rem / 1.2 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
+  letter-spacing: -0.02em;
 }
 
 .date {
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  font-weight: 800;
-  color: var(--muted);
-  text-transform: uppercase;
+  font-size: var(--text-xl);
+}
+
+.date :is(small, .status) {
+  margin-right: var(--space-1);
+  font-family: var(--font-text), sans-serif;
+  font-size: var(--text-s);
+  letter-spacing: 0;
+}
+
+.date small {
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .festivalCard h2 {
-  font-family: var(--font-display), sans-serif;
-  text-transform: uppercase;
-  letter-spacing: -0.04em;
-  font-size: 27px;
-  line-height: 1.05;
-  margin: 10px 0 7px;
+  margin: var(--space-1) 0;
 }
 
-.location {
-  font-size: 13px;
-  color: var(--muted);
-}
-
+.location,
+.artistMatchSummary,
 .artists {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 20px;
+  margin: 0 0 var(--space-2);
+  line-height: 1.4;
+  text-wrap: pretty;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.artists span {
-  min-width: 0;
-  padding: 5px 8px;
-  background: var(--soft);
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.artists .muted {
-  background: transparent;
-  padding-left: 0;
+.date small,
+.location :where(div),
+.unconfirmed {
   color: var(--muted);
-  font-weight: 500;
 }
 
 .cardFoot {
-  margin-top: auto;
-  padding-top: 24px;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--border);
+  font-size: var(--text-m);
 }
 
-.cardFoot b {
-  color: var(--accent-text);
-}
-
-.empty {
-  padding: 80px 20px;
-  text-align: center;
-  border: 1px solid var(--line);
-  color: var(--muted);
+.cardActions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
 }
 
 .emptyActions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   overflow-wrap: anywhere;
 }
 
-.detailPage,
-.artistPage {
+.detailPage {
   max-width: 1280px;
   margin: auto;
   padding: 34px 44px;
+
+  /* With a large text size a long word breaks before the page scrolls sideways. */
+  overflow-wrap: break-word;
 }
 
-.back {
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: underline;
+/* Festival page, edition page and artist page */
+
+.festivalName h1,
+.festivalFacts,
+:is(.festivalLayout, .recommendations, .sourceNote, .appearances) :where(h2),
+.lineupSection :where(h3),
+.headlinerGrid,
+.appearances :where(strong, li a > :first-child) {
+  font:
+    700 var(--text-xl) / 1.2 var(--font-display),
+    sans-serif;
+  font-synthesis-weight: none;
 }
 
-.detailHero {
-  display: flex;
-  align-items: center;
-  gap: 45px;
-  margin: 45px 0;
-  padding: 55px;
-  background: var(--solid);
-  color: white;
-  background-image: radial-gradient(circle at 90% 20%, #574d10, transparent 30%);
-}
-
-.editionDetailBody {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.editionDetailHero .status {
-  display: inline-block;
-  max-width: 100%;
-  white-space: normal;
-}
-
-.detailHero h1 {
-  font-size: clamp(45px, 7vw, 96px);
-  max-width: 920px;
-}
-
-.detailDate {
-  font-size: 18px;
-  color: #d0cdc4;
-}
-
-.detailHero .status {
-  margin-top: 15px;
-}
-
-.actionGrid {
+.festivalFacts,
+.pageActions,
+.festivalLinks,
+.planningActions,
+.lineupHeading,
+.savedActs,
+.lineupControls,
+.headlinerGrid,
+.lineupGrid {
   display: flex;
   flex-wrap: wrap;
-  border-top: 1px solid var(--line);
-  border-left: 1px solid var(--line);
+  gap: var(--space-2);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.actionGrid > a,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .planList article > div.
-*/
-.actionGrid > div {
-  flex: 1 1 200px;
-  min-width: 0;
-  padding: 24px;
-  min-height: 96px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+.festivalHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4) var(--space-6);
+  padding-bottom: var(--space-5);
+  border-bottom: var(--border-strong);
+}
+
+.festivalHeader > * {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.festivalHeader > .back {
+  grid-column: 1;
+  place-self: start;
+}
+
+/* The corner is the fixed place of the logo. Without one, the name takes the whole width. */
+.festivalHeader > .festivalLogo {
+  grid-area: 1 / 2 / span 2;
+}
+
+.festivalName {
+  container-type: inline-size;
+}
+
+.festivalLogo + .festivalName {
+  grid-column: 1;
+}
+
+/* An average letter is 0.7em wide at most, so the longest word stays whole. */
+.festivalName h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, min(12cqi, 100cqi / (var(--line-length) * 0.7)), 6.5rem);
+  line-height: 1;
+  letter-spacing: -0.03em;
   overflow-wrap: anywhere;
 }
 
-.actionGrid > a:is(:hover, :focus-visible) {
-  background: var(--acid);
-  color: var(--solid);
+.festivalFacts {
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  font-size: clamp(1.0625rem, 2.4vw, 1.5rem);
 }
 
-.actionGrid small {
+.pageActions > :is(a, button, select) {
+  flex: 1 1 auto;
+  padding: var(--space-3);
+  line-height: 1.25rem;
+}
+
+/* Browsers make a select a little higher than a button. */
+.pageActions > select {
+  padding-block: 10px;
+}
+
+.pageActions > :is(.shareAddress, [role="status"]) {
+  flex-basis: 100%;
+}
+
+.pageActions > :where([role="status"]:empty) {
+  position: absolute;
+}
+
+.shareAddress > :where(input) {
+  max-width: 480px;
+}
+
+.festivalLinks,
+.planningActions {
+  gap: 0 var(--space-5);
+  margin: 0;
+}
+
+/* The target of a text link is higher than its line. */
+:where(.detailPage a:not(.outlineButton)) {
+  padding-block: var(--space-1);
+}
+
+.pageSections {
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  border-bottom: var(--border);
+}
+
+.pageSections :where(a) {
+  padding-block: var(--space-3);
+}
+
+.festivalLayout {
+  display: grid;
+  gap: var(--space-7);
+  margin-top: var(--space-6);
+}
+
+.festivalLayout > :empty,
+.festivalLayout:not(:has(> :not(:empty))) {
+  display: none;
+}
+
+.festivalLayout > :where(div) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-7);
+  align-content: start;
+}
+
+.festivalLayout > :where(div + div) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-6) var(--space-7);
+}
+
+.festivalLayout > div > :where(* + *),
+:is(.sourceNote, .appearances) + .festivalLayout > div > :where(*),
+.festivalLayout > div + div > :where(*),
+.recommendations,
+.detailPage > .sourceNote {
+  padding-top: var(--space-4);
+  border-top: var(--border-strong);
+}
+
+.recommendations,
+.detailPage > .sourceNote {
+  margin-top: var(--space-7);
+}
+
+/* Each block below starts with a line of its own. */
+.festivalHeader:has(+ .festivalLayout > :empty:first-child) {
+  border-bottom: 0;
+}
+
+.festivalHeader + .sourceNote {
+  margin-top: 0;
+  border-top: 0;
+}
+
+:is(.festivalLayout, .recommendations, .sourceNote) :where(h2) {
+  margin: 0 0 var(--space-3);
+}
+
+.sourceNote :where(p),
+:where(.artistPage p) {
+  max-width: 70ch;
+  margin: var(--space-2) 0;
+  line-height: 1.5;
+}
+
+.sourceNote small,
+.detailPage > .sourceNote > p {
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  font-weight: 700;
 }
 
-.actionGrid .disabled {
-  background: var(--soft);
+.sourceNote dl {
+  margin: 0;
 }
 
-.lineupSection {
-  padding: 72px 0 25px;
+.sourceNote dl > div {
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+  padding-block: var(--space-3);
+  border-bottom: var(--border);
+  line-height: 1.5;
 }
 
-.sectionHeading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  border-bottom: 3px solid var(--ink);
-  padding-bottom: 20px;
+.sourceNote dd {
+  margin: 0;
 }
 
-.sectionHeading h2 {
-  font-family: var(--font-display), sans-serif;
-  text-transform: uppercase;
-  font-size: 50px;
-  letter-spacing: -0.05em;
-  margin: 8px 0 0;
+.playlistDetails {
+  position: relative;
+  padding-block: var(--space-1);
+  line-height: 1.5;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.sectionHeading > span {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.playlistDetails > button {
+  margin: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  outline-offset: 0;
+  line-height: 0;
+  vertical-align: middle;
 }
 
-.lineupSection h3 {
-  margin: 36px 0 13px;
-  text-transform: uppercase;
-  font-size: 12px;
-  letter-spacing: 0.12em;
+[role="tooltip"] {
+  left: 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-s);
+}
+
+[role="tooltip"] :is(p, ul) {
+  margin: var(--space-1) 0;
+}
+
+[role="tooltip"] ul {
+  padding-left: var(--space-5);
+}
+
+.lineupHeading {
+  align-items: baseline;
+}
+
+:is(.festivalFacts, .lineupHeading) > :where(h2, p) {
+  margin: 0;
+}
+
+.lineupHeading > :where(h2) {
+  font-size: clamp(1.5rem, 5vw, 2rem);
+}
+
+.savedActs {
+  flex-basis: 100%;
+  align-items: center;
+}
+
+.lineupControls {
+  margin-top: var(--space-4);
+}
+
+.lineupControls > :where(*) {
+  flex: 1 1 100%;
+}
+
+.lineupSection > :where([role="status"]) {
+  min-height: 1.5em;
+  margin: var(--space-1) 0;
+}
+
+.lineupSection :where(h3) {
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+.headlinerGrid,
+.lineupGrid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .headlinerGrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.headlinerGrid a {
-  min-height: 130px;
-  padding: 22px;
-  background: var(--solid);
-  color: white;
-  font:
-    24px var(--font-display),
-    sans-serif;
-  text-transform: uppercase;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.headlinerGrid a:is(:hover, :focus-visible) {
-  background: var(--orange);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.headlinerGrid span {
-  font:
-    11px var(--font-text),
-    sans-serif;
-  letter-spacing: 0.06em;
+  gap: var(--space-1) var(--space-6);
+  font-size: clamp(1.625rem, 4.2vw, 3rem);
+  line-height: 1.1;
 }
 
 .lineupGrid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border-left: 1px solid var(--line);
-  border-top: 1px solid var(--line);
+  gap: 0 var(--space-3);
+  font-size: var(--text-l);
+  line-height: 1.5;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.lineupGrid a {
-  padding: 15px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  font-weight: 700;
+.headlinerGrid + .lineupGrid {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: var(--border);
 }
 
-.lineupGrid a:is(:hover, :focus-visible) {
-  background: var(--surface);
+:is(.headlinerGrid, .lineupGrid) li {
+  max-width: 100%;
 }
 
-.lineupEmpty {
-  padding: 45px;
-  border: 1px solid var(--line);
-  margin-top: 25px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.lineupGrid li:not(:last-child)::after {
+  content: "/" / "";
+  margin-left: var(--space-3);
+  color: var(--muted);
 }
 
-.collapsibleSection {
-  grid-column: 1 / -1;
-  min-width: 0;
+/* The space around a name belongs to its link, but it does not move the names beside it. */
+:is(.headlinerGrid, .lineupGrid) :where(a) {
+  display: inline-block;
+  max-width: calc(100% + 12px);
+  margin-inline: -6px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* The line under the name marks it without the colour. */
+:is(.headlinerGrid, .lineupGrid, .savedActs) :where(a) {
+  padding: 2px 6px;
+}
+
+:is(.savedAct, .savedActs) > :where(a) {
+  background: var(--acid);
+  color: var(--solid);
+  box-shadow: inset 0 -3px var(--solid);
+}
+
+:is(.savedAct, .savedActs) > :where(a):is(:hover, :focus-visible) {
+  background: var(--solid);
+  color: var(--acid);
+}
+
+@media (width <= 600px) {
+  .festivalHeader > .festivalLogo {
+    grid-area: 1 / 2;
+    width: 96px;
+    height: 64px;
+    padding: var(--space-2);
+  }
+
+  .festivalLogo + .festivalName {
+    grid-column: 1 / -1;
+  }
+
+  .pageActions > .primaryButton {
+    flex-basis: 100%;
+    font-size: 1rem;
+  }
+}
+
+@media (width > 600px) {
+  .pageActions > :is(a, button, select) {
+    flex: 0 1 auto;
+    padding-inline: 20px;
+    font-size: 1rem;
+  }
+
+  .lineupControls > :where(*) {
+    flex: 0 1 auto;
+  }
+
+  .lineupControls > :where(input) {
+    flex: 1 1 260px;
+  }
+
+  .sourceNote dl > div {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+}
+
+@media (width > 1100px) {
+  .festivalLayout:not(:has(> :empty)) {
+    grid-template-columns: minmax(0, 1fr) 356px;
+  }
+
+  /* A sticky column is a layer of its own. Its open details have to lie above the sections that follow. */
+  .festivalLayout > div:not(:empty) + div {
+    position: sticky;
+    z-index: 1;
+    top: var(--space-5);
+    align-self: start;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .collapsibleSection > summary {
-  padding-block: 0.75rem;
-  font-size: 1.5em;
-  font-weight: 700;
+  font-size: var(--text-xl);
 }
 
 .collapsibleSection > summary > h2 {
@@ -1708,73 +2060,8 @@ main {
   font: inherit;
 }
 
-.sourceNote {
-  margin-top: 60px;
-  padding: 24px;
-  background: var(--soft);
-  display: grid;
-  grid-template-columns: 180px 1fr auto;
-  align-items: center;
-  gap: 20px;
-  font-size: 13px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.sourceNote p {
-  color: var(--muted);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.sourceNote a {
-  text-decoration: underline;
-  font-weight: 700;
-}
-
-.planningSection {
-  padding: 60px 0 0;
-}
-
-.planningSection .sectionHeading h2 {
-  font-size: 42px;
-}
-
-.planningActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 22px 0;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.planningActions a,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.planningActions > span {
-  padding: 13px 16px;
-  border: 1px solid var(--ink);
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.planningActions a:is(:hover, :focus-visible) {
-  background: var(--acid);
-  color: var(--solid);
-}
-
 .timetable {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 20px;
-  background: var(--soft);
-  font-size: 13px;
+  font-size: var(--text-m);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -1784,15 +2071,11 @@ main {
   color: var(--muted);
 }
 
-.timetablePublished {
-  display: block;
-}
-
 .timetableHeader,
 .timetablePublished footer {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   align-items: flex-start;
 }
 
@@ -1804,35 +2087,15 @@ main {
   gap: 5px;
 }
 
-.timetableWarning {
-  margin-top: 16px;
-  padding: 12px;
-  border: 2px solid #9b2f1d;
-  color: #7c2113;
-  font-weight: 800;
-}
-
 .timetableFilters {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 16px;
-  margin-block: 12px;
+  gap: var(--space-3) var(--space-4);
+  margin-block: var(--space-3);
 }
 
-.timetableFilters label {
-  display: grid;
-  min-width: 0;
-  gap: 5px;
-}
-
-.timetableFilters select {
-  max-width: 100%;
-  min-width: 0;
-  color: inherit;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 6px 8px;
+.timetableWarning {
+  margin-top: var(--space-4);
 }
 
 .timetableDay {
@@ -1850,15 +2113,9 @@ main {
   gap: 14px;
 }
 
-.timetableStage {
-  padding: 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
-
 .timetableStage ol {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 0;
   margin: 0;
   list-style: none;
@@ -1875,7 +2132,7 @@ main {
 }
 
 .timetablePlan {
-  padding-block: 12px;
+  padding-block: var(--space-3);
   overflow-wrap: anywhere;
 }
 
@@ -1893,176 +2150,171 @@ main {
   text-decoration: line-through;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .hero h1 em.
-*/
 .timetableStage em {
-  color: #9b2f1d;
-  font-size: 10px;
+  color: var(--status-error-text);
+  font-size: var(--text-xs);
   font-style: normal;
-  font-weight: 900;
-  text-transform: uppercase;
+  font-weight: 700;
 }
 
 .timetablePublished footer {
   margin-top: 20px;
   padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .actionGrid > a:is(:hover, :focus-visible).
-*/
-.timetablePublished footer a {
-  font-weight: 800;
-  text-decoration: underline;
+  border-top: var(--border);
 }
 
 @media (width <= 640px) {
-  .timetableEmpty,
   .timetableHeader,
   .timetablePublished footer {
     flex-direction: column;
   }
 }
 
-.recommendations {
+.recommendations ul {
   display: grid;
-  grid-template-columns: 180px repeat(3, 1fr);
-  margin-top: 15px;
-  border: 1px solid var(--line);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0 var(--space-4);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0;
+  list-style: none;
 }
 
-.recommendations h3,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.recommendations a {
-  margin: 0;
-  padding: 18px;
-  border-right: 1px solid var(--line);
+/* The name lines up with the heading, and the ground of a hovered link reaches beyond it. */
+.recommendations li {
+  margin-inline: var(--space-2);
+  border-bottom: var(--border);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.recommendations a {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.recommendations span {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.artistHero {
-  display: flex;
-  align-items: center;
-  gap: 30px;
-  padding: 65px 0 35px;
-  border-bottom: 3px solid var(--ink);
-}
-
-.artistHeroText {
-  min-inline-size: 0;
-  max-inline-size: 100%;
+.recommendations :where(a) {
+  display: grid;
+  gap: var(--space-1);
+  height: 100%;
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-3) var(--space-2);
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
 
-.artistHero h1 {
-  font-size: clamp(45px, 7vw, 90px);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.artistHero p {
+.recommendations :where(span) {
   color: var(--muted);
+  font-size: var(--text-s);
 }
 
-.artistMonogram {
-  width: 120px;
-  height: 120px;
-  display: grid;
-  place-items: center;
-  background: var(--orange);
+/* Artist page */
+.artistPage small {
+  color: var(--muted);
   font:
-    58px var(--font-display),
+    400 var(--text-m) / 1.5 var(--font-text),
     sans-serif;
-  transform: rotate(-3deg);
 }
 
 .artistPicture {
-  flex: 0 0 auto;
-  inline-size: min(100%, 320px);
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
 }
 
+/* The whole picture, never a cut one. Its credit stands beside it, or below when it is wide. */
 .artistPicture img {
-  display: block;
-  inline-size: 100%;
-  block-size: auto;
+  width: auto;
+  max-width: 60%;
+  height: auto;
+  max-height: 180px;
   border: 1px solid var(--ink);
-  background: var(--soft);
 }
 
 .artistPicture figcaption {
-  margin-top: 6px;
+  flex: 1 1 120px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
-.artistSetlists {
-  margin-top: 28px;
+.appearances {
+  margin-top: var(--space-6);
 }
 
-.artistSetlists ul {
-  list-style: none;
-  margin: 12px 0 0;
+.appearances + .appearances {
+  margin-top: var(--space-7);
+}
+
+:where(.artistPage ul, .artistRepertoire ol) {
+  margin: var(--space-2) 0;
   padding: 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--border);
+  list-style: none;
 }
 
-.artistSetlists li {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) auto;
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
-  align-items: center;
+.appearances ul {
+  border-top: var(--border-strong);
+}
+
+.appearances li {
+  border-bottom: var(--border);
+}
+
+/* The text lines up with the heading, and the ground of a hovered row reaches beyond it. */
+.appearances li a {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  margin-inline: calc(-1 * var(--space-2));
+  padding: var(--space-3) var(--space-2);
+  text-decoration: none;
   overflow-wrap: anywhere;
 }
 
-.artistSetlists time {
-  font-variant-numeric: tabular-nums;
-  font-weight: 800;
+.appearances :is(strong, li a > :first-child) {
+  flex-basis: 100%;
+}
+
+.appearances small {
+  white-space: nowrap;
+}
+
+.appearances b {
+  font-size: var(--text-m);
 }
 
 .artistRepertoire {
-  margin: 12px 0 28px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3) var(--space-6);
 }
 
-.artistRepertoire ol {
-  margin: 0 0 8px;
-  padding: 0;
-  border-top: 1px solid var(--line);
-  list-style: none;
+.artistRepertoire > :is(h2, p) {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
-.artistRepertoire li {
+/* The button for all songs stands beside the name of its provider, if there is room. */
+.artistRepertoire > :where(div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: start;
+  gap: 0 var(--space-4);
+}
+
+.artistRepertoire h3 {
+  margin: var(--space-2) 0;
+}
+
+.artistRepertoire :is(ol, div > small) {
+  flex-basis: 100%;
+}
+
+.artistRepertoire li,
+.artistSetlists li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 16px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+  gap: var(--space-1) var(--space-4);
   align-items: center;
-  overflow-wrap: anywhere;
+  padding: var(--space-2) 0;
+  border-bottom: var(--border);
 }
 
 .artistRepertoire iframe {
@@ -2071,59 +2323,117 @@ main {
   border: 0;
 }
 
-.artistMostPlayed {
-  margin-top: 28px;
+.artistSetlists :where(span) {
+  grid-area: 2 / 1 / auto / -1;
 }
 
-.artistMostPlayed li {
-  margin: 8px 0;
-  overflow-wrap: anywhere;
+.artistTracks ol {
+  padding-left: var(--space-5);
+  line-height: 1.8;
+}
+
+/* What is over takes less room than what is to come. */
+.appearances + .appearances :is(h2, strong) {
+  font-size: var(--text-xl);
+}
+
+@media (width > 600px) {
+  .appearances li a {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr) 190px;
+  }
+
+  .appearances strong {
+    grid-column: 2 / -1;
+    font-size: 1.5rem;
+  }
+
+  .appearances strong + span {
+    grid-column: 2;
+  }
+}
+
+@media (width > 1100px) {
+  .appearances li a {
+    grid-template-columns: 270px minmax(0, 3fr) minmax(0, 2fr) 190px;
+  }
+
+  .appearances strong {
+    grid-column: 2;
+  }
+
+  .appearances strong + span {
+    grid-column: 3;
+  }
+
+  /* The picture stands in the corner, like the logo of a festival. */
+  .festivalHeader:has(> .artistPicture) {
+    grid-template-rows: repeat(3, auto) 1fr;
+    align-items: start;
+  }
+
+  .festivalHeader > :has(~ .artistPicture) {
+    grid-column: 1;
+  }
+
+  .festivalHeader > .artistPicture {
+    grid-area: 1 / 2 / span 4;
+    display: grid;
+    width: min-content;
+  }
+
+  .artistPicture img {
+    max-width: 356px;
+    max-height: 320px;
+  }
 }
 
 .freshnessNote {
-  margin: 12px 0 0;
+  margin: var(--space-3) 0 0;
   color: var(--muted);
-  font-size: 12px;
-}
-
-.artistActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 20px 0;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.artistActions a {
-  padding: 12px 16px;
-  border: 1px solid var(--ink);
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.artistActions a:is(:hover, :focus-visible) {
-  background: var(--acid);
-  color: var(--solid);
+  font-size: var(--text-xs);
 }
 
 .seasonNavigation {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-block: 16px;
+  gap: var(--space-2) var(--space-4);
+  margin-block: var(--space-4);
+}
+
+.planMore .seasonNavigation {
+  margin: 0;
 }
 
 /* stylelint-disable-next-line no-descending-specificity -- Season links do not share map styles. */
 .seasonNavigation a {
   padding: 6px 4px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
-.seasonNavigation a[aria-current="page"] {
-  font-weight: 800;
+/* On phones the seasons stand beside the first line of the hero, else beside its last lines. */
+.hero > .seasonNavigation {
+  grid-area: 1 / 2;
+  gap: 0;
+  margin: 0;
+  padding-left: 2px;
+}
+
+.hero > .seasonNavigation a {
+  margin-left: -2px;
+  padding: 6px var(--space-3);
+  border: var(--border-control);
+  text-decoration: none;
+}
+
+@media (width >= 601px) {
+  .hero > .seasonNavigation {
+    grid-area: 3 / 2 / span 2;
+    align-self: end;
+  }
+
+  .hero > .seasonNavigation a {
+    padding: 10px var(--space-4);
+  }
 }
 
 .directoryPage {
@@ -2134,21 +2444,6 @@ main {
 
 .directoryPage > h1 {
   max-width: 1000px;
-  overflow-wrap: anywhere;
-  font:
-    700 clamp(min(8vw, 42px), 7vw, 88px)/0.95 var(--font-display),
-    sans-serif;
-  font-synthesis-weight: none;
-  text-transform: uppercase;
-  letter-spacing: -0.05em;
-}
-
-/* Page headings scale down on phones to keep words whole; long German compounds need a smaller step. */
-@media (width <= 850px) {
-  .notificationPage h1:lang(de),
-  .directoryPage > h1:lang(de) {
-    font-size: 6.5vw;
-  }
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2160,15 +2455,15 @@ main {
 }
 
 .directoryPage section {
-  margin: 48px 0;
+  margin: var(--space-7) 0;
 }
 
 .directoryRow {
   display: grid;
   grid-template-columns: 120px 1fr;
-  gap: 24px;
+  gap: var(--space-5);
   padding: 22px 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--border);
 }
 
 .seasonEditionRow {
@@ -2181,18 +2476,7 @@ main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-}
-
-.seasonAttendance select {
-  min-height: 44px;
-  max-width: 100%;
-  padding: 0 8px;
-}
-
-.textLink {
-  font-weight: 800;
-  text-decoration: underline;
+  gap: var(--space-2);
 }
 
 .submissionForm {
@@ -2202,42 +2486,8 @@ main {
   margin-top: 36px;
 }
 
-.submissionForm label {
-  display: grid;
-  gap: 7px;
-  font-weight: 800;
-}
-
-.submissionForm input,
-.submissionForm textarea {
-  min-width: 0;
-  max-width: 100%;
-  padding: 13px;
-  border: 1px solid #888;
-  background: var(--surface);
-  font: inherit;
-}
-
-.submissionForm textarea {
-  min-height: 120px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.submissionForm button {
-  width: max-content;
-  max-width: 100%;
-  border: 0;
-  padding: 15px 20px;
-  background: var(--solid);
-  color: white;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.submissionForm button:hover {
-  background: var(--orange);
+.submissionForm .primaryButton {
+  justify-self: start;
 }
 
 .honeypot {
@@ -2245,280 +2495,10 @@ main {
   left: -10000px !important;
 }
 
-.artistMetadata {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 35px;
-  padding: 32px 0;
-  border-top: 1px solid var(--line);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .plannerSection details p.
-*/
-.artistMetadata p {
-  max-width: 720px;
-  line-height: 1.6;
-}
-
-.artistMetadata li {
-  margin: 8px 0;
-}
-
-.artistSources {
-  margin-top: 30px;
-  padding: 18px;
-  background: var(--soft);
-}
-
-.artistSources summary {
-  cursor: pointer;
-  font-weight: 800;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.artistSources a,
-.artistSources code {
-  display: block;
-  margin-top: 10px;
-  overflow-wrap: anywhere;
-}
-
-.appearances {
-  margin-top: 50px;
-}
-
-.appearances > .eyebrow {
-  margin-bottom: 14px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-.appearances > a {
-  display: grid;
-  grid-template-columns: 50px 1fr 1fr 30px;
-  padding: 19px 10px;
-  border-top: 1px solid var(--line);
-  align-items: center;
-}
-
-.appearances > a:last-child {
-  border-bottom: 1px solid var(--line);
-}
-
-.appearances > a:is(:hover, :focus-visible) {
-  background: var(--surface);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.appearances span,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .hero h1 em.
-*/
-.appearances em {
-  color: var(--muted);
-  font-size: 13px;
-  font-style: normal;
-}
-
-@media (width <= 900px) {
-  .festivalGrid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .filterBar {
-    grid-template-columns: 1fr 180px;
-  }
-
-  .toggle {
-    grid-column: 1/-1;
-    padding: 8px;
-  }
-
-  .actionGrid > a,
-  .actionGrid > div {
-    flex-basis: 50%;
-  }
-
-  .headlinerGrid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .lineupGrid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-
-  .sourceNote {
-    grid-template-columns: 1fr;
-  }
-
-  .detailHero {
-    padding: 35px;
-  }
-
-  .festivalLogo.large {
-    width: 110px;
-    height: 90px;
-  }
-}
-
 @media (width <= 600px) {
-  .siteHeader,
-  .hero,
-  .explorer,
-  .detailPage,
-  .artistPage {
+  .detailPage {
     padding-left: 20px;
     padding-right: 20px;
-  }
-
-  .siteHeader {
-    height: auto;
-    min-height: 78px;
-    flex-wrap: wrap;
-    gap: 10px 16px;
-    padding-top: 12px;
-    padding-bottom: 12px;
-  }
-
-  .siteHeader nav {
-    order: 3;
-    flex: 1 0 100%;
-    justify-content: space-between;
-    gap: 10px;
-    font-size: 12px;
-  }
-
-  .siteHeader .accountMenu {
-    margin-left: auto;
-  }
-
-  .hero {
-    padding-top: 45px;
-  }
-
-  .heroStats {
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .filterBar {
-    position: relative;
-    top: 0;
-    grid-template-columns: 1fr;
-  }
-
-  .filterBar select,
-  .toggle {
-    grid-column: auto;
-  }
-
-  .festivalGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .festivalCard {
-    min-height: 350px;
-  }
-
-  .detailHero {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 30px 22px;
-    gap: 25px;
-  }
-
-  .detailHero h1 {
-    font-size: 45px;
-  }
-
-  /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .siteHeader nav a:last-child.
-*/
-  .actionGrid > a,
-  .actionGrid > div {
-    flex-basis: 100%;
-  }
-
-  .sectionHeading h2 {
-    font-size: 38px;
-  }
-
-  .headlinerGrid,
-  .lineupGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .planningSection {
-    min-width: 0;
-  }
-
-  .recommendations {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 100%;
-  }
-
-  .recommendations h3,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .siteHeader nav a:last-child.
-*/
-  .recommendations a {
-    min-width: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    overflow-wrap: anywhere;
-  }
-
-  /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .siteHeader nav a:last-child.
-*/
-  .recommendations a:last-child {
-    border-bottom: 0;
-  }
-
-  .sourceNote {
-    display: block;
-  }
-
-  .sourceNote p {
-    margin: 10px 0 18px;
-  }
-
-  .artistHero {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .artistMonogram {
-    width: 80px;
-    height: 80px;
-    font-size: 38px;
-  }
-
-  .artistSetlists li {
-    grid-template-columns: 1fr auto;
-    gap: 4px 16px;
-  }
-
-  .artistSetlists span {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
-
-  /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .siteHeader nav a:last-child.
-*/
-  .appearances > a {
-    grid-template-columns: 40px 1fr 25px;
-  }
-
-  .appearances em {
-    display: none;
   }
 
   .siteFooter {
@@ -2526,12 +2506,9 @@ main {
     padding: 25px 20px;
     flex-direction: column;
     align-items: flex-start;
-    gap: 12px;
+    gap: var(--space-3);
   }
 
-  /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .resultMeta span:last-child.
-*/
   .siteFooter > span {
     display: block;
     margin: 0;
@@ -2541,9 +2518,6 @@ main {
     margin-top: 0;
   }
 
-  /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .resultMeta span:last-child.
-*/
   .languagePicker span {
     margin: 0;
   }
@@ -2552,21 +2526,24 @@ main {
 /* Administration console */
 .adminShell {
   min-height: 100vh;
+  max-width: 100%;
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: 260px minmax(0, 1fr);
   background: var(--paper);
 }
 
 .adminNav {
+  --focus: var(--acid);
+
   position: sticky;
   top: 0;
   height: 100vh;
   background: var(--solid);
-  color: white;
+  color: var(--on-solid);
   padding: 30px 22px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .adminNav h1 {
@@ -2575,44 +2552,35 @@ main {
     sans-serif;
   font-synthesis-weight: none;
   text-transform: uppercase;
-  margin: 8px 0;
+  margin: var(--space-2) 0;
 }
 
 /* stylelint-disable-next-line no-descending-specificity
    -- Preserve component cascade against earlier .plannerSection details p.
 */
 .adminNav p {
-  color: #aaa79f;
-  font-size: 13px;
+  color: var(--on-solid-muted);
+  font-size: var(--text-s);
   margin: 0 0 30px;
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
 .adminNav button {
-  border: 0;
-  background: transparent;
-  color: #d6d3ca;
-  padding: 13px 12px;
-  text-align: left;
-  font:
-    700 13px var(--font-text),
-    sans-serif;
+  min-width: 0;
   display: flex;
   justify-content: space-between;
-  cursor: pointer;
-}
-
-.adminNav button.active {
-  background: var(--acid);
-  color: var(--solid);
+  align-items: center;
+  padding-inline: var(--space-3);
+  border: 0;
+  font-size: var(--text-s);
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
 .adminNav button b {
+  flex: none;
   background: var(--orange);
-  color: white;
-  border-radius: 20px;
+  color: var(--solid);
+  border-radius: var(--radius-pill);
   padding: 1px 7px;
 }
 
@@ -2621,13 +2589,13 @@ main {
 */
 .adminNav > a {
   margin-top: auto;
-  color: #aaa79f;
-  font-size: 13px;
+  color: var(--on-solid-muted);
+  font-size: var(--text-s);
 }
 
 .adminMain {
   padding: 38px 44px 70px;
-  max-width: 1240px;
+  max-width: 100%;
   width: 100%;
   margin: auto;
 }
@@ -2636,13 +2604,13 @@ main {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  border-bottom: 3px solid var(--ink);
+  border-bottom: var(--border-strong);
   padding-bottom: 20px;
-  margin-bottom: 24px;
+  margin-bottom: var(--space-5);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .planningSection .sectionHeading h2.
+   -- Preserve component cascade against earlier .collapsibleSection > summary > h2.
 */
 .adminHeader h2 {
   font:
@@ -2655,10 +2623,15 @@ main {
 }
 
 .adminRole {
-  font-size: 12px;
-  border: 1px solid var(--line);
+  max-width: 100%;
+  display: grid;
+  gap: 3px;
   padding: 9px;
+  border: var(--border);
   background: var(--surface);
+  font-size: var(--text-xs);
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .adminNotice {
@@ -2668,19 +2641,15 @@ main {
   margin-bottom: 18px;
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: var(--text-s);
   font-weight: 700;
   color: var(--solid);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
 .adminNotice button {
+  padding: 0 var(--space-2);
   border: 0;
-  background: transparent;
-  font-size: 18px;
-  cursor: pointer;
+  font-size: var(--text-l);
 }
 
 .adminToolbar {
@@ -2690,37 +2659,26 @@ main {
   margin-bottom: 15px;
 }
 
+.adminToolbar select {
+  flex: none;
+}
+
 /* stylelint-disable-next-line no-descending-specificity
    -- Preserve component cascade against earlier .plannerSection details p.
 */
 .adminToolbar p {
-  font-size: 13px;
+  font-size: var(--text-s);
   color: var(--muted);
-}
-
-.adminToolbar select,
-.adminPanel input,
-.adminPanel select,
-.adminPanel textarea {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  padding: 11px;
-  font:
-    500 13px var(--font-text),
-    sans-serif;
-  width: 100%;
 }
 
 .reviewCard,
 .adminPanel {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  padding: 22px;
+  max-width: 100%;
   margin-bottom: 14px;
 }
 
 .reviewCard.approved {
-  border-left: 5px solid #579000;
+  border-left: 5px solid var(--status-success-text);
 }
 
 .reviewCard.rejected {
@@ -2729,39 +2687,20 @@ main {
 
 .reviewMeta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-2);
 }
 
 .reviewMeta small {
   color: var(--muted);
 }
 
-.safe,
-.risk {
-  display: inline-flex;
-  width: max-content;
-  padding: 5px 8px;
-  text-transform: uppercase;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-}
-
-.safe {
-  background: #dfffb8;
-  color: #386800;
-}
-
-.risk {
-  background: #ffe0b7;
-  color: #8b3700;
-}
-
 .reviewCard h3,
 .adminPanel h3 {
   font:
-    700 20px var(--font-display),
+    700 var(--text-xl) var(--font-display),
     sans-serif;
   font-synthesis-weight: none;
   text-transform: uppercase;
@@ -2778,7 +2717,7 @@ main {
 .diff {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--line);
+  border: var(--border);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2789,17 +2728,14 @@ main {
 }
 
 .diff > div + div {
-  border-left: 1px solid var(--line);
+  border-left: var(--border);
   background: var(--surface);
 }
 
-.diff small,
-.adminPanel label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 800;
+.diff small {
   color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2807,39 +2743,16 @@ main {
 */
 .diff p {
   margin: 7px 0;
-  font-size: 14px;
+  font-size: var(--text-m);
 }
 
 .reviewActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: 14px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.adminMain button {
-  border: 1px solid var(--ink);
-  background: var(--solid);
-  color: white;
-  padding: 10px 14px;
-  font:
-    800 11px var(--font-text),
-    sans-serif;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-
-.adminMain button.secondary {
-  background: transparent;
-  color: var(--ink);
-}
-
-.adminMain button:is(:disabled, [aria-disabled="true"]) {
-  opacity: 0.5;
 }
 
 .decision {
@@ -2857,15 +2770,13 @@ main {
 }
 
 .adminPanel label {
-  display: grid;
-  gap: 7px;
   margin-bottom: 15px;
 }
 
 .fieldPair {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -2873,18 +2784,17 @@ main {
 */
 .adminPanel p {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-s);
   line-height: 1.5;
 }
 
 .adminPanel p.risk {
-  color: #8b3700;
-  text-transform: none;
+  color: var(--badge-warning-text);
 }
 
 .artistAdminList {
   list-style: none;
-  margin: 12px 0 0;
+  margin: var(--space-3) 0 0;
   padding: 0;
 }
 
@@ -2892,16 +2802,14 @@ main {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-top: 1px solid var(--line);
+  border-top: var(--border);
   padding: 9px 0;
-  font-size: 13px;
+  font-size: var(--text-s);
 }
 
-.adminMain button.textButton {
+.textButton {
+  padding: var(--space-1);
   border: 0;
-  background: transparent;
-  color: var(--ink);
-  padding: 4px;
   text-decoration: underline;
 }
 
@@ -2919,15 +2827,15 @@ main {
 }
 
 .diagnosticGrid dl {
-  border-top: 1px solid var(--line);
+  border-top: var(--border);
 }
 
 .diagnosticGrid dl div {
   display: flex;
   justify-content: space-between;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  padding: var(--space-2) 0;
+  border-bottom: var(--border);
+  font-size: var(--text-xs);
 }
 
 .diagnosticGrid dt {
@@ -2944,8 +2852,8 @@ main {
   grid-template-columns: 190px 1fr 180px;
   gap: 18px;
   padding: 14px 5px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  border-bottom: var(--border);
+  font-size: var(--text-xs);
 }
 
 .auditTable time,
@@ -2960,7 +2868,7 @@ main {
    -- Preserve component cascade against earlier .plannerSection details p.
 */
 .auditTable p {
-  margin: 4px 0;
+  margin: var(--space-1) 0;
 }
 
 @media (width <= 900px) {
@@ -3009,12 +2917,12 @@ main {
 
   .diff > div + div {
     border-left: 0;
-    border-top: 1px solid var(--line);
+    border-top: var(--border);
   }
 
   .adminToolbar {
     align-items: flex-start;
-    gap: 12px;
+    gap: var(--space-3);
     flex-direction: column;
   }
 
@@ -3024,21 +2932,10 @@ main {
   }
 }
 
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.adminShell {
-  grid-template-columns: 260px minmax(0, 1fr);
-  max-width: 100%;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
 .adminNav,
 .adminMain,
 .adminHeader > *,
 .adminToolbar > *,
-.reviewCard,
-.adminPanel,
 .reviewMeta > *,
 .diff > *,
 .editorGrid > *,
@@ -3047,50 +2944,10 @@ main {
   min-width: 0;
 }
 
-.adminMain,
-.reviewCard,
-.adminPanel {
-  max-width: 100%;
-}
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.adminNav button {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.adminRole {
-  display: grid;
-  gap: 3px;
-  max-width: 100%;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
 .adminRole small {
   font-weight: 500;
   text-transform: none;
 }
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.reviewMeta {
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-/* stylelint-enable no-duplicate-selectors */
 
 .reviewMeta small,
 .reviewCard :is(p, a, h3),
@@ -3100,36 +2957,15 @@ main {
   overflow-wrap: anywhere;
 }
 
-.adminPanel :is(input, select, textarea),
-.adminToolbar select {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.adminPanel :is(.safe, .risk) {
-  width: fit-content;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.reviewActions {
-  flex-wrap: wrap;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
 .diagnosticGrid pre {
   max-width: 100%;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--surface);
-  border: 1px solid var(--line);
-  padding: 12px;
-  font-size: 12px;
+  border: var(--border);
+  padding: var(--space-3);
+  font-size: var(--text-xs);
 }
 
 @media (width <= 900px) {
@@ -3159,74 +2995,16 @@ main {
 }
 
 .adminLanguage {
-  display: grid;
-  gap: 6px;
-  margin: 12px;
+  margin: var(--space-3);
 }
 
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .channelRow > span:first-child.
-*/
-.adminLanguage span {
-  font-size: 11px;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
-.adminLanguage select {
-  background: var(--surface);
-  color: var(--ink);
-  padding: 8px;
-  border: 2px solid transparent;
-}
-
-.adminShell :is(a, button, input, select, textarea):focus-visible {
-  outline: 3px solid var(--orange);
-  outline-offset: 3px;
+.adminNav [role="alert"] {
+  color: inherit;
 }
 
 /* Account sync and sharing */
-.accountSync {
-  border: 2px solid var(--ink);
-  background: var(--surface);
-}
-
-.syncActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.accountSync button,
-.accountSync input {
-  border: 1px solid var(--ink);
-  padding: 10px 12px;
-  font:
-    700 12px var(--font-text),
-    sans-serif;
-  background: var(--surface);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-.accountSync button {
-  cursor: pointer;
-}
-
-.accountSync button:disabled {
-  opacity: 0.5;
-  cursor: wait;
-}
-
 .syncConflict {
-  margin-top: 16px;
-  padding: 16px;
-  background: #fff0c2;
-  border-left: 5px solid var(--orange);
+  margin-top: var(--space-4);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -3234,15 +3012,15 @@ main {
 */
 .syncConflict div {
   display: flex;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .syncGrid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  margin-top: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -3251,23 +3029,22 @@ main {
 .syncGrid > div {
   display: grid;
   align-content: start;
-  gap: 12px;
-  padding: 18px;
+  justify-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
   background: var(--soft);
+  overflow-wrap: anywhere;
 }
 
-.syncGrid h3 {
+.syncGrid :is(h3, p) {
   margin: 0;
-}
-
-.syncGrid label {
-  display: grid;
-  gap: 6px;
 }
 
 .shareResult {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -3276,91 +3053,6 @@ main {
 */
 .shareResult a {
   overflow-wrap: anywhere;
-}
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountMenu {
-  position: relative;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountPopover {
-  position: absolute;
-  right: 0;
-  top: 44px;
-  z-index: 20;
-  width: min(360px, 90vw);
-  padding: 20px;
-  background: var(--surface);
-  border: 2px solid var(--ink);
-  box-shadow: 8px 8px 0 rgb(0 0 0 / 18%);
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountPopover form,
-.accountPopover label {
-  display: grid;
-  gap: 8px;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountPopover form {
-  gap: 12px;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountTabs {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountClose {
-  position: absolute;
-  right: 8px;
-  top: 8px;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.accountHint {
-  font-size: 12px;
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-.accountButton {
-  white-space: nowrap;
-}
-
-@media (width <= 700px) {
-  .syncGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .shareResult {
-    align-items: flex-start;
-    flex-direction: column;
-  }
 }
 
 .srOnly {
@@ -3375,17 +3067,6 @@ main {
   border: 0;
 }
 
-@media (width <= 700px) {
-  .filterBar > * {
-    min-width: 0;
-  }
-
-  .filterBar .toggle {
-    box-sizing: border-box;
-    flex: 1 1 100%;
-  }
-}
-
 .lineupSort {
   display: flex;
   flex-wrap: wrap;
@@ -3394,269 +3075,56 @@ main {
   margin-bottom: 1rem;
 }
 
-.lineupSort select {
-  max-width: 100%;
-  padding: 0.5rem;
-  font: inherit;
+form.lineupSort {
+  align-items: end;
 }
 
-.artistStats {
-  margin: 1.5rem 0;
-}
-
-/* Consistent feedback for public actions, including keyboard interaction. */
-@media (width >= 601px) and (width <= 1100px) {
-  .siteHeader {
-    height: auto;
-    min-height: 78px;
-    flex-wrap: wrap;
-    gap: 12px 20px;
-    padding-top: 16px;
-    padding-bottom: 16px;
-  }
-
-  .siteHeader nav {
-    order: 3;
-    flex-basis: 100%;
-    flex-wrap: wrap;
-    gap: 12px 24px;
-  }
-
-  .siteHeader .accountMenu {
-    margin-left: auto;
-    max-width: min(48%, 240px);
-    min-width: 0;
-  }
-
-  .siteHeader .accountButton {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-
-:is(
-    .favoriteButton:not(.selected),
-    .outlineButton,
-    .accountButton,
-    .accountPopover button:not([aria-selected="true"]),
-    .accountSync button,
-    .notificationPage button,
-    .monthNav button,
-    .search button,
-    .compareTray button,
-    .adminNav button:not(.active),
-    .adminMain button.secondary,
-    .adminMain button.textButton
-  ):not(:disabled):is(:hover, :focus-visible) {
-  background: var(--acid);
-  color: var(--solid);
-}
-
-.favoriteButton.selected:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--solid);
-  color: var(--acid);
-  border-color: var(--ink);
-}
-
-.primaryButton:not(:disabled):is(:hover, :focus-visible),
-.adminMain button:not(.secondary, .textButton, :disabled):is(:hover, :focus-visible),
-.adminNav button.active:not(:disabled):is(:hover, :focus-visible),
-.submissionForm button:not(:disabled):focus-visible {
-  background: var(--orange);
-  color: var(--solid);
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .notificationPage button:disabled.
-*/
-button:focus-visible,
-.outlineButton:focus-visible,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .playlistActions .primaryButton:disabled.
-*/
-.primaryButton:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 3px;
-}
-
-.tripBudgetEdition,
-.tripBudgetFields label {
-  display: grid;
-  gap: 0.35rem;
-}
-
+.groupTrips label,
 .tripBudgetEdition {
   max-width: 28rem;
 }
 
 .tripBudgetFields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 0.75rem;
-  margin: 1rem 0;
-}
-
-.tripBudgetFields input,
-.tripBudgetFields select,
-.tripBudgetEdition select {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0.4rem 0.6rem;
-  color: inherit;
-  background: var(--surface);
-  border: 1px solid currentcolor;
-  border-radius: 0.25rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  align-items: end;
+  gap: var(--space-3);
+  max-width: 52rem;
+  margin: var(--space-4) 0;
 }
 
 .tripBudgetComparison {
-  padding-inline-start: 1rem;
-  overflow-wrap: anywhere;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
 }
 
 .tripBudgetComparison li {
-  margin-block: 0.5rem;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+  border-bottom: var(--border);
+  overflow-wrap: anywhere;
 }
 
 .tripBudgetComparison strong {
-  margin-inline-start: 0.75rem;
-}
-
-/* All framed controls need feedback, including native select triggers. Keep
-   options neutral when the browser uses these styles for its native popup. */
-select:not(:disabled) {
-  cursor: pointer;
-}
-
-.discoveryOrder select {
-  max-width: 100%;
-}
-
-select:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--acid);
-  color: var(--solid);
-}
-
-select option,
-select optgroup {
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.discoveryOrder label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-summary:is(:hover, :focus-visible),
-.playlistFestivalGrid label:is(:hover, :focus-within),
-.toggle:is(:hover, :focus-within),
-.recommendations a:is(:hover, :focus-visible),
-.calendarGrid a:is(:hover, :focus-visible),
-.festivalLocationPopup :where(a):is(:hover, :focus-visible),
-.artistChips a:is(:hover, :focus-visible) {
-  background: var(--acid);
-  color: var(--solid);
-}
-
-.compareButton:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--solid);
-  color: var(--acid);
-}
-
-.accountTabs button[aria-selected="true"]:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--orange);
-  color: var(--solid);
-}
-
-/* Passkey's base colors are !important; its feedback must win that cascade. */
-.passkeyButton:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--acid) !important;
-  color: var(--solid) !important;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier .mapTextList summary.
-*/
-summary {
-  cursor: pointer;
-}
-
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier nav a:is(:hover, :focus-visible).
-*/
-a:focus-visible,
-/* stylelint-disable-next-line no-descending-specificity
-   -- Preserve component cascade against earlier select:not(:disabled):is(:hover, :focus-visible).
-*/
-select:focus-visible,
-summary:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 3px;
-}
-
-.compareButton.active:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--orange);
-  color: var(--solid);
-}
-
-.filterBar .clearFilters {
-  background: var(--paper);
-  color: var(--ink);
-  border-color: #fff;
-}
-
-.filterBar .clearFilters:not(:disabled):is(:hover, :focus-visible) {
-  background: var(--acid);
-  border-color: var(--acid);
+  white-space: nowrap;
 }
 
 @media (width >= 601px) and (width <= 1100px) {
   .siteFooter {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
-    gap: 12px;
+    gap: var(--space-3);
   }
 }
 
-/* stylelint-disable no-duplicate-selectors -- Intentional later cascade override. */
-
-.toggle input:checked + span::after {
-  background: var(--solid);
-}
-
-/* stylelint-enable no-duplicate-selectors */
-
-:is(input, select, textarea) {
-  color: var(--ink);
-}
-
-:root[data-theme="dark"] .syncConflict {
-  background: #423816;
-}
-
-.festivalCard:is(:hover, :focus-within),
-.recommendations a:is(:hover, :focus-visible),
-.calendarGrid a:is(:hover, :focus-visible),
-.actionGrid > a:is(:hover, :focus-visible) {
-  --muted: #55564d;
-}
-
-/* Draw the focus frame inside the card: neighbouring cards would cover it outside. */
-.calendarGrid a:focus-visible {
-  outline-color: var(--solid);
+/* Draw the focus frame inside: neighbouring cards and links would cover it outside. */
+.calendarGrid a:focus-visible,
+.plannerHeading nav a:focus-visible {
+  outline-color: currentcolor;
   outline-offset: -5px;
-}
-
-:where(button) {
-  color: inherit;
 }
 
 .plannerResetDialog {
@@ -3664,14 +3132,13 @@ summary:focus-visible {
   max-height: calc(100dvh - 2rem);
   overflow: auto;
   padding: 1.5rem;
-  background: var(--surface, #181b20);
+  background: var(--surface);
   color: var(--ink);
-  border: 1px solid var(--line, #555);
-  border-radius: 12px;
+  border: var(--border-control);
 }
 
 .plannerResetDialog::backdrop {
-  background: rgb(0 0 0 / 65%);
+  background: var(--backdrop);
 }
 
 .plannerResetDialog .playlistActions {
@@ -3685,10 +3152,6 @@ summary:focus-visible {
 
 .runningOrderAccount {
   margin-block: 0.75rem;
-}
-
-.runningOrderAccount summary {
-  cursor: pointer;
 }
 
 .runningOrderAccountIdentity {
@@ -3705,18 +3168,14 @@ summary:focus-visible {
   margin-block: 2rem;
 }
 
+.festivalLayout .ticketOfferSection {
+  margin: 0;
+}
+
 .ticketOfferGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
   gap: 1rem;
-}
-
-.ticketOfferGrid article {
-  border: 1px solid currentcolor;
-  border-radius: 0.75rem;
-  padding: 1rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .groupTrips {
@@ -3733,24 +3192,7 @@ summary:focus-visible {
   display: grid;
   justify-items: start;
   gap: 10px;
-  margin: 24px 0;
-}
-
-.groupTrips :where(label) {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.groupTrips :where(input),
-.groupTrips :where(textarea),
-.groupTrips :where(select),
-.groupTrips :where(button) {
-  min-height: 44px;
-  max-width: 100%;
-  padding: 6px 10px;
+  margin: var(--space-5) 0;
 }
 
 .groupTripOptions {
@@ -3777,9 +3219,9 @@ summary:focus-visible {
 }
 
 .dataQualityLink {
-  max-width: 1120px;
-  margin: 1rem auto;
-  padding-inline: 1.25rem;
+  color: var(--muted);
+  font-size: var(--text-s);
+  line-height: 1.6;
 }
 
 .correctionReport {
@@ -3787,26 +3229,14 @@ summary:focus-visible {
   max-width: 38rem;
 }
 
-.correctionReportSummary {
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.correctionReportFields,
-.correctionReportLabel {
-  display: grid;
-  gap: 0.5rem;
+.sourceNote .correctionReport {
+  margin-block: 0;
 }
 
 .correctionReportFields {
-  margin-top: 1rem;
+  display: grid;
   gap: 1rem;
-}
-
-.correctionReportInput {
-  width: 100%;
-  min-width: 0;
-  padding: 0.6rem;
+  margin-top: 1rem;
 }
 
 .correctionReportSubmit {
@@ -3827,15 +3257,6 @@ summary:focus-visible {
   margin-block: 1rem;
 }
 
-.correctionQueueLink {
-  text-decoration: underline;
-}
-
-.siteHeader nav a[aria-current] {
-  text-decoration: underline;
-  text-underline-offset: 0.3em;
-}
-
 .directoryList {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
@@ -3854,22 +3275,11 @@ summary:focus-visible {
   color: var(--muted);
 }
 
-.browseArtistSearch {
-  display: grid;
-  gap: 6px;
-}
-
-.browseArtistSearch input {
-  min-width: 0;
-  padding: 8px;
-  width: 100%;
-}
-
 .errorPage form {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 12px;
+  gap: var(--space-3);
   max-width: 720px;
   margin-block: 28px;
 }
@@ -3878,7 +3288,7 @@ summary:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 12px;
+  gap: var(--space-3);
   max-width: 560px;
   margin-block: 20px;
 }
@@ -3891,25 +3301,10 @@ summary:focus-visible {
   flex: 1 1 260px;
 }
 
-.playlistCoverage {
-  display: grid;
-  gap: 3px;
-  margin-block-start: 8px;
-  overflow-wrap: anywhere;
-  font-size: 13px;
-}
-
-.playlistCoverageReasons {
-  display: grid;
-  gap: 3px;
-  margin-block-start: 3px;
-  padding-inline-start: 12px;
-}
-
 .siteFooterLinks {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--space-2) var(--space-4);
 }
 
 .siteInformation {
@@ -3919,108 +3314,21 @@ summary:focus-visible {
 }
 
 .siteInformation h1 {
-  margin-block: 0 12px;
+  margin-block: 0 var(--space-3);
 }
 
 .siteInformation details {
-  border-block-start: 1px solid var(--line);
-  padding-block: 12px;
-}
-
-.siteInformation summary {
-  cursor: pointer;
-  font-weight: 700;
-  padding-block: 8px;
+  border-block-start: var(--border);
+  padding-block: var(--space-3);
 }
 
 .siteInformation details:last-of-type {
-  border-block-end: 1px solid var(--line);
+  border-block-end: var(--border);
   margin-block-end: 20px;
-}
-
-.discoveryDates {
-  grid-column: 1 / -1;
-  flex: 1 1 100%;
-  color: white;
-}
-
-.discoveryDates summary {
-  cursor: pointer;
-  padding: 8px 0;
-}
-
-.discoveryDates fieldset {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-
-.filterBar .discoveryDates label {
-  flex: 1 1 140px;
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.discoveryDates input:not([type="checkbox"]) {
-  box-sizing: border-box;
-  min-width: 0;
-  width: 100%;
-  padding: 8px;
-  color: var(--ink);
-  background: var(--surface);
-}
-
-.filterBar .discoveryDates label.discoveryWeekend {
-  display: flex;
-  flex: 1 1 200px;
-  align-items: center;
-}
-
-.filterBar .discoveryDates p {
-  font-size: 13px;
-  margin: 6px 0;
-}
-
-.discoveryDates .dateShareFallback {
-  display: block;
-  margin-top: 6px;
-}
-
-.discoveryDates [role="status"] {
-  margin-inline-start: 6px;
-}
-
-/* stylelint-disable no-descending-specificity -- Keep an explicit focus ring on map controls. */
-
-.mapTextList summary:focus-visible,
-.mapTextList a:focus-visible {
-  outline: 3px solid var(--ink);
-  outline-offset: 3px;
-}
-/* stylelint-enable no-descending-specificity */
-
-.discoveryOrder {
-  display: flex;
-  justify-content: flex-end;
-  margin-block: 12px 0;
-}
-
-.favoriteArtistsPage .plannerHero > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .favoriteArtistsPage input[type="search"] {
   width: min(100%, 28rem);
-  padding: 10px;
-  border: 1px solid var(--line);
-  color: inherit;
 }
 
 .favoriteArtistList article {
@@ -4029,7 +3337,7 @@ summary:focus-visible {
   align-items: flex-start;
   gap: 1rem;
   padding: 1rem 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--border);
 }
 
 .favoriteArtistsPage .favoriteArtistList article > div {
@@ -4065,7 +3373,7 @@ summary:focus-visible {
   overflow: auto;
   padding: 10px;
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: var(--border);
   overflow-wrap: anywhere;
 }
 
@@ -4076,40 +3384,23 @@ summary:focus-visible {
 .discoverySuggestions ul {
   list-style: none;
   padding: 0;
-  margin: 4px 0;
+  margin: var(--space-1) 0;
 }
 
 :where(.discoverySearch) .discoverySuggestions :where(a, button) {
   display: block;
   width: 100%;
   height: auto;
-  text-align: start;
   padding: 6px 2px;
+  border: 0;
+  font: inherit;
+  text-align: start;
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
 
-.personalCalendar li {
-  margin-block: 8px;
-}
-
-.personalCalendarConflicts {
-  margin-block: 16px;
-  padding: 12px 16px;
-  border-inline-start: 4px solid var(--orange);
-}
-
-.personalCalendarConflicts h3 {
-  margin: 0;
-}
-
 .festivalLocationMap {
   margin-bottom: 1rem;
-}
-
-/* Keep the focused toggle clear of the sticky filter bar. */
-.festivalLocationMap > :where(.outlineButton) {
-  scroll-margin-top: 50vh;
 }
 
 .festivalLocationMap > :where(.outlineButton + div) {
@@ -4121,7 +3412,7 @@ summary:focus-visible {
   height: clamp(300px, 55vw, 480px);
   overflow: hidden;
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: var(--border);
 }
 
 .festivalLocationViewport > .festivalLocationCanvas {
@@ -4132,6 +3423,7 @@ summary:focus-visible {
 .festivalLocationLoading {
   position: relative;
   padding: 1rem;
+  color: var(--muted);
 }
 
 .festivalLocationMarker {
@@ -4139,27 +3431,20 @@ summary:focus-visible {
   transform: translate(-50%, -50%);
   width: 42px;
   height: 42px;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  background: #232320;
-  color: #fff;
-  font-weight: 700;
-  cursor: pointer;
+  padding: 0;
+  border-color: var(--on-solid);
+  border-radius: var(--radius-round);
+  background: var(--marker);
+  color: var(--on-solid);
 }
 
 /* The map terrain remains light in both themes. */
 .festivalLocationMarker:focus-visible {
-  outline: 3px solid var(--solid, #171712);
-  outline-offset: 3px;
-}
-
-.festivalLocationToolbar :where(button):focus-visible {
-  outline: 3px solid var(--ink, currentcolor);
-  outline-offset: 3px;
+  outline-color: var(--solid);
 }
 
 .festivalLocationMarker[aria-expanded="true"] {
-  background: #883920;
+  background: var(--marker-active);
 }
 
 .festivalLocationToolbar {
@@ -4170,39 +3455,35 @@ summary:focus-visible {
   margin-top: 0.5rem;
 }
 
-.festivalLocationToolbar :where(button),
-.festivalLocationPopup :where(button) {
-  min-width: 42px;
-  min-height: 42px;
-  padding: 0.35rem 0.65rem;
-  color: var(--ink);
-  border: 1px solid var(--line);
-  background: var(--paper);
-  cursor: pointer;
-}
-
 .festivalLocationToolbar :where(small) {
   margin-inline-start: auto;
 }
 
 .festivalLocationPopup {
   margin-top: 0.5rem;
-  padding: 0.75rem;
-  border: 1px solid var(--line);
-  overflow-wrap: anywhere;
 }
 
 .festivalLocationPopup li {
   margin-block: 0.5rem;
 }
 
-.festivalLocationPopup :where(a) {
-  text-decoration: underline;
+.editionHistory {
+  border-top: var(--border);
+  padding-block: 2rem;
 }
 
-.editionHistory {
-  border-top: 1px solid var(--line);
-  padding-block: 2rem;
+/* The last rows of a festival page. */
+.detailPage > .editionHistory {
+  padding-block: var(--space-2);
+  border-bottom: var(--border);
+}
+
+.editionHistory + .editionHistory {
+  border-top: 0;
+}
+
+:is(.festivalLayout, .sourceNote) + .editionHistory {
+  margin-top: var(--space-5);
 }
 
 .editionHistory ol {
@@ -4222,29 +3503,11 @@ summary:focus-visible {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   align-items: end;
   gap: 10px;
-  margin-block: 12px;
+  margin-block: var(--space-3);
 }
 
-.originSearchField {
-  display: grid;
-  min-width: 0;
-  gap: 6px;
-  font:
-    600 14px var(--font-text),
-    sans-serif;
-}
-
-.originSearchForm :is(input, select, button[type="submit"]) {
+.originSearchForm button[type="submit"] {
   width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  font:
-    600 14px var(--font-text),
-    sans-serif;
 }
 
 .originSearchCountriesError {
@@ -4255,7 +3518,7 @@ summary:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  margin-block: 12px;
+  margin-block: var(--space-3);
   padding-inline-start: 0;
   list-style: none;
 }
@@ -4263,30 +3526,12 @@ summary:focus-visible {
 .originSearchResults .outlineButton {
   display: grid;
   width: 100%;
-  gap: 4px;
-  border-color: var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 14px;
+  gap: var(--space-1);
   text-align: start;
   overflow-wrap: anywhere;
 }
 
 .originSearchPlaceMeta {
   color: var(--muted);
-  font-size: 13px;
-}
-
-.originSearchForm :is(input, select, button[type="submit"]):focus-visible,
-.originSearchResults .outlineButton:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.originSearchResults .outlineButton:is(:hover, :focus-visible) .originSearchPlaceMeta {
-  color: inherit;
-}
-
-.originSearchForm button[type="submit"]:not(:disabled):hover {
-  background: var(--soft);
+  font-size: var(--text-s);
 }

@@ -18,13 +18,13 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const jar = await cookies();
   const expectedState = jar.get("spotify_oauth_state")?.value;
-  const planner = jar.has("spotify_planner");
+  const planner = jar.get("spotify_planner")?.value;
   const base = process.env.APP_URL || url.origin;
   jar.delete("spotify_oauth_state");
   jar.delete("spotify_planner");
   const user = await currentUser();
   if (!user) {
-    if (planner) return spotifyPlannerReturn("signin", base);
+    if (planner) return spotifyPlannerReturn(planner, "signin", base);
     return error("Authentication required.", 401);
   }
   if (
@@ -32,11 +32,11 @@ export async function GET(request: Request) {
     url.searchParams.get("state") !== expectedState ||
     !url.searchParams.get("code")
   ) {
-    if (planner) return spotifyPlannerReturn("failed", base);
+    if (planner) return spotifyPlannerReturn(planner, "failed", base);
     return error("Invalid Spotify OAuth response.", 400);
   }
   const failed = (message: string) =>
-    planner ? spotifyPlannerReturn("failed", base) : error(message, 502);
+    planner ? spotifyPlannerReturn(planner, "failed", base) : error(message, 502);
   try {
     const config = spotifyConfig();
     const endpoints = spotifyEndpoints();
@@ -80,6 +80,6 @@ export async function GET(request: Request) {
     });
     return failed("Spotify authorization failed.");
   }
-  if (planner) return spotifyPlannerReturn("connected", base);
+  if (planner) return spotifyPlannerReturn(planner, "connected", base);
   return Response.redirect(new URL("/?spotify=connected", base));
 }

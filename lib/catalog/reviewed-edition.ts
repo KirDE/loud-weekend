@@ -48,6 +48,12 @@ export async function readReviewedEdition(
   return edition;
 }
 
+/** Whether a row holds this guidance, whatever the dates of the two checks. */
+export const holdsGuidance = <Row extends { checkedOn: Date }>(
+  stored: Row,
+  reviewed: Partial<Row>,
+) => isDeepStrictEqual({ ...stored, ...reviewed, checkedOn: stored.checkedOn }, stored);
+
 /** A later check of the same guidance only moves its date. It is not a published change. */
 export function reviewedRowChange<Row extends { checkedOn: Date }>(
   stored: Row | undefined,
@@ -57,6 +63,6 @@ export function reviewedRowChange<Row extends { checkedOn: Date }>(
   const { checkedOn } = reviewed;
   if (stored.checkedOn > checkedOn)
     throw new Error("The import cannot overwrite more recently reviewed guidance");
-  if (!isDeepStrictEqual({ ...stored, ...reviewed }, { ...stored, checkedOn })) return "guidance";
+  if (!holdsGuidance(stored, reviewed)) return "guidance";
   return stored.checkedOn < checkedOn ? "checkDate" : undefined;
 }

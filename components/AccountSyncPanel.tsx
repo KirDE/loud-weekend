@@ -4,6 +4,7 @@ import { CalendarSubscription } from "./CalendarSubscription";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { planShareScope, planShareSlug } from "@/lib/plan-share-policy";
+import { takeSpotifyOutcome } from "@/lib/planner-return";
 import { readTripBudgets } from "@/lib/trip-budget";
 import { readDiscoveryPreferences } from "@/lib/discovery-preferences";
 import { readCollections, mergeCollections } from "@/lib/collections";
@@ -61,7 +62,7 @@ const savedFiltersPayload = z.object({
 const labels = {
   en: {
     title: "Account sync",
-    local: "Your local plan remains available while signed out.",
+    local: "Your plan is stored in this browser.",
     migrate: "Merge this device into my account",
     replace: "Use account data on this device",
     noAccountData: "No account data to use yet.",
@@ -87,6 +88,7 @@ const labels = {
     expired: "Expired links return Not Found.",
     spotify: "Spotify",
     connect: "Connect or reconnect Spotify",
+    connectFailed: "Spotify could not be connected. Try again later.",
     import: "Import playlists",
     last: "Last successful import",
     imported: "Saved imported playlists",
@@ -96,11 +98,12 @@ const labels = {
     importFailed: "Import failed. Try again later.",
     reconnect: "No valid connection to Spotify. Connect Spotify, then import again.",
     retry: "Retry account sync setup",
-    login: "Sign in from the Account menu to enable cross-device sync.",
+    login: "Sign in to keep it on all your devices or to share it with a link.",
+    signIn: "Sign in",
   },
   de: {
     title: "Konto-Synchronisierung",
-    local: "Dein lokaler Plan bleibt ohne Anmeldung verfügbar.",
+    local: "Dein Plan ist in diesem Browser gespeichert.",
     migrate: "Dieses Gerät mit meinem Konto zusammenführen",
     replace: "Kontodaten auf diesem Gerät verwenden",
     noAccountData: "Im Konto sind noch keine Daten gespeichert.",
@@ -126,6 +129,7 @@ const labels = {
     expired: "Abgelaufene Links zeigen „Nicht gefunden“.",
     spotify: "Spotify",
     connect: "Spotify verbinden oder neu verbinden",
+    connectFailed: "Spotify konnte nicht verbunden werden. Versuche es später erneut.",
     import: "Playlists importieren",
     last: "Letzter erfolgreicher Import",
     imported: "Gespeicherte importierte Playlists",
@@ -136,11 +140,12 @@ const labels = {
     reconnect:
       "Keine gültige Verbindung zu Spotify. Verbinde Spotify und starte den Import erneut.",
     retry: "Konto-Synchronisierung erneut einrichten",
-    login: "Im Konto-Menü anmelden, um geräteübergreifend zu synchronisieren.",
+    login: "Melde dich an, um ihn auf allen deinen Geräten zu nutzen oder per Link zu teilen.",
+    signIn: "Anmelden",
   },
   ru: {
     title: "Синхронизация аккаунта",
-    local: "Без входа локальный план останется доступен.",
+    local: "Ваш план хранится в этом браузере.",
     migrate: "Объединить данные устройства с аккаунтом",
     replace: "Использовать данные аккаунта на устройстве",
     noAccountData: "В аккаунте пока нет сохранённых данных.",
@@ -167,6 +172,7 @@ const labels = {
     expired: "Истёкшие ссылки возвращают «Не найдено».",
     spotify: "Spotify",
     connect: "Подключить или переподключить Spotify",
+    connectFailed: "Не удалось подключить Spotify. Повторите попытку позже.",
     import: "Импортировать плейлисты",
     last: "Последний успешный импорт",
     imported: "Сохранённые импортированные плейлисты",
@@ -177,7 +183,8 @@ const labels = {
     reconnect:
       "Нет действующего подключения к Spotify. Подключите Spotify и запустите импорт снова.",
     retry: "Повторить настройку синхронизации",
-    login: "Войдите через меню аккаунта, чтобы включить синхронизацию между устройствами.",
+    login: "Войдите, чтобы открывать его на всех своих устройствах или поделиться им по ссылке.",
+    signIn: "Войти",
   },
 } as const;
 function playlistSelection(value: unknown) {
@@ -282,13 +289,9 @@ function mergePayload(kind: Kind, remote: unknown, local: unknown) {
 export function AccountSyncPanel({
   disabled = false,
   onBusyChange,
-  spotifyConnectHref = "/api/spotify/connect",
-  onSpotifyConnect,
 }: {
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  spotifyConnectHref?: string;
-  onSpotifyConnect?: () => void;
 } = {}) {
   const planner = useLocalPlanner();
   const { language, locale, t: translate } = useLanguage();
@@ -309,6 +312,11 @@ export function AccountSyncPanel({
     ? `${location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/share/${activeShare.slug}/`
     : "";
   const [expiry, setExpiry] = useState("");
+  const [connectFailed, setConnectFailed] = useState(false);
+  useEffect(() => {
+    const outcome = takeSpotifyOutcome();
+    if (outcome === "failed" || outcome === "unavailable") setConnectFailed(true);
+  }, []);
   function setBusy(value: boolean) {
     setBusyState(value);
     onBusyChange?.(value);
@@ -709,11 +717,20 @@ export function AccountSyncPanel({
   const actionsDisabled = busy || disabled || baseline !== "ready";
   if (!user)
     return (
-      <section className="plannerSection accountSync">
+      <section id="account-sync" className="plannerCard accountSync">
         <h2>{t.title}</h2>
-        <p>{t.local}</p>
         {baseline === "ready" ? (
-          <strong>{t.login}</strong>
+          <>
+            <p>
+              {t.local} {t.login}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event("loud-weekend-open-sign-in"))}
+            >
+              {t.signIn}
+            </button>
+          </>
         ) : (
           <p role="status">{syncing ? t.syncing : status}</p>
         )}
@@ -721,15 +738,13 @@ export function AccountSyncPanel({
       </section>
     );
   return (
-    <section className="plannerSection accountSync" aria-busy={syncing}>
-      <div className="sectionHeading">
-        <div>
-          <div className="eyebrow">{user.email}</div>
-          <h2>{t.title}</h2>
-        </div>
-        <span aria-live="polite">{syncing ? t.syncing : status}</span>
+    <section id="account-sync" className="plannerCard accountSync" aria-busy={syncing}>
+      <div className="viewHeading">
+        <h2>{t.title}</h2>
+        <span>{user.email}</span>
       </div>
-      <div className="syncActions">
+      <p aria-live="polite">{syncing ? t.syncing : status}</p>
+      <div className="choices">
         {retryButton}
         <button disabled={actionsDisabled} onClick={() => synchronize("merge")}>
           {t.migrate}
@@ -785,7 +800,7 @@ export function AccountSyncPanel({
           {activeShare === null && <p>{t.noShare}</p>}
           {activeShare && (
             <div className="shareResult">
-              <a href={shareUrl} rel="noreferrer">
+              <a className="textLink" href={shareUrl} rel="noreferrer">
                 {shareUrl}
               </a>
               <p>
@@ -811,7 +826,8 @@ export function AccountSyncPanel({
         </div>
         <div>
           <h3>{t.spotify}</h3>
-          <a className="outlineButton" href={spotifyConnectHref} onClick={onSpotifyConnect}>
+          {connectFailed && <p role="alert">{t.connectFailed}</p>}
+          <a className="outlineButton" href="/api/spotify/connect/?planner=1">
             {t.connect}
           </a>
           <button disabled={actionsDisabled} onClick={spotifySync}>

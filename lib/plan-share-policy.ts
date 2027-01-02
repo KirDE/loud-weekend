@@ -5,7 +5,8 @@ export const planShareSlug = /^plan[12]-[A-Za-z0-9_-]{24}$/;
 export const planShareHeaders = {
   "Cache-Control": "private, no-store",
   "X-Robots-Tag": "noindex, nofollow",
-  "Referrer-Policy": "no-referrer",
+  // Other sites never receive the link. "no-referrer" would also hide the origin, which the account forms need.
+  "Referrer-Policy": "same-origin",
 };
 
 const attendance = z.enum(["going", "maybe", "not-going"]);

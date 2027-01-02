@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from
 import Link from "./CatalogLink";
 import { GroupTripFestival } from "./GroupTripFestival";
 import { useLanguage } from "./LanguageProvider";
+import { groupTripsTitle } from "@/lib/plan-page-titles";
 
 type Choice = "GOING" | "MAYBE" | "NOT_GOING";
 type Role = "OWNER" | "VIEWER" | "VOTER";
@@ -43,7 +44,7 @@ const labels = {
     uncertain: "The change may have been saved. Refresh and check before repeating it.",
     checked: "Check the updated trip before repeating the change.",
     retry: "Retry refresh",
-    title: "Group trips",
+    title: groupTripsTitle.en,
     intro:
       "Plan with invited accounts. Group trips do not share your private plan, favorites or connected accounts.",
     back: "Personal plan",
@@ -99,7 +100,7 @@ const labels = {
       "Die Änderung wurde möglicherweise gespeichert. Prüfe die Reise, bevor du sie wiederholst.",
     checked: "Prüfe die aktualisierte Reise, bevor du die Änderung wiederholst.",
     retry: "Aktualisierung wiederholen",
-    title: "Gruppenreisen",
+    title: groupTripsTitle.de,
     intro:
       "Plane mit eingeladenen Konten. Dein privater Plan, deine Favoriten und verbundenen Konten bleiben privat.",
     back: "Persönlicher Plan",
@@ -156,7 +157,7 @@ const labels = {
     uncertain: "Возможно, изменение сохранено. Обновите поездку и проверьте её перед повтором.",
     checked: "Проверьте обновлённую поездку перед повтором изменения.",
     retry: "Повторить обновление",
-    title: "Групповые поездки",
+    title: groupTripsTitle.ru,
     intro:
       "Планируйте с приглашёнными участниками. Личный план, избранное и подключённые аккаунты не раскрываются.",
     back: "Личный план",

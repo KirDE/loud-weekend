@@ -36,6 +36,8 @@ export type LineupDayAppearance = {
   artistSlug: string;
   dates: string[];
   cancelled: boolean;
+  /** Billed as a headliner. Another act on the bill can have the same name. */
+  headliner?: true;
   sourceUrl?: string;
   observedAt?: string;
 };
@@ -65,6 +67,8 @@ export type Festival = {
   dateLabel?: string;
   headliners: string[];
   lineup: string[];
+  /** The slugs behind a name that different acts on the bill share, in the order of the bill. */
+  namesakes?: Readonly<Record<string, readonly string[]>>;
   finalLineup?: true;
   officialUrl: string;
   /** A reviewed logo is stored; without one the page must not request the image. */

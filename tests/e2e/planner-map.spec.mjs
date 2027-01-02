@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { hydrated } from "../support/hydrated.mjs";
 import { mapLoad } from "../support/map-load.mjs";
 
 for (const width of [320, 375, 390, 1280]) {
   test(`map results stay usable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/planner/");
+    await page.goto("/planner/calendar/");
+    const show = page.locator(".festivalLocationMap > button");
+    await hydrated(show);
+    await show.click();
     const map = page.getByRole("group", { name: "Map of Europe with festival locations" });
     const markers = map.locator(".festivalLocationMarker");
     await expect(markers.first()).toBeVisible(mapLoad);
@@ -42,7 +46,7 @@ test("the discovery map follows the card filters and uses no third-party map req
   await expect(page.locator(".festivalLocationCanvas")).toHaveCount(0);
   const countryFilter = page.locator("select").filter({ has: page.locator('option[value="AT"]') });
   await countryFilter.selectOption("AT");
-  await page.getByRole("button", { name: "Show festival map" }).press("Enter");
+  await page.getByRole("button", { name: "Show map" }).press("Enter");
   await expect(
     page.getByRole("region", { name: "Map of Europe with festival locations" }),
   ).toBeFocused();
@@ -77,7 +81,7 @@ test("a failed WebGL initialization leaves the list and its links available", as
     };
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Show festival map" }).press("Enter");
+  await page.getByRole("button", { name: "Show map" }).press("Enter");
   await expect(page.getByText("Map unavailable. Use the festival list below.")).toBeVisible(
     mapLoad,
   );

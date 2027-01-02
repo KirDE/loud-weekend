@@ -177,8 +177,8 @@ for (const locale of ["en", "de", "ru"]) {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Synthetic Fest 2027");
       expect(await page.evaluate(() => window.__editionSourceDocument)).toBeUndefined();
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
-      const actions = page.locator(".localActions");
-      const favorite = actions.getByRole("button");
+      const actions = page.locator(".pageActions");
+      const favorite = actions.locator(".favoriteButton");
       const attendance = actions.getByRole("combobox");
       await expect(attendance).toBeEnabled();
       await favorite.focus();
@@ -200,7 +200,7 @@ for (const locale of ["en", "de", "ru"]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
-      const plan = actions.getByRole("link");
+      const plan = page.locator('.festivalLinks a[href*="planner"]');
       await plan.focus();
       await expect(plan).toBeFocused();
       await page.keyboard.press("Enter");

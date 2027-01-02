@@ -14,8 +14,15 @@ import { LanguageProvider, translate, type Language } from "../components/Langua
 import { LocalPlannerProvider } from "../components/LocalPlanner";
 import { catalogSeed, festival } from "./support/catalog";
 
-const archived = catalogSeed.editions[0];
-const current = catalogSeed.editions[1];
+const provenance = [
+  {
+    field: "edition",
+    url: festival.officialUrl,
+    note: "Fixture",
+    checkedAt: "2026-01-01T00:00:00Z",
+  },
+];
+const [archived, current] = catalogSeed.editions.map((item) => ({ ...item, provenance }));
 const tracking = {
   ...archived,
   editionYear: 2028,
@@ -56,21 +63,21 @@ const expected = {
     archive: "Archivierte und künftige Ausgaben",
     future: "Künftige Ausgaben",
     edition: "Festivalausgaben 2027",
-    detail: "Line-up-Status",
+    detail: "Line-up 2027",
     status: "vollständiger Datensatz",
     empty: "Katalogeintrag noch offen",
     share: "Geteilter Plan",
     attendance: "Dabei",
     declined: "Nicht dabei",
     sharedDates: "10. Juni 2027 – 12. Juni 2027",
-    country: "Festivals in Deutschland",
+    country: "Festivals: Deutschland",
     month: "Festivals im Juni",
   },
   ru: {
     archive: "Архивные и будущие выпуски",
     future: "Будущие выпуски",
     edition: "Выпуски фестивалей 2027 года",
-    detail: "Состояние лайнапа",
+    detail: "Лайнап 2027",
     status: "полная запись",
     empty: "Запись каталога уточняется",
     share: "Общий план",
@@ -102,7 +109,7 @@ for (const language of ["de", "ru"] as const) {
     assert.ok(year.includes(t.edition) && !year.includes("provenance-aware"));
     const detail = render(language, <FestivalEditionContent item={current} />);
     assert.ok(detail.includes(t.detail) && detail.includes(t.status));
-    assert.ok(!detail.includes("Lineup status") && !detail.includes("complete record"));
+    assert.ok(!detail.includes("2027 lineup") && !detail.includes("complete record"));
     const unannounced = render(language, <FestivalEditionContent item={tracking} />);
     assert.ok(unannounced.includes(t.empty));
     assert.ok(!unannounced.includes("Catalogue record pending"));
@@ -145,6 +152,23 @@ for (const language of ["de", "ru"] as const) {
   });
 }
 
+test("the heading of a country page fits names that need an article after a preposition", () => {
+  for (const [language, code, name] of [
+    ["en", "NL", "Netherlands"],
+    ["en", "CH", "Switzerland"],
+    ["en", "GB", "United Kingdom"],
+    ["de", "NL", "Niederlande"],
+    ["de", "CH", "Schweiz"],
+    ["de", "GB", "Vereinigtes Königreich"],
+  ] as const) {
+    const page = render(
+      language,
+      <CountryContent countryCode={code} country="" festivals={[festival]} />,
+    );
+    assert.equal(page.match(/<h1>(.*?)<\/h1>/)?.[1], `Festivals: ${name}`);
+  }
+});
+
 for (const language of ["en", "de", "ru"] as const) {
   test("the edition back link preserves its season and selected language: " + language, () => {
     for (const item of [archived, current, tracking]) {
@@ -180,19 +204,16 @@ for (const [language, t] of Object.entries(editionPlace) as [Language, typeof ed
   const edition = (item: typeof current, hasCurrentEdition = false) =>
     render(language, <FestivalEditionContent item={item} hasCurrentEdition={hasCurrentEdition} />);
   const place = (item: typeof current) =>
-    edition(item)
-      .match(/<div class="eyebrow">(.*?)<\/div>/)?.[1]
-      .split(" · ")
-      .slice(1);
+    edition(item).match(/<div class="festivalFacts">.*?<p>(.*?)<\/p>/)?.[1];
 
   test("every edition page names its place without an empty separator: " + language, () => {
     const city = `Sample City, ${t.country}`;
     for (const item of [archived, current, tracking]) {
-      assert.deepEqual(place(item), [city]);
-      assert.deepEqual(place({ ...item, venue }), [city, venue.name]);
-      assert.deepEqual(place({ ...item, city: undefined }), [t.country]);
+      assert.equal(place(item), city);
+      assert.equal(place({ ...item, venue }), `${venue.name}, ${city}`);
+      assert.equal(place({ ...item, city: undefined }), t.country);
     }
-    assert.deepEqual(place(pausedEdition), [`Pause City, ${t.country}`]);
+    assert.equal(place(pausedEdition), `Pause City, ${t.country}`);
     assert.ok(!edition(pausedEdition).includes(venue.name));
   });
 

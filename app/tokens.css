@@ -1,0 +1,87 @@
+:root {
+  color-scheme: light;
+
+  --surface: #fff;
+  --solid: #171712;
+  --muted: #626058;
+  --ink: #171712;
+  --paper: #f2efe7;
+  --acid: #d7ff3f;
+  --orange: #ff5c35;
+  --status-success-text-on-light: #21623a;
+  --status-success-text: var(--status-success-text-on-light);
+  --status-error-text-on-light: #992c32;
+  --status-error-text: var(--status-error-text-on-light);
+  --line: #ccc8bc;
+  --soft: #e7e3d8;
+  --muted-on-acid: #55564d;
+
+  /* The main action of a page. */
+  --action-bg: var(--orange);
+  --action-ink: var(--solid);
+
+  /* The focus ring and a ticked checkbox. Blocks that are dark in both themes set it to --acid. */
+  --focus: var(--ink);
+
+  /* On --solid, which is dark in both themes. */
+  --on-solid: #fff;
+  --on-solid-muted: #aaa79f;
+
+  /* States with the same colours in both themes. */
+  --badge-confirmed: #e5ffc0;
+  --badge-confirmed-text: #356800;
+  --badge-warning: #ffe0b7;
+  --badge-warning-text: #8b3700;
+  --marker: #232320;
+  --marker-active: #883920;
+
+  /* 12, 13, 14, 18 and 20px at the default browser size. */
+  --text-xs: 0.75rem;
+  --text-s: 0.8125rem;
+  --text-m: 0.875rem;
+  --text-l: 1.125rem;
+  --text-xl: 1.25rem;
+
+  /* Gaps, margins and padding. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+
+  /* Corners. */
+  --radius-pill: 20px;
+  --radius-round: 50%;
+
+  /* These read --line and --ink here, not where they are used. A component that sets its own --line
+     must write its border in full. */
+  --border: 1px solid var(--line);
+  --border-strong: 3px solid var(--ink);
+  --border-control: 2px solid currentcolor;
+  --shadow-block-translucent: 8px 8px 0 rgb(0 0 0 / 18%);
+
+  /* Every transition. Reduced motion turns them off in globals.css. */
+  --motion: 0.2s;
+}
+
+/* Before Chrome 122, Firefox 120 and Safari 17.4, ::backdrop does not inherit from :root. */
+:root,
+::backdrop {
+  --backdrop: rgb(0 0 0 / 65%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ink: #f2efe7;
+  --paper: #171815;
+  --surface: #23251f;
+  --soft: #2d3028;
+  --line: #53574b;
+  --muted: #babbb1;
+  --status-success-text: #8ee6ae;
+  --status-error-text: #ff9e9e;
+}

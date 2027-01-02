@@ -11,6 +11,7 @@ import { FestivalExplorer } from "./FestivalExplorer";
 import { useLanguage } from "./LanguageProvider";
 import { countedNoun, festivalNoun } from "@/lib/festival-count";
 import { hasAnnouncedLineup } from "@/lib/festival-lineup";
+import { formatFreshnessDate } from "@/lib/freshness-date";
 
 const seasonEyebrow = {
   en: (year?: number) => (year ? `THE ${year} EUROPEAN SEASON` : "EUROPEAN FESTIVALS"),
@@ -33,7 +34,7 @@ export function HomeContent({
   matchingArtists?: readonly SuggestionArtist[];
   suggestionArtists?: readonly SuggestionArtist[];
 }) {
-  const { t, language } = useLanguage();
+  const { t, language, locale } = useLanguage();
   const announced = festivals.filter(hasAnnouncedLineup).length;
   const countries = new Set(festivals.map((item) => item.countryCode)).size;
   return (
@@ -43,9 +44,9 @@ export function HomeContent({
         <h1>
           {t("heroFirst")}
           <br />
-          <em>{t("heroSecond")}</em>
+          {t("heroSecond")}
         </h1>
-        <p>{t("heroText")}</p>
+        <p className="heroText">{t("heroText")}</p>
         <div className="heroStats">
           <span>
             <strong>{festivals.length}</strong> {festivalNoun(language, festivals.length)}
@@ -61,12 +62,31 @@ export function HomeContent({
       </section>
       <FestivalExplorer
         festivals={festivals}
-        freshness={freshness}
         discoveryLineups={discoveryLineups}
         matchingArtists={matchingArtists}
         suggestionArtists={suggestionArtists}
       />
       <p className="dataQualityLink">
+        {freshness.checkedAt ? (
+          <>
+            {t("latestSourceCheck")} ·{" "}
+            <time dateTime={freshness.checkedAt}>
+              {formatFreshnessDate(freshness.checkedAt, locale)}
+            </time>
+          </>
+        ) : (
+          t("sourceCheckUnavailable")
+        )}
+        {freshness.lastPublishedAt && (
+          <>
+            {" "}
+            · {t("latestCatalogPublication")} ·{" "}
+            <time dateTime={freshness.lastPublishedAt}>
+              {formatFreshnessDate(freshness.lastPublishedAt, locale)}
+            </time>
+          </>
+        )}
+        <br />
         <Link className="textLink" href="/data-quality/">
           {t("dataQuality")}
         </Link>

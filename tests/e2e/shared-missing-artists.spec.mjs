@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { openFilters } from "../support/open-filters.mjs";
 
 const messages = {
   en: "Artists from this link ignored because no announced lineup includes them: 1.",
@@ -40,6 +41,7 @@ test("a link keeps its known artist, and other pages show no message", async ({ 
     await page.goto(`/?${missing}&matchArtist=second-artist&artistMatch=${mode}`);
     await expect(notice(page, messages.en)).toBeVisible();
     await expect(cards).toHaveText(["Synthetic Fest"]);
+    await openFilters(page);
     await expect(chosen).toHaveText(["Second Artist ×"]);
   }
   for (const query of ["?filters=1&matchArtist=second-artist", ""]) {
