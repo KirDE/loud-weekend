@@ -3,7 +3,9 @@ import { execFile } from "node:child_process";
 import test, { after } from "node:test";
 import { promisify } from "node:util";
 import pg from "pg";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const client = new pg.Client(process.env.DATABASE_URL);
 await client.connect();
 after(() => client.end());
