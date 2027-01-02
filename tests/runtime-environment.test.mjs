@@ -98,7 +98,8 @@ test("every variable the application reads reaches the container or is exempt", 
   const variables = Object.fromEntries(
     [...workflow.matchAll(/vars\.(\w+)/g)].map(([, name]) => [name, "true"]),
   );
-  const available = await containerEnvironment(t, variables);
+  const database = { DATABASE_PORT: "5433", DATABASE_URL: "postgresql://app:test@127.0.0.1/site" };
+  const available = await containerEnvironment(t, { ...variables, ...database });
   const read = new Set();
   for (const directory of ["app", "lib"])
     for (const entry of await readdir(directory, { recursive: true, withFileTypes: true }))
