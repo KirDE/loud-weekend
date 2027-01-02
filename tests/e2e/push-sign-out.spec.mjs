@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { expect as defaultExpect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
 
 // The development server compiles every route on its first request.
 const expect = defaultExpect.configure({ timeout: 20_000 });
@@ -11,10 +14,6 @@ const pushService = "https://fcm.googleapis.com/wp/";
 const endpoint = pushService + randomUUID();
 const other = pushService + randomUUID();
 
-test.beforeAll(() => {
-  if (!/(?:test|integration)/i.test(new URL(process.env.DATABASE_URL ?? "none:").pathname))
-    throw new Error("A test DATABASE_URL is required");
-});
 test.afterAll(async () => {
   await db.user.deleteMany({ where: { email: { startsWith: prefix } } });
   await db.$disconnect();
@@ -186,6 +185,25 @@ test("a browser with push from an earlier account can stop it in EN/DE/RU", asyn
   await expect(stop).toHaveCount(0);
   await db.notificationSubscription.deleteMany({ where: { userId: id } });
   await page.reload();
+
+  // Enabling and ending push change the same subscription, so each holds back the other.
+  const enable = page.getByRole("button", { name: "Включить push в браузере" });
+  await expect(stop).toBeEnabled();
+  await page.evaluate(() => {
+    Notification.requestPermission = () => new Promise((resolve) => (window.answer = resolve));
+  });
+  await enable.click();
+  await expect(stop).toBeDisabled();
+  await expect(enable).toBeDisabled();
+  await page.evaluate(() => window.answer("denied"));
+  await expect(enable).toBeEnabled();
+  await answerOfPushService(page, "silent");
+  await stop.click();
+  await expect(enable).toBeDisabled();
+  await expect(page.getByRole("main").getByText("не подтвердил")).toBeVisible();
+  await expect(enable).toBeEnabled();
+
+  await answerOfPushService(page, "works");
   await stop.click();
   await expect.poll(() => subscribed(page)).toBeNull();
 });

@@ -406,6 +406,8 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
   const telegramButton = useRef<HTMLButtonElement>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Push is being enabled or ended in this browser. Both change the same subscription, so only one may run. */
+  const [pushBusy, setPushBusy] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
   const focusResult = useRef(false);
   async function load() {
@@ -790,14 +792,17 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           )}
           <p id="push-help">{t.pushHelp}</p>
           <button
-            disabled={busy || !providers.WEB_PUSH || !vapid}
+            disabled={busy || pushBusy || !providers.WEB_PUSH || !vapid}
             aria-describedby="push-help"
-            onClick={() => void enrollPush()}
+            onClick={() => {
+              setPushBusy(true);
+              void enrollPush().finally(() => setPushBusy(false));
+            }}
           >
             {t.webpush}
           </button>
           {providers.WEB_PUSH && !subscriptions.some((s) => s.channel === "WEB_PUSH") && (
-            <StopBrowserPush />
+            <StopBrowserPush locked={pushBusy} onBusy={setPushBusy} />
           )}
         </section>
         <section>

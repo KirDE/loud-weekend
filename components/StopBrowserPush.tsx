@@ -32,8 +32,17 @@ const copy = {
   },
 };
 
-/** Ends push without the account that enabled it. The server learns it from the push service. */
-export function StopBrowserPush() {
+/**
+ * Ends push without the account that enabled it. The server learns it from the push service.
+ * `locked` holds the button back while the page enables push, and `onBusy` tells the page that push is ending.
+ */
+export function StopBrowserPush({
+  locked = false,
+  onBusy,
+}: {
+  locked?: boolean;
+  onBusy?: (busy: boolean) => void;
+}) {
   const t = copy[useLanguage().language];
   const [state, setState] = useState<"off" | "on" | "busy" | "stopped" | "failed">("off");
   const outcome = useRef<HTMLParagraphElement>(null);
@@ -43,7 +52,9 @@ export function StopBrowserPush() {
   useEffect(() => outcome.current?.focus(), [state]);
   async function stop() {
     setState("busy");
+    onBusy?.(true);
     setState((await endBrowserPush()) ? "stopped" : "failed");
+    onBusy?.(false);
   }
   if (state === "off") return null;
   if (state === "stopped")
@@ -57,7 +68,7 @@ export function StopBrowserPush() {
       <p id="stop-push-help">{t.active}</p>
       <button
         type="button"
-        disabled={state === "busy"}
+        disabled={locked || state === "busy"}
         aria-describedby="stop-push-help"
         onClick={() => void stop()}
       >
