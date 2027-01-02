@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import type { FestivalSuggestion } from "@/lib/festival-suggestions/suggestion";
 import type { readNewFestivalDraft } from "@/lib/submission-new-festival";
 import type { SubmissionEditionLink } from "@/lib/submission-edition-link";
 import { useLanguage } from "./LanguageProvider";
@@ -58,12 +59,14 @@ const labels = {
 export function SubmissionNewFestival({
   reference,
   year,
+  suggestion,
   draft,
   onDraft,
   onLink,
 }: {
   reference: string;
   year: number;
+  suggestion?: FestivalSuggestion | null;
   draft?: NewFestivalDraft;
   onDraft: (value: NewFestivalDraft) => void;
   onLink: (link: SubmissionEditionLink) => void;
@@ -72,6 +75,13 @@ export function SubmissionNewFestival({
   const t = labels[language];
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const initial =
+    draft ??
+    (suggestion && {
+      ...suggestion.festival,
+      evidenceUrl: suggestion.edition.url,
+      excerpt: suggestion.edition.excerpt,
+    });
 
   async function review(payload: object) {
     setBusy(true);
@@ -97,7 +107,9 @@ export function SubmissionNewFestival({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const firstOfCountry = form.has("firstOfCountry") || undefined;
-    void review({ action: "stage", ...Object.fromEntries(form), firstOfCountry });
+    // The form does not show the other names. They keep the festival recognizable as a duplicate.
+    const aliases = initial?.aliases;
+    void review({ action: "stage", ...Object.fromEntries(form), aliases, firstOfCountry });
   }
 
   return (
@@ -106,13 +118,13 @@ export function SubmissionNewFestival({
       <form onSubmit={stage}>
         <label>
           {t.identity}
-          <input name="name" defaultValue={draft?.name} minLength={2} maxLength={100} required />
+          <input name="name" defaultValue={initial?.name} minLength={2} maxLength={100} required />
         </label>
         <label>
           {t.slug}
           <input
             name="slug"
-            defaultValue={draft?.slug}
+            defaultValue={initial?.slug}
             pattern="[a-z0-9]+(-[a-z0-9]+)*"
             maxLength={100}
             required
@@ -122,7 +134,7 @@ export function SubmissionNewFestival({
           {t.country}
           <input
             name="countryCode"
-            defaultValue={draft?.countryCode}
+            defaultValue={initial?.countryCode}
             pattern="[A-Z]{2}"
             maxLength={2}
             required
@@ -137,7 +149,7 @@ export function SubmissionNewFestival({
           <input
             type="url"
             name="officialUrl"
-            defaultValue={draft?.officialUrl}
+            defaultValue={initial?.officialUrl}
             maxLength={500}
             required
           />
@@ -147,7 +159,7 @@ export function SubmissionNewFestival({
           <input
             type="url"
             name="evidenceUrl"
-            defaultValue={draft?.evidenceUrl}
+            defaultValue={initial?.evidenceUrl}
             maxLength={500}
             required
           />
@@ -156,7 +168,7 @@ export function SubmissionNewFestival({
           {t.excerpt}
           <textarea
             name="excerpt"
-            defaultValue={draft?.excerpt}
+            defaultValue={initial?.excerpt}
             minLength={8}
             maxLength={500}
             required

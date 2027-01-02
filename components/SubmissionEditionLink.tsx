@@ -2,6 +2,7 @@
 
 import Link from "./CatalogLink";
 import { useState, type FormEvent } from "react";
+import type { FestivalSuggestion } from "@/lib/festival-suggestions/suggestion";
 import type { SubmissionEditionLink as LinkedEdition } from "@/lib/submission-edition-link";
 import { SubmissionFollowOnEdition, type FollowOnDraft } from "./SubmissionFollowOnEdition";
 import { SubmissionNewFestival, type NewFestivalDraft } from "./SubmissionNewFestival";
@@ -48,6 +49,7 @@ export function SubmissionEditionLink({
   currentEditions,
   draft,
   onDraft,
+  suggestion,
   newFestivalDraft,
   onNewFestivalDraft,
   link,
@@ -59,6 +61,7 @@ export function SubmissionEditionLink({
   currentEditions: { slug: string; name: string; year: number }[];
   draft?: FollowOnDraft;
   onDraft: (value: FollowOnDraft) => void;
+  suggestion?: FestivalSuggestion | null;
   newFestivalDraft?: NewFestivalDraft;
   onNewFestivalDraft: (value: NewFestivalDraft) => void;
   link?: LinkedEdition | null;
@@ -135,6 +138,7 @@ export function SubmissionEditionLink({
       <SubmissionNewFestival
         reference={reference}
         year={year}
+        suggestion={suggestion}
         draft={newFestivalDraft}
         onDraft={onNewFestivalDraft}
         onLink={onLinked}

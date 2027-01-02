@@ -1035,7 +1035,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   alongside `expectedGeneration`. Use the current selection's `receipt.id`
   from `selectionReceipt`. The replacement requires verified start and end
   dates, headliners, lineup and status. Its scope also covers ordinary
-  admission. Ticket status and URL can be omitted when evidence is missing.
+  admission. The program may return an additive announcement or the whole
+  bill. Ticket status and URL can be omitted when evidence is missing.
   Keep the warning for review and never infer a sellout from missing stock.
   Supply fresh captures and the target's own registration and source authority.
   Rollback uses the full selection's receipt ID and restores only the
@@ -1216,11 +1217,11 @@ linked-identity digest. Each new artist needs verified linked identity proof.
 
 For dated cards, omissions, reordering of retained credits, cancelled entries, other billing and additions to
 a final roster are blocked. Only an editor's decision makes a roster final. A `COMPLETE` record without that
-decision takes additions, and the first one makes it `PARTIAL`. The edition must already be published as partial
-or confirmed before an addition can apply. New artists append in source order without moving existing catalogue
-rows. The publication and terminal audit retain both source and canonical order for this exact binding. A later review verifies that
-receipt, also one of a declarative predecessor, and uses its stored source order while its canonical order
-still matches the locked roster.
+decision takes additions, and the first one, reviewed or automatic, makes it `PARTIAL`. The publication then also
+lists `completeness`. The edition must already be published as partial or confirmed before an addition can apply.
+New artists append in source order without moving existing catalogue rows. The publication and terminal audit
+retain both source and canonical order for this exact binding. A later review verifies that receipt, also one of a
+declarative predecessor, and uses its stored source order while its canonical order still matches the locked roster.
 
 A changed approval records the lineup publication and observed freshness, the
 standard durable playlist refresh, artist-follow and festival-follow work, and

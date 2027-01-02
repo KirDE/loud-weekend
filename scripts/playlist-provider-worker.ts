@@ -1,4 +1,7 @@
-import { clearSpotifyDiscovery, discoverSpotifyChunk } from "../lib/catalog/spotify-discovery.ts";
+import {
+  clearPlaylistDiscovery,
+  discoverPlaylistChunk,
+} from "../lib/catalog/playlist-discovery.ts";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { publishYoutubeCheckpoint } from "../lib/catalog/youtube-playlist-checkpoint.ts";
@@ -15,6 +18,7 @@ import {
 } from "../lib/catalog/youtube-playlist-queue.ts";
 import { executePlaylistJson } from "../lib/catalog/python-playlist-rpc.ts";
 import { festivalSpotifyArtists } from "../lib/catalog/selection-artists.ts";
+import { artistWords } from "../lib/catalog/artist-slug.ts";
 import {
   runProviderWorker,
   requestedProviders,
@@ -74,8 +78,9 @@ try {
             festivalSlug: festival.slug,
             editionYear: publication.editionYear,
           });
-          plan = (await discoverSpotifyChunk(
+          plan = (await discoverPlaylistChunk(
             db,
+            provider,
             claim,
             {
               season: publication.editionYear,
@@ -92,7 +97,7 @@ try {
           )) as Record<string, any>;
           plan = (await stagePlaylistPlan(db, claim, plan)) as Record<string, any>;
         }
-        await clearSpotifyDiscovery(db, claim);
+        await clearPlaylistDiscovery(db, provider, claim);
         await guard();
         await assertSpotifyPlanCurrent(db, claim);
         stage = "spotify_apply";
@@ -129,14 +134,24 @@ try {
           });
           plan = sibling?.desiredPlan as Record<string, any> | null;
           if (!plan) throw Error("Spotify song report not staged yet");
-          const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const norm = (n: string) => artistWords(n).replaceAll("-", "");
           const names = new Set((plan.report ?? []).map((r: { artist: string }) => norm(r.artist)));
-          if (
-            [...festival.headliners, ...festival.lineup].some(
-              (n) => !names.has(norm(n)) && !/ tribute/i.test(n),
-            )
-          )
-            throw Error("Song report does not cover current lineup");
+          const missing = [...festival.headliners, ...festival.lineup].filter(
+            (n) => !names.has(norm(n)),
+          );
+          if (missing.length) {
+            // The planner leaves out excluded, tribute and DJ acts. Only its own rule decides which.
+            const { spotifyTrackPolicies } = await festivalSpotifyArtists(db, missing, {
+              festivalSlug: festival.slug,
+              editionYear: publication.editionYear,
+            });
+            const acts = { ...festival, headliners: [], artists: missing, spotifyTrackPolicies };
+            const season = publication.editionYear;
+            if (!(await execute("skips-acts", { season, festivals: [acts] })))
+              throw Object.assign(Error("Song report does not cover current lineup"), {
+                code: "YOUTUBE_SONG_REPORT_INCOMPLETE",
+              });
+          }
           // A YouTube-only publication must not stage a Spotify plan: that would
           // falsely supersede the existing Spotify generation across providers.
         }
@@ -158,13 +173,20 @@ try {
         ).youtubePlan;
         if (!youtubePlan) {
           stage = "youtube_discovery";
-          youtubePlan = await execute("discover-youtube", {
-            slug: festival.slug,
-            editionYear: publication.editionYear,
-            expectedUrl: url,
-            sourceReport: plan,
-          });
+          youtubePlan = await discoverPlaylistChunk(
+            db,
+            provider,
+            claim,
+            {
+              slug: festival.slug,
+              editionYear: publication.editionYear,
+              expectedUrl: url,
+              sourceReport: plan,
+            },
+            (value) => execute("discover-youtube", value),
+          );
           youtubePlan = await stageYoutubePlan(db, claim, youtubePlan);
+          await clearPlaylistDiscovery(db, provider, claim);
         }
         validateYoutubePlan(youtubePlan);
         if (

@@ -7,6 +7,7 @@ import test from "node:test";
 import type { FestivalSubmissionStatus } from "@prisma/client";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { db } from "../lib/db.ts";
+import { readLastFestivalSearch } from "../lib/festival-suggestions/last-search.ts";
 import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";
 import {
   festivalSuggestion,
@@ -184,6 +185,7 @@ test("every festival has one outcome, and only the new one waits in the queue", 
 
   const dry = await search(festivals, { pages, maxPages: 3, dryRun: true });
   assert.equal(await storedState(), null);
+  assert.equal(await readLastFestivalSearch(db), null);
   assert.equal((await suggested()).length, 0);
   const real = await search(festivals, { pages, maxPages: 3 });
   for (const { counts, results, read } of [dry, real]) {
@@ -192,8 +194,7 @@ test("every festival has one outcome, and only the new one waits in the queue", 
       assert.equal(results.find((result) => result.name === name)?.outcome, outcome);
     assert.deepEqual(read, ["fresh", "silent", "closed"], "the largest festival comes first");
   }
-  const { payload } = (await storedState())!;
-  assert.partialDeepStrictEqual(payload, { found: 10, counts: real.counts });
+  assert.deepEqual((await readLastFestivalSearch(db))?.counts, real.counts);
 
   const [submission, ...others] = await suggested();
   assert.equal(others.length, 0);

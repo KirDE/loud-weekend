@@ -35,6 +35,16 @@ against the newer value. A field that already has the drafted value is not a con
 
 Drafts that were saved without this record also end as `CONFLICT` on approval and must be queued again.
 
+Saving and approval both refuse an empty name or city, an unknown status or ticket status, an impossible date,
+an end date before the start date and a date outside the edition year (`invalid_values`). A date that the draft
+does not contain keeps its catalogue value in this check. An empty date removes the date.
+
+Each date of a draft has its own approval and must fit the other date in the catalogue. If both dates move to a
+later week, the approval of the start date answers `other_date_first` until the end date is approved. The console
+says so in a notice, and the change stays pending. If only the old or only the new dates cross New Year, often
+neither order works, and both approvals answer `invalid_values`. In this case save the new start date with an empty
+end date, approve the end date first, and then save the new end date.
+
 Official and ticket links must be complete `http` or `https` addresses without a user name or password, at
 most 2,048 characters long. Saving and approval both refuse any other value. An empty ticket link removes the link.
 
@@ -98,6 +108,7 @@ the text can change.
 | 404    | `not_found`                                                                       | The draft or parser run does not exist            |
 | 409    | `revision_conflict`, `already_decided`, `catalogue_conflict`, `concurrent_change` | Load the current state before you decide again    |
 | 409    | `pause_proposal_conflict`                                                         | A pause proposal needs the present address        |
+| 409    | `other_date_first`                                                                | Approve the other date of the same draft first    |
 | 422    | `invalid_values`                                                                  | The submitted or the stored value is not accepted |
 | 500    | `internal_error`                                                                  | See the server log                                |
 
@@ -123,5 +134,7 @@ The festival submission and correction endpoints use the submission salt (or aut
 ## Review queue
 
 The queue opens with the pending changes. The filter switches to conflicts or to the review history. Pending festival submissions come before approved and rejected ones. Both lists show 100 rows per page, and the numbers in the navigation count every pending row, not only the loaded page. A change or submission ignores further presses while its decision is being saved. After a decision the keyboard focus moves to the next pending card, or to the heading when the page has none left. In the reviews of paused editions and ticket categories it moves to the decided card. `GET /api/admin/` returns the newest 100 pending changes followed by the newest 100 decided ones; `queues` holds the totals.
+
+A submission from the [search for missing festivals](festival-suggestions.md) shows its country, genres, size, source and official page instead of notes. After its approval the form for a new festival starts with these values until a reviewer has saved a draft. The date and the numbers of the last search stand above the submissions.
 
 A draft must name the current revision of its resource. Read it with `GET /api/admin/?resourceKind=festival&resourceKey=<slug>`, which returns `{ "revision": 0 }` for a resource without approved changes. The `resources` list of the full response is limited to the 100 latest changes.

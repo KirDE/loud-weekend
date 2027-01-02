@@ -383,6 +383,29 @@ test("a native partial announcement appends new canonical names once and keeps o
   assert.deepEqual(await fixture.effects(), effects);
 });
 
+test("additions that end a complete record keep a valid receipt for later reviews", async (t) => {
+  const fixture = await continuationFixture(t, "complete");
+  const { id } = fixture.edition;
+  await db.festivalEdition.update({ where: { id }, data: { completeness: "COMPLETE" } });
+  await fixture.select(fixture.changedBody);
+  const event = await fixture.stage();
+  const ready = await fixture.inspect(event);
+  assert(ready.status === "ready");
+  const receipt = await fixture.approve(event, ready.proof.proofSha256);
+  assert(receipt.status === "approved" && receipt.publicationId);
+  const { fields } = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: receipt.publicationId },
+  });
+  assert.deepEqual(fields, ["lineup", "completeness"]);
+  assert.deepEqual(await fixture.approve(event, ready.proof.proofSha256), receipt);
+  const { candidateId } = event;
+  const staged = await inspectStagedRecipeReview(db, { candidateId, actorId: fixture.actor.id });
+  assert.equal(staged.status, "approved");
+  const next = await fixture.inspect(await fixture.stage());
+  assert(next.status === "ready", JSON.stringify(next));
+  assert.equal(next.proof.action, "noChanges");
+});
+
 test("a partial announcement reuses an existing artist whose spelling differs by a trailing dot", async (t) => {
   const fixture = await continuationFixture(t, "spelling");
   const [variant, unknown] = fixture.whereNames;

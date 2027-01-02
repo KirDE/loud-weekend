@@ -1,4 +1,6 @@
 import { auditEntryView, type ReviewChange } from "@/lib/admin";
+import { readLastFestivalSearch } from "@/lib/festival-suggestions/last-search";
+import { readFestivalSuggestion } from "@/lib/festival-suggestions/suggestion";
 import { readNewFestivalDraft } from "@/lib/submission-new-festival";
 import { readFollowOnDraft } from "@/lib/submission-follow-on-edition";
 import { readSubmissionEditionLink } from "@/lib/submission-edition-link";
@@ -36,6 +38,7 @@ export default async function AdminPage({
   const playlistGaps = await readPlaylistGaps(db, catalog);
   const missingFacts = await missingFactDiagnostics(db);
   const missingActs = await missingActDiagnostics(db);
+  const festivalSearch = await readLastFestivalSearch(db);
   const lifecycleTargets = await db.festivalEdition.findMany({
     where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
@@ -58,6 +61,7 @@ export default async function AdminPage({
       lineupPages={lineupPages}
       missingFacts={missingFacts}
       missingActs={missingActs}
+      festivalSearch={festivalSearch}
       submissions={snapshot.submissions.map((item) => ({
         reference: item.publicReference,
         name: item.name,
@@ -69,6 +73,7 @@ export default async function AdminPage({
         editionLink: readSubmissionEditionLink(item.audit),
         followOnDraft: readFollowOnDraft(item.audit),
         newFestivalDraft: readNewFestivalDraft(item.audit),
+        suggestion: readFestivalSuggestion(item.audit),
         audit: item.audit.map((entry) => ({
           action: entry.action,
           at: entry.createdAt.toISOString(),

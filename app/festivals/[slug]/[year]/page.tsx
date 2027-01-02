@@ -33,7 +33,13 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const canonical = canonicalPath(`/festivals/${edition.slug}/${edition.editionYear}`);
   return {
     ...socialPreviewMetadata(
-      { kind: "festivals", name: edition.name, slug: edition.slug, year: edition.editionYear },
+      {
+        kind: "festivals",
+        name: edition.name,
+        slug: edition.slug,
+        year: edition.editionYear,
+        recordState: edition.recordState,
+      },
       canonical,
       language,
     ),

@@ -204,7 +204,34 @@ async function fixture(t: TestContext) {
       },
       actorId,
     );
-  return { slug, own, admin, editionId, sourceId, check, published, publications, state, store };
+  /** A reviewed document of a person for one act. */
+  const importDay = (name: string, day: string, sourceUrl: string, status = "announced") =>
+    importLineupDays(
+      db,
+      {
+        festivalSlug: slug,
+        editionYear: 2027,
+        startDate: thursday,
+        endDate: saturday,
+        sourceUrl,
+        observedAt: new Date().toISOString(),
+        entries: [{ artistSlug: `${name}-${slug}`, dates: [day], status }],
+      },
+      false,
+    );
+  return {
+    slug,
+    own,
+    admin,
+    editionId,
+    sourceId,
+    check,
+    importDay,
+    published,
+    publications,
+    state,
+    store,
+  };
 }
 
 const firstDays = {
@@ -214,8 +241,18 @@ const firstDays = {
 };
 
 test("a source check publishes the days that two programs read from its pages", async (t) => {
-  const { slug, own, admin, editionId, sourceId, check, published, publications, state, store } =
-    await fixture(t);
+  const {
+    own,
+    admin,
+    editionId,
+    sourceId,
+    check,
+    importDay,
+    published,
+    publications,
+    state,
+    store,
+  } = await fixture(t);
   await assert.rejects(store(0), RecipeNotApplicableError, "there is no captured page yet");
   assert.equal(await check(firstDays), "reviewPending");
   await assert.rejects(store(0, undefined, "no-admin"), RecipeAdministratorRequiredError);
@@ -260,19 +297,7 @@ test("a source check publishes the days that two programs read from its pages", 
   assert.equal(await publications(), 2);
 
   // A cancellation that a person has recorded stays.
-  await importLineupDays(
-    db,
-    {
-      festivalSlug: slug,
-      editionYear: 2027,
-      startDate: thursday,
-      endDate: saturday,
-      sourceUrl: pageUrl,
-      observedAt: new Date().toISOString(),
-      entries: [{ artistSlug: `late-${slug}`, dates: [saturday], status: "cancelled" }],
-    },
-    false,
-  );
+  await importDay("late", saturday, pageUrl, "cancelled");
   await check({ [friday]: ["Opening Act", "Middle Act"], [saturday]: ["Late Act", "Quiet Act"] });
   assert.partialDeepStrictEqual(await published(), {
     "Opening Act": friday,
@@ -290,6 +315,45 @@ test("a source check publishes the days that two programs read from its pages", 
     [{ revision: 2, enabled: false }],
   );
   assert.equal(await db.editionLineupDayAllocation.count({ where: { editionId } }), 4);
+});
+
+test("a reviewed day from another official page stays until the read page names one", async (t) => {
+  const { own, admin, editionId, sourceId, ...actions } = await fixture(t);
+  const { check, importDay, published, publications, state, store } = actions;
+  const withoutDay = async () => {
+    const operation = "previewLineupDays" as const;
+    const input = { operation, sourceId, program, verification };
+    const preview = await previewLineupDays(db, input, admin.id);
+    return "withoutDay" in preview && preview.withoutDay;
+  };
+  await check(firstDays);
+  await store(0);
+  await importDay("quiet", friday, new URL("/news/quiet-act", pageUrl).href);
+  const before = await published();
+  assert.equal(before["Quiet Act"], friday);
+
+  await check(firstDays);
+  assert.equal((await state()).outcome, "unchanged");
+  assert.deepEqual(await published(), before);
+  assert.equal(await publications(), 2);
+  assert.deepEqual(await withoutDay(), []);
+
+  // The catalogue hides the reviewed day as soon as the edition has other dates.
+  const endOn = (date: string) =>
+    db.festivalEdition.update({ where: { id: editionId }, data: { endDate: new Date(date) } });
+  await endOn("2027-07-04");
+  assert.deepEqual(await withoutDay(), [own("Quiet Act")]);
+  await endOn(saturday);
+
+  // An act with a day from elsewhere does not make up for the days that this page has lost.
+  await check({ [thursday]: ["Opening Act", "Quiet Act"] });
+  assert.equal((await state()).outcome, "held");
+  assert.deepEqual(await published(), before);
+
+  await check({ ...firstDays, [saturday]: ["Late Act", "Quiet Act"] });
+  assert.equal((await published())["Quiet Act"], saturday);
+  await check(firstDays);
+  assert.equal((await published())["Quiet Act"], "");
 });
 
 test("a doubtful reading keeps the published days and does not fail the check", async (t) => {

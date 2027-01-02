@@ -24,6 +24,18 @@ suggests such festivals. Another edition of a known festival goes through the fo
   the page. The page has to prove the first and the last day of the edition. A recipe that reads the city
   cannot set `maxBytes` for a required page.
 
+## Start from a suggestion
+
+A festival from the [search for missing festivals](festival-suggestions.md) already has the identity for the request.
+Approve the suggestion in the review queue first, otherwise the answer is `submissionPending`. Then find its audit
+entry `FESTIVAL_SUGGESTED` in the answer of
+[`operator GET /api/admin/`](production-deployment.md#administrator-automation-on-the-host) and copy `detail.festival`
+and `detail.editionYear` into the request unchanged. Add `evidenceUrl`, `excerpt`, the source and the recipe. If
+`detail.countryCodes` has several countries, also add the right one as `countryCode`. The page and its text in
+`detail.edition` can serve as evidence if they name the festival, the year and the country.
+
+The key of the agent cannot read the queue. Whoever approves the suggestion passes this entry on.
+
 ## Example
 
 The page `https://sample-fest.example.org/` of an invented festival:

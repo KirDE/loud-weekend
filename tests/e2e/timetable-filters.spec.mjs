@@ -66,6 +66,14 @@ test("published days and stages can be filtered without hiding cancellations or 
           artist: "Cancelled Fixture",
           status: "cancelled",
         },
+        {
+          ...shared,
+          stage: "Main stage",
+          date: "2027-06-11",
+          start: "00:30",
+          artist: "Night Fixture",
+          status: "scheduled",
+        },
       ],
     };
     expect((await importTimetable(db, input, true)).changed).toBe(1);
@@ -117,8 +125,17 @@ test("published days and stages can be filtered without hiding cancellations or 
         await expect(timetable.getByRole("alert")).toHaveCount(0);
         const day = timetable.getByRole("combobox", { name: dayLabel, exact: true });
         const stage = timetable.getByRole("combobox", { name: stageLabel, exact: true });
+        await day.selectOption("2027-06-10");
+        await expect(timetable.getByText("Night Fixture", { exact: true })).toBeVisible();
+        const nightTime = timetable
+          .getByRole("listitem")
+          .filter({ hasText: "Night Fixture" })
+          .locator(".timetableSlotTime");
+        // The date must not run into the artist name.
+        expect(await nightTime.evaluate((slot) => slot.scrollWidth - slot.clientWidth)).toBe(0);
         await day.selectOption("2027-06-11");
         await expect(timetable.getByText(cancelled, { exact: true })).toBeVisible();
+        await expect(timetable.getByText("Night Fixture", { exact: true })).toHaveCount(0);
         await expect(timetable.getByText("First Fixture", { exact: true })).toHaveCount(0);
         await stage.selectOption("Second stage");
         await expect(timetable.getByRole("status")).toHaveText(zero);

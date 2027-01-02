@@ -24,19 +24,23 @@ const reasons = [
   "spotify_not_found",
   "spotify_plan_superseded",
   "playlist_no_eligible_artist",
+  "youtube_song_report_incomplete",
   "playlist_rpc_failed",
   "playlist_rpc_timeout",
   "spotify_discovery_checkpoint",
   "spotify_discovery_empty",
   "spotify_paused",
+  "youtube_discovery_checkpoint",
   "youtube_discovery_empty",
   "youtube_search_unavailable",
   "youtube_credentials_missing",
   "youtube_unauthorized",
   "youtube_quota_bound_reached",
+  "youtube_time_bound_reached",
   "youtube_reconciliation_required",
   "youtube_provider_quota_exceeded",
   "youtube_provider_rejected_403_quotaExceeded",
+  "youtube_provider_rejected_404_videoNotFound",
   "youtube_insert_readback_failed",
   "youtube_metadata_readback_failed",
   "youtube_delete_readback_failed",
@@ -54,7 +58,7 @@ export function isPlaylistRefreshFailure(value: unknown): boolean {
   return (
     typeof value === "string" &&
     diagnostic.test(value) &&
-    !value.endsWith("reason=spotify_discovery_checkpoint") &&
+    playlistFailureCause(value) !== "waiting" &&
     !value.endsWith("reason=spotify_plan_superseded")
   );
 }
@@ -64,13 +68,16 @@ export type PlaylistFailureCause =
   "waiting" | "providerLimit" | "tooFewSongs" | "identity" | "login" | "failed";
 const causes: Record<string, PlaylistFailureCause> = {
   spotify_discovery_checkpoint: "waiting",
+  youtube_discovery_checkpoint: "waiting",
   spotify_rate_limited: "providerLimit",
   spotify_paused: "providerLimit",
+  youtube_time_bound_reached: "waiting",
   youtube_quota_bound_reached: "providerLimit",
   youtube_provider_quota_exceeded: "providerLimit",
   youtube_provider_rejected_403_quotaExceeded: "providerLimit",
   spotify_discovery_empty: "tooFewSongs",
   youtube_discovery_empty: "tooFewSongs",
+  youtube_provider_rejected_404_videoNotFound: "tooFewSongs",
   playlist_no_eligible_artist: "tooFewSongs",
   ...Object.fromEntries(youtubeHoldReasons.map((reason) => [reason, "identity"])),
   youtube_invalid_owned_discovery_id: "identity",
@@ -95,8 +102,10 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
   const lines = typeof failure?.stderr === "string" ? failure.stderr.split("\n") : [];
   const code = (error as { code?: unknown } | null)?.code;
   const reason =
+    code === "YOUTUBE_DISCOVERY_CHECKPOINT" ||
     code === "SPOTIFY_DISCOVERY_CHECKPOINT" ||
     code === "SPOTIFY_DISCOVERY_EMPTY" ||
+    code === "YOUTUBE_SONG_REPORT_INCOMPLETE" ||
     code === "SPOTIFY_PAUSED"
       ? code.toLowerCase()
       : failure?.message === "Spotify plan superseded"
@@ -111,4 +120,9 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
             ? "playlist_rpc_timeout"
             : (lines.findLast((line) => reasons.includes(line)) ?? "unclassified")));
   return `playlist_worker_failed stage=${stage} reason=${reason}`;
+}
+
+/** The run ended early with saved progress, and the next one continues it. This is not a failure. */
+export function isSavedProgress(error: unknown) {
+  return playlistFailureCause(playlistFailure("setup", error)) === "waiting";
 }

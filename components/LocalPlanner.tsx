@@ -41,13 +41,15 @@ const Context = createContext<
       updateSavedFilters: (patch: Partial<DiscoveryPreferences>) => void;
       replaceFields: (value: Partial<PlannerState>, expected: PlannerState) => void;
       merge: (value: Partial<PlannerState>, expected?: PlannerState) => void;
+      /** Waits for the changes made so far. Resolves to false when only this tab keeps them. */
+      settled: () => Promise<boolean>;
       restore: (backup: PlannerState, restoreRelatedData: () => void) => Promise<void>;
       clear: (clearRelatedData: () => void) => Promise<void>;
     })
   | null
 >(null);
 export function LocalPlannerProvider({ children }: { children: React.ReactNode }) {
-  const { state, stored, persistence, update, clear, restore } = useBrowserPlanner();
+  const { state, stored, persistence, update, settled, clear, restore } = useBrowserPlanner();
   const [pendingFilters, setPendingFilters] = useState<{
     patch: Partial<DiscoveryPreferences>;
     replacement?: DiscoveryPreferences;
@@ -179,6 +181,7 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
       }),
     merge: (next: Partial<PlannerState>, expected?: PlannerState) =>
       void update((current) => mergePlannerState(current, next, expected)),
+    settled,
     restore: (backup: PlannerState, restoreRelatedData: () => void) =>
       restore((current) => {
         if (Object.keys({ ...backup.tripBudgets, ...current.tripBudgets }).length > maxTripBudgets)

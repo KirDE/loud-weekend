@@ -87,7 +87,9 @@ A run normally writes one line with its `status`:
   - `spotify_discovery_checkpoint`: the progress is saved, and a later run continues the search. Until then the query
     below shows the job as `FAILED`. A long wait that Spotify asks for during the artist search has this reason too. The
     row `playlist-provider-quota:spotify:v1` then shows when it ends.
+  - `youtube_discovery_checkpoint`: the same for the song search of YouTube Music. A large line-up needs several runs.
   - `spotify_plan_superseded`: a newer line-up publication already has its own plan.
+  - `youtube_time_bound_reached`: the changes of a large playlist need more than one run. A later run adds the rest.
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
   - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
@@ -189,7 +191,9 @@ and agreeing verified provider link; they are carried through parsing, cached se
 and top-track filtering, with exact primary-ID checks overriding display names.
 Raw fuzzy containment cannot
 substitute for an alias. Case, punctuation and featuring-clause normalization and
-explicit live-repertoire bindings remain supported.
+explicit live-repertoire bindings remain supported. The word comparison knows only Latin
+letters and skips stop words. Names of which nothing remains there, such as "Кино" or
+"The The", match only as the same exact credit.
 
 This policy only changes future discovery. Frozen plans and unknown provider
 operations remain immutable. Reconcile the existing generation and preserve its

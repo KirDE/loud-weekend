@@ -17,6 +17,7 @@ from youtube_playlist_plan import (
     ReconciliationRequired,
     QuotaBoundReached,
     ProviderWriteRejected,
+    NamedFailure,
 )
 
 PLAYLIST = "PLsynthetic001"
@@ -88,6 +89,7 @@ class Provider:
         self.drop_insert = False
         self.wrong_order = False
         self.duplicate_discovery = False
+        self.gone = set()
 
     def guard(self):
         if self.lost:
@@ -136,6 +138,9 @@ class Provider:
             if action == "create-rejected":
                 self.saved["sent"] = False
             self.saved["lastRejectedWrite"] = payload["rejection"]
+            if payload["rejection"] == {"status": 404, "reason": "videoNotFound"}:
+                refused = self.saved.setdefault("refusedVideos", {"jobId": "job", "videoIds": []})
+                refused["videoIds"].append(payload["intent"]["expectedIds"][payload["intent"]["position"]])
         return copy.deepcopy(self.saved)
 
     def request(self, method, url, **kwargs):
@@ -205,6 +210,8 @@ class Provider:
                 snippet = kwargs["json"]["snippet"]
                 if self.saved["pendingInsert"] is None:
                     raise AssertionError("insert intent not durable")
+                if snippet["resourceId"]["videoId"] in self.gone:
+                    raise ProviderWriteRejected(404, "videoNotFound")
                 self.serial += 1
                 item = {"id": f"new-{self.serial}", "video": snippet["resourceId"]["videoId"]}
                 if self.delayed:
@@ -217,15 +224,15 @@ class Provider:
                 return {"id": item["id"]}
         raise AssertionError("unexpected API request")
 
-    def run(self, quota_limit=5000):
+    def run(self, **options):
         return publish_plan(
             self.plan,
             self.request,
             self.guard,
             self.state,
             lambda data: self.progress.append(data),
-            quota_limit=quota_limit,
             wait=lambda delay: None,
+            **options,
         )
 
     def writes(self, resource=None):
@@ -308,6 +315,35 @@ class YoutubePlanTests(unittest.TestCase):
                 self.assertFalse(provider.saved["sent"])
             self.assertEqual(provider.saved["lastRejectedWrite"]["reason"], "quotaExceeded")
             self.assertEqual(provider.writes(), [])
+
+    def test_removed_video_is_left_out_and_the_other_songs_follow(self):
+        provider = Provider(creating=True)
+        provider.plan.update(videoIds=VIDEOS[:5], sourceTracks=5)
+        provider.gone = {VIDEOS[1]}
+        self.assertEqual(provider.run()["tracks"], 4)
+        self.assertEqual([item["video"] for item in provider.items], [VIDEOS[0], *VIDEOS[2:5]])
+        self.assertEqual(provider.progress[-1]["totalTracks"], 4)
+        self.assertTrue(provider.progress[-1]["complete"])
+        self.assertIsNone(provider.saved["pendingInsert"])
+        self.assertEqual(len(provider.writes("playlistItems")), 5)
+        # A later run of the same job, for example after a crash, does not try the video again.
+        del provider.items[-1]
+        self.assertEqual(provider.run()["tracks"], 4)
+        self.assertEqual(len(provider.writes("playlistItems")), 6)
+
+    def test_other_not_found_answers_still_end_the_run(self):
+        provider = Provider()
+
+        def request(method, url, **kwargs):
+            if method == "POST":
+                raise ProviderWriteRejected(404, "playlistNotFound")
+            return provider.request(method, url, **kwargs)
+
+        with self.assertRaises(ProviderWriteRejected):
+            publish_plan(
+                provider.plan, request, provider.guard, provider.state, provider.progress.append
+            )
+        self.assertEqual(provider.progress[-1]["totalTracks"], 3)
 
     def test_acknowledged_insert_eventually_appears_without_resend(self):
         provider = Provider()
@@ -777,6 +813,28 @@ class YoutubePlanTests(unittest.TestCase):
         self.assertEqual(len([call for call in provider.writes() if call[0] == "POST"]), 3)
         self.assertTrue(provider.progress[-1]["complete"])
 
+    def test_time_bound_ends_a_run_before_the_next_write_and_the_next_run_continues(self):
+        provider = Provider(creating=True)
+        provider.plan.update(videoIds=VIDEOS[:12], sourceTracks=12)
+        seconds, answer = 480, provider.request
+
+        def request(method, url, **kwargs):
+            nonlocal seconds
+            seconds += 100 if url.endswith("/playlistItems") and method == "POST" else 0
+            return answer(method, url, **kwargs)
+
+        provider.request = request
+        starts = iter([0])  # The first run has no time left when it wants to create the playlist.
+        for finished in (0, 5, 10):
+            with self.assertRaisesRegex(NamedFailure, "^youtube_time_bound_reached$"):
+                provider.run(clock=lambda: next(starts, seconds))
+            self.assertEqual(provider.saved["sent"], finished > 0)
+            self.assertIsNone(provider.saved["pendingInsert"])
+            self.assertEqual([item["video"] for item in provider.items], VIDEOS[:finished])
+            self.assertEqual(provider.progress[-1]["verifiedTracks"], finished)
+        self.assertEqual(provider.run(clock=lambda: seconds)["tracks"], 12)
+        self.assertEqual(len(provider.writes("playlistItems")), 12)
+
     def test_pagination_checks_complete_order_and_hidden_extras(self):
         provider = Provider(videos=VIDEOS[:104])
         provider.plan["videoIds"] = VIDEOS[:103]
@@ -865,6 +923,54 @@ class YoutubePlanTests(unittest.TestCase):
         self.assertTrue(provider.progress[-1]["complete"])
         self.assertEqual(provider.writes(), [("POST", "playlistItems")])
         self.assertEqual(provider.plan, plan)
+
+    def test_long_search_continues_over_several_runs_without_repeating_a_song(self):
+        source = song_report(1472)
+        seconds, searched = 0, []
+
+        def search(query):
+            nonlocal seconds
+            seconds += 0.5
+            searched.append(query["label"])
+            number = int(query["title"].removeprefix("Song "))
+            # Some songs have no result, and some return the video of an earlier song.
+            return {"videoId": f"{number - (number % 7 == 0):011}"} if number % 5 else None
+
+        def run(**options):
+            return discover_plan(source, search, clock=lambda: seconds, **options)
+
+        uninterrupted = run(budget=10_000)
+        self.assertEqual(len(searched), 1472)
+        searched.clear()
+        runs = 1
+        while "discoveryCheckpoint" in (reply := run()):
+            source["discoveryCheckpoint"] = json.loads(json.dumps(reply["discoveryCheckpoint"]))
+            self.assertEqual(len(searched), 240 * runs)
+            runs += 1
+        self.assertEqual(runs, 7)
+        self.assertEqual(len(searched), len(set(searched)))
+        self.assertEqual(reply, uninterrupted)
+
+    def test_failed_search_keeps_the_finished_songs(self):
+        source = song_report(3)
+        broken, searched = ["Song 1"], []
+
+        def search(query):
+            searched.append(query["title"])
+            if query["title"] in broken:
+                raise NamedFailure("youtube_search_unavailable")
+            return {"videoId": query["title"].removeprefix("Song ").zfill(11)}
+
+        reply = discover_plan(source, search)
+        self.assertEqual(reply, {"discoveryCheckpoint": {"Act 0 - Song 0": "00000000000"}})
+        source.update(reply)
+        # No progress at all is an ordinary failure with a growing delay.
+        with self.assertRaisesRegex(NamedFailure, "youtube_search_unavailable"):
+            discover_plan(source, search)
+        broken.clear()
+        plan = discover_plan(source, search)
+        self.assertEqual(plan["videoIds"], ["00000000000", "00000000001", "00000000002"])
+        self.assertEqual(searched, ["Song 0", "Song 1", "Song 1", "Song 1", "Song 2"])
 
     def test_large_report_bounds_reject_before_search_or_provider_access(self):
         source = song_report(5000)

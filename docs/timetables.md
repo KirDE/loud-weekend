@@ -42,6 +42,14 @@ two scheduled artists assigned to the same stage slot. A cancellation is kept
 as an explicit row so the public timetable does not silently erase a change.
 All entries for one festival must use the same timezone.
 
+`date` is the calendar date of the start, also after midnight. For a set at 00:30 that
+the official page lists under 30 July, enter 31 July. A set that starts before 06:00
+belongs to the previous festival day: the site lists it at the end of that day with its
+own date, and it may start on the day after the edition ends. A set before 06:00 on the
+first day of the edition is therefore refused. `festivalDay` in `lib/timetables.ts` owns
+this rule. `public/sw.js` and `public/offline-trips.mjs` repeat it, because they cannot
+import it.
+
 An applied change also writes a publication and an audit entry with all rows before
 and after it, in the same transaction. The edition history then shows "Timetable
 updated". The first timetable of a current edition creates one "Timetable published"
@@ -129,10 +137,13 @@ The outcome is one of these:
   have. They get their day with the first check after their publication. `withoutDay` lists the published acts
   without a day.
 - `held`: the published days stay, because a day is outside the edition, the edition has no dates, the page is not on
-  the official site, or fewer than half of the acts with a day still have one.
+  the official site, or fewer than half of the acts with a day from this page still have one.
 - `failed`: the published days stay, because a program failed or the two disagree. `reason` names the cause.
 
-An act whose day disappears from the page loses it. An act that a person has recorded as cancelled stays cancelled.
+An act whose day disappears from the page loses it. A reading withdraws only days that came from the same address: a
+reviewed day from another official page stays until the read page names a day for that act or a person withdraws it.
+After the organizer moves the page to a new address, an act that the new page omits therefore keeps its old day. An
+act that a person has recorded as cancelled stays cancelled.
 
 ### From a reviewed document
 

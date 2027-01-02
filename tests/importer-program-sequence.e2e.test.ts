@@ -2007,7 +2007,7 @@ for (const billed of ["headliners", "lineup"] as const) {
         "Object.keys(roles).slice(0,5)",
         'Object.keys(roles).filter(field=>field!=="status")',
       );
-    if (billed === "lineup")
+    if (billed === "lineup") {
       await db.lineupEntry.create({
         data: {
           edition: { connect: { id: edition.id } },
@@ -2016,6 +2016,12 @@ for (const billed of ["headliners", "lineup"] as const) {
           position: 0,
         },
       });
+      // The further act ends this record, and the receipt must stay valid.
+      await db.festivalEdition.update({
+        where: { id: edition.id },
+        data: { completeness: "COMPLETE" },
+      });
+    }
     const { targetFor } = await reviewCompleteProgram(
       fixture,
       { binding, recipe },
@@ -2049,6 +2055,7 @@ for (const billed of ["headliners", "lineup"] as const) {
       await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 }),
       approved,
     );
+    assert.equal((await baseline()).completeness, "PARTIAL");
     const [{ evidence }] = ready.additions;
     assert.equal(evidence.sourceUrl, origin + artistsPath);
     const [note, ...others] = await db.editionProvenance.findMany({
@@ -2086,7 +2093,7 @@ for (const mode of [
     const complete = mode.includes("complete");
     const first = mode.includes("first");
     // A page may show no artists yet, so its approved scope cannot require them.
-    const optional = first ? ["status", "lineup"] : ["status"];
+    const optional = first ? ["status", "lineup"] : complete ? [] : ["status"];
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
@@ -2357,11 +2364,23 @@ for (const mode of [
       await db.ingestionNotificationOutbox.count({ where: { publicationId: publication.id } }),
       2,
     );
+    // The followers of the known artist get one alert as well.
+    const { id: artistId } = await db.artist.findFirstOrThrow({ where: { name: existing } });
+    const artistAlerts = () => db.notificationEvent.count({ where: { artistId } });
+    assert.equal(await artistAlerts(), 1);
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
     if (complete) {
       await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
       assert.equal((await scheduledRun(scope, request())()).status, "unchanged");
+      assert.deepEqual(await baseline(), after);
+      // A later change of the whole bill publishes without an announcement.
+      await db.festivalEdition.update({
+        where: { id: edition.id },
+        data: { ticketStatus: "UNKNOWN" },
+      });
+      await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+      assert.equal((await scheduledRun(scope, request())()).status, "published");
       assert.deepEqual(await baseline(), after);
     }
     if (!first) return;
@@ -2376,6 +2395,7 @@ for (const mode of [
       ticketStatus: "AVAILABLE",
     });
     assert.deepEqual(next.lineup, after.lineup);
+    assert.equal(await artistAlerts(), 1);
   });
 }
 

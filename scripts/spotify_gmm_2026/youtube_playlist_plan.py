@@ -24,6 +24,8 @@ MAX_PLAN_TRACKS = MAX_ELIGIBLE_ARTISTS * 5
 URL = re.compile(r"https://(?:music|www)\.youtube\.com/playlist\?list=([A-Za-z0-9_-]{10,100})")
 # The last description line of a created playlist. Digits of the job ID can look like a year.
 CREATION_MARKER = re.compile(r"\n\[festival-radar:youtube:[A-Za-z0-9_-]+\]\Z")
+# The worker stops a run after ten minutes. The last change still needs its read-back before that.
+WRITE_SECONDS = 480
 
 
 class ReconciliationRequired(RuntimeError):
@@ -72,13 +74,17 @@ def failure_diagnostic(error):
 
 
 class Budget:
-    def __init__(self, limit=5000):
+    def __init__(self, limit, clock):
         if not isinstance(limit, int) or not 1 <= limit <= 5000:
             raise ValueError("Invalid YouTube quota bound")
         self.limit = limit
         self.used = 0
+        self.clock = clock
+        self.started = clock()
 
     def charge(self, method):
+        if method != "GET" and self.clock() - self.started >= WRITE_SECONDS:
+            raise NamedFailure("youtube_time_bound_reached")
         cost = 1 if method == "GET" else 50
         if self.used + cost > self.limit:
             raise QuotaBoundReached("youtube_quota_bound_reached")
@@ -116,7 +122,8 @@ def validate_plan(plan):
         raise ValueError("Invalid YouTube artist count")
 
 
-def discover_plan(source, search=None):
+def discover_plan(source, search=None, *, budget=120, clock=time.monotonic):
+    """Return the plan, or after `budget` seconds the songs searched so far for the next run."""
     from youtube_music_transfer import load_ytmusic, parse_report_tracks, search_youtube_track
 
     report = source["sourceReport"]
@@ -139,9 +146,29 @@ def discover_plan(source, search=None):
                 raise NamedFailure("youtube_search_unavailable")
             return candidate
 
+    searched = dict(source.get("discoveryCheckpoint") or {})
+    earlier, started = len(searched), clock()
+    for query in queries:
+        if query["label"] in searched:
+            continue
+        progress = len(searched) > earlier
+        if progress and clock() - started >= budget:
+            return {"discoveryCheckpoint": searched}
+        try:
+            candidate = search(query)
+        except NamedFailure:
+            # The next run starts with this song. If it fails again, the retry delay grows.
+            if not progress:
+                raise
+            return {"discoveryCheckpoint": searched}
+        video = candidate.get("videoId") if candidate else None
+        if candidate and (not isinstance(video, str) or not VIDEO_ID.fullmatch(video)):
+            raise ValueError("Invalid discovered video")
+        searched[query["label"]] = video
+
     ids, seen, artists, duplicate_artists, matches = [], set(), set(), set(), []
     for query in queries:
-        candidate = search(query)
+        video = searched[query["label"]]
         match = {
             "artist": query.get("lineup_artist") or query["artist"],
             "title": query["title"],
@@ -149,11 +176,8 @@ def discover_plan(source, search=None):
             "videoId": None,
         }
         matches.append(match)
-        if not candidate:
+        if not video:
             continue
-        video = candidate.get("videoId")
-        if not isinstance(video, str) or not VIDEO_ID.fullmatch(video):
-            raise ValueError("Invalid discovered video")
         if video in seen:
             duplicate_artists.add(match["artist"])
             continue
@@ -208,7 +232,9 @@ def require_edition(snippet, festival_name, year):
         raise ReconciliationRequired("youtube_playlist_edition_mismatch")
 
 
-def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wait=time.sleep):
+def publish_plan(
+    plan, request, guard, state, progress, *, quota_limit=5000, wait=time.sleep, clock=time.monotonic
+):
     validate_plan(plan)
     year = plan.get("editionYear")
     if type(year) is not int or year < datetime.now(timezone.utc).year:
@@ -223,9 +249,15 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
         require_edition(snippet, festival_name, year)
 
     edition_metadata(plan)
-    budget = Budget(quota_limit)
+    budget = Budget(quota_limit, clock)
     desired = plan["videoIds"]
     verified = 0
+
+    def refused_videos(durable):
+        return durable.get("refusedVideos", {}).get("videoIds", [])
+
+    current_state = state("read")
+    desired = [video for video in desired if video not in refused_videos(current_state)]
 
     def checkpoint(complete=False):
         progress(
@@ -335,7 +367,6 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
         if len(channels) != 1 or not channels[0].get("id"):
             raise ReconciliationRequired("youtube_owner_ambiguous")
         owner = channels[0]["id"]
-        current_state = state("read")
         archived_ids = current_state.get("archivedPlaylistIds", [])
         if not isinstance(archived_ids, list) or any(
             not isinstance(value, str) or not PLAYLIST_ID.fullmatch(value) for value in archived_ids
@@ -556,9 +587,10 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
             )
         else:
             current = kept
-        for position, video in enumerate(desired):
+        while verified < len(desired):
+            position, video = verified, desired[verified]
             if position < len(current) and current[position] == video:
-                verified = position + 1
+                verified += 1
                 continue
             budget.charge("POST")
             expected = current[:position] + [video] + current[position:]
@@ -569,20 +601,28 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
                 "position": position,
             }
             state("insert", intent)
-            mutate(
-                "POST",
-                "playlistItems",
-                "insert",
-                intent,
-                params={"part": "snippet"},
-                json={
-                    "snippet": {
-                        "playlistId": playlist_id,
-                        "position": position,
-                        "resourceId": {"kind": "youtube#video", "videoId": video},
-                    }
-                },
-            )
+            try:
+                mutate(
+                    "POST",
+                    "playlistItems",
+                    "insert",
+                    intent,
+                    params={"part": "snippet"},
+                    json={
+                        "snippet": {
+                            "playlistId": playlist_id,
+                            "position": position,
+                            "resourceId": {"kind": "youtube#video", "videoId": video},
+                        }
+                    },
+                )
+            except ProviderWriteRejected:
+                # Only the durable state decides which refusal leaves out a single video.
+                if video not in refused_videos(state("read")):
+                    raise
+                desired.remove(video)
+                checkpoint()
+                continue
             _, current = read_until(
                 lambda: content(playlist_id),
                 lambda value: (
@@ -591,7 +631,7 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
                 "youtube_insert_readback_failed",
             )
             state("confirm", intent)
-            verified = position + 1
+            verified += 1
             checkpoint()
         final = metadata(playlist_id, owner)
         _, current = content(playlist_id)

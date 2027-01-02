@@ -570,6 +570,39 @@ test("the public timetable distinguishes both occurrences of a repeated local ti
   }
 });
 
+for (const [language, day, nextDate] of [
+  ["en", "Saturday, June 12", "Sun, Jun 13"],
+  ["de", "Samstag, 12. Juni", "So., 13. Juni"],
+  ["ru", "суббота, 12 июня", "вс, 13 июн."],
+] as const) {
+  test(`the public timetable lists a set after midnight under its night in ${language}`, () => {
+    const shared = {
+      stage: "Main stage",
+      timeZone: "Europe/Berlin",
+      status: "scheduled" as const,
+      sourceUrl: "https://festival.example.test/",
+      observedAt: "2027-06-01T10:00:00Z",
+    };
+    const html = renderToStaticMarkup(
+      <LanguageProvider initialLanguage={language}>
+        <StageTimetable
+          entries={[
+            { ...shared, artist: "Night Act", date: "2027-06-13", start: "00:30" },
+            { ...shared, artist: "Evening Act", date: "2027-06-12", start: "23:00" },
+          ]}
+        />
+      </LanguageProvider>,
+    );
+    assert.deepEqual(html.match(/<h3>.*?<\/h3>/g), [
+      `<h3><time dateTime="2027-06-12">${day}</time></h3>`,
+    ]);
+    assert.doesNotMatch(html, /<option value="2027-06-13">/);
+    assert.ok(html.indexOf("Evening Act") < html.indexOf("Night Act"));
+    assert.ok(html.includes(`<time dateTime="2027-06-13T00:30">00:30</time> (${nextDate})</span>`));
+    assert.ok(html.includes(`<time dateTime="2027-06-12T23:00">23:00</time></span>`));
+  });
+}
+
 for (const language of ["en", "de", "ru"] as const) {
   test(`home hero and metadata describe only a shared edition year in ${language}`, () => {
     const season = (editionYear: number | undefined, slug: string) => ({

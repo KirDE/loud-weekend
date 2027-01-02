@@ -13,6 +13,7 @@ from youtube_playlist_plan import publish_plan
 plan_path, remote_path = map(Path, sys.argv[1:3])
 provider = Provider(creating=True)
 provider.plan = json.loads(plan_path.read_text())
+provider.gone = {"00000000009"}
 if remote_path.exists():
     remote = json.loads(remote_path.read_text())
     provider.metadata = remote["metadata"]

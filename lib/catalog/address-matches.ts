@@ -8,10 +8,10 @@ export type AddressMatch = { name: string; href: string };
 export function addressMatches(
   kind: "artists" | "festivals",
   slug: string,
-  { artists, editions }: Pick<CatalogSnapshot, "artists" | "editions">,
+  { artists, pastArtists, editions }: Pick<CatalogSnapshot, "artists" | "pastArtists" | "editions">,
 ): AddressMatch[] {
   if (kind === "artists")
-    return closeToAddress(slug, artists).map((artist) => ({
+    return closeToAddress(slug, [...artists, ...pastArtists]).map((artist) => ({
       name: artist.name,
       href: `/artists/${artist.slug}/`,
     }));

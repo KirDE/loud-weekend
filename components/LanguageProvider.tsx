@@ -54,6 +54,8 @@ export const adminTranslations = {
     addressOfPause:
       "The official URL cannot change while the current edition has a pause proposal, reviewed or not. " +
       "Nothing was saved.",
+    otherDateFirst:
+      "Approve the other date of this draft first. This one does not fit the catalogue yet, and it stays pending.",
     noDiagnostics: "No parser runs or source failures recorded.",
     failures: "Failures",
     since: "Since",
@@ -223,6 +225,8 @@ export const adminTranslations = {
     addressOfPause:
       "Die offizielle URL lässt sich nicht ändern, solange es für die aktuelle Ausgabe einen " +
       "Pausenvorschlag gibt, auch wenn er noch nicht geprüft ist. Es wurde nichts gespeichert.",
+    otherDateFirst:
+      "Zuerst das andere Datum dieses Entwurfs freigeben. Dieses passt noch nicht zum Katalog und bleibt offen.",
     noDiagnostics: "Keine Parserläufe oder Quellfehler aufgezeichnet.",
     failures: "Fehler",
     since: "Seit",
@@ -393,6 +397,8 @@ export const adminTranslations = {
     addressOfPause:
       "Официальный URL нельзя изменить, пока у текущего выпуска есть предложение о паузе, " +
       "даже непроверенное. Изменения не сохранены.",
+    otherDateFirst:
+      "Сначала подтвердите другую дату этого черновика. Эта дата пока не подходит к каталогу и остаётся в очереди.",
     noDiagnostics: "Запусков парсера и ошибок источников пока не зафиксировано.",
     failures: "Ошибки",
     since: "С",

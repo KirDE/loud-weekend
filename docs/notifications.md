@@ -3,7 +3,7 @@
 Loud Weekend records added artists, announced or moved dates and ticket on-sale/low/sold-out transitions when an import publishes them. [Approved administrator changes](#approved-administrator-changes) create the same alerts. Only they create `ARTIST_CANCELLED`, because an import never publishes a removal. The [timetable import](timetables.md) creates `TIMETABLE_PUBLISHED` once, for the first timetable of a current edition. A changed start or end date produces one event with the resulting interval.
 Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT`, also when day tickets are on sale; a change between these two states is not a second sellout. A change from low to available is not a new sale.
 Keys contain the festival slug, edition year, event type and normalized changed value. A date or a ticket state can return, so its key also contains the publication. A repeated check publishes nothing and creates no event.
-Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits, for example for a weekly digest, also holds back another one; a skipped or failed delivery does not, and a different state is never held back. Newly created
+Returned tickets therefore alert again. The same ticket state of a festival reaches a user at most once in 24 hours after it was sent. A delivery that still waits on the same channel, for example for a weekly digest, also holds back another one. A skipped or failed delivery does not, and neither does a waiting one whose alert was turned off in the meantime. A different state is never held back. While an alert about a different, later state still waits on the channel and is not turned off, neither rule applies: a return to the earlier state is queued even within the 24 hours, so that the message ends with the current state. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
@@ -78,9 +78,10 @@ account export includes `artistWatches` (canonical ID, channel, cadence, state a
 timestamps, including effective activation); watches cascade with account/artist deletion, without exporting endpoints.
 
 Publication compares the actual before/after lineup IDs in the existing transaction.
-Only newly added, announced **linked** artists in current, non-TBA, non-hiatus editions
-produce artist-watch events. An alias is resolved by the existing collision-checked
-identity boundary, never by notification text. Removal, promotion, a marked correction, ambiguous or
+Only newly added, announced **linked** artists in current, non-hiatus editions
+produce artist-watch events. An edition with the status `TBA` counts only when its start date is published.
+An alias is resolved by the existing collision-checked identity boundary, never by
+notification text. Removal, promotion, a marked correction, ambiguous or
 unlinked identities, archived/tracking editions and unchanged publication do not
 produce new artist-watch events. The publication, canonical event and queued
 subscriber deliveries commit or roll back together. There is no new worker, timer,
@@ -194,12 +195,15 @@ A run combines the due changes of one user, channel and frequency. A daily or we
 festival. Immediate alerts are combined for each festival edition, so the changes of one publication arrive together.
 A change that is queued after a run has claimed the message goes into the next one.
 
+A date or a ticket state that returned is named once, at its latest place, so the message ends with the current state.
+
 Artists of a festival alert share a line, for example "New artists (12): …". An alert for a followed artist keeps its
 own line. Artists come after the other changes of their festival, and every festival keeps its link.
 
 The text has at most 4096 characters for Telegram, 1000 for web push and 20,000 for email. A longer message names as many
-changes of each festival as fit and counts the others, for example "and 12 more changes". Festivals without room for
-one change are counted at the end, with a link to the announcements.
+changes of each festival as fit and counts the others, for example "and 12 more changes". Dates and ticket states that a
+later change of the message replaced are left out first. Festivals without room for one change are counted at the end,
+with a link to the announcements.
 
 The text is in the language of the account and in English if it has none. `lib/notification-copy.ts` holds the wording.
 It is built from the change in the event; the English `message` of an event is for operators. Every message has a link
@@ -220,13 +224,16 @@ the delivery becomes `FAILED` only after 29 attempts, about 24 hours after the f
 message, which becomes `FAILED` if this was at least the fifth attempt; earlier outage attempts count too. `Retry-After`
 extends each wait, up to 24 hours.
 
-After `429` or an outage answer with `Retry-After`, the rest of that channel's batch waits as well: for the requested
-time, at least one second, or for ten seconds if a `429` names no time. The run continues after a wait that fits into its
-200 seconds. Otherwise it ends for that channel, and the rest becomes due when the wait is over.
+After `429` or an outage answer with `Retry-After`, the other messages for this provider wait as well: for the requested
+time, at least one second, or for ten seconds if a `429` names no time. A run waits if that fits into its 200 seconds.
+Otherwise the messages become due when the wait is over. For email and Telegram this ends the run of the channel. Each
+[push service](#browser-push) is a provider of its own, and the run goes on with the browsers of the others. An account
+with browsers of several services gets the message there now and on the paused one after the wait.
 
 A run handles the channels at the same time. Each channel has its own batch, up to the requested number of messages,
 and stops after 200 seconds, so a silent provider does not delay the other channels. Deliveries that a run did not
-reach return to `PENDING` without a counted attempt.
+reach return to `PENDING` without a counted attempt. If a browser of the account uses a push service whose
+pause is not over, they become due when it ends.
 
 `/api/health/notification-scheduler` separates scheduler freshness from delivery readiness. It reports `schedulerStatus`, redacted provider booleans, `deliveryReady`, the current run counts, and the most recent non-empty delivery outcome. A fresh empty dispatcher run cannot erase the last delivery evidence, and a healthy timer with no configured provider is `degraded`/HTTP 503 rather than an overall healthy notification feature. The same applies while the most recent non-empty outcome has retries or failures and nothing sent; the next successful delivery clears it. Per-delivery attempts, timestamps and errors are retained in PostgreSQL. The user can read these errors, so they are fixed texts with at most the HTTP status, never the original error. Provider request bodies contain only the configured destination and notification content.
 

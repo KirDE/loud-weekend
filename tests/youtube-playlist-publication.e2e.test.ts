@@ -61,17 +61,25 @@ test("DB/Python publication recovers unknown create and insert across jobs witho
       include: { editions: true },
     });
     editionId = festival.editions[0].id;
+    // The simulated provider answers the insert of 00000000009 with 404 videoNotFound.
+    const matches = [
+      { artist: "First", title: "One", source: null, videoId: "00000000001" },
+      { artist: "Second", title: "Gone", source: null, videoId: "00000000009" },
+      { artist: "First", title: "Two", source: null, videoId: "00000000002" },
+      { artist: "Third", title: "Two", source: null, videoId: null },
+    ];
     const basePlan: YoutubePlan = {
       slug,
       editionYear: 2027,
       expectedUrl: "",
       title: "Synthetic festival 2027",
       description: "Synthetic description",
-      videoIds: ["00000000001", "00000000002"],
-      artists: 1,
-      sourceTracks: 2,
-      eligibleArtists: 2,
+      videoIds: ["00000000001", "00000000009", "00000000002"],
+      artists: 2,
+      sourceTracks: 4,
+      eligibleArtists: 3,
       unmatchedReasons: { duplicateTrack: 1 },
+      matches,
     };
     const attempt = async (offset: number, unknown?: string) => {
       // Keep failed fixtures out of the bounded worker scan during this test.
@@ -104,10 +112,8 @@ TIME ZONE 'UTC') + interval '1 day' WHERE "festivalSlug" = ${slug} AND status = 
           assert.equal(active.id, job.id);
           const plan = { ...basePlan, title: `Synthetic title 2027 ${offset}` };
           await stageYoutubePlan(db, active, plan);
-          assert.deepEqual(
-            await stageYoutubePlan(db, active, { ...plan, videoIds: ["00000000003"] }),
-            plan,
-          );
+          const other = { ...plan, videoIds: ["00000000003"], matches: undefined };
+          assert.deepEqual(await stageYoutubePlan(db, active, other), plan);
           const planPath = path.join(directory, "plan.json");
           await writeFile(planPath, JSON.stringify(plan), { mode: 0o600 });
           const child = await promisify(execFile)(
@@ -214,10 +220,11 @@ TIME ZONE 'UTC') + interval '1 day' WHERE "festivalSlug" = ${slug} AND status = 
     assert.ok(bindings.find((item) => item.provider === "youtube_music")?.syncedAt);
     const binding = bindings.find((item) => item.provider === "youtube_music");
     assert.equal(binding?.trackCount, 2);
+    assert.equal(binding?.artistCount, 1);
     assert.deepEqual(binding?.coverageEvidence, {
       matchedArtists: 1,
-      eligibleArtists: 2,
-      unmatchedReasons: { duplicateTrack: 1 },
+      eligibleArtists: 3,
+      unmatchedReasons: { duplicateTrack: 1, noEligibleTrack: 1 },
       recordedAt: binding?.syncedAt?.toISOString(),
     });
     assert.equal(bindings.find((item) => item.provider === "spotify")?.syncedAt, null);
@@ -229,11 +236,11 @@ TIME ZONE 'UTC') + interval '1 day' WHERE "festivalSlug" = ${slug} AND status = 
     assert.equal(
       remote.calls.filter((call: string[]) => call[0] === "POST" && call[1] === "playlistItems")
         .length,
-      2,
+      3,
     );
     assert.deepEqual(
       remote.items.map((item: { video: string }) => item.video),
-      basePlan.videoIds,
+      ["00000000001", "00000000002"],
     );
 
     // Reclaimed/stale handles cannot checkpoint or mutate provider intent.

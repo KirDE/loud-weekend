@@ -10,6 +10,7 @@ import { seedCatalog } from "./support/seed-catalog.ts";
 import { logoFixture } from "./support/logo-fixtures.ts";
 import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import { DatabaseCatalogRepository, readCatalog } from "../lib/catalog/repository.ts";
+import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
 import { catalogSeed, festival } from "./support/catalog.ts";
 import { createIngestionRun, recordIngestionCandidate } from "../lib/ingestion/repository.ts";
 import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
@@ -18,6 +19,7 @@ import { GET as readAnnouncementsFeed } from "../app/announcements/feed.xml/rout
 import sitemap from "../app/sitemap.ts";
 import { readArtistPage } from "../lib/artist-page.ts";
 import { readSocialPreview } from "../lib/catalog/social-preview.ts";
+import { hasPreviewImage } from "../lib/social-preview.ts";
 import { submitCorrection } from "../lib/correction-reports.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
 import { createPublication } from "../lib/catalog/publication-effects.ts";
@@ -93,7 +95,7 @@ test("the catalogue marks a festival that has a stored logo", async () => {
   }
 });
 
-test("the sitemap includes only public festival editions and seasons", async () => {
+test("the sitemap has only public editions and seasons, and preview images exist as announced", async () => {
   const { id: festivalId } = await db.festival.findUniqueOrThrow({
     where: { slug: "synthetic-fest" },
   });
@@ -131,6 +133,11 @@ test("the sitemap includes only public festival editions and seasons", async () 
     }
     assert.ok(!paths.has("/festivals/synthetic-fest/2029/"));
     assert.ok(!paths.has("/editions/2029/"));
+    const { editions } = await readCatalog({ database: db });
+    for (const { slug, editionYear, recordState } of publicSeasonEditions(editions)) {
+      const image = await readSocialPreview("festivals", slug, "en", editionYear);
+      assert.equal(Boolean(image), hasPreviewImage(recordState), `${slug} ${editionYear}`);
+    }
     assert.deepEqual(
       [...paths].filter((path) => /^\/(?:en|de|ru)\//.test(path)),
       [],

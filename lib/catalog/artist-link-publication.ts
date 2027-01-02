@@ -54,27 +54,37 @@ function withdrawal(answer: LinkAnswer | undefined, before: Link | undefined) {
   return before?.verified ? before.withdrawnReason : "unknown";
 }
 
-/** The website or the network that an editor has decided or is about to decide. */
-async function editorialKinds(tx: Prisma.TransactionClient, slug: string, links: Link[]) {
+/**
+ * The website or the network that an editor has decided or is about to decide, also before a join, and
+ * whether an automatic link shows an address that an editor has refused on the other record.
+ */
+async function editorialDecisions(tx: Prisma.TransactionClient, slugs: string[], links: Link[]) {
   const changes = await tx.adminChange.findMany({
     where: {
       resourceKind: "ARTIST",
-      resourceKey: slug,
+      resourceKey: { in: slugs },
       field: { in: ["officialUrl", "socialProfile"] },
     },
-    select: { field: true, afterValue: true },
+    select: { field: true, afterValue: true, status: true },
   });
-  const kinds = changes.map(({ field, afterValue }) =>
-    field === "officialUrl"
-      ? "Website"
-      : linkNetwork(String((afterValue as { url?: unknown } | null)?.url)),
-  );
+  const decisions = changes.map(({ field, afterValue, status }) => {
+    const website = field === "officialUrl";
+    const url = String(website ? afterValue : (afterValue as { url?: unknown } | null)?.url);
+    return { kind: website ? ("Website" as const) : linkNetwork(url), url, status };
+  });
+  const kinds = new Set<ArtistLinkKind | null>(decisions.map(({ kind }) => kind));
   for (const link of links)
     if (!link.automatic && (link.verified || link.source !== "musicbrainz")) {
-      kinds.push(linkKind(link));
-      if (link.label === officialSiteLabel) kinds.push("Website");
+      kinds.add(linkKind(link));
+      if (link.label === officialSiteLabel) kinds.add("Website");
     }
-  return new Set<ArtistLinkKind | null>(kinds);
+  const refused = (link: Link) => {
+    const outcomes = decisions
+      .filter(({ kind, url }) => kind === linkKind(link) && url === link.url)
+      .map(({ status }) => status);
+    return link.automatic && outcomes.includes("REJECTED") && !outcomes.includes("APPROVED");
+  };
+  return { kinds, refused };
 }
 
 /**
@@ -101,18 +111,25 @@ export async function publishArtistLinks(
       if (held.length !== 1) throw new Error("Operational state lease lost");
       const artist = await tx.artist.findUnique({
         where: { id: artistId },
-        include: { identities: true, links: { orderBy: { position: "asc" } } },
+        include: {
+          identities: true,
+          links: { orderBy: { position: "asc" } },
+          formerArtists: { select: { slug: true } },
+        },
       });
       // The identity changed after the sources were read.
       if (!artist || !isDeepStrictEqual(linkIdentity(artist), sources?.identity ?? null))
         return false;
-      const editorial = await editorialKinds(tx, artist.slug, artist.links);
+      const slugs = [artist, ...artist.formerArtists].map(({ slug }) => slug);
+      const { kinds: editorial, refused } = await editorialDecisions(tx, slugs, artist.links);
       const before = artist.links.filter((link) => linkKind(link));
       const after: Link[] = before
         .filter((link) => !sources || editorial.has(linkKind(link)))
         .map((link) => ({
           ...shown(link),
-          withdrawnReason: link.verified ? withdrawal(answers[link.url], link) : null,
+          ...(refused(link) && { source: "musicbrainz", verified: false, automatic: false }),
+          withdrawnReason:
+            link.verified && !refused(link) ? withdrawal(answers[link.url], link) : null,
         }));
       const agreed = sources ? agreedAddresses(sources.musicBrainz, sources.wikidata) : [];
       for (const address of sources?.musicBrainz ?? []) {

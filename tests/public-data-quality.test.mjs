@@ -185,6 +185,7 @@ test("stage schedule coverage excludes malformed, out-of-edition and future obse
       festivals: [
         { ...festival, timetable: [{ ...performance, start: "25:00" }] },
         { ...festival, timetable: [{ ...performance, date: "2027-06-20" }] },
+        { ...festival, timetable: [{ ...performance, date: "2027-06-20", start: "00:30" }] },
         { ...festival, timetable: [{ ...performance, observedAt: "2029-01-01T00:00:00.000Z" }] },
         { ...festival, timetable: [{ ...performance, timeZone: "Not/AZone" }, performance] },
       ],
@@ -192,7 +193,7 @@ test("stage schedule coverage excludes malformed, out-of-edition and future obse
     },
     now,
   );
-  assert.equal(tally.timetable, 1);
+  assert.equal(tally.timetable, 2);
   assert.doesNotMatch(JSON.stringify(tally), /private-schedule-fixture/);
 });
 

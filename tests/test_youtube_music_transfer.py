@@ -60,6 +60,33 @@ class YouTubeMusicTransferTest(unittest.TestCase):
         self.assertEqual(len(tracks), 1)
         self.assertEqual(tracks[0]["title"], "Song - 2024 Remaster")
 
+    def test_acts_without_latin_letters_keep_their_own_songs(self):
+        acts = ["Кино", "Аквариум", "Λεξ", "陰陽座", "人間椅子"]
+        report = {
+            "report": [{"artist": act, "query_artist": act, "tracks": [f"{act} - Song"]} for act in acts]
+        }
+        report["report"].append(
+            {
+                "artist": "Molchat Doma",
+                "query_artist": "Molchat Doma",
+                "accepted_primary_names": ["Molchat Doma", "Молчат Дома"],
+                "tracks": ["Молчат Дома - Song"],
+            }
+        )
+        credits = [*acts, "Молчат Дома"]
+        ytmusic = mock.Mock()
+        ytmusic.search.return_value = [
+            {"title": "Song", "videoId": credit, "resultType": "song", "duration_seconds": 180,
+             "artists": [{"name": credit}]}
+            for credit in credits
+        ]
+
+        queries = transfer.parse_report_tracks(report)
+        found = [transfer.search_youtube_track(ytmusic, query, {}) for query in queries]
+
+        self.assertEqual([query["artist"] for query in queries], credits)
+        self.assertEqual([song and song["videoId"] for song in found], credits)
+
     def test_accepted_alias_survives_frozen_report_and_candidate_filter(self):
         report = {"report": [{"artist": "Cavalera", "query_artist": "Cavalera",
             "accepted_primary_names": ["Cavalera", "Cavalera Conspiracy"],

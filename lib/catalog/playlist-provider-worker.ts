@@ -2,7 +2,7 @@
  * Provider states never clear an intent, alter another provider's retry, or adopt an archive.
  * The shared parent lease deliberately serializes providers of the SAME festival.
  */
-import { pruneSpotifyDiscovery } from "./spotify-discovery.ts";
+import { prunePlaylistDiscovery } from "./playlist-discovery.ts";
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import {
@@ -13,6 +13,7 @@ import {
 } from "./playlist-queue.ts";
 import {
   isPlaylistRefreshFailure,
+  isSavedProgress,
   playlistFailure,
   youtubeHoldReasons,
   type PlaylistStage,
@@ -43,7 +44,7 @@ const stateKey = (provider: PlaylistProvider, id: string) =>
   `playlist-provider:v1:${provider}:${id}`;
 export function providerRetryDelay(attempt: number, error: unknown) {
   const failure = error as { code?: unknown; stderr?: unknown };
-  if (failure?.code === "SPOTIFY_DISCOVERY_CHECKPOINT") return 60_000;
+  if (isSavedProgress(error)) return 60_000;
   const lines = typeof failure?.stderr === "string" ? failure.stderr.split("\n") : [];
   if (
     (failure?.code === 2 && lines.includes("youtube_quota_bound_reached")) ||
@@ -243,7 +244,7 @@ export async function runProviderWorker(
   execute: (claim: PlaylistLease, guard: () => Promise<void>, signal: AbortSignal) => Promise<void>,
   stage: () => PlaylistStage = () => "setup",
 ) {
-  if (provider === "spotify") await pruneSpotifyDiscovery(db);
+  await prunePlaylistDiscovery(db, provider);
   const selected = await claimProvider(db, provider);
   if (!selected) return { status: "IDLE", provider };
   const { claim, state, key, providers } = selected,
@@ -317,10 +318,8 @@ ${claim.attempts}
       lines.includes("youtube_reconciliation_required") &&
       lines.some((line) => youtubeHoldReasons.includes(line));
     if (blocked) retryAt = null;
-    // Claim counters fence invocations; successful discovery progress is not a failure.
-    const attempts =
-      state.attempts -
-      ((error as { code?: unknown })?.code === "SPOTIFY_DISCOVERY_CHECKPOINT" ? 1 : 0);
+    // Claim counters fence invocations; saved progress is not a failure.
+    const attempts = state.attempts - (isSavedProgress(error) ? 1 : 0);
     const done: ProviderState = {
       version: 1,
       provider,
