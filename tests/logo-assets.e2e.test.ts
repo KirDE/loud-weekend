@@ -2,7 +2,6 @@ import { watchStatements } from "./support/shared-connection.ts";
 import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { logoFixture } from "./support/logo-fixtures.ts";
 import test from "node:test";
