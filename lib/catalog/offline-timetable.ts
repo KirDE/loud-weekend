@@ -1,4 +1,4 @@
-import { timetableEntrySchema } from "../timetables.ts";
+import { festivalDay, timetableEntrySchema } from "../timetables.ts";
 
 export const offlineTimetableWhere = () =>
   ({
@@ -33,14 +33,13 @@ export function projectOfflinePerformance(
   row: TimetableRow,
   edition: { startDate: Date | null; endDate: Date | null },
 ) {
+  const calendarDate = row.date.toISOString().slice(0, 10);
   // Edition dates can be corrected after a timetable was imported.
-  if (
-    (edition.startDate && row.date < edition.startDate) ||
-    (edition.endDate && row.date > edition.endDate)
-  )
+  const day = new Date(festivalDay({ date: calendarDate, start: row.start }));
+  if ((edition.startDate && day < edition.startDate) || (edition.endDate && day > edition.endDate))
     return [];
   const entry = timetableEntrySchema.safeParse({
-    date: row.date.toISOString().slice(0, 10),
+    date: calendarDate,
     stage: row.stage,
     start: row.start,
     artist: row.artistName,

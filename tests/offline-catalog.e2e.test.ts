@@ -249,6 +249,7 @@ test("offline catalogue and trip omit performances outside the edition dates", a
             { ...proof, date: new Date("2027-12-29"), artistName: "Too early" },
             { ...proof, date: new Date("2027-12-30"), artistName: "First day" },
             { ...proof, date: new Date("2028-01-02"), artistName: "Last day" },
+            { ...proof, date: new Date("2028-01-03"), start: "00:30", artistName: "Last night" },
             { ...proof, date: new Date("2028-01-03"), artistName: "Too late" },
           ],
         });
@@ -260,7 +261,7 @@ test("offline catalogue and trip omit performances outside the edition dates", a
         ]) {
           assert.deepEqual(
             timetable?.map(({ artist }) => artist),
-            ["First day", "Last day"],
+            ["First day", "Last day", "Last night"],
           );
         }
         throw rollback;
