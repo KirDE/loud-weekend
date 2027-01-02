@@ -8,6 +8,7 @@ import { favoriteArtistSlug } from "@/lib/favorite-artists";
 import { announcedActs, pluralForm } from "@/lib/festival-count";
 import {
   cancelledNames,
+  isCancelledAct,
   lineupDayGroups,
   sortFestivalLineup,
   type LineupSort,
@@ -44,7 +45,7 @@ const labels = {
 /** A shorter bill fits on the screen. */
 const searchFrom = 25;
 
-/** Different acts can share a name. Only the reviewed day list knows which of them it means. */
+/** Different acts can share a name, so an act is known by its slug where there is one. */
 type Act = { key: string; name: string; slug?: string; headliner: boolean; cancelled: boolean };
 
 /** The bill of one edition. Names are larger only where the source marks headliners. */
@@ -56,7 +57,7 @@ export function FestivalLineup({
   artistPopularity,
   legacyFavoriteSlugs = {},
 }: {
-  item: Pick<FestivalEdition, "headliners" | "lineup" | "timetable" | "finalLineup"> &
+  item: Pick<FestivalEdition, "headliners" | "lineup" | "namesakes" | "timetable" | "finalLineup"> &
     Pick<Festival, "lineupDays" | "editionYear">;
   /** The reviewed day list, if the visitor can choose a day. */
   days?: LineupDayAppearance[];
@@ -75,18 +76,26 @@ export function FestivalLineup({
   const names = [...item.headliners, ...sortFestivalLineup(item, sort, locale, artistPopularity)];
   const position = new Map(names.map((name, index) => [name, index]));
   const cancelled = cancelledNames(item.lineupDays);
-  const whole = names.map<Act>((name, index) => ({
-    key: `${index} ${name}`,
-    name,
-    slug: artistSlugs[name],
-    headliner: index < item.headliners.length,
-    cancelled: cancelled.has(name),
-  }));
+  const whole = names.map<Act>((name, index) => {
+    // Every order of the bill keeps acts of one name in the order of the source.
+    const earlier = () => names.slice(0, index).filter((other) => other === name).length;
+    const namesake = item.namesakes?.[name]?.[earlier()];
+    return {
+      key: `${index} ${name}`,
+      name,
+      slug: namesake ?? artistSlugs[name],
+      headliner: index < item.headliners.length,
+      cancelled: namesake ? isCancelledAct(item.lineupDays, namesake) : cancelled.has(name),
+    };
+  });
 
   const profiles = new Set(lineupDayArtistSlugs);
   const allDays = lineupDayGroups(dayList);
+  // Without a bill only the day list is left, with the acts that will not play.
   const days =
-    selectedDay === "each" ? allDays : allDays.filter(({ date }) => date === selectedDay);
+    selectedDay === "each" || !whole.length
+      ? allDays
+      : allDays.filter(({ date }) => date === selectedDay);
   const ofDay = (acts: readonly LineupDayAppearance[]) =>
     acts
       .map<Act>(({ artist, artistSlug, headliner = false, cancelled }) => ({
@@ -153,7 +162,7 @@ export function FestivalLineup({
             ? t("lineupHeadingForYear", { year: item.editionYear })
             : t("lineupHeading")}
         </h2>
-        <span>{announcedActs(language, names.filter((name) => !cancelled.has(name)).length)}</span>
+        <span>{announcedActs(language, whole.filter((act) => !act.cancelled).length)}</span>
         {item.finalLineup && <span className="status confirmed">{t("finalLineup")}</span>}
         {mine.length > 0 && (
           <p className="savedActs">
@@ -176,7 +185,7 @@ export function FestivalLineup({
             onChange={(event) => setQuery(event.target.value)}
           />
         )}
-        {allDays.length > 0 && (
+        {allDays.length > 0 && whole.length > 0 && (
           <LineupDaySelect
             days={allDays}
             value={days.length ? selectedDay : ""}

@@ -94,8 +94,10 @@ export function FestivalSections({
   const { editionYear } = item;
   const map = current ? festivalMap(item, arrivalFacts) : null;
   const offers = current && !paused ? item.ticketOffers : undefined;
+  // The reviewed day list still reports the cancelled acts when no announced act is left.
+  const days = current && !paused ? item.lineupDays : undefined;
   const exists = {
-    lineup: hasAnnouncedLineup(item),
+    lineup: hasAnnouncedLineup(item) || Boolean(days?.length),
     timetable: !paused && Boolean(item.timetable?.length),
     tickets: Boolean(offers),
     travel: arrivalFacts.length > 0 || map !== null,
@@ -115,7 +117,7 @@ export function FestivalSections({
             <FestivalLineup
               key={editionYear}
               item={item}
-              days={current ? item.lineupDays : undefined}
+              days={days}
               artistSlugs={artistSlugs}
               lineupDayArtistSlugs={lineupDayArtistSlugs}
               artistPopularity={artistPopularity}
