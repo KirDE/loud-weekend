@@ -191,7 +191,9 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
   };
   const registrations = new Map([[2, await register(2)]]);
   // A publication creates these artists, and only an unknown artist may be created.
-  const acts = ["First Artist", "Second Artist"].map((name) => `${name} ${key}`);
+  // Without its hyphens, the key has no group of digits that reads as a year.
+  const suffix = key.replaceAll("-", "");
+  const acts = ["First Artist", "Second Artist"].map((name) => `${name} ${suffix}`);
   const body = `<head><link rel="canonical" href="${sourceUrl}"></head><body>
     <p class="range">7 - 10 July 2027</p><p class="edition-year">2027</p>
     <main><h1>Festival 2027</h1><p class="note">${continuationText}</p>
