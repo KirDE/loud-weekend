@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -113,9 +113,9 @@ async function fixture(t: TestContext) {
   });
   const observe = (statement: string, day: string) =>
     prepareFollowOnEdition(
-      db,
+      database,
       { sourceId, editionYear: 2027 },
-      { format: "html", url: pageUrl, body: page(statement), observedAt: `${day}T10:00:00.000Z` },
+      { url: pageUrl, body: page(statement), observedAt: `${day}T10:00:00.000Z` },
     );
   /** The reviews of this festival, oldest first. The importer writes the slug into its evidence only. */
   const reviews = async () => {
@@ -231,14 +231,14 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
       },
     },
   });
-  const calendarKey = (await issueCalendarKey(databaseOf(db), visitor.id))!;
+  const calendarKey = (await issueCalendarKey(database, visitor.id))!;
   const calendar = async () =>
-    (await readCalendarFeed(databaseOf(db), calendarKey))!.replace(/\r\n /g, "");
+    (await readCalendarFeed(database, calendarKey))!.replace(/\r\n /g, "");
   assert.match(await calendar(), /SUMMARY:Sample Festival/);
   const publicLinks = async () =>
     (await sitemap()).flatMap(({ url }) => url.match(`/festivals/${slug}/.*`) ?? []).sort();
   const links = await publicLinks();
-  const sharedPlan = await readSharedPlanFestivals(databaseOf(db), [slug]);
+  const sharedPlan = await readSharedPlanFestivals(database, [slug]);
 
   // After the festival the same page asks for the change.
   await observe(announcement, "2027-07-06");
@@ -331,8 +331,8 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
   assert.match(await calendar(), /^BEGIN:VCALENDAR/);
   assert.doesNotMatch(await calendar(), /VALUE=DATE:2028/, "the announced dates are not published");
   assert.deepEqual(await publicLinks(), links);
-  assert.deepEqual(await readSharedPlanFestivals(databaseOf(db), [slug]), sharedPlan);
-  const catalogue = await readCatalog({ database: databaseOf(db) });
+  assert.deepEqual(await readSharedPlanFestivals(database, [slug]), sharedPlan);
+  const catalogue = await readCatalog({ database });
   const shown = catalogue.festivals.filter((item) => item.slug === slug);
   assert.deepEqual(
     shown.map((item) => item.editionYear),
@@ -406,7 +406,7 @@ test("a person opens a tracked edition by hand if the importer cannot read the p
   assert.equal(await submit(slug), first, "the same name finds the submission that is done");
   const second = await submit(`${slug} 2028`);
   assert.equal(await publish(second, "2027-07-04"), null, "the last day still counts");
-  const link = await linkSubmissionEdition(db, second, slug, admin.id, at("2027-07-05"));
+  const link = await linkSubmissionEdition(database, second, slug, admin.id, at("2027-07-05"));
   assert.equal(link, null, "a link would leave the finished edition current");
   await publish(second, "2027-07-05");
   assert.deepEqual(await states(), ["2027 ARCHIVED", "2028 CURRENT"]);
@@ -470,7 +470,7 @@ test("the review agent finishes a visitor's request for the next year of a known
     { statement = announcement, evidenceUrl = pageUrl, status = 200, request = reference } = {},
   ) =>
     prepareRequestedEdition(
-      db,
+      database,
       request,
       { slug: f.slug, evidenceUrl },
       {
@@ -518,8 +518,8 @@ test("the review agent finishes a visitor's request for the next year of a known
     evidenceUrl: pageUrl,
   };
   assert.deepEqual(
-    await decideFestivalRequest(db, reference, accept, agent.id, new Date("2026-12-21")),
+    await decideFestivalRequest(database, reference, accept, agent.id, new Date("2026-12-21")),
     { status: "completed" },
   );
-  assert.deepEqual(await readOpenRequests(db, { reference }), []);
+  assert.deepEqual(await readOpenRequests(database, { reference }), []);
 });

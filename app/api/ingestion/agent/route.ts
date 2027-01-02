@@ -40,7 +40,9 @@ export async function GET(request: Request) {
   try {
     await recordImportReceiver(database, params.get("receiver"));
     const visitorRequest = event.kind === "festivalRequest";
-    const state = await (visitorRequest ? verifyFestivalRequest : verifyDispatchEvent)(db, event);
+    const state = await (visitorRequest
+      ? verifyFestivalRequest(database, event)
+      : verifyDispatchEvent(db, event));
     return reply({
       ...state,
       // An older receiver has instructions of its own and sends no runbook.

@@ -1,8 +1,11 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import { or } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
-import { hiddenEditionWhere } from "../catalog/new-edition.ts";
-import { publicEditionWhere } from "../catalog/season-attendance.ts";
+import { isHiddenEdition } from "../catalog/new-edition.ts";
+import { isPublicEdition } from "../catalog/season-attendance.ts";
+import type { Database, DatabaseReader } from "../database.ts";
 import {
+  lockSubmission,
   readSubmissionEditionLink,
   readyToOpen,
   submissionEditionLinked,
@@ -50,26 +53,24 @@ export const requestDecision = z.discriminatedUnion("decision", [
 ]);
 type Decision = Exclude<z.infer<typeof requestDecision>, { decision: "prepareEdition" }>;
 
-const withAudit = {
-  audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
-} satisfies Prisma.FestivalSubmissionInclude;
-
 /** What the visitor sent, and the festivals of the catalogue that can be meant. */
-export async function readFestivalRequest(db: PrismaClient, reference: string) {
-  const request = await db.festivalSubmission.findUnique({
-    where: { publicReference: reference },
-    include: withAudit,
-  });
+export async function readFestivalRequest(database: Database, reference: string) {
+  const { FestivalEdition, FestivalSubmission } = database.orm.public;
+  const request = await FestivalSubmission.where({ publicReference: reference })
+    .include("audit", (audit) =>
+      audit.orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()]),
+    )
+    .first();
   if (!request) return null;
   const { name, editionYear, officialUrl, notes, submittedAt } = request;
-  const catalogue = await db.$transaction(readCatalogueFestivals);
+  const catalogue = await database.transaction(readCatalogueFestivals);
   const same = catalogue.filter(sameFestival([name], officialUrl));
-  const editions = await db.festivalEdition.findMany({
-    where: { festivalId: { in: same.map(({ id }) => id) }, ...publicEditionWhere },
-    select: { festivalId: true, year: true },
-    orderBy: { year: "asc" },
-  });
-  const [open] = await readOpenRequests(db, { reference });
+  const editions = await FestivalEdition.where((row) => row.festivalId.in(same.map(({ id }) => id)))
+    .where(isPublicEdition)
+    .orderBy((row) => row.year.asc())
+    .select("festivalId", "year")
+    .all();
+  const [open] = await readOpenRequests(database, { reference });
   return {
     reference,
     status: request.status,
@@ -90,60 +91,51 @@ export async function readFestivalRequest(db: PrismaClient, reference: string) {
 }
 
 /** Link the request to an edition of the catalogue, also if the visitor gave another address. */
-async function findEdition(tx: Prisma.TransactionClient, slug: string, year: number, now: Date) {
-  const edition = await tx.festivalEdition.findFirst({
-    where: { festival: { slug }, year, OR: [publicEditionWhere, hiddenEditionWhere] },
-    select: {
-      id: true,
-      year: true,
-      recordState: true,
-      festival: {
-        select: {
-          editions: {
-            where: { recordState: "CURRENT" },
-            select: { year: true, endDate: true },
-          },
-        },
-      },
-    },
-  });
+async function findEdition(tx: DatabaseReader, slug: string, year: number, now: Date) {
+  const edition = await tx.orm.public.FestivalEdition.where({ year })
+    .where((row) => row.festival.some({ slug }))
+    .where((row) => or(isPublicEdition(row), isHiddenEdition(row)))
+    .select("id", "year", "recordState")
+    .include("festival", (festival) =>
+      festival
+        .select("id")
+        .include("editions", (editions) =>
+          editions.where({ recordState: "CURRENT" }).select("year", "endDate"),
+        ),
+    )
+    .first();
   if (!edition) return { refused: "editionMissing" as const };
   // A link would close the request and leave the finished edition current.
-  if (edition.festival.editions.some((current) => readyToOpen(edition, current, now)))
+  if (edition.festival!.editions.some((current) => readyToOpen(edition, current, now)))
     return { refused: "followOnReady" as const };
   return { link: { editionId: edition.id, slug, year } };
 }
 
 /** Store the decision of the agent or an administrator together with its reason and evidence. */
 export async function decideFestivalRequest(
-  db: PrismaClient,
+  database: Database,
   reference: string,
   decision: Decision,
   actorId: string,
   now = new Date(),
 ) {
   const refuse = (cause: string) => ({ status: "refused" as const, reason: cause });
-  return db.$transaction(async (tx) => {
-    const [locked] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "FestivalSubmission" WHERE "publicReference" = ${reference} FOR UPDATE
-    `;
-    if (!locked) return null;
-    const request = await tx.festivalSubmission.findUniqueOrThrow({
-      where: { id: locked.id },
-      include: withAudit,
-    });
+  return database.transaction(async (tx) => {
+    const request = await lockSubmission(tx, reference);
+    if (!request) return null;
+    const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
     const linked = readSubmissionEditionLink(request.audit);
-    const decided = (status: "APPROVED" | "REJECTED", detail: Prisma.InputJsonObject) =>
-      tx.festivalSubmission.update({
-        where: { id: request.id },
-        data: {
-          status,
-          reviewedAt: now,
-          reviewedById: actorId,
-          reviewNote: decision.reason,
-          audit: { create: { action: status, actorId, detail } },
-        },
+    const record = (action: string, detail: JsonValue) =>
+      FestivalSubmissionAudit.create({ submissionId: request.id, actorId, action, detail });
+    const decided = async (status: "APPROVED" | "REJECTED", detail: JsonValue) => {
+      await FestivalSubmission.where({ id: request.id }).updateAll({
+        status,
+        reviewedAt: now,
+        reviewedById: actorId,
+        reviewNote: decision.reason,
       });
+      await record(status, detail);
+    };
 
     if (decision.decision === "decline") {
       if (request.status === "REJECTED") return { status: "unchanged" as const };
@@ -167,15 +159,7 @@ export async function decideFestivalRequest(
     }
     if (request.status === "PENDING") await decided("APPROVED", evidence);
     else if (!link) return { status: "unchanged" as const };
-    if (link)
-      await tx.festivalSubmissionAudit.create({
-        data: {
-          submissionId: request.id,
-          actorId,
-          action: submissionEditionLinked,
-          detail: { ...link, ...evidence },
-        },
-      });
+    if (link) await record(submissionEditionLinked, { ...link, ...evidence });
     return { status: "completed" as const };
   });
 }

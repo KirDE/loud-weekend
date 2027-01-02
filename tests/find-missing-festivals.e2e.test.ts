@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -185,7 +185,7 @@ test("every festival has one outcome, and only the new one waits in the queue", 
 
   const dry = await search(festivals, { pages, maxPages: 3, dryRun: true });
   assert.equal(await storedState(), null);
-  assert.equal(await readLastFestivalSearch(databaseOf(db)), null);
+  assert.equal(await readLastFestivalSearch(database), null);
   assert.equal((await suggested()).length, 0);
   const real = await search(festivals, { pages, maxPages: 3 });
   for (const { counts, results, read } of [dry, real]) {
@@ -194,7 +194,7 @@ test("every festival has one outcome, and only the new one waits in the queue", 
       assert.equal(results.find((result) => result.name === name)?.outcome, outcome);
     assert.deepEqual(read, ["fresh", "silent", "closed"], "the largest festival comes first");
   }
-  assert.deepEqual((await readLastFestivalSearch(databaseOf(db)))?.counts, real.counts);
+  assert.deepEqual((await readLastFestivalSearch(database))?.counts, real.counts);
 
   const [submission, ...others] = await suggested();
   assert.equal(others.length, 0);
@@ -394,7 +394,9 @@ test("an entry that arrives during the search is not stored twice", async (t) =>
       sourceUrl: "https://www.wikidata.org/wiki/Q1",
     });
   const parallel = await Promise.all(
-    [2031, 2032].map((year) => storeFestivalSuggestion(db, lease, suggestion("parallel", year))),
+    [2031, 2032].map((year) =>
+      storeFestivalSuggestion(database, lease, suggestion("parallel", year)),
+    ),
   );
   assert.deepEqual(parallel.map(({ state }) => state).sort(), ["new", "waiting"]);
 
@@ -403,7 +405,7 @@ test("an entry that arrives during the search is not stored twice", async (t) =>
   const officialUrl = site("port").replace(".test/", ".test:8443/");
   const fingerprint = submissionFingerprint(nameOf("port"), 2031, officialUrl);
   await db.festivalSubmission.update({ where: { id }, data: { officialUrl, fingerprint } });
-  assert.deepEqual(await storeFestivalSuggestion(db, lease, suggestion("port", 2031)), {
+  assert.deepEqual(await storeFestivalSuggestion(database, lease, suggestion("port", 2031)), {
     state: "rejected",
     match: publicReference,
   });

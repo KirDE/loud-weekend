@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { hiddenEditionField } from "./catalog/new-edition.ts";
 import { countryList, ownCountryNames, shortCountryNames } from "./country-names.ts";
+import type { Database, DatabaseReader } from "./database.ts";
 import { isOnOfficialSite } from "./official-site.ts";
 import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition.ts";
 import {
+  lockSubmission,
   readSubmissionEditionLink,
   sameOfficialSite,
   submissionEditionLinked,
@@ -92,14 +93,18 @@ export function sameFestival(names: string[], officialUrl: string, { wholeDomain
  * Serialize duplicate detection and creation across independent submissions,
  * including different proposed slugs for the same name or website.
  */
-export const lockNewFestivals = (tx: Prisma.TransactionClient) =>
-  tx.$executeRaw`SELECT pg_advisory_xact_lock(428, 427)`;
+export const lockNewFestivals = (tx: DatabaseReader) =>
+  tx.execute(tx.raw.sql`SELECT pg_advisory_xact_lock(428, 427)`.affectedCount().build());
 
 /** The festivals of the catalogue with all their names, also those under which they were submitted. */
-export async function readCatalogueFestivals(tx: Prisma.TransactionClient) {
-  const catalogue = await tx.festival.findMany({
-    select: { id: true, slug: true, name: true, countryCode: true, officialUrl: true },
-  });
+export async function readCatalogueFestivals(tx: DatabaseReader) {
+  const catalogue = await tx.orm.public.Festival.select(
+    "id",
+    "slug",
+    "name",
+    "countryCode",
+    "officialUrl",
+  ).all();
   const submitted = await submittedNames(tx);
   return catalogue.map((festival) => ({
     ...festival,
@@ -108,12 +113,16 @@ export async function readCatalogueFestivals(tx: Prisma.TransactionClient) {
 }
 
 /** Names under which festivals of the catalogue were submitted, by slug. */
-async function submittedNames(tx: Prisma.TransactionClient) {
+async function submittedNames(tx: DatabaseReader) {
   const names = new Map<string, string[]>();
-  const submissions = await tx.festivalSubmission.findMany({
-    where: { audit: { some: { action: submissionEditionLinked } } },
-    select: { name: true, audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-  });
+  const submissions = await tx.orm.public.FestivalSubmission.where((submission) =>
+    submission.audit.some({ action: submissionEditionLinked }),
+  )
+    .select("name")
+    .include("audit", (audit) =>
+      audit.orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()]),
+    )
+    .all();
   for (const { name, audit } of submissions) {
     const slug = readSubmissionEditionLink(audit)?.slug;
     if (slug)
@@ -131,7 +140,7 @@ async function submittedNames(tx: Prisma.TransactionClient) {
  * compares a hidden festival with the catalogue before it becomes public, so there the whole domain counts.
  */
 export async function checkNewFestival(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   submission: { officialUrl: string; editionYear: number },
   evidence: z.infer<typeof newFestivalEvidence>,
   { hidden = false } = {},
@@ -170,22 +179,16 @@ export async function checkNewFestival(
 }
 
 export async function reviewNewFestival(
-  db: PrismaClient,
+  database: Database,
   reference: string,
   input: z.infer<typeof newFestivalAction>,
   actorId: string,
   { hidden = false } = {},
 ) {
-  return db.$transaction(async (tx) => {
-    const [locked] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "FestivalSubmission" WHERE "publicReference" = ${reference} FOR UPDATE
-    `;
-    if (!locked) return null;
-    const submission = await tx.festivalSubmission.findUniqueOrThrow({
-      where: { id: locked.id },
-      include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-    });
-    if (submission.status !== "APPROVED") return null;
+  return database.transaction(async (tx) => {
+    const submission = await lockSubmission(tx, reference);
+    if (submission?.status !== "APPROVED") return null;
+    const { EditionProvenance, Festival, FestivalEdition, FestivalSubmissionAudit } = tx.orm.public;
     const linked = readSubmissionEditionLink(submission.audit);
     if (linked) {
       const detail = submission.audit.find(
@@ -212,9 +215,11 @@ export async function reviewNewFestival(
       const { action: _action, ...detail } = input;
       const { id: _id, checkedAt: _checkedAt, ...stored } = draft ?? {};
       if (draft && isDeepStrictEqual(stored, detail)) return { state: "staged" as const, draft };
-      const entry = await tx.festivalSubmissionAudit.create({
-        data: { submissionId: submission.id, actorId, action: stagedAction, detail },
-        select: { id: true, createdAt: true },
+      const entry = await FestivalSubmissionAudit.select("id", "createdAt").create({
+        submissionId: submission.id,
+        actorId,
+        action: stagedAction,
+        detail,
       });
       return {
         state: "staged" as const,
@@ -237,55 +242,50 @@ export async function reviewNewFestival(
         existing.officialUrl !== officialUrl
       )
         return null;
-      const edition = await tx.festivalEdition.findUnique({
-        where: { festivalId_year: { festivalId: existing.id, year: submission.editionYear } },
-        select: { id: true },
-      });
+      const edition = await FestivalEdition.where({
+        festivalId: existing.id,
+        year: submission.editionYear,
+      })
+        .select("id")
+        .first();
       if (!edition) return null;
       editionId = edition.id;
     } else {
       const checkedAt = new Date(draft.checkedAt);
-      const festival = await tx.festival.create({
-        data: {
-          slug,
-          name,
-          country,
-          countryCode,
-          city,
-          officialUrl,
-          genres: [],
-          editions: {
-            create: {
-              year: submission.editionYear,
-              recordState: "TRACKING",
-              status: "TBA",
-              ticketStatus: "UNKNOWN",
-              completeness: "TBA",
-              sourceUpdatedAt: checkedAt,
-              provenance: {
-                create: {
-                  field: hidden ? hiddenEditionField : "edition",
-                  url: evidenceUrl,
-                  checkedAt,
-                  note: "Official festival and edition announcement reviewed.",
-                },
-              },
-            },
-          },
-        },
-        select: { editions: { select: { id: true } } },
+      const festival = await Festival.select("id").create({
+        slug,
+        name,
+        country,
+        countryCode,
+        city,
+        officialUrl,
+        genres: [],
       });
-      editionId = festival.editions[0].id;
+      const edition = await FestivalEdition.select("id").create({
+        festivalId: festival.id,
+        year: submission.editionYear,
+        recordState: "TRACKING",
+        status: "TBA",
+        ticketStatus: "UNKNOWN",
+        completeness: "TBA",
+        sourceUpdatedAt: checkedAt,
+      });
+      await EditionProvenance.create({
+        editionId: edition.id,
+        field: hidden ? hiddenEditionField : "edition",
+        url: evidenceUrl,
+        checkedAt,
+        note: "Official festival and edition announcement reviewed.",
+      });
+      editionId = edition.id;
     }
 
     const link = { editionId, slug, year: submission.editionYear };
-    await tx.festivalSubmissionAudit.create({
-      data: {
-        submissionId: submission.id,
-        actorId,
-        action: submissionEditionLinked,
-        detail: { ...link, newFestivalDraftId: draft.id, createdFestival: !candidates.length },
-      },
+    await FestivalSubmissionAudit.create({
+      submissionId: submission.id,
+      actorId,
+      action: submissionEditionLinked,
+      detail: { ...link, newFestivalDraftId: draft.id, createdFestival: !candidates.length },
     });
     return { state: "linked" as const, link };
   });

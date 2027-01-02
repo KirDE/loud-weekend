@@ -4,6 +4,7 @@ import test, { type TestContext } from "node:test";
 import { GET as agentRoute } from "../app/api/ingestion/agent/route.ts";
 import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { hiddenEditionField } from "../lib/catalog/new-edition.ts";
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import {
   decideFestivalRequest,
@@ -95,14 +96,17 @@ const messages = () => {
 };
 const at = (hours: number) => new Date(start + hours * hour);
 const waitsFor = async (reference: string) =>
-  (await readOpenRequests(db, { reference }))[0]?.step ?? null;
+  (await readOpenRequests(database, { reference }))[0]?.step ?? null;
 
 test("a request reaches the agent without an editor, and comes back until it is decided", async () => {
   const { reference } = await request();
   const { sent, send } = messages();
   const offline = () => Promise.reject(new Error("offline"));
-  assert.deepEqual(await sendFestivalRequests(db, offline, at(1)), { delivered: 0, failed: 1 });
-  assert.deepEqual(await sendFestivalRequests(db, send, at(1)), { delivered: 1, failed: 0 });
+  assert.deepEqual(await sendFestivalRequests(database, offline, at(1)), {
+    delivered: 0,
+    failed: 1,
+  });
+  assert.deepEqual(await sendFestivalRequests(database, send, at(1)), { delivered: 1, failed: 0 });
   const [{ eventId, ...first }] = sent;
   assert.deepEqual(first, { kind: "festivalRequest", reference, step: "decide", round: 1 });
   assert(validDispatchEvent(sent[0]), eventId);
@@ -114,16 +118,16 @@ test("a request reaches the agent without an editor, and comes back until it is 
     [60, 2],
     [75, 3],
   ]) {
-    await sendFestivalRequests(db, send, at(hours));
+    await sendFestivalRequests(database, send, at(hours));
     assert.equal(sent.length, rounds, `after ${hours} hours`);
   }
   assert.equal(new Set(sent.map((event) => event.eventId)).size, 3, "no receipt hides a message");
 
   const decline = { decision: "decline" as const, cause: "editionOver" as const, ...evidence };
-  const decide = () => decideFestivalRequest(db, reference, decline, admin.id);
+  const decide = () => decideFestivalRequest(database, reference, decline, admin.id);
   assert.deepEqual(await decide(), { status: "completed" });
   assert.deepEqual(await decide(), { status: "unchanged" });
-  await sendFestivalRequests(db, send, at(1000));
+  await sendFestivalRequests(database, send, at(1000));
   assert.equal(sent.length, 3);
   const stored = await db.festivalSubmission.findUniqueOrThrow({
     where: { publicReference: reference },
@@ -150,7 +154,7 @@ test("a full form cannot start more than the daily number of messages", async ()
   for (let index = 0; index < 4; index += 1) await request();
   const { sent, send } = messages();
   const later = (hours: number) => at(2000 + hours);
-  await sendFestivalRequests(db, send, later(0));
+  await sendFestivalRequests(database, send, later(0));
   assert.equal(sent.length, 2, "two in one tick");
   await db.festivalSubmissionAudit.createMany({
     data: Array.from({ length: requestMessagesPerDay - 3 }, () => ({
@@ -159,10 +163,10 @@ test("a full form cannot start more than the daily number of messages", async ()
       createdAt: later(0),
     })),
   });
-  await sendFestivalRequests(db, send, later(1));
-  await sendFestivalRequests(db, send, later(2));
+  await sendFestivalRequests(database, send, later(1));
+  await sendFestivalRequests(database, send, later(2));
   assert.equal(sent.length, 3, "one message was left for this day");
-  await sendFestivalRequests(db, send, later(23.9));
+  await sendFestivalRequests(database, send, later(23.9));
   assert.equal(sent.length, 3);
 });
 
@@ -173,7 +177,7 @@ test("the agent sees the words of the visitor apart from the catalogue", async (
     name: `STORED ${run} ${year}`,
     officialUrl: "http://a.example.test/",
   });
-  const seen = await readFestivalRequest(db, other.reference);
+  const seen = await readFestivalRequest(database, other.reference);
   assert.deepEqual(seen?.untrusted, {
     name: other.name,
     editionYear: year,
@@ -184,8 +188,8 @@ test("the agent sees the words of the visitor apart from the catalogue", async (
   assert.deepEqual(seen?.sameFestivals, [
     { slug: known.slug, name: known.name, officialUrl: known.officialUrl, publicYears: [year] },
   ]);
-  assert.deepEqual((await readFestivalRequest(db, reference))?.sameFestivals, []);
-  assert.equal(await readFestivalRequest(db, "unknown"), null);
+  assert.deepEqual((await readFestivalRequest(database, reference))?.sameFestivals, []);
+  assert.equal(await readFestivalRequest(database, "unknown"), null);
 });
 
 test("an accepted festival of the catalogue closes the request, whatever its address", async () => {
@@ -193,7 +197,7 @@ test("an accepted festival of the catalogue closes the request, whatever its add
   const { slug, editionId } = await festival(run, "CURRENT");
   const accept = (name?: string) =>
     decideFestivalRequest(
-      db,
+      database,
       reference,
       { decision: "accept", ...evidence, ...(name && { slug: name }) },
       admin.id,
@@ -205,19 +209,19 @@ test("an accepted festival of the catalogue closes the request, whatever its add
   assert.deepEqual(await accept(slug), { status: "unchanged" });
   assert.deepEqual(await accept("another-festival"), refused("alreadyLinked"));
   assert.equal(await waitsFor(reference), null);
-  const seen = await readFestivalRequest(db, reference);
+  const seen = await readFestivalRequest(database, reference);
   assert.deepEqual(seen?.link, { editionId, slug, year });
   const decline = { decision: "decline" as const, cause: "outOfScope" as const, ...evidence };
   assert.deepEqual(
-    await decideFestivalRequest(db, reference, decline, admin.id),
+    await decideFestivalRequest(database, reference, decline, admin.id),
     refused("alreadyLinked"),
   );
 
   const declined = await request();
-  await decideFestivalRequest(db, declined.reference, decline, admin.id);
+  await decideFestivalRequest(database, declined.reference, decline, admin.id);
   assert.deepEqual(
     await decideFestivalRequest(
-      db,
+      database,
       declined.reference,
       { decision: "accept", ...evidence },
       admin.id,
@@ -229,13 +233,13 @@ test("an accepted festival of the catalogue closes the request, whatever its add
 test("an accepted new festival stays open until an active recipe is about to publish it", async () => {
   const { run, reference } = await request();
   const accept = { decision: "accept" as const, ...evidence };
-  await decideFestivalRequest(db, reference, accept, admin.id);
+  await decideFestivalRequest(database, reference, accept, admin.id);
   const { sent, send } = messages();
-  await sendFestivalRequests(db, send, at(4000));
+  await sendFestivalRequests(database, send, at(4000));
   assert.deepEqual([sent[0].reference, sent[0].step, sent[0].round], [reference, "finish", 1]);
 
   const { slug, editionId } = await festival(run, "TRACKING", hiddenEditionField);
-  await decideFestivalRequest(db, reference, { ...accept, slug }, admin.id);
+  await decideFestivalRequest(database, reference, { ...accept, slug }, admin.id);
   assert.equal(await waitsFor(reference), "finish", "the onboarding stopped before the recipe");
   const source = await db.festivalSource.create({
     data: {
@@ -267,7 +271,7 @@ test("suggestions of the search and entries of an administrator send no message"
         audit: { create: { action: "SUBMITTED", detail: { source } } },
       },
     });
-  assert.deepEqual(await sendFestivalRequests(db, () => assert.fail(), at(5000)), {
+  assert.deepEqual(await sendFestivalRequests(database, () => assert.fail(), at(5000)), {
     delivered: 0,
     failed: 0,
   });
@@ -287,7 +291,7 @@ test("the receiver gets instructions for an open request only, without the words
   const headers = useAgentSecret(t);
   const { reference, name, notes } = await request();
   const { sent, send } = messages();
-  await sendFestivalRequests(db, send, at(6000));
+  await sendFestivalRequests(database, send, at(6000));
   const ask = async (event: FestivalRequestEvent) => {
     const url = new URL(
       "https://example.test/api/ingestion/agent/?mode=event&receiver=3&runbook=/run.md",
@@ -306,7 +310,7 @@ test("the receiver gets instructions for an open request only, without the words
     "the identifier covers the round",
   );
   const decline = { decision: "decline" as const, cause: "noFestival" as const, ...evidence };
-  await decideFestivalRequest(db, reference, decline, admin.id);
+  await decideFestivalRequest(database, reference, decline, admin.id);
   assert.deepEqual(await ask(sent[0]), obsolete);
 });
 

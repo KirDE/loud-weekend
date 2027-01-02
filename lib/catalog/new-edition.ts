@@ -26,12 +26,11 @@ export const importedEditionWhere = {
 } satisfies Prisma.FestivalEditionWhereInput;
 
 /** The same rule for raw queries. The argument is the alias of "FestivalEdition". */
-export const importedEditionSql = (alias: string) => {
-  const edition = Prisma.raw(alias);
-  return Prisma.sql`(${edition}."recordState" = 'CURRENT' OR ${edition}."recordState" = 'TRACKING'
+export const importedEditionText = (edition: string) =>
+  `(${edition}."recordState" = 'CURRENT' OR ${edition}."recordState" = 'TRACKING'
     AND EXISTS (SELECT 1 FROM "EditionProvenance" evidence
-      WHERE evidence."editionId" = ${edition}.id AND evidence.field = ${hiddenEditionField}))`;
-};
+      WHERE evidence."editionId" = ${edition}.id AND evidence.field = '${hiddenEditionField}'))`;
+export const importedEditionSql = (alias: string) => Prisma.raw(importedEditionText(alias));
 
 /** The first published observation makes a hidden edition the current one, together with its facts. */
 export async function openHiddenEdition(tx: Prisma.TransactionClient, id: string) {

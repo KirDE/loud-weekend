@@ -64,8 +64,10 @@ export async function findMissingFestivals({
   const checks = Object.fromEntries(
     Object.entries(earlier ?? {}).filter(([, check]) => isRecent(check)),
   );
-  const known = await readKnownFestivals(db);
-  let places = maxWaiting - (await countWaitingSuggestions(db));
+  const { databaseOf } = await import("../lib/database.ts");
+  const database = databaseOf(db);
+  const known = await readKnownFestivals(database);
+  let places = maxWaiting - (await countWaitingSuggestions(database));
   let pages = maxPages;
   const deadline = Date.now() + longestRunMs;
 
@@ -108,7 +110,7 @@ export async function findMissingFestivals({
     // Facts that do not fit into a suggestion must not stop the search for the other festivals.
     if (!suggestion) return withoutSuggestion("unreadable");
     const { state, match } = lease
-      ? await storeFestivalSuggestion(db, lease, suggestion)
+      ? await storeFestivalSuggestion(database, lease, suggestion)
       : { state: "new" as const, match: sourceUrl };
     if (state === "new") places--;
     // The open data can have a second entry for the same festival.

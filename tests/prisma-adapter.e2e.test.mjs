@@ -110,6 +110,20 @@ test("every form of a write conflict between parallel transactions is recognized
     assert.equal(isPrismaSerializationConflict(second.reason), true);
   });
 
+  await t.test("at commit in Prisma 8", async () => {
+    const [first, second] = await addInParallel("commit-8", (add) =>
+      databaseOf(db).transaction(({ orm }) => {
+        const { OperationalState } = orm.public;
+        const count = () => OperationalState.aggregate((states) => ({ all: states.count() }));
+        return add({
+          operationalState: { count, create: ({ data }) => OperationalState.create(data) },
+        });
+      }, serializable),
+    );
+    assert.equal(first.status, "fulfilled");
+    assert.equal(isPrismaSerializationConflict(second.reason), true, second.reason);
+  });
+
   const updateStaleRow = (update) =>
     db.$transaction(async (tx) => {
       await tx.operationalState.findUniqueOrThrow({ where: { key: a } });
@@ -127,6 +141,18 @@ test("every form of a write conflict between parallel transactions is recognized
         return isPrismaSerializationConflict(error);
       }),
     );
+
+  await t.test("in a statement of Prisma 8", () =>
+    assert.rejects(
+      databaseOf(db).transaction(async ({ orm }) => {
+        const state = orm.public.OperationalState.where({ key: a });
+        await state.first();
+        await db.operationalState.update({ where: { key: a }, data: { payload: {} } });
+        await state.updateAll({ payload: {} });
+      }, serializable),
+      (error) => isPrismaSerializationConflict(error),
+    ),
+  );
 
   await t.test("as a deadlock", async () => {
     const firstLocked = meeting();

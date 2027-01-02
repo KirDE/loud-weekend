@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
 import { and, or } from "@prisma/orm-postgres/orm-client";
 import type { DatabaseReader, Fields } from "../database.ts";
 import { seasonAttendanceKey } from "../planner-storage.ts";
@@ -19,24 +18,13 @@ export function storedSeasonAttendance(value: unknown) {
 }
 
 /** The editions whose announced acts have an artist page. */
-export const artistEditionWhere = {
-  OR: [{ recordState: "ARCHIVED", snapshotAt: { not: null } }, { recordState: "CURRENT" }],
-} satisfies Prisma.FestivalEditionWhereInput;
-
-/** The editions that the public season and edition pages can show. */
-export const publicEditionWhere = {
-  OR: [
-    ...artistEditionWhere.OR,
-    { recordState: "TRACKING", provenance: { some: { field: "edition" } } },
-  ],
-} satisfies Prisma.FestivalEditionWhereInput;
-
-/** The same rules for Prisma 8. The others go with their last reader (#1524). */
 export const isArtistEdition = (edition: Fields<"FestivalEdition">) =>
   or(
     and(edition.recordState.eq("ARCHIVED"), edition.snapshotAt.isNotNull()),
     edition.recordState.eq("CURRENT"),
   );
+
+/** The editions that the public season and edition pages can show. */
 export const isPublicEdition = (edition: Fields<"FestivalEdition">) =>
   or(
     isArtistEdition(edition),

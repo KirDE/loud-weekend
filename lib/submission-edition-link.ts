@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "./database.ts";
 import { isOnOfficialSite } from "./official-site.ts";
 
 export const submissionEditionLinked = "EDITION_LINKED";
@@ -30,11 +30,11 @@ export function sameOfficialSite(submitted: string, canonical: string) {
   });
 }
 
-type Edition = { year: number; recordState: string; endDate: Date | null };
+type Edition = { year: number; recordState: string; endDate: Date | string | null };
 
 /** The last day still counts. An edition without dates is over when its year has ended. */
 export function editionOver({ year, endDate }: Omit<Edition, "recordState">, now: Date) {
-  const lastDay = endDate ?? new Date(Date.UTC(year, 11, 31));
+  const lastDay = new Date(endDate ?? Date.UTC(year, 11, 31));
   return lastDay.toISOString().slice(0, 10) < now.toISOString().slice(0, 10);
 }
 
@@ -45,68 +45,57 @@ export const readyToOpen = (
   now: Date,
 ) => tracked.recordState === "TRACKING" && tracked.year > current.year && editionOver(current, now);
 
+/** The submission with its audit in order. A second review of it waits until this transaction ends. */
+export async function lockSubmission(tx: DatabaseReader, reference: string) {
+  const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
+  const submission = await FestivalSubmission.where({ publicReference: reference })
+    .forUpdate()
+    .first();
+  if (!submission) return null;
+  const audit = await FestivalSubmissionAudit.where({ submissionId: submission.id })
+    .orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()])
+    .all();
+  return { ...submission, audit };
+}
+
 export async function linkSubmissionEdition(
-  database: PrismaClient,
+  database: Database,
   reference: string,
   slug: string,
   reviewerId: string,
   now = new Date(),
 ) {
-  return database.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "FestivalSubmission" WHERE "publicReference" = ${reference} FOR UPDATE
-    `;
-    if (!locked[0]) return null;
-    const submission = await tx.festivalSubmission.findUniqueOrThrow({
-      where: { id: locked[0].id },
-      include: {
-        audit: {
-          where: { action: submissionEditionLinked },
-          select: { action: true, detail: true },
-        },
-      },
-    });
-    if (submission.status !== "APPROVED") return null;
+  return database.transaction(async (tx) => {
+    const submission = await lockSubmission(tx, reference);
+    if (submission?.status !== "APPROVED") return null;
     const existing = readSubmissionEditionLink(submission.audit);
     if (existing) return existing.slug === slug ? existing : null;
 
-    const edition = await tx.festivalEdition.findFirst({
-      where: { festival: { slug }, year: submission.editionYear },
-      select: {
-        id: true,
-        year: true,
-        recordState: true,
-        festival: {
-          select: {
-            officialUrl: true,
-            slug: true,
-            editions: {
-              where: { recordState: "CURRENT" },
-              select: { year: true, endDate: true },
-            },
-          },
-        },
-      },
-    });
+    const edition = await tx.orm.public.FestivalEdition.where({ year: submission.editionYear })
+      .where((row) => row.festival.some({ slug }))
+      .select("id", "year", "recordState")
+      .include("festival", (festival) =>
+        festival
+          .select("officialUrl")
+          .include("editions", (editions) =>
+            editions.where({ recordState: "CURRENT" }).select("year", "endDate"),
+          ),
+      )
+      .first();
+    const festival = edition?.festival;
     if (
-      !edition ||
-      !sameOfficialSite(submission.officialUrl, edition.festival.officialUrl) ||
+      !festival ||
+      !sameOfficialSite(submission.officialUrl, festival.officialUrl) ||
       // A link closes the submission and would leave the finished edition current.
-      edition.festival.editions.some((current) => readyToOpen(edition, current, now))
+      festival.editions.some((current) => readyToOpen(edition, current, now))
     )
       return null;
-    const link: SubmissionEditionLink = {
-      editionId: edition.id,
-      slug: edition.festival.slug,
-      year: edition.year,
-    };
-    await tx.festivalSubmissionAudit.create({
-      data: {
-        submissionId: submission.id,
-        actorId: reviewerId,
-        action: submissionEditionLinked,
-        detail: link,
-      },
+    const link: SubmissionEditionLink = { editionId: edition.id, slug, year: edition.year };
+    await tx.orm.public.FestivalSubmissionAudit.create({
+      submissionId: submission.id,
+      actorId: reviewerId,
+      action: submissionEditionLinked,
+      detail: link,
     });
     return link;
   });

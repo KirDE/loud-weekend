@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import { readOfficialPage } from "../festival-suggestions/official-page.ts";
 import { prepareFollowOnEdition } from "../ingestion/follow-on-preparation.ts";
 import { requestPublic } from "../public-request.ts";
@@ -12,27 +12,26 @@ const refuse = (reason: string) => ({ status: "refused" as const, reason });
  * reads the page itself, so the evidence has the same origin as that of a regular check.
  */
 export async function prepareRequestedEdition(
-  db: PrismaClient,
+  database: Database,
   reference: string,
   { slug, evidenceUrl }: { slug: string; evidenceUrl: string },
   { request = requestPublic, now = new Date() } = {},
 ) {
-  const asked = await db.festivalSubmission.findUnique({
-    where: { publicReference: reference },
-    select: { status: true, editionYear: true },
-  });
+  const { Festival, FestivalSubmission } = database.orm.public;
+  const asked = await FestivalSubmission.where({ publicReference: reference })
+    .select("status", "editionYear")
+    .first();
   if (!asked) return null;
   if (asked.status === "REJECTED") return refuse("alreadyDeclined");
-  const festival = await db.festival.findUnique({
-    where: { slug },
-    select: {
-      officialUrl: true,
-      editions: {
-        where: { recordState: "CURRENT", year: asked.editionYear - 1 },
-        select: { year: true, sources: { select: { id: true }, take: 1 } },
-      },
-    },
-  });
+  const festival = await Festival.where({ slug })
+    .select("officialUrl")
+    .include("editions", (editions) =>
+      editions
+        .where({ recordState: "CURRENT", year: asked.editionYear - 1 })
+        .select("year")
+        .include("sources", (sources) => sources.select("id").limit(1)),
+    )
+    .first();
   const [current] = festival?.editions ?? [];
   const [source] = current?.sources ?? [];
   if (!festival || !source) return refuse("notNextEdition");
@@ -40,9 +39,9 @@ export async function prepareRequestedEdition(
   const page = await readOfficialPage(evidenceUrl, festival.officialUrl, request);
   if (!page) return refuse("pageUnavailable");
   const review = await prepareFollowOnEdition(
-    db,
+    database,
     { sourceId: source.id, editionYear: current.year },
-    { ...page, format: "html", observedAt: now.toISOString() },
+    { ...page, observedAt: now.toISOString() },
     { renew: true },
   );
   if (!review) return refuse("editionNotAnnounced");
