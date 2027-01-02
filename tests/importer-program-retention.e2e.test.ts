@@ -36,7 +36,7 @@ const secondsPerDay = 86400;
 const weeklyCadence = 7 * secondsPerDay;
 
 async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
-  const key = randomUUID();
+  const key = randomUUID().replaceAll("-", "");
   const origin = `https://retention-${key}.example.test`;
   const url = origin + "/";
   const admin = await db.user.create({ data: { email: key + "@example.test", role: "ADMIN" } });

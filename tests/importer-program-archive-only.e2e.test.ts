@@ -74,7 +74,7 @@ async function fixture(
   entryMaxBytes?: number,
   entryFetchPath?: string,
 ) {
-  const slug = "native-archive-" + randomUUID();
+  const slug = "native-archive-" + randomUUID().replaceAll("-", "");
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
   const physicalPath = entryFetchPath ?? (entryMaxBytes ? undefined : "/language/");

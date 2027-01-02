@@ -16,7 +16,7 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
 
 async function fixture(t: TestContext, city: string | null) {
-  const slug = "candidate-city-" + randomUUID();
+  const slug = "candidate-city-" + randomUUID().replaceAll("-", "");
   const sourceUrl = "https://" + slug + ".example.test/";
   const festival = await db.festival.create({
     data: {

@@ -70,7 +70,7 @@ type Pair = Partial<ReturnType<typeof pair>>;
 
 async function sourceFixture(t: TestContext) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const slug = "comparison-" + randomUUID();
+  const slug = "comparison-" + randomUUID().replaceAll("-", "");
   const origin = `https://${slug}.example.test`;
   const url = origin + "/";
   const email = slug + "@example.test";

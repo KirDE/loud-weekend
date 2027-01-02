@@ -99,7 +99,7 @@ const inSerializable = { isolationLevel: Prisma.TransactionIsolationLevel.Serial
 
 /** A source of a dated edition with one announced act, and a program that reads its line-up links. */
 async function createFixture(name: string) {
-  const key = `${name}-${randomUUID()}`;
+  const key = `${name}-${randomUUID().replaceAll("-", "")}`;
   const slug = `recipe-draft-${key}`;
   const origin = `https://${slug}.example.test`;
   const url = origin + "/edition";

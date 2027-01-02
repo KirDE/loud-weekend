@@ -135,7 +135,7 @@ function sequence(slug: string, origin: string) {
 
 async function sourceFixture(t: TestContext) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const slug = "sequence-" + randomUUID();
+  const slug = "sequence-" + randomUUID().replaceAll("-", "");
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
   const festival = await db.festival.create({
