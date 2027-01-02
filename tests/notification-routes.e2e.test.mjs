@@ -475,19 +475,20 @@ for (const [name, path, method, body] of [
   });
 
 test("a sign-out ends push in this browser only, and never for another account", async () => {
-  const { client, here, elsewhere, chat, stored } = await accountWithBrowsers();
+  const { client, email, here, elsewhere, chat, stored } = await accountWithBrowsers();
   const neighbor = await verified("neighbor");
   const neighbors = browser(neighbor.user.id);
   await enroll(neighbor.client, neighbors);
-  const cookies = new Map(client.cookies);
-  const signOut = (body) => client.json("/api/auth/logout", "POST", body);
-  assert.equal((await signOut({ pushEndpoint: neighbors })).status, 204);
-  assert.equal((await client.json("/api/auth/me")).status, 401);
+  const signOut = async (pushEndpoint) => {
+    assert.equal((await client.json("/api/auth/logout", "POST", { pushEndpoint })).status, 204);
+    assert.equal((await client.json("/api/auth/me")).status, 401);
+  };
+  await signOut(neighbors);
   assert.deepEqual(await stored(), [chat, here, elsewhere]);
+  await client.json("/api/auth/login", "POST", { email, password });
+  await signOut(here);
+  assert.deepEqual(await stored(), [chat, elsewhere]);
   assert.deepEqual(await endpoints({ userId: neighbor.user.id }), [neighbors]);
-  client.cookies = cookies;
-  assert.equal((await signOut({ pushEndpoint: here })).status, 204);
-  assert.equal((await client.json("/api/auth/me")).status, 401);
 });
 
 test("a sign-out everywhere from a browser without push ends push in all browsers", async () => {
