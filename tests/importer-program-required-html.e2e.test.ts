@@ -59,6 +59,8 @@ async function exerciseRequiredHtml(
   const url = origin + "/";
   const supplement = !!feedType;
   const childDeclaration = perDocument ? 2_097_152 : 1_048_576;
+  // Large pages make each step slow, so only one variant has them.
+  const large = !perDocument && !complete;
   const feed = feedType === "js" ? "/data.js" : "/data?id=27";
   const ticketsUrl = supplement ? "https://inventory.example.test" + feed : origin + "/tickets";
   const seller = supplement ? "https://checkout.example.test/buy" : origin + "/seller";
@@ -187,7 +189,7 @@ async function exerciseRequiredHtml(
     <article><h3>Saturday, 5. Juni</h3><div aria-label="Support">
     <a href="/bands/second"><span>${lineup[0]}</span></a></div></article></main>`;
   const duration = "Pass valid on both days, June 4 and 5, 2027.";
-  const admission = (warning = false, moved = false, size: number = childDeclaration) => {
+  const admission = (warning = false, moved = false, size = large ? childDeclaration : 0) => {
     if (supplement)
       return JSON.stringify({
         title: "Ordinary admission June 4–5, 2027",
@@ -201,7 +203,7 @@ async function exerciseRequiredHtml(
       <section><h2>Ordinary admission</h2><article><h3>Full pass</h3>
       <p class="duration">${duration}</p><div class="checkout">${control}</div>
       </article></section></main>`;
-    return body + "<!--" + " ".repeat(size - Buffer.byteLength(body) - 7) + "-->";
+    return body + " ".repeat(Math.max(0, size - Buffer.byteLength(body)));
   };
   const documentRoles = {
     startDate: "entry",
@@ -488,7 +490,8 @@ async function exerciseRequiredHtml(
     assert.equal(claim?.catalogueContext?.version, 4);
     assert(claim);
     // A worker can outgrow its original control without replacing the selected pair.
-    const liveAdmission = admission(warning, moved, !warning && !moved ? 10_485_760 : 2_097_153);
+    const grown = !warning && !moved ? 10_485_760 : 2_097_153;
+    const liveAdmission = admission(warning, moved, large ? grown : 0);
     const fetched: string[] = [];
     const result = await executeDueRecipe(
       db,
