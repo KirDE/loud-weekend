@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { fingerprint } from "../agent-contract.ts";
@@ -19,7 +20,6 @@ import {
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES } from "./schema.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
-import { within } from "../../transaction-bridge.ts";
 
 export const lineupEventProofSha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 
@@ -29,59 +29,33 @@ export function requireLineupEventOperator(actorId: string) {
 }
 
 /** Verify historical event lineage even after selection rollback or capture-body cleanup. */
-export async function readLineupEventBinding(
-  tx: Prisma.TransactionClient,
-  event: LineupReviewEvent,
-) {
-  const candidate = await tx.ingestionCandidate.findUnique({
-    where: {
-      id: event.candidateId,
-      attempt: {
-        status: "REVIEW",
-        recipeCapture: {
-          sourceId: event.sourceId,
-          pinId: event.attemptId,
-          recordedBy: RECIPE_WORKER_LABEL,
-        },
-      },
-    },
-    select: {
-      sourceYear: true,
-      festivalSlug: true,
-      runId: true,
-      attempt: {
-        select: {
-          requestedUrl: true,
-          festivalSlug: true,
-          runId: true,
-          recipeCapture: {
-            select: {
-              id: true,
-              recordedAt: true,
-              expiresAt: true,
-              manifest: true,
-              manifestSha256: true,
-              draft: { select: { editionId: true, revision: true, binding: true, recipe: true } },
-              pin: {
-                select: {
-                  revision: true,
-                  generation: true,
-                  claimedAt: true,
-                  catalogueContext: true,
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
-  const capture = candidate?.attempt.recipeCapture;
+export async function readLineupEventBinding(tx: DatabaseReader, event: LineupReviewEvent) {
+  const candidate = await tx.orm.public.IngestionCandidate.where({ id: event.candidateId })
+    .where((row) =>
+      row.attempt.some((attempt) =>
+        and(
+          attempt.status.eq("REVIEW"),
+          attempt.recipeCapture.some({
+            sourceId: event.sourceId,
+            pinId: event.attemptId,
+            recordedBy: RECIPE_WORKER_LABEL,
+          }),
+        ),
+      ),
+    )
+    .include("attempt", (attempt) =>
+      attempt.include("recipeCapture", (run) => run.include("draft").include("pin")),
+    )
+    .first();
+  const attempt = candidate?.attempt;
+  const capture = attempt?.recipeCapture;
   if (
     !candidate ||
+    !attempt ||
     !capture?.pin ||
-    candidate.festivalSlug !== candidate.attempt.festivalSlug ||
-    candidate.runId !== candidate.attempt.runId
+    !capture.draft ||
+    candidate.festivalSlug !== attempt.festivalSlug ||
+    candidate.runId !== attempt.runId
   ) {
     return null;
   }
@@ -105,7 +79,7 @@ export async function readLineupEventBinding(
     return null;
   }
   const interval = await readSealedLineupBinding(
-    await within(tx),
+    tx,
     event.sourceId,
     draft,
     pin.generation,
@@ -124,7 +98,7 @@ export async function readLineupEventBinding(
     !baseline.endDate ||
     baseline.year !== candidate.sourceYear ||
     baseline.year !== interval.binding.editionYear ||
-    sourceUrl !== candidate.attempt.requestedUrl ||
+    sourceUrl !== attempt.requestedUrl ||
     document.url !== sourceUrl ||
     document.format !== "html"
   ) {
@@ -231,7 +205,7 @@ const approvalMetadata = z.object({
 });
 
 export async function readLineupEventDecision(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   event: LineupReviewEvent,
   binding: EventBinding,
   approval: Approval,
@@ -244,10 +218,9 @@ export async function readLineupEventDecision(
   ) {
     return null;
   }
-  const audit = await tx.adminAuditEntry.findUnique({
-    where: { id: auditId },
-    select: { metadata: true },
-  });
+  const audit = await tx.orm.public.AdminAuditEntry.where({ id: auditId })
+    .select("metadata")
+    .first();
   const retained = approvalMetadata.safeParse(audit?.metadata);
   if (!retained.success) return null;
   const {
@@ -322,12 +295,12 @@ export async function readLineupEventDecision(
 }
 
 export async function readLineupEventRejection(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   event: LineupReviewEvent,
   { captureId, manifestSha256 }: EventBinding,
 ) {
   const { candidateId, attemptId } = event;
-  const receipt = await readRecipeRejectionReceipt(await within(tx), candidateId);
+  const receipt = await readRecipeRejectionReceipt(tx, candidateId);
   if (receipt.status === "missing") return null;
   if (
     receipt.status !== "recorded" ||
@@ -337,10 +310,10 @@ export async function readLineupEventRejection(
   ) {
     return "invalid";
   }
-  const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
+  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const rejected = matchRecipeRejectionReceipt(candidate, receipt);
   return rejected &&
-    (await matchesRecipeStagingAudit(await within(tx), candidateId, {
+    (await matchesRecipeStagingAudit(tx, candidateId, {
       captureId,
       manifestSha256,
       attemptPinId: attemptId,

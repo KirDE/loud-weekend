@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { artistOrthographyKey } from "../../catalog/artist-orthography.ts";
 import { candidateFactsShape } from "../candidate-facts.ts";
@@ -36,8 +35,7 @@ import {
 import { RecipeReplayError } from "./replay.ts";
 import { inReviewSnapshot } from "./review-preflight.ts";
 import { recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
-import { within } from "../../transaction-bridge.ts";
-import { databaseOf } from "../../database.ts";
+import type { Database, DatabaseReader } from "../../database.ts";
 
 const candidateFacts = z.object({
   ...candidateFactsShape,
@@ -48,7 +46,7 @@ type ProgramRun = Awaited<ReturnType<typeof runPair>>;
 
 /** Compare two stored revisions of one source on the same captures. Reads only. */
 export async function compareRecipeDrafts(
-  db: PrismaClient,
+  database: Database,
   {
     sourceId,
     actorId,
@@ -61,18 +59,18 @@ export async function compareRecipeDrafts(
     input: PreviewCaptures | { mode: "retained"; captureId: string };
   },
 ) {
-  const first = await loadStoredRecipeDraft(databaseOf(db), {
+  const first = await loadStoredRecipeDraft(database, {
     sourceId,
     revision: revisions.before,
   });
-  const second = await loadStoredRecipeDraft(databaseOf(db), {
+  const second = await loadStoredRecipeDraft(database, {
     sourceId,
     revision: revisions.after,
   });
 
   const pages =
     input.mode === "retained"
-      ? await readRetainedCapture(db, sourceId, { id: input.captureId, actorId })
+      ? await readRetainedCapture(database, sourceId, { id: input.captureId, actorId })
       : input;
   const run = (draft: StoredProgramDraft, side: "before" | "after") =>
     pages.mode === "retained"
@@ -88,7 +86,7 @@ export async function compareRecipeDrafts(
         manifestSha256: pages.manifestSha256,
         expiresAt: pages.expiresAt.toISOString(),
       },
-      decision: await planRuns(db, sourceId, pages.captures, before, after),
+      decision: await planRuns(database, sourceId, pages.captures, before, after),
     }),
     before: describeRun(before),
     after: describeRun(after),
@@ -109,12 +107,12 @@ export async function compareRecipeDrafts(
 }
 
 async function readRetainedCapture(
-  db: PrismaClient,
+  database: Database,
   sourceId: string,
   key: { id: string; actorId: string },
 ) {
-  const capture = await inReviewSnapshot(db, async (tx) =>
-    readProgramCaptureEvidence(await within(tx), key, new Date().toISOString()),
+  const capture = await inReviewSnapshot(database, async (tx) =>
+    readProgramCaptureEvidence(tx, key, new Date().toISOString()),
   );
   if (capture.status === "unavailable")
     throw new RecipeNotApplicableError(
@@ -226,15 +224,15 @@ type ActiveRecipe = Awaited<ReturnType<typeof readActiveStoredRecipe>>;
 
 /** Say what ingestion would do with each result in the current catalogue, under the approved scope. */
 async function planRuns(
-  db: PrismaClient,
+  database: Database,
   sourceId: string,
   captures: Captures,
   before: ProgramRun,
   after: ProgramRun,
 ) {
   try {
-    return await inReviewSnapshot(db, async (tx) => {
-      const active = await readActiveStoredRecipe(await within(tx), sourceId, "preview");
+    return await inReviewSnapshot(database, async (tx) => {
+      const active = await readActiveStoredRecipe(tx, sourceId, "preview");
       return {
         before: await planRun(tx, sourceId, active, captures, before),
         after: await planRun(tx, sourceId, active, captures, after),
@@ -250,7 +248,7 @@ async function planRuns(
 }
 
 async function planRun(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   active: ActiveRecipe,
   captures: Captures,
@@ -269,10 +267,10 @@ async function planRun(
     version === 3 ||
     approvedVerification(authority)?.sha256 !== draftVerificationSha256(draft) ||
     !matchesProgramDocumentAuthority(draft, authority) ||
-    !(await readProgramSelectionSource(await within(tx), sourceId, draft))
+    !(await readProgramSelectionSource(tx, sourceId, draft))
   )
     return blocked("unsupportedScope");
-  const baseline = await readRecipeCatalogueContext(await within(tx), draft.editionId, version);
+  const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
   const read = programReviewPreview(
     draft,
     captures,
@@ -291,7 +289,7 @@ async function planRun(
     read,
   );
   const plan = await planProgramCandidate(
-    await within(tx),
+    tx,
     baseline,
     read.programCandidate,
     policy.programCandidatePolicy ?? policy.programReviewOnly,

@@ -11,7 +11,7 @@ import {
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
 import { isImportedEdition } from "../../catalog/new-edition.ts";
-import type { Database, DatabaseReader, Row } from "../../database.ts";
+import { databaseTime, type Database, type DatabaseReader, type Row } from "../../database.ts";
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   captureAcquisition,
@@ -95,8 +95,7 @@ async function lockCaptureAttempt(
   if (!edition) throw inactive();
 
   // Test database wall time after the source and current edition locks have been acquired.
-  const clock = tx.raw.sql`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-  const [{ now }] = await tx.query(clock.returnsRow({ now: "pg/timestamp-date@1" }).build());
+  const now = await databaseTime(tx);
   if (source.leaseExpiresAt <= now || source.leaseExpiresAt <= new Date(recordedAt))
     throw inactive();
   return claimedAt.toISOString();

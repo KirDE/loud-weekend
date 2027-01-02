@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { readProgramCandidateApproval } from "../lib/ingestion/recipes/program-candidate-receipt.ts";
 import { programCandidateApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
-import { bridges } from "../lib/transaction-bridge.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 
 const digest = "a".repeat(64);
@@ -56,18 +55,13 @@ function readApprovedRoster(count) {
     affectedArtistIds: artistIds.toSorted(),
     evidence: {},
   };
-  const approvals = [audits[programCandidateApprovalAction]];
-  const tx = {
-    adminAuditEntry: { findMany: async () => approvals },
-    catalogPublication: { findUnique: async () => publication },
-  };
   const stored = {
     AdminAuditEntry: ({ action }) => [audits[action]],
+    CatalogPublication: [publication],
     IngestionCandidate: [candidate],
     ImporterRecipeCaptureRun: [capture],
   };
-  bridges.set(tx, Promise.resolve(storedRows(stored)));
-  return readProgramCandidateApproval(tx, "candidate");
+  return readProgramCandidateApproval(storedRows(stored), "candidate");
 }
 
 test("an approved first line-up of up to 500 acts stays readable from its receipt", async () => {

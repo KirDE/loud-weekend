@@ -39,9 +39,9 @@ export async function readProgramRevisionCase(
   { actorId, event }: { actorId: string; event: ProgramRevisionEvent },
 ) {
   const { sourceId } = event;
-  await lockRecipeReviewAdministrator(tx, actorId);
+  await lockRecipeReviewAdministrator(await within(tx), actorId);
   if (event.profile === "program-repair") {
-    if (!(await readProgramRepairEvent(tx, event))) return noReply("eventNotCurrent");
+    if (!(await readProgramRepairEvent(await within(tx), event))) return noReply("eventNotCurrent");
     const { failureAuditId } = event;
     const failure = await readCurrentRepairFailure(tx, { actorId, sourceId, failureAuditId });
     if (failure.status === "blocked") return failure;
@@ -58,10 +58,10 @@ export async function readProgramRevisionCase(
     });
   }
 
-  const completedAt = await readProgramCandidateEvent(tx, event);
+  const completedAt = await readProgramCandidateEvent(await within(tx), event);
   if (!completedAt) return noReply("eventNotCurrent");
   const { candidateId, captureId, manifestSha256 } = event;
-  const match = await lockCompletedRecipeCandidate(tx, {
+  const match = await lockCompletedRecipeCandidate(await within(tx), {
     actorId,
     candidateId,
     captureId,

@@ -1,8 +1,7 @@
 import { createInterface } from "node:readline";
-import { database } from "../lib/database.ts";
+import { database, databaseTime } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import {
-  databaseTime,
   playlistBinding,
   renewPlaylistRefreshLease,
   spotifyCreationState,

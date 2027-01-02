@@ -1,4 +1,3 @@
-import type { PrismaClient } from "@prisma/client";
 import { runStoredProgram } from "../recipe-program/stored-verification.ts";
 import { programAcquirerFor } from "./acquisition.ts";
 import { MAX_RECIPE_CAPTURE_RETENTION_MS } from "./capture.ts";
@@ -8,7 +7,7 @@ import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput, proveProgramHtmlChainCaptures } from "./program-captures.ts";
 import { selectedProgramLink } from "./schema.ts";
 import { prepareProgramCaptureSet } from "./sealed-replay.ts";
-import { databaseOf } from "../../database.ts";
+import type { Database } from "../../database.ts";
 
 type Draft = Pick<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
@@ -23,14 +22,14 @@ const refused = (reason: "pageUnavailable" | "recipeFailed", detail: string) => 
 
 /** Read the official pages as the importer does and run the stored programs of a draft on them. */
 export async function observeRecipeDraft(
-  db: PrismaClient,
+  database: Database,
   draft: Draft,
   requestForBinding: typeof createNativeRecipeRequest,
 ) {
   const { binding } = draft;
   const acquire = programAcquirerFor(
     binding,
-    createPostgresRecipeOriginBudget(databaseOf(db)),
+    createPostgresRecipeOriginBudget(database),
     requestForBinding,
   );
   const { captures, acquisition, failures } = await acquire(binding);

@@ -14,7 +14,7 @@ try {
   // Existing importer tick drains its own durable events, including after an idle/failed fetch.
   // No OpenClaw-side timer, model health probe or queue observer is involved.
   const events = transportConfigured()
-    ? await drainImportEvents(db, sendImportEvent)
+    ? await drainImportEvents(database, sendImportEvent)
     : { delivered: 0, failed: 0 };
   const delivered = await drainIngestionNotificationOutbox(db, { limit: 100 });
   // The requests of the form come last and only in the time that is left, so they hold up nothing else.

@@ -59,7 +59,11 @@ function summarize({ status, reason = null }) {
 async function runDueSource() {
   await atStage("capture_cleanup", () => purgeDueRecipeCaptureBodies(databaseOf(db)));
   const claim = await atStage("claim", () =>
-    claimNextDueSource(db, { owner: randomUUID(), now: new Date(), ttlMs: 30 * 60_000 }),
+    claimNextDueSource(databaseOf(db), {
+      owner: randomUUID(),
+      now: new Date(),
+      ttlMs: 30 * 60_000,
+    }),
   );
   if (!claim) {
     console.log(JSON.stringify({ status: "NO_DUE_SOURCES", attempted: 0 }));

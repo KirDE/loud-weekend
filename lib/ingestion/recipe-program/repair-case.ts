@@ -110,7 +110,7 @@ export async function repairTransaction<T>(
 }
 
 async function lockRepairSource(tx: Prisma.TransactionClient, { actorId, sourceId }: SourceKey) {
-  await lockRecipeReviewAdministrator(tx, actorId);
+  await lockRecipeReviewAdministrator(await within(tx), actorId);
   // Keep the activation/source lock order used by ordinary claims and selection.
   const [selected] = await tx.$queryRaw<{ revision: number | null; generation: number }[]>`
     SELECT revision, generation FROM "ImporterRecipeActivation"
@@ -343,7 +343,7 @@ async function readHealthyCapture(
       authority.evidenceAuthority.storedVerification?.completeCandidate &&
       candidate._count.evidence > 0;
     if (latest.status === "REVIEW") {
-      const approval = await readProgramCandidateApproval(tx, candidate.id);
+      const approval = await readProgramCandidateApproval(await within(tx), candidate.id);
       if (approval.status === "approved") {
         return !manifest.programResult.outcome.diagnostic &&
           approval.attemptPinId === attemptPinId &&
@@ -464,7 +464,7 @@ async function readHealthyCapture(
     if (latest.httpStatus !== 200 || latest.finalUrl !== authority.sourceUrl) return null;
     if (latest.status === "REVIEW") {
       if (!candidate || candidate.sourceYear !== authority.editionYear) return null;
-      const approval = await readDateReviewApproval(tx, candidate.id);
+      const approval = await readDateReviewApproval(await within(tx), candidate.id);
       return approval.status === "approved" &&
         approval.attemptPinId === attemptPinId &&
         approval.programSha256 === key.programSha256 &&
@@ -504,7 +504,7 @@ async function readHealthyCapture(
       : null;
   }
   if (!candidate || candidate.sourceYear !== authority.editionYear) return null;
-  const event = await readRecipeImportEvent(tx, attemptPinId);
+  const event = await readRecipeImportEvent(await within(tx), attemptPinId);
   if (
     event?.notice !== "review" ||
     event.profile !== "lineup" ||
@@ -798,7 +798,7 @@ export async function readBoundProgramRepairCase(
   tx: Prisma.TransactionClient,
   { actorId, sourceId, caseId }: SourceKey & { caseId: string },
 ) {
-  await lockRecipeReviewAdministrator(tx, actorId);
+  await lockRecipeReviewAdministrator(await within(tx), actorId);
   const row = await tx.adminAuditEntry.findUnique({
     where: {
       id: caseId,

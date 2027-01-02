@@ -133,7 +133,7 @@ async function fixture({ selected = false } = {}) {
   /** One scheduled check by the real worker with a mocked page. */
   const run = async (request: Page) => {
     await db.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: new Date() } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       sourceId,
       editionId,
       owner: randomUUID(),
@@ -221,7 +221,7 @@ test("a live run records its cost, and a shadow run or an expired row leaves not
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(source, 1, draft);
   const { programSha256 } = draft;
   const shadow = await inspectProgramShadow(
-    db,
+    databaseOf(db),
     actor.id,
     {
       sourceId,
@@ -393,7 +393,7 @@ test("maintenance records are audited, bound to the running release and change n
   const release = "a".repeat(40);
   const record = (value: object, actorId = actor.id, id = sourceId) =>
     recordSourceMaintenance(
-      db,
+      databaseOf(db),
       { operation: "recordMaintenance", sourceId: id, record: value as { event: "closed" } },
       actorId,
       release,

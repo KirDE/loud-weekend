@@ -40,7 +40,7 @@ async function fixture(t: TestContext) {
   /** The next check of the importer, with mocked pages. The source is always due first. */
   const check = async (request: () => Response) => {
     await db.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: new Date(0) } });
-    const claim = await claimNextDueSource(db, {
+    const claim = await claimNextDueSource(databaseOf(db), {
       owner: randomUUID(),
       now: new Date(),
       ttlMs: 120_000,

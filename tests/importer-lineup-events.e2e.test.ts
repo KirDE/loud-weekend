@@ -28,6 +28,7 @@ import {
   datedLineupProgram,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -114,7 +115,7 @@ async function lineupEventFixture(t: TestContext) {
   const run = async (body: string, status = 200) => {
     // Make the next observation due on the disposable source without waiting a week.
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -136,7 +137,7 @@ async function lineupEventFixture(t: TestContext) {
     return {
       result,
       attemptId: claim.pin.attemptId,
-      event: await readRecipeImportEvent(db, claim.pin.attemptId),
+      event: await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId),
     };
   };
   const drain = async (attemptId: string, send: (value: RecipeDispatchEvent) => Promise<void>) => {
@@ -147,7 +148,7 @@ async function lineupEventFixture(t: TestContext) {
       data: { updatedAt: new Date(0) },
     });
     return drainImportEvents(
-      db,
+      databaseOf(db),
       async (event) => {
         assert(event.kind === "recipe" && event.sourceId === source.id);
         dispatchKeys.add("import-dispatch-" + event.eventId);
@@ -180,7 +181,7 @@ test("the line-up handoff of a program is exact and durable", async (t) => {
   assert.deepEqual(staged.result, { status: "reviewPending" });
   assert(staged.event?.notice === "review");
   assert.equal(staged.event.profile, "lineup");
-  const { event } = await prepareRecipeImportEvent(db, staged.event);
+  const { event } = await prepareRecipeImportEvent(databaseOf(db), staged.event);
   const ready = lineupReviewEvent.parse(event);
   const { profile, ...withoutProfile } = ready;
   const { candidateId, sourceId, kind, notice, eventId } = ready;
@@ -199,18 +200,24 @@ test("the line-up handoff of a program is exact and durable", async (t) => {
   assert.equal(validDispatchEvent(withoutProfile), false, "a review names its profile");
   assert.equal(validDispatchEvent({ ...ready, profile: "organizer" }), false);
   assert.equal(validDispatchEvent({ ...ready, unrelatedCapture: "text" }), false);
-  assert.deepEqual(await verifyDispatchEvent(db, ready), { ready: true, obsolete: false });
-  assert.deepEqual(await verifyDispatchEvent(db, { ...ready, candidateId: "wrong-candidate" }), {
-    ready: false,
-    obsolete: true,
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), ready), {
+    ready: true,
+    obsolete: false,
   });
+  assert.deepEqual(
+    await verifyDispatchEvent(databaseOf(db), { ...ready, candidateId: "wrong-candidate" }),
+    {
+      ready: false,
+      obsolete: true,
+    },
+  );
   const sent: unknown[] = [];
   const send = async (value: unknown) => {
     sent.push(value);
   };
   assert.deepEqual(await fixture.drain(staged.attemptId, send), { delivered: 1, failed: 0 });
   const completedAt = new Date(staged.event.completedAt);
-  await db.$transaction((tx) =>
+  await databaseOf(db).transaction((tx) =>
     queueRecipeImportEvent(
       tx,
       { sourceId, candidateId, attemptId: staged.attemptId, notice, profile },
@@ -223,13 +230,16 @@ test("the line-up handoff of a program is exact and durable", async (t) => {
   });
   assert.equal((stored.payload as { status: string }).status, "done");
   assert.deepEqual(
-    await db.$transaction((tx) => readLineupReviewEvent(tx, ready, selected.generation)),
+    await databaseOf(db).transaction((tx) => readLineupReviewEvent(tx, ready, selected.generation)),
     staged.event,
   );
   await fixture.rollback();
-  assert.deepEqual(await verifyDispatchEvent(db, ready), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), ready), {
+    ready: false,
+    obsolete: true,
+  });
   assert.deepEqual(
-    await db.$transaction((tx) => readLineupReviewEvent(tx, ready, selected.generation)),
+    await databaseOf(db).transaction((tx) => readLineupReviewEvent(tx, ready, selected.generation)),
     staged.event,
     "rollback fences pending authority while keeping the exact event for terminal receipt validation",
   );
@@ -273,16 +283,22 @@ test("contradicted dates wake the line-up review until the catalogue changes", a
   const failed = await db.festivalSource.findUniqueOrThrow({ where: { id: fixture.source.id } });
   assert.equal(failed.consecutiveFailures, 1);
   assert(failed.lastAttemptAt && failed.nextRunAt && failed.nextRunAt > failed.lastAttemptAt);
-  const { event } = await prepareRecipeImportEvent(db, contradicted.event);
+  const { event } = await prepareRecipeImportEvent(databaseOf(db), contradicted.event);
   assert(event?.kind === "recipe" && event.notice === "recipeEditionDatesMismatch");
   assert.equal(validDispatchEvent(event), true);
   assert.equal(validDispatchEvent({ ...event, candidateId: "no-candidate" }), false);
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: true,
+    obsolete: false,
+  });
   await db.festivalEdition.update({
     where: { id: fixture.edition.id },
     data: { endDate: new Date("2027-08-23") },
   });
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: false,
+    obsolete: true,
+  });
   const send = async () => assert.fail("A closed failure must not be sent");
   assert.deepEqual(await fixture.drain(contradicted.attemptId, send), {
     delivered: 0,
@@ -371,7 +387,7 @@ test("a full bill keeps canonical owners across apostrophe and trailing-dot spel
     datedLineupFixtureHtml([{ name: `Retained ${suffix}` }, { name: billingText }]),
   );
   assert(staged.event);
-  const { event } = await prepareRecipeImportEvent(db, staged.event);
+  const { event } = await prepareRecipeImportEvent(databaseOf(db), staged.event);
   const command = { actorId: OPERATOR_ID, event: lineupReviewEvent.parse(event) };
   const inspect = () =>
     reviewRecipeLineupEvent(db, { ...command, operation: "inspectLineupEvent" });

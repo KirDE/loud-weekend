@@ -138,7 +138,7 @@ async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
 
   const claim = async () => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
-    const active = await claimRecipeSourceLease(db, {
+    const active = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120000,
@@ -300,9 +300,11 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
   assert(manifest?.version === 3);
   assert.deepEqual(manifest.programResult?.outcome, { status: "lineup", dateSelector: ".dates" });
   assert(!JSON.stringify(stored.manifest).includes(f.artistName));
-  const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
+  const queued = await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId);
   assert(queued);
-  const event = lineupReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+  const event = lineupReviewEvent.parse(
+    (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+  );
   const inspected = await reviewRecipeLineupEvent(db, {
     actorId: OPERATOR_ID,
     operation: "inspectLineupEvent",
@@ -391,7 +393,7 @@ test("a full source defers without losing evidence or blocking another program",
   const after = await source();
   assert(after.nextRunAt && after.nextRunAt > new Date());
   assert.equal(
-    await readEarlyObservationPause(db, f.scope.sourceId, new Date()),
+    await readEarlyObservationPause(databaseOf(db), f.scope.sourceId, new Date()),
     after.nextRunAt.toISOString(),
   );
   assert.equal(after.leaseOwner, null);
@@ -406,7 +408,7 @@ test("a full source defers without losing evidence or blocking another program",
     0,
   );
   assert.equal(await db.importerRecipeCaptureBody.count({ where }), existingBodies);
-  assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
+  assert.equal(await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId), null);
   const control = await db.importerRecipeCaptureBody.findFirstOrThrow({
     where: { run: { sourceId: f.scope.sourceId, revision: 2, pinId: null } },
   });

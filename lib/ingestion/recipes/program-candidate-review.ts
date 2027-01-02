@@ -42,7 +42,10 @@ async function lockCandidateDecision(
   key: ReviewKey,
   event?: ProgramCandidateReviewEvent,
 ) {
-  const match = await lockCompletedRecipeCandidate(tx, { ...key, profile: "candidate" });
+  const match = await lockCompletedRecipeCandidate(await within(tx), {
+    ...key,
+    profile: "candidate",
+  });
   if (match.status !== "applicationMatch") return match;
   const { baseline, programCandidate, attempt, completedAt, entryUrl } = match;
   if (
@@ -51,7 +54,7 @@ async function lockCandidateDecision(
       event.attemptId !== attempt.id ||
       event.editionId !== attempt.editionId ||
       event.generation !== attempt.generation ||
-      (await readProgramCandidateEvent(tx, event)) !== completedAt)
+      (await readProgramCandidateEvent(await within(tx), event)) !== completedAt)
   )
     return blocked("eventMismatch");
   if (
@@ -150,10 +153,10 @@ export async function inspectProgramCandidateReview(
 ) {
   if (event && !matchesCandidateEventKey(key, event)) return blocked("eventMismatch");
   return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, key.actorId);
-    const eventCompletedAt = event && (await readProgramCandidateEvent(tx, event));
+    await lockRecipeReviewAdministrator(await within(tx), key.actorId);
+    const eventCompletedAt = event && (await readProgramCandidateEvent(await within(tx), event));
     if (event && !eventCompletedAt) return blocked("eventMismatch");
-    const previous = await readProgramCandidateApproval(tx, key.candidateId);
+    const previous = await readProgramCandidateApproval(await within(tx), key.candidateId);
     if (previous.status !== "missing") {
       if (
         previous.status !== "approved" ||
@@ -230,10 +233,10 @@ export async function approveProgramCandidateReview(
   const key = { actorId, candidateId, ...intent };
   if (event && !matchesCandidateEventKey(key, event)) return blocked("eventMismatch");
   return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, actorId);
-    const eventCompletedAt = event && (await readProgramCandidateEvent(tx, event));
+    await lockRecipeReviewAdministrator(await within(tx), actorId);
+    const eventCompletedAt = event && (await readProgramCandidateEvent(await within(tx), event));
     if (event && !eventCompletedAt) return blocked("eventMismatch");
-    const previous = await readProgramCandidateApproval(tx, candidateId);
+    const previous = await readProgramCandidateApproval(await within(tx), candidateId);
     if (previous.status !== "missing")
       return previous.status === "approved" &&
         previous.actorId === actorId &&

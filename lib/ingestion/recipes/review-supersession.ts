@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { databaseTime, type Database } from "../../database.ts";
+import { or } from "@prisma/orm-postgres/orm-client";
 import type { z } from "zod";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
@@ -12,23 +13,22 @@ import {
   rejectionAction,
   supersessionAction,
 } from "./review-receipt.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 
 /** Close the exact unpublished work of a selection generation which can never be reactivated. */
 export async function supersedeRecipeReview(
-  db: PrismaClient,
+  database: Database,
   input: { candidateId: string; actorId: string; intent: z.input<typeof recipeSupersessionIntent> },
 ) {
   const { candidateId, actorId } = input;
   const intent = recipeSupersessionIntent.parse(input.intent);
   const { expectedGeneration, reason, ...expectedLineage } = intent;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
-      const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
-      const previous = await readRecipeSupersession(await within(tx), candidateId, candidate);
+      const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+      const previous = await readRecipeSupersession(tx, candidateId, candidate);
       if (previous.status !== "missing") {
         return previous.status === "superseded" &&
           previous.actorId === actorId &&
@@ -53,78 +53,65 @@ export async function supersedeRecipeReview(
 
       // Keep approval/claim lock order: selection, source, then candidate.
       // A competing selection changes the row version and invalidates this decision.
-      const [selection] = await tx.$queryRaw<{ sourceId: string }[]>`
-      SELECT "sourceId" FROM "ImporterRecipeActivation"
-      WHERE "sourceId" = ${lineage.sourceId} AND "generation" = ${expectedGeneration}
-      FOR SHARE
-    `;
+      const { CatalogPublication, FestivalSource, ImporterRecipeActivation, IngestionCandidate } =
+        tx.orm.public;
+      const selection = await ImporterRecipeActivation.where({
+        sourceId: lineage.sourceId,
+        generation: expectedGeneration,
+      })
+        .select("sourceId")
+        .forShare()
+        .first();
       if (!selection) return blocked("selectionChanged");
-      const [source] = await tx.$queryRaw<
-        {
-          leaseRecipeAttemptId: string | null;
-          leaseExpiresAt: Date | null;
-        }[]
-      >`
-      SELECT "leaseRecipeAttemptId", "leaseExpiresAt" FROM "FestivalSource"
-      WHERE id = ${lineage.sourceId} FOR SHARE
-    `;
+      const source = await FestivalSource.where({ id: lineage.sourceId })
+        .select("leaseRecipeAttemptId", "leaseExpiresAt")
+        .forShare()
+        .first();
       if (!source) return blocked("selectionChanged");
-      const [clock] = await tx.$queryRaw<
-        [{ now: Date }]
-      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+      const now = await databaseTime(tx);
       if (
         source.leaseRecipeAttemptId === lineage.attemptPinId &&
         source.leaseExpiresAt &&
-        source.leaseExpiresAt > clock.now
+        source.leaseExpiresAt > now
       )
         return blocked("attemptLeaseLive");
-      if (!(await matchesRecipeStagingAudit(await within(tx), candidateId, lineage)))
+      if (!(await matchesRecipeStagingAudit(tx, candidateId, lineage)))
         return blocked("stagingMismatch");
-      const priorDecision = await tx.adminAuditEntry.findFirst({
-        where: {
-          target: candidateId,
-          OR: [
-            { action: rejectionAction },
-            { action: { startsWith: "ingestion.recipe.approve-" } },
-          ],
-        },
-        select: { id: true },
-      });
+      const priorDecision = await tx.orm.public.AdminAuditEntry.where({ target: candidateId })
+        .where((row) =>
+          or(row.action.eq(rejectionAction), row.action.like("ingestion.recipe.approve-%")),
+        )
+        .select("id")
+        .first();
       if (
         priorDecision ||
-        (await tx.catalogPublication.findUnique({
-          where: { sourceId: recipeReviewPublicationKey(candidateId) },
-          select: { id: true },
-        }))
+        (await CatalogPublication.where({ sourceId: recipeReviewPublicationKey(candidateId) })
+          .select("id")
+          .first())
       )
         return blocked("decisionConflict");
 
-      const updated = await tx.ingestionCandidate.updateMany({
-        where: {
-          id: candidateId,
-          reviewState: "PENDING",
-          publishable: false,
-          publishedAt: null,
-          reviewActor: null,
-          reviewedAt: null,
-          attempt: { status: "REVIEW", recipeCaptureId: lineage.captureId },
-        },
-        data: { reviewState: "SUPERSEDED", reviewActor: actorId, reviewedAt: clock.now },
-      });
-      if (updated.count !== 1) return blocked("candidateNotPending");
-      const reviewedAt = clock.now.toISOString();
-      const audit = await tx.adminAuditEntry.create({
-        data: {
-          actorId,
-          actorLabel: "administrator",
-          action: supersessionAction,
-          target: candidateId,
-          resourceKey: lineage.sourceId,
-          beforeValue: { reviewState: "PENDING" },
-          afterValue: { reviewState: "SUPERSEDED" },
-          metadata: { version: 1, intent, reviewedAt },
-        },
-        select: { id: true },
+      const updated = await IngestionCandidate.where({
+        id: candidateId,
+        reviewState: "PENDING",
+        publishable: false,
+        publishedAt: null,
+        reviewActor: null,
+        reviewedAt: null,
+      })
+        .where((row) => row.attempt.some({ status: "REVIEW", recipeCaptureId: lineage.captureId }))
+        .updateAndCount({ reviewState: "SUPERSEDED", reviewActor: actorId, reviewedAt: now });
+      if (updated !== 1) return blocked("candidateNotPending");
+      const reviewedAt = now.toISOString();
+      const audit = await tx.orm.public.AdminAuditEntry.select("id").create({
+        actorId,
+        actorLabel: "administrator",
+        action: supersessionAction,
+        target: candidateId,
+        resourceKey: lineage.sourceId,
+        beforeValue: { reviewState: "PENDING" },
+        afterValue: { reviewState: "SUPERSEDED" },
+        metadata: { version: 1, intent, reviewedAt },
       });
       return {
         status: "superseded" as const,
@@ -135,6 +122,6 @@ export async function supersedeRecipeReview(
         expectedGeneration,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }

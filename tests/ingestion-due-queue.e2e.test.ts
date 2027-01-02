@@ -7,6 +7,7 @@ import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/reci
 import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { quietArchivePage, selectArchiveProgram } from "./support/archive-program.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -79,7 +80,7 @@ async function queue(t: TestContext) {
   const failing = await dueSource(t, new Date(0));
   const healthy = await dueSource(t, new Date(1_000));
   const tick = async (request: () => typeof page = () => page) => {
-    const claim = await claimNextDueSource(db, {
+    const claim = await claimNextDueSource(databaseOf(db), {
       owner: randomUUID(),
       now: new Date(),
       ttlMs: 120_000,
@@ -143,7 +144,7 @@ test("a failed admin refresh keeps its step and queues no import event", async (
     data: { consecutiveFailures: 2, failureStartedAt: new Date() },
   });
   const now = new Date();
-  const claim = await db.$transaction((tx) =>
+  const claim = await databaseOf(db).transaction((tx) =>
     claimRefreshRecipeLease(tx, {
       sourceId,
       editionId: editionId!,
@@ -169,7 +170,7 @@ test("a failed admin refresh keeps its step and queues no import event", async (
       failures: [{ stepId: "entry", reason: "http", status: 404 }],
     },
   ]);
-  assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
+  assert.equal(await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId), null);
   const after = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
   assert.equal(after.consecutiveFailures, 3);
   assert.equal(after.nextRunAt!.getTime() - after.lastAttemptAt!.getTime(), 24 * hour);

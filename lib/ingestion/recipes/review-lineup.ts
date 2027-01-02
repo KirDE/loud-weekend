@@ -368,7 +368,7 @@ export function approveRecipeLineup(
   const { candidateId, actorId, ...rawIntent } = input;
   const intent = lineupDecisionIntent.parse(rawIntent);
   return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, actorId);
+    await lockRecipeReviewAdministrator(await within(tx), actorId);
     const previous = await readRecipeApproval(await within(tx), candidateId);
     if (previous.status !== "missing") {
       return previous.status === "approved" &&
@@ -377,7 +377,11 @@ export function approveRecipeLineup(
         ? approved(previous.auditId, previous.publicationId)
         : blocked("decisionConflict");
     }
-    const match = await lockCompletedRecipeCandidate(tx, { candidateId, actorId, ...intent });
+    const match = await lockCompletedRecipeCandidate(await within(tx), {
+      candidateId,
+      actorId,
+      ...intent,
+    });
     if (match.status !== "applicationMatch") return match;
     const plan = await readLineupPlan(tx, match, intent.artists);
     return plan.status === "blocked" ? plan : applyLineupPlan(tx, actorId, match, intent, plan);
@@ -445,14 +449,14 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
   const { candidateId } = event;
   requireLineupEventOperator(actorId);
   return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, actorId);
-    const binding = await readLineupEventBinding(tx, event);
+    await lockRecipeReviewAdministrator(await within(tx), actorId);
+    const binding = await readLineupEventBinding(await within(tx), event);
     if (!binding) return blocked("eventMismatch");
 
     const previous = await readRecipeApproval(await within(tx), candidateId);
     if (previous.status !== "missing") {
       if (previous.status !== "approved") return blocked("decisionConflict");
-      const decision = await readLineupEventDecision(tx, event, binding, previous);
+      const decision = await readLineupEventDecision(await within(tx), event, binding, previous);
       if (!decision) return blocked("decisionConflict");
       const { decisionSource } = decision;
       if (decisionSource === "administrator") {
@@ -468,12 +472,12 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
       }
       return { ...approved(previous.auditId, previous.publicationId), decisionSource };
     }
-    const rejection = await readLineupEventRejection(tx, event, binding);
+    const rejection = await readLineupEventRejection(await within(tx), event, binding);
     if (rejection)
       return blocked(rejection === "verified" ? "attemptNotCurrent" : "decisionConflict");
 
     const { captureId, manifestSha256, completedAt, decisionBinding } = binding;
-    const match = await lockCompletedRecipeCandidate(tx, {
+    const match = await lockCompletedRecipeCandidate(await within(tx), {
       candidateId,
       actorId,
       captureId,

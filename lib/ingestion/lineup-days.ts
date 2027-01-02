@@ -356,7 +356,7 @@ export async function storeLineupDays(
   }
   const revision = expectedRevision + 1;
   await db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, actorId);
+    await lockRecipeReviewAdministrator(await within(tx), actorId);
     await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id = ${sourceId} FOR UPDATE`;
     if (!(await tx.festivalSource.count({ where: { id: sourceId } })))
       throw new RecipeNotApplicableError("No source has this ID");

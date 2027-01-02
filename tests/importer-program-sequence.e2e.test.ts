@@ -307,7 +307,7 @@ async function reviewCompleteProgram(
   ) {
     const before = await readRecipeCatalogueContext(databaseOf(db), edition.id, 4);
     const shadow = await inspectProgramShadow(
-      db,
+      databaseOf(db),
       scope.actorId,
       { ...pins, selection, scope: approval },
       request,
@@ -357,7 +357,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     };
   await assert.rejects(
     inspectProgramShadow(
-      db,
+      databaseOf(db),
       actorId,
       { ...pins, scope: { ...approval, authorityAuditId: "stale" } },
       () => request(),
@@ -365,8 +365,11 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     /approval/,
   );
   assert.deepEqual(seen, []);
-  const shadow = await inspectProgramShadow(db, actorId, { ...pins, scope: approval }, () =>
-    request(),
+  const shadow = await inspectProgramShadow(
+    databaseOf(db),
+    actorId,
+    { ...pins, scope: approval },
+    () => request(),
   );
   assert(
     shadow.status === "captured",
@@ -418,7 +421,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
 
   async function observe(change = false) {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-    const lease = await claimRecipeSourceLease(db, {
+    const lease = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -455,7 +458,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     assert.deepEqual(run.bodies.map((row) => row.position).sort(), [0, 3]);
     return {
       run,
-      event: await readRecipeImportEvent(db, attemptId),
+      event: await readRecipeImportEvent(databaseOf(db), attemptId),
       documents: manifest.documents,
     };
   }
@@ -465,9 +468,12 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   assert(queued?.profile === "candidate");
   assert.equal(queued.decision, "completeCandidateHold");
   const event = programCandidateReviewEvent.parse(
-    (await prepareRecipeImportEvent(db, queued)).event,
+    (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
   );
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: true,
+    obsolete: false,
+  });
   const candidate = run.stagedAttempt?.candidate;
   assert(candidate);
   assert.equal(event.candidateId, candidate.id);
@@ -516,7 +522,10 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   const held = await reviewProgramCandidateHold(db, hold);
   assert.equal(held.status, "held");
   assert.equal(held.reason, "unresolvedCandidate");
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: false,
+    obsolete: true,
+  });
   assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
@@ -524,7 +533,11 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   // A plain sentence on the final page must not become a warning for the current edition.
   await observe();
   await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-  const lease = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  const lease = await claimRecipeSourceLease(databaseOf(db), {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
   assert(lease);
   const changed = bodies(false);
   changed[5] = changed[5].replace("Confirmed", "Provisional guidance for visitors");
@@ -535,10 +548,15 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     () => async (target) =>
       new Response(changed[urls.indexOf(target)], { headers: { "content-type": "text/html" } }),
   );
-  const failure = await readRecipeImportEvent(db, lease.pin.attemptId);
+  const failure = await readRecipeImportEvent(databaseOf(db), lease.pin.attemptId);
   assert(failure?.profile === "program-repair");
-  const repair = programRepairEvent.parse((await prepareRecipeImportEvent(db, failure)).event);
-  assert.deepEqual(await verifyDispatchEvent(db, repair), { ready: true, obsolete: false });
+  const repair = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(databaseOf(db), failure)).event,
+  );
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), repair), {
+    ready: true,
+    obsolete: false,
+  });
   const requestRepair = { operation: "inspectProgramRepairEvent" as const, event: repair };
   const inspected = await reviewProgramRepairEvent(db, { ...requestRepair, actorId });
   assert(inspected.status === "readyDocuments", inspected.status);
@@ -651,7 +669,7 @@ test("a renamed module script keeps its reviewed dates and city on the ordinary 
       );
   const before = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5);
   const shadow = await inspectProgramShadow(
-    db,
+    databaseOf(db),
     f.actorId,
     { ...review.pins, scope: review.approval },
     respond("index-a1"),
@@ -666,7 +684,7 @@ test("a renamed module script keeps its reviewed dates and city on the ordinary 
   });
   async function run(name: string, days?: string) {
     await db.festivalSource.update({ where: f.where, data: { nextRunAt: new Date(0) } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       ...f.scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -818,13 +836,16 @@ test("an inventory document past the third page binds the worker and the canonic
       data: { officialUrl: "https://" + host },
     });
   await setOfficial("ample.test");
-  await assert.rejects(inspectProgramShadow(db, scope.actorId, pins, request), /unavailable/);
+  await assert.rejects(
+    inspectProgramShadow(databaseOf(db), scope.actorId, pins, request),
+    /unavailable/,
+  );
   await setOfficial("www.example.test");
   await assert.rejects(
-    inspectProgramShadow(db, scope.actorId, { ...pins, scope: undefined }, request),
+    inspectProgramShadow(databaseOf(db), scope.actorId, { ...pins, scope: undefined }, request),
     /direct program/,
   );
-  const shadow = await inspectProgramShadow(db, scope.actorId, pins, request);
+  const shadow = await inspectProgramShadow(databaseOf(db), scope.actorId, pins, request);
   assert(
     shadow.status === "captured",
     JSON.stringify(shadow.status === "unavailable" && shadow.failures),
@@ -870,7 +891,7 @@ test("an inventory document past the third page binds the worker and the canonic
   await changeRecipeActivation(db, select);
   const run = async () => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-    const lease = await claimRecipeSourceLease(db, {
+    const lease = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120000,
@@ -978,7 +999,7 @@ function scheduledRun(
   request: NonNullable<Parameters<typeof executeDueRecipe>[3]>,
 ) {
   return async () => {
-    const lease = await claimRecipeSourceLease(db, {
+    const lease = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -1175,7 +1196,11 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     target: await registered.targetFor({ revision: null, generation: 0 }, requestFor(endDate)),
   });
   await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  const claim = await claimRecipeSourceLease(databaseOf(db), {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
   assert(claim);
   assert.deepEqual(
     await executeDueRecipe(
@@ -1186,9 +1211,11 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     ),
     { status: "failed", reason: "parser_error" },
   );
-  const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
+  const queued = await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId);
   assert(queued?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+  const event = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+  );
   const inspected = await reviewProgramRepairEvent(db, {
     ...scope,
     operation: "inspectProgramRepairEvent",
@@ -1442,7 +1469,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
   });
   async function observe(body: string) {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -1463,9 +1490,11 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
   assert.deepEqual(healthy.result, { status: "unchanged" });
   const failed = await observe(failedPage);
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
-  const queued = await readRecipeImportEvent(db, failed.attemptId);
+  const queued = await readRecipeImportEvent(databaseOf(db), failed.attemptId);
   assert(queued?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+  const event = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+  );
   const inspected = await reviewProgramRepairEvent(db, {
     ...scope,
     operation: "inspectProgramRepairEvent",
@@ -1779,10 +1808,14 @@ test("a full page recipe replaces only the approved roster and rolls back withou
   );
   const due = () => db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
   await due();
-  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  const claim = await claimRecipeSourceLease(databaseOf(db), {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
   assert(claim);
   await assert.rejects(changeRecipeActivation(db, upgrade), RecipeSelectionConflictError);
-  assert(await releaseOwnedSourceLease(db, claim.lease));
+  assert(await releaseOwnedSourceLease(databaseOf(db), claim.lease));
   await db.festivalSource.update({ where, data: { nextRunAt } });
   await changeRecipeActivation(db, upgrade);
   const receipt = await findRecipeActivationReceipt(db, upgrade);
@@ -2039,10 +2072,10 @@ for (const billed of ["headliners", "lineup"] as const) {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
     const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
-    const queued = await readRecipeImportEvent(db, reviewPinId!);
+    const queued = await readRecipeImportEvent(databaseOf(db), reviewPinId!);
     assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
     const event = programCandidateReviewEvent.parse(
-      (await prepareRecipeImportEvent(db, queued)).event,
+      (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
     );
     const { reviewProgramRosterEvent } =
       await import("../lib/ingestion/recipes/program-roster-review.ts");
@@ -2187,12 +2220,12 @@ for (const mode of [
       assert.deepEqual(await scheduledRun(scope, request(end))(), { status: "reviewPending" });
       const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
       assert(reviewPinId);
-      const queued = await readRecipeImportEvent(db, reviewPinId);
+      const queued = await readRecipeImportEvent(databaseOf(db), reviewPinId);
       assert(queued?.profile === "candidate");
       return {
         queued,
         event: programCandidateReviewEvent.parse(
-          (await prepareRecipeImportEvent(db, queued)).event,
+          (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
         ),
       };
     }
@@ -2240,13 +2273,15 @@ for (const mode of [
       const recovered = await requeuePageSequenceRoster(db, requeue);
       assert(recovered.status === "queued");
       assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
-      const queued = await readRecipeImportEvent(db, event.attemptId);
+      const queued = await readRecipeImportEvent(databaseOf(db), event.attemptId);
       assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
-      event = programCandidateReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+      event = programCandidateReviewEvent.parse(
+        (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+      );
       checkHold = async () => {
         assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
         assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);
-        assert.deepEqual(await verifyDispatchEvent(db, hold.event), {
+        assert.deepEqual(await verifyDispatchEvent(databaseOf(db), hold.event), {
           ready: false,
           obsolete: true,
         });
@@ -2254,7 +2289,10 @@ for (const mode of [
       await checkHold();
     }
 
-    assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+    assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+      ready: true,
+      obsolete: false,
+    });
     const inspect = { actorId, event };
     assert.deepEqual(await baseline(), before);
     assert.equal(await db.artist.count({ where: { name: act } }), 0);
@@ -2321,7 +2359,10 @@ for (const mode of [
     const approved = await reviewProgramRosterEvent(db, approval);
     assert(approved.status === "approved" && approved.publicationId, JSON.stringify(approved));
     assert.deepEqual(await reviewProgramRosterEvent(db, approval), approved);
-    assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+    assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+      ready: false,
+      obsolete: true,
+    });
     const after = await baseline();
     assert.deepEqual({ ...after, lineup: before.lineup }, before);
     assert.deepEqual(
@@ -2426,10 +2467,12 @@ test("a refused page roster decision names its cause, and a name conflict shows 
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
     const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
-    const queued = await readRecipeImportEvent(db, reviewPinId!);
+    const queued = await readRecipeImportEvent(databaseOf(db), reviewPinId!);
     assert(queued?.profile === "candidate");
     assert.equal(queued.decision, decision);
-    return programCandidateReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+    return programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+    );
   };
   // The installed client must accept exactly what the protected service returns.
   const relayed = (event: object, result: { status: string }) => {
@@ -2537,9 +2580,11 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
     const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
-    const queued = await readRecipeImportEvent(db, reviewPinId!);
+    const queued = await readRecipeImportEvent(databaseOf(db), reviewPinId!);
     assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
-    return programCandidateReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+    return programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+    );
   }
   const event = await observe();
   const { reviewProgramRevision } =
@@ -2593,20 +2638,26 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
   // The independent check still expects the old reading.
   await refused({ verification: undefined }, "replacementUnproven");
   assert.deepEqual(await baseline(), before);
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: true,
+    obsolete: false,
+  });
 
   const applied = await reviewProgramRevision(db, command);
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.match(applied.terminalMessage, /Новая проверка источника запланирована/);
   assert.deepEqual(await reviewProgramRevision(db, command), applied);
   await refused({ source: source + " " }, "revisionAlreadyApplied");
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: false,
+    obsolete: true,
+  });
   assert.deepEqual(await baseline(), before);
   const active = await db.importerRecipeActivation.findUniqueOrThrow({
     where: { sourceId: scope.sourceId },
   });
   assert.equal(active.revision, applied.revision);
-  const compared = await compareRecipeDrafts(db, {
+  const compared = await compareRecipeDrafts(databaseOf(db), {
     ...scope,
     revisions: { before: applied.revision, after: recipe.revision },
     input: { mode: "retained", captureId: event.captureId },
@@ -2656,7 +2707,11 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
   });
   const before = await baseline();
   await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  const claim = await claimRecipeSourceLease(databaseOf(db), {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
   assert(claim);
   const rebuilt = requestFor(endDate, true);
   const run = { trigger: "SCHEDULE" as const, sourceCommit: "a".repeat(40) };
@@ -2664,9 +2719,11 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
     status: "failed",
     reason: "parser_error",
   });
-  const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
+  const queued = await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId);
   assert(queued?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
+  const event = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
+  );
   const { reviewProgramRevision } =
     await import("../lib/ingestion/recipe-program/revision-event.ts");
   const key = { actorId, event };
@@ -2787,10 +2844,10 @@ test("a separately reviewed pass correction does not publish the held observatio
   await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
   assert.deepEqual(await scheduledRun(scope, request("sold out"))(), { status: "reviewPending" });
   const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
-  const queued = await readRecipeImportEvent(db, reviewPinId!);
+  const queued = await readRecipeImportEvent(databaseOf(db), reviewPinId!);
   assert(queued?.profile === "candidate" && queued.decision === "completeCandidateHold");
   const event = programCandidateReviewEvent.parse(
-    (await prepareRecipeImportEvent(db, queued)).event,
+    (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
   );
   const { reviewProgramRevision } =
     await import("../lib/ingestion/recipe-program/revision-event.ts");
@@ -2850,7 +2907,10 @@ test("a separately reviewed pass correction does not publish the held observatio
   assert.deepEqual(await record(actorId), own);
   assert.deepEqual(await apply(), blocked);
   assert.deepEqual(await baseline(), before);
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: true,
+    obsolete: false,
+  });
   const independent = await record(reviewer.id);
   assert.notDeepEqual(independent, own);
   const applied = await apply();
@@ -2861,7 +2921,10 @@ test("a separately reviewed pass correction does not publish the held observatio
   assert.deepEqual(await record(actorId), independent);
   assert.deepEqual(await apply(), applied);
   assert.deepEqual(await baseline(), before);
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: false,
+    obsolete: true,
+  });
 });
 
 test("the operator decides a registered recipe on the live pages of its source", async (t) => {

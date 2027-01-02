@@ -61,3 +61,25 @@ export async function lockInTransaction(transaction: DatabaseReader, key: string
   const lock = transaction.raw.sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
   await transaction.execute(lock.affectedCount().build());
 }
+
+/** The time of the database, which decides about every lease. */
+export async function databaseTime(reader: DatabaseReader) {
+  const time = reader.raw.sql`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+  const [{ now }] = await reader.query(time.returnsRow({ now: "pg/timestamp-date@1" }).build());
+  return now;
+}
+
+/** Reads that must all see the same state, in a transaction that cannot write. */
+export function readSnapshot<T>(
+  client: Database,
+  read: (tx: DatabaseReader) => Promise<T>,
+  timeout?: number,
+) {
+  return client.transaction(
+    async (tx) => {
+      await tx.execute(tx.raw.sql`SET TRANSACTION READ ONLY`.affectedCount().build());
+      return read(tx);
+    },
+    { isolationLevel: "RepeatableRead", ...(timeout && { timeout }) },
+  );
+}

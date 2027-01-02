@@ -311,10 +311,10 @@ export async function requeuePageSequenceRoster(
     return blocked("eventMismatch");
   return db.$transaction(
     async (tx) => {
-      await lockRecipeReviewAdministrator(tx, actorId);
-      const completedAt = await readProgramCandidateEvent(tx, event);
+      await lockRecipeReviewAdministrator(await within(tx), actorId);
+      const completedAt = await readProgramCandidateEvent(await within(tx), event);
       if (!completedAt) return blocked("eventMismatch");
-      const hold = await readWarningHold(tx, { target: event.candidateId });
+      const hold = await readWarningHold(await within(tx), { target: event.candidateId });
       if (
         hold.status !== "recorded" ||
         hold.reason !== "unresolvedCandidate" ||
@@ -360,7 +360,7 @@ export async function requeuePageSequenceRoster(
 
       const { eventId: _eventId, kind: _kind, ...inputs } = event;
       const dispatch = { ...inputs, decision: "pageRosterAdditions" } as const;
-      await queueRecipeImportEvent(tx, dispatch, new Date(completedAt));
+      await queueRecipeImportEvent(await within(tx), dispatch, new Date(completedAt));
       const audit = await tx.adminAuditEntry.create({
         data: {
           actorId,

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
+import { listValues } from "../../database-values.ts";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { captureTimestamp } from "./capture.ts";
@@ -18,7 +19,6 @@ import {
   recipeReviewPublicationKey,
 } from "./review-receipt.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const receiptSchema = z.strictObject({
   version: z.literal(1),
@@ -35,12 +35,15 @@ const receiptSchema = z.strictObject({
 });
 
 /** Read a terminal dates review after rollback or removal of the raw captured body. */
-export async function readDateReviewApproval(tx: Prisma.TransactionClient, candidateId: string) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: dateApprovalAction, target: candidateId },
-    select: { id: true, actorId: true, actorLabel: true, metadata: true },
-    take: 2,
-  });
+export async function readDateReviewApproval(tx: DatabaseReader, candidateId: string) {
+  const { AdminAuditEntry, CatalogPublication, ImporterRecipeCaptureRun } = tx.orm.public;
+  const [audit, duplicate] = await AdminAuditEntry.where({
+    action: dateApprovalAction,
+    target: candidateId,
+  })
+    .select("id", "actorId", "actorLabel", "metadata")
+    .limit(2)
+    .all();
   if (!audit) return { status: "missing" as const };
   const invalid = { status: "invalid" as const };
   const receipt = receiptSchema.safeParse(audit.metadata);
@@ -56,7 +59,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     eventId,
   } = receipt.data;
   if (eventId && audit.actorId !== OPERATOR_ID) return invalid;
-  const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
+  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
     !candidate ||
@@ -71,7 +74,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     lineage.captureId !== intent.captureId ||
     lineage.manifestSha256 !== intent.manifestSha256 ||
     lineage.attemptPinId !== attemptPinId ||
-    !(await matchesRecipeStagingAudit(await within(tx), candidateId, lineage))
+    !(await matchesRecipeStagingAudit(tx, candidateId, lineage))
   )
     return invalid;
   if (
@@ -92,15 +95,11 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   )
     return invalid;
 
-  const capture = await tx.importerRecipeCaptureRun.findUnique({
-    where: { id: intent.captureId },
-    select: {
-      manifest: true,
-      recordedBy: true,
-      draft: { select: { binding: true, recipe: true, editionId: true, revision: true } },
-      pin: { select: { catalogueContext: true } },
-    },
-  });
+  const capture = await ImporterRecipeCaptureRun.where({ id: intent.captureId })
+    .select("manifest", "recordedBy")
+    .include("draft", (draft) => draft.select("binding", "recipe", "editionId", "revision"))
+    .include("pin", (pin) => pin.select("catalogueContext"))
+    .first();
   if (!capture?.pin?.catalogueContext || capture.recordedBy !== RECIPE_WORKER_LABEL) return invalid;
   const manifest = readSealedRecipeManifest(capture.manifest, intent.manifestSha256);
   const baseline = decodeRecipeCatalogueContext(capture.pin.catalogueContext, lineage.editionId);
@@ -110,12 +109,12 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     !observation ||
     baseline?.version !== 4 ||
     baseline.year !== candidate.sourceYear ||
-    capture.draft.editionId !== lineage.editionId ||
-    capture.draft.revision !== lineage.revision
+    capture.draft!.editionId !== lineage.editionId ||
+    capture.draft!.revision !== lineage.revision
   )
     return invalid;
 
-  const { binding, recipe, revision, editionId } = capture.draft;
+  const { binding, recipe, revision, editionId } = capture.draft!;
   let decoded;
   try {
     decoded = validateStoredRecipeDraft(binding, recipe, revision);
@@ -129,7 +128,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   )
     return invalid;
   const selected = await readProgramSelectionProof(
-    await within(tx),
+    tx,
     lineage.sourceId,
     program,
     lineage.generation,
@@ -163,19 +162,9 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   )
     return invalid;
 
-  const publication = await tx.catalogPublication.findUnique({
-    where: { sourceId: recipeReviewPublicationKey(candidateId) },
-    select: {
-      id: true,
-      source: true,
-      fields: true,
-      evidence: true,
-      editionYear: true,
-      festivalSlug: true,
-      lineupChanged: true,
-      affectedArtistIds: true,
-    },
-  });
+  const publication = await CatalogPublication.where({
+    sourceId: recipeReviewPublicationKey(candidateId),
+  }).first();
   const { changes } = plan;
   if (
     !publication ||
@@ -184,9 +173,9 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     publication.editionYear !== baseline.year ||
     publication.festivalSlug !== candidate.festivalSlug ||
     publication.lineupChanged ||
-    publication.affectedArtistIds.length > 0 ||
+    listValues(publication.affectedArtistIds).length > 0 ||
     !isDeepStrictEqual(
-      publication.fields,
+      listValues(publication.fields),
       changes.map(({ field }) => field),
     ) ||
     !isDeepStrictEqual(publication.evidence, {

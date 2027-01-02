@@ -197,7 +197,7 @@ async function observe(
   { draft, allowedFields, storedVerification }: Recipe,
   requestForBinding: typeof createNativeRecipeRequest,
 ) {
-  const observed = await observeRecipeDraft(db, draft, requestForBinding);
+  const observed = await observeRecipeDraft(databaseOf(db), draft, requestForBinding);
   if (observed.status === "refused") return refuse(observed.reason, observed.detail);
   const { binding } = draft;
   const { input, sealed, acquisition, expiresAt, result, verification } = observed;

@@ -70,10 +70,10 @@ export async function reviewProgramCandidateHold(
     try {
       return await db.$transaction(
         async (tx) => {
-          await lockRecipeReviewAdministrator(tx, actorId);
-          const completedAt = await readProgramCandidateEvent(tx, event);
+          await lockRecipeReviewAdministrator(await within(tx), actorId);
+          const completedAt = await readProgramCandidateEvent(await within(tx), event);
           if (!completedAt) return blocked("eventMismatch");
-          const previous = await readWarningHold(tx, { target: candidateId });
+          const previous = await readWarningHold(await within(tx), { target: candidateId });
           if (previous.status !== "missing") {
             return previous.status === "recorded" &&
               previous.reason === reason &&
@@ -84,7 +84,7 @@ export async function reviewProgramCandidateHold(
               : blocked("decisionConflict");
           }
 
-          const match = await lockCompletedRecipeCandidate(tx, {
+          const match = await lockCompletedRecipeCandidate(await within(tx), {
             actorId,
             candidateId,
             captureId,
@@ -160,7 +160,7 @@ export async function reviewProgramCandidateHold(
               (roster && roster.status === "planned"))
           )
             return blocked("candidateDecisionUnproven");
-          if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
+          if (!(await programDiagnosticEpisodeIsOpen(await within(tx), diagnostic.episodeSha256)))
             return blocked("episodeSettled");
           const decisionSha256 = jsonDigest({
             event,

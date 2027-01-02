@@ -121,6 +121,7 @@ async function shadowProgram(db) {
     throw new Error("A private output pipe is required.");
   const { inspectProgramShadow, programShadowInput } =
     await import("../lib/ingestion/recipes/shadow.ts");
+  const { databaseOf } = await import("../lib/database.ts");
   const bytes = await readBytes(process.stdin, 4096);
   const { release, ...input } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   const pins = programShadowInput.parse(input);
@@ -140,7 +141,7 @@ async function shadowProgram(db) {
   let result;
   let enabled;
   try {
-    const shadow = await inspectProgramShadow(db, OPERATOR_ID, pins);
+    const shadow = await inspectProgramShadow(databaseOf(db), OPERATOR_ID, pins);
     if ((await runningRelease()).deployment !== deployment) throw new Error("The release changed.");
     result = shadow;
   } finally {

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
+import { listValues } from "../../database-values.ts";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { editionFactKinds } from "../edition-facts.ts";
@@ -15,7 +16,6 @@ import {
   recipeReviewPublicationKey,
 } from "./review-receipt.ts";
 import { MAX_FIELD_VALUES } from "./schema.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const receipt = z.strictObject({
   version: z.literal(1),
@@ -54,18 +54,18 @@ const receipt = z.strictObject({
     .optional(),
 });
 
-export async function readProgramCandidateApproval(
-  tx: Prisma.TransactionClient,
-  candidateId: string,
-) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: programCandidateApprovalAction, target: candidateId },
-    select: { id: true, actorId: true, actorLabel: true, metadata: true },
-    take: 2,
-  });
+export async function readProgramCandidateApproval(tx: DatabaseReader, candidateId: string) {
+  const { AdminAuditEntry, CatalogPublication } = tx.orm.public;
+  const [audit, duplicate] = await AdminAuditEntry.where({
+    action: programCandidateApprovalAction,
+    target: candidateId,
+  })
+    .select("id", "actorId", "actorLabel", "metadata")
+    .limit(2)
+    .all();
   if (!audit) return { status: "missing" as const };
   const parsed = receipt.safeParse(audit.metadata);
-  const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
+  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
     !parsed.success ||
@@ -85,13 +85,19 @@ export async function readProgramCandidateApproval(
     lineage.captureId !== parsed.data.intent.captureId ||
     lineage.manifestSha256 !== parsed.data.intent.manifestSha256 ||
     lineage.attemptPinId !== parsed.data.attemptPinId ||
-    !(await matchesRecipeStagingAudit(await within(tx), candidateId, lineage))
+    !(await matchesRecipeStagingAudit(tx, candidateId, lineage))
   )
     return { status: "invalid" as const };
-  const publication = await tx.catalogPublication.findUnique({
-    where: { sourceId: recipeReviewPublicationKey(candidateId) },
-    select: { id: true, source: true, fields: true, affectedArtistIds: true, evidence: true },
-  });
+  const stored = await CatalogPublication.where({
+    sourceId: recipeReviewPublicationKey(candidateId),
+  })
+    .select("id", "source", "fields", "affectedArtistIds", "evidence")
+    .first();
+  const publication = stored && {
+    ...stored,
+    fields: listValues(stored.fields),
+    affectedArtistIds: listValues(stored.affectedArtistIds),
+  };
   const { roster, createdArtists, publicationId, eventId, intent, effects } = parsed.data;
   const editionFacts = parsed.data.camping ? ("camping" as const) : parsed.data.editionFacts;
   if (
@@ -198,14 +204,16 @@ export const programCandidateHoldReceipt = z.union([
   holdReceipt.extend({ reason: z.literal("unresolvedCandidate"), planSha256: digest }),
 ]);
 export async function readWarningHold(
-  tx: Prisma.TransactionClient,
-  where: Prisma.AdminAuditEntryWhereInput,
+  tx: DatabaseReader,
+  where: { target: string } | { resourceKey: string },
 ) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { ...where, action: programCandidateHoldAction },
-    select: { id: true, actorId: true, actorLabel: true, metadata: true },
-    take: 2,
-  });
+  const [audit, duplicate] = await tx.orm.public.AdminAuditEntry.where({
+    ...where,
+    action: programCandidateHoldAction,
+  })
+    .select("id", "actorId", "actorLabel", "metadata")
+    .limit(2)
+    .all();
   if (!audit) return { status: "missing" as const };
   const parsed = programCandidateHoldReceipt.safeParse(audit.metadata);
   if (
@@ -218,9 +226,6 @@ export async function readWarningHold(
   return { status: "recorded" as const, auditId: audit.id, ...parsed.data };
 }
 
-export async function programDiagnosticEpisodeIsOpen(
-  tx: Prisma.TransactionClient,
-  episodeSha256: string,
-) {
+export async function programDiagnosticEpisodeIsOpen(tx: DatabaseReader, episodeSha256: string) {
   return (await readWarningHold(tx, { resourceKey: episodeSha256 })).status === "missing";
 }

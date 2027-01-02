@@ -5,6 +5,7 @@ import test from "node:test";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { database } from "../lib/database.ts";
+import { databaseOf } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
@@ -119,7 +120,7 @@ async function lineupFixture() {
   const observe = async (...artists) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
     const lease = { ...scope, owner: randomUUID(), ttlMs: 120_000 };
-    const claim = await claimRecipeSourceLease(db, lease);
+    const claim = await claimRecipeSourceLease(databaseOf(db), lease);
     assert.ok(claim);
     const run = { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) };
     const result = await executeDueRecipe(db, claim, run, () => async (target) => {
@@ -129,8 +130,8 @@ async function lineupFixture() {
       return Object.defineProperty(response, "url", { value: url });
     });
     assert.deepEqual(result, { status: "reviewPending" });
-    const outbox = await readRecipeImportEvent(db, claim.pin.attemptId);
-    return lineupReviewEvent.parse((await prepareRecipeImportEvent(db, outbox)).event);
+    const outbox = await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId);
+    return lineupReviewEvent.parse((await prepareRecipeImportEvent(databaseOf(db), outbox)).event);
   };
   const work = async () => {
     const publication = { festivalSlug: festival.slug };

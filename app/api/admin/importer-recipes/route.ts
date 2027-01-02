@@ -420,7 +420,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "registerSource":
       return reply(await registerRecipeSource(db, command, actorId));
     case "recordMaintenance":
-      return reply(await recordSourceMaintenance(db, command, actorId), 201);
+      return reply(await recordSourceMaintenance(databaseOf(db), command, actorId), 201);
     case "inspectLineupDays":
       return reply(await inspectLineupDays(db, command, actorId));
     case "previewLineupDays":
@@ -441,7 +441,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     }
     case "compare":
-      return reply(await compareRecipeDrafts(db, { ...command, actorId }));
+      return reply(await compareRecipeDrafts(databaseOf(db), { ...command, actorId }));
     case "selection": {
       const source = await db.festivalSource.findUnique({
         where: { id: command.sourceId },
@@ -463,10 +463,10 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply({ receipt: await findRecipeActivationReceipt(db, { ...command, actorId }) });
     case "pending":
       return reply({
-        candidates: await listPendingRecipeCandidates(db, { ...command, actorId }),
+        candidates: await listPendingRecipeCandidates(databaseOf(db), { ...command, actorId }),
       });
     case "candidate": {
-      const result = await inspectStagedRecipeReview(db, { ...command, actorId });
+      const result = await inspectStagedRecipeReview(databaseOf(db), { ...command, actorId });
       return reply(result, result.status === "notFound" ? 404 : 200);
     }
     case "identities":
@@ -574,9 +574,9 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "applyProgramRepairEvent":
       return decision(await reviewProgramRepairEvent(db, { ...command, actorId }));
     case "reject":
-      return decision(await rejectRecipeReview(db, { ...command, actorId }));
+      return decision(await rejectRecipeReview(databaseOf(db), { ...command, actorId }));
     case "supersede":
-      return decision(await supersedeRecipeReview(db, { ...command, actorId }));
+      return decision(await supersedeRecipeReview(databaseOf(db), { ...command, actorId }));
   }
 }
 
