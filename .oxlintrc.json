@@ -8,7 +8,8 @@
     "node_modules/**",
     ".next/**",
     "out/**",
-    "public/vendor/**"
+    "public/vendor/**",
+    "lib/contract/**"
   ],
   "rules": {
     "import/no-cycle": "error",

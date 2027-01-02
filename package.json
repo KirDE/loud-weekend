@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "prisma:generate": "prisma7 generate",
+    "prisma:generate": "prisma7 generate && prisma contract emit",
     "postinstall": "npm run prisma:generate",
     "pretypecheck": "npm run prisma:generate",
     "build": "next build",
@@ -56,6 +56,7 @@
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@prisma/orm-postgres": "8.0.1",
     "@prisma/prisma7": "7.10.1",
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.1",
@@ -95,6 +96,7 @@
     "@types/web-push": "3.6.4",
     "oxlint": "1.100.0",
     "prettier": "3.10.3",
+    "prisma": "8.0.2",
     "stylelint": "18.3.0",
     "stylelint-config-standard": "41.1.0",
     "tsx": "^4.23.18"
@@ -105,9 +107,12 @@
       "css-what": "8.1.0",
       "domutils": "$domutils"
     },
-    "effect": "3.22.2",
+    "@prisma/config": {
+      "effect": "3.22.2"
+    },
     "prisma": {
-      "mysql2": "3.27.0"
+      "mysql2": "3.27.0",
+      "tar": "8.2.5"
     }
   },
   "engines": {

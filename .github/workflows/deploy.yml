@@ -18,6 +18,10 @@ permissions:
   actions: read
   contents: read
 
+env:
+  # The Prisma command line tool sends no usage data.
+  DO_NOT_TRACK: "1"
+
 jobs:
   deploy:
     if: github.repository == 'KirDE/loud-weekend'

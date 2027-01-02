@@ -59,6 +59,11 @@ const performance = {
   sourcePerformanceId: "performance-1",
   observedAt,
 };
+/** A Prisma 8 client whose every query finds the same row. */
+const storing = (row) => {
+  const query = { where: () => query, select: () => query, first: async () => row };
+  return { orm: { public: { EditionOverview: query, EditionSaleStart: query } } };
+};
 const reads = (edition) => ({
   $transaction: (run) =>
     run({
@@ -123,15 +128,13 @@ const callers = {
   venue: (sourceUrl, officialUrl) =>
     publicFestivalVenue({ ...fact, name: "Field", sourceUrl }, { ...place, officialUrl }),
   overview: (sourceUrl, officialUrl) =>
-    readFestivalOverview(
-      { editionOverview: { findFirst: async () => ({ ...fact, sourceUrls: [sourceUrl] }) } },
-      { ...place, officialUrl },
-    ),
+    readFestivalOverview(storing({ ...fact, sourceUrls: [sourceUrl] }), { ...place, officialUrl }),
   saleStart: (sourceUrl, officialUrl) =>
-    readSaleStart(
-      { editionSaleStart: { findFirst: async () => ({ ...fact, opensOn: day, sourceUrl }) } },
-      { ...place, officialUrl, ticketStatus: "not_on_sale" },
-    ),
+    readSaleStart(storing({ ...fact, opensOn: "2099-01-01", sourceUrl }), {
+      ...place,
+      officialUrl,
+      ticketStatus: "not_on_sale",
+    }),
   correction: (sourceUrl, officialUrl) => officialCorrectionUrl(sourceUrl, [null, officialUrl]),
   submission: sameOfficialSite,
   // The stored row uses the official address, so the import also compares the two sources.
