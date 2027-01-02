@@ -67,7 +67,7 @@ jobs:
         part: [1, 2, 3]
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:15-alpine
         env:
           POSTGRES_USER: festival
           POSTGRES_PASSWORD: festival
@@ -111,7 +111,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:15-alpine
         env:
           POSTGRES_USER: festival
           POSTGRES_PASSWORD: festival
@@ -148,7 +148,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:15-alpine
         env:
           POSTGRES_USER: festival
           POSTGRES_PASSWORD: festival
@@ -209,7 +209,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:15-alpine
         env:
           POSTGRES_USER: festival
           POSTGRES_PASSWORD: festival
