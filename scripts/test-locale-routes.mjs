@@ -146,6 +146,19 @@ try {
     (html) => assert.ok(html.includes(`href="/artists/sample-artist/"`)),
   );
 
+  // The second address is in old links. Next serves both, and without a body for HEAD.
+  for (const path of ["/api/logos/synthetic-fest.png/", "/logos/synthetic-fest.png/"]) {
+    const logo = await fetch(origin + path);
+    assert.equal(logo.status, 200, path);
+    assert.equal(logo.headers.get("content-type"), "image/png");
+    const etag = logo.headers.get("etag");
+    const unchanged = await fetch(origin + path, { headers: { "if-none-match": etag } });
+    assert.equal(unchanged.status, 304, path);
+    const head = await fetch(origin + path, { method: "HEAD" });
+    assert.deepEqual([head.status, head.headers.get("etag")], [200, etag]);
+  }
+  assert.equal((await fetch(`${origin}/api/logos/synthetic-fest.png/extra/`)).status, 404);
+
   const manifest = await fetch(`${origin}/manifest.webmanifest`, {
     headers: { "accept-language": "de" },
   });
