@@ -239,9 +239,12 @@ async function moveSetlists(tx: Prisma.TransactionClient, from: StoredArtist, in
   }
 }
 
-/** The public page shows a verified link until its address is withdrawn. */
-const linkRank = ({ verified, withdrawnReason }: StoredArtist["links"][number]) =>
-  verified ? (withdrawnReason ? 1 : 2) : 0;
+/**
+ * The public page shows a verified link until its address is withdrawn. Of two links that are both shown or both
+ * withdrawn, the one that an editor has confirmed counts before an automatic one.
+ */
+const linkRank = ({ verified, automatic, withdrawnReason }: StoredArtist["links"][number]) =>
+  verified ? (withdrawnReason ? 1 : 3) + (automatic ? 0 : 1) : 0;
 
 /** What stays with `from` goes with its record: the other one already has a value there. */
 async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
