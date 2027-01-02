@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -170,7 +171,9 @@ async function fixture(t: TestContext) {
     return result.status;
   };
   const published = async () => {
-    const [row] = (await readCatalog({ database: db })).festivals.filter((f) => f.slug === slug);
+    const [row] = (await readCatalog({ database: databaseOf(db) })).festivals.filter(
+      (f) => f.slug === slug,
+    );
     return Object.fromEntries(
       (row.lineupDays ?? []).map(({ artist, dates, cancelled }) => [
         artist.replace(` ${slug}`, ""),

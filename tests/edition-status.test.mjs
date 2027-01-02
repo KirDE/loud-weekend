@@ -116,7 +116,7 @@ function loadPage(
     "@/lib/catalog/camping-facts": {
       readCampingFacts: async (client, edition) => {
         assert.notEqual(observations.denyReads, true);
-        assert.equal(client, db);
+        assert.equal(client, database);
         campingReads.push(edition);
         return observations.camping ?? [];
       },

@@ -29,7 +29,7 @@ for (const language of ["en", "de", "ru"] as const) {
       organizerHost: "festival.example.test",
       name: "Fixture Venue",
       sourceUrl: "https://festival.example.test/venue",
-      checkedOn: new Date("2026-11-23"),
+      checkedOn: "2026-11-23",
       latitude: 50,
       longitude: 10,
     };

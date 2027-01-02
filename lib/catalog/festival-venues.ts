@@ -1,4 +1,3 @@
-import type { EditionVenue } from "@prisma/client";
 import type { Festival, FestivalVenue } from "../domain/festival.ts";
 import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 
@@ -8,8 +7,16 @@ export function sameVenueCity(city: string | undefined, reviewed: string) {
   return !!city && key(city) === key(reviewed);
 }
 
+type StoredVenue = Omit<FestivalVenue, "source"> & {
+  editionYear: number;
+  countryCode: string;
+  city: string;
+  organizerHost: string;
+  sourceUrl: string;
+};
+
 export function publicFestivalVenue(
-  venue: EditionVenue | null | undefined,
+  venue: StoredVenue | null | undefined,
   festival: Pick<Festival, "editionYear" | "countryCode" | "city" | "officialUrl">,
 ): FestivalVenue | undefined {
   if (
@@ -27,6 +34,6 @@ export function publicFestivalVenue(
     longitude,
     name,
     source: sourceUrl,
-    checkedOn: checkedOn.toISOString().slice(0, 10),
+    checkedOn,
   };
 }

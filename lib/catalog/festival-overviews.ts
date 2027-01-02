@@ -1,5 +1,6 @@
 import { and } from "@prisma/orm-postgres/orm-client";
-import { listValues, type Database } from "../database.ts";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import type { Festival } from "../domain/festival.ts";
 import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 import type { Language } from "../language-preference.ts";

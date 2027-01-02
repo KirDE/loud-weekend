@@ -294,7 +294,7 @@ test("two records of one act become one, and nothing that names the old one is l
   });
   assert.deepEqual([moved.payload, moved.updatedAt], [setlists.payload, checkedAt]);
 
-  const catalog = await readCatalog({ database: db });
+  const catalog = await readCatalog({ database: databaseOf(db) });
   const edition = catalog.editions.filter(({ slug }) => slug === festivalSlug);
   assert.ok(edition.every(({ finalLineup }) => finalLineup));
   const names = edition.find(({ editionYear }) => editionYear === 2027)!;

@@ -82,6 +82,7 @@ test.after(async () => {
   }
   await seedCatalog(db, catalogSeed);
   await db.$disconnect();
+  await (await import("../lib/db.ts")).db.$disconnect();
 });
 
 test("publication requires the persisted festival, source and observed edition", async () => {
@@ -299,7 +300,7 @@ test("commits catalog rows, candidate state, audit snapshot and playlist request
     untouched.entries.some(({ slug }) => slug === "synthetic-fest"),
     false,
   );
-  const visible = (await readCatalog({ database: db })).festivals.find(
+  const visible = (await readCatalog({ database: databaseOf(db) })).festivals.find(
     (festival) => festival.slug === value.festivalSlug,
   );
   assert.equal(visible?.updatedAt, value.fetchedAt);
@@ -351,7 +352,7 @@ test("ingestion saves a compound billing as one addition without replacing exist
   createdArtists.push(inserted.artist.slug);
   assert.equal(after.length, before.length + 1);
   assert.ok(before.every((row) => after.some((saved) => saved.id === row.id)));
-  const snapshot = await readCatalog({ database: db });
+  const snapshot = await readCatalog({ database: databaseOf(db) });
   assert.ok(
     snapshot.festivals.find((item) => item.slug === "synthetic-fest")?.lineup.includes(compound),
   );
@@ -409,7 +410,7 @@ test("admin roster edits preserve retained and cancelled rows without reinstatin
       /Cancellation requires separate explicit review/,
     );
     // Build the edit from the same catalogue roster the Admin Console loads.
-    const before = (await readCatalog({ database: db })).festivals.find(
+    const before = (await readCatalog({ database: databaseOf(db) })).festivals.find(
       (item) => item.slug === "synthetic-fest",
     );
     assert.ok(before);
@@ -977,7 +978,9 @@ test("free admission survives ingestion/replay and stale rollback without ticket
     where: { festival: { slug: "synthetic-fest" }, recordState: "CURRENT" },
   });
   const current = async () =>
-    (await readCatalog({ database: db })).festivals.find((f) => f.slug === "synthetic-fest")!;
+    (await readCatalog({ database: databaseOf(db) })).festivals.find(
+      (f) => f.slug === "synthetic-fest",
+    )!;
   const make = async () => {
     const c = result("unused").candidate;
     delete c.lineup;
@@ -1074,10 +1077,12 @@ test("a day-ticket sale stays public only while a recent official check proves i
     where: { festival: { slug: "synthetic-fest" }, recordState: "CURRENT" },
   });
   const current = async () =>
-    (await readCatalog({ database: db })).festivals.find((f) => f.slug === "synthetic-fest")!;
+    (await readCatalog({ database: databaseOf(db) })).festivals.find(
+      (f) => f.slug === "synthetic-fest",
+    )!;
   const publicStates = async () => [
     (await current()).ticketStatus,
-    (await readGroupTripFestivals(db, [edition.id])).get(edition.id)!.ticketStatus,
+    (await readGroupTripFestivals(databaseOf(db), [edition.id])).get(edition.id)!.ticketStatus,
   ];
   const observe = async (ticketStatus: "sold_out" | "day_tickets_only") => {
     const { candidate } = result("unused");
@@ -1165,7 +1170,7 @@ test("explicit ticket states survive reviewed publication and canonical public r
       );
       assert.ok(publication);
       assert.equal(publication.playlistRefreshRequested, false);
-      const { festivals } = await readCatalog({ database: db });
+      const { festivals } = await readCatalog({ database: databaseOf(db) });
       const item = festivals.find((item) => item.slug === "synthetic-fest")!;
       assert.equal(item.ticketStatus, status);
       const linked = { ...item, ticketsUrl: "https://festival.example.test/tickets" };
@@ -1293,7 +1298,7 @@ test("invalid dates cannot publish or replace the last verified edition range", 
     });
     assert.deepEqual(publication?.fields, ["startDate", "endDate"]);
     assert.equal(publication?.playlistRefreshRequested, false);
-    const visible = (await readCatalog({ database: db })).festivals.find(
+    const visible = (await readCatalog({ database: databaseOf(db) })).festivals.find(
       (festival) => festival.slug === slug,
     );
     assert.deepEqual([visible?.startDate, visible?.endDate], ["2027-11-10", "2027-11-13"]);
@@ -1356,7 +1361,6 @@ test("social previews show every published date and only supported headliners", 
     },
   });
   const { decideChange } = await import("../lib/admin-store.ts");
-  const { db: applicationDb } = await import("../lib/db.ts");
   const { readSocialPreview } = await import("../lib/catalog/social-preview.ts");
   const { festivalPreviewDate } = await import("../lib/social-preview.ts");
   const preview = async () => (await readSocialPreview("festivals", slug, "en", 2027))?.detail;
@@ -1375,180 +1379,176 @@ test("social previews show every published date and only supported headliners", 
     await decideChange(change.id, "approve", actor);
   };
 
-  try {
-    const endDate = "2027-06-13";
-    const edition = await db.festivalEdition.findFirstOrThrow({
-      where: { festival: { slug }, year: 2027 },
-      select: { id: true, festivalId: true },
-    });
-    assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
-    assert.equal(
-      await preview(),
-      festivalPreviewDate(2027, "en", { startDate: "2027-06-10", endDate }),
-    );
-    const observed = result("Unused");
-    const dated: IngestionResult = {
-      ...observed,
+  const endDate = "2027-06-13";
+  const edition = await db.festivalEdition.findFirstOrThrow({
+    where: { festival: { slug }, year: 2027 },
+    select: { id: true, festivalId: true },
+  });
+  assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
+  assert.equal(
+    await preview(),
+    festivalPreviewDate(2027, "en", { startDate: "2027-06-10", endDate }),
+  );
+  const observed = result("Unused");
+  const dated: IngestionResult = {
+    ...observed,
+    festivalSlug: slug,
+    changes: [
+      {
+        kind: "date_changed",
+        field: "startDate",
+        before: "2027-06-10",
+        after: "2027-06-09",
+        reviewRequired: false,
+      },
+    ],
+    candidate: {
+      ...observed.candidate,
       festivalSlug: slug,
-      changes: [
+      startDate: "2027-06-09",
+      lineup: undefined,
+      evidence: [
         {
-          kind: "date_changed",
           field: "startDate",
-          before: "2027-06-10",
-          after: "2027-06-09",
-          reviewRequired: false,
+          sourceUrl,
+          observedAt: observed.fetchedAt,
+          excerpt: "2027-06-09",
         },
       ],
-      candidate: {
-        ...observed.candidate,
-        festivalSlug: slug,
-        startDate: "2027-06-09",
-        lineup: undefined,
-        evidence: [
-          {
-            field: "startDate",
-            sourceUrl,
-            observedAt: observed.fetchedAt,
-            excerpt: "2027-06-09",
-          },
-        ],
+    },
+  };
+  const datedAttempt = await persist(dated);
+  await publishStaged(db, { attemptId: datedAttempt.id, result: dated, sourceCommit: suffix });
+  assert.equal(
+    await preview(),
+    festivalPreviewDate(2027, "en", { startDate: "2027-06-09", endDate }),
+  );
+  // A manual refresh stores an exact edition-scoped proposal with its source evidence.
+  const refreshed = await db.adminChange.create({
+    data: {
+      resourceKind: "FESTIVAL",
+      resourceKey: slug,
+      field: "startDate",
+      beforeValue: "2027-06-09",
+      afterValue: "2027-06-11",
+      baseRevision: 0,
+      sourceEvidence: {
+        kind: "scoped-refresh",
+        refreshId: run.id,
+        editionId: edition.id,
+        editionYear: 2027,
+        evidence: [{ field: "startDate", sourceUrl }],
       },
-    };
-    const datedAttempt = await persist(dated);
-    await publishStaged(db, { attemptId: datedAttempt.id, result: dated, sourceCommit: suffix });
-    assert.equal(
-      await preview(),
-      festivalPreviewDate(2027, "en", { startDate: "2027-06-09", endDate }),
-    );
-    // A manual refresh stores an exact edition-scoped proposal with its source evidence.
-    const refreshed = await db.adminChange.create({
+      parserRunId: run.id,
+    },
+  });
+  await decideChange(refreshed.id, "approve", actor);
+  assert.equal(
+    await preview(),
+    festivalPreviewDate(2027, "en", { startDate: "2027-06-11", endDate }),
+  );
+  await approve(1, "2027-06-11", "2027-06-12");
+  assert.equal(
+    await preview(),
+    festivalPreviewDate(2027, "en", { startDate: "2027-06-12", endDate }),
+  );
+  assert.deepEqual(await publishedChanges(slug, 3), [
+    { dates: [{ field: "startDate", before: "2027-06-11", after: "2027-06-12" }] },
+    { dates: [{ field: "startDate", before: "2027-06-09", after: "2027-06-11" }] },
+    { dates: [{ field: "startDate", before: "2027-06-10", after: "2027-06-09" }] },
+  ]);
+
+  const headliner = `Fixture Preview Headliner ${suffix}`;
+  const replacement = `Unsupported Preview Headliner ${suffix}`;
+  const headliners = async () =>
+    (await readSocialPreview("festivals", slug, "en", 2027))?.headliners;
+  const approveHeadliners = async (
+    beforeValue: string[],
+    afterValue: string[],
+    backed: boolean,
+  ) => {
+    const revision = await db.adminResourceState.findUnique({
+      where: { resourceKind_resourceKey: { resourceKind: "FESTIVAL", resourceKey: slug } },
+    });
+    const change = await db.adminChange.create({
       data: {
         resourceKind: "FESTIVAL",
         resourceKey: slug,
-        field: "startDate",
-        beforeValue: "2027-06-09",
-        afterValue: "2027-06-11",
-        baseRevision: 0,
-        sourceEvidence: {
-          kind: "scoped-refresh",
-          refreshId: run.id,
-          editionId: edition.id,
-          editionYear: 2027,
-          evidence: [{ field: "startDate", sourceUrl }],
-        },
-        parserRunId: run.id,
+        field: "headliners",
+        beforeValue,
+        afterValue,
+        baseRevision: revision?.revision ?? 0,
+        sourceEvidence: backed
+          ? {
+              kind: "scoped-refresh",
+              refreshId: run.id,
+              editionId: edition.id,
+              editionYear: 2027,
+              evidence: [{ field: "headliners", sourceUrl }],
+            }
+          : [],
+        parserRunId: backed ? run.id : null,
       },
     });
-    await decideChange(refreshed.id, "approve", actor);
-    assert.equal(
-      await preview(),
-      festivalPreviewDate(2027, "en", { startDate: "2027-06-11", endDate }),
-    );
-    await approve(1, "2027-06-11", "2027-06-12");
-    assert.equal(
-      await preview(),
-      festivalPreviewDate(2027, "en", { startDate: "2027-06-12", endDate }),
-    );
-    assert.deepEqual(await publishedChanges(slug, 3), [
-      { dates: [{ field: "startDate", before: "2027-06-11", after: "2027-06-12" }] },
-      { dates: [{ field: "startDate", before: "2027-06-09", after: "2027-06-11" }] },
-      { dates: [{ field: "startDate", before: "2027-06-10", after: "2027-06-09" }] },
-    ]);
+    await decideChange(change.id, "approve", actor);
+  };
+  const alias = `Alias ${suffix}`;
+  await db.artist.create({
+    data: {
+      slug: `canonical-preview-${suffix}`,
+      name: headliner,
+      aliases: [alias],
+      genres: [],
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  assert.equal(await headliners(), undefined);
+  await approveHeadliners(catalogSeed.festivals[0].headliners, [alias], true);
+  assert.deepEqual(await headliners(), [headliner]);
+  await approveHeadliners([headliner], [headliner, replacement], false);
+  assert.equal(await headliners(), undefined);
 
-    const headliner = `Fixture Preview Headliner ${suffix}`;
-    const replacement = `Unsupported Preview Headliner ${suffix}`;
-    const headliners = async () =>
-      (await readSocialPreview("festivals", slug, "en", 2027))?.headliners;
-    const approveHeadliners = async (
-      beforeValue: string[],
-      afterValue: string[],
-      backed: boolean,
-    ) => {
-      const revision = await db.adminResourceState.findUnique({
-        where: { resourceKind_resourceKey: { resourceKind: "FESTIVAL", resourceKey: slug } },
-      });
-      const change = await db.adminChange.create({
-        data: {
-          resourceKind: "FESTIVAL",
-          resourceKey: slug,
-          field: "headliners",
-          beforeValue,
-          afterValue,
-          baseRevision: revision?.revision ?? 0,
-          sourceEvidence: backed
-            ? {
-                kind: "scoped-refresh",
-                refreshId: run.id,
-                editionId: edition.id,
-                editionYear: 2027,
-                evidence: [{ field: "headliners", sourceUrl }],
-              }
-            : [],
-          parserRunId: backed ? run.id : null,
-        },
-      });
-      await decideChange(change.id, "approve", actor);
-    };
-    const alias = `Alias ${suffix}`;
-    await db.artist.create({
-      data: {
-        slug: `canonical-preview-${suffix}`,
-        name: headliner,
-        aliases: [alias],
-        genres: [],
-        identityState: "UNRESOLVED",
-        topTracks: [],
-        recentSetlists: [],
-        freshness: {},
-      },
-    });
-    assert.equal(await headliners(), undefined);
-    await approveHeadliners(catalogSeed.festivals[0].headliners, [alias], true);
-    assert.deepEqual(await headliners(), [headliner]);
-    await approveHeadliners([headliner], [headliner, replacement], false);
-    assert.equal(await headliners(), undefined);
+  const verified = `Later Verified Headliner ${suffix}`;
+  const billing = `Official Billing ${suffix}`;
+  await db.artist.create({
+    data: {
+      slug: `verified-preview-${suffix}`,
+      name: verified,
+      aliases: [billing],
+      genres: [],
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  const value = result(billing);
+  value.festivalSlug = slug;
+  value.candidate.festivalSlug = slug;
+  value.candidate.headliners = [billing];
+  delete value.candidate.lineup;
+  value.candidate.evidence[0].field = "headliners";
+  value.changes = [
+    { kind: "headliner_added", field: "headliners", after: billing, reviewRequired: false },
+  ];
+  const attempt = await persist(value);
+  assert.ok(
+    await publishStaged(db, {
+      attemptId: attempt.id,
+      result: value,
+      sourceCommit: suffix,
+    }),
+  );
+  assert.deepEqual(await headliners(), [verified]);
 
-    const verified = `Later Verified Headliner ${suffix}`;
-    const billing = `Official Billing ${suffix}`;
-    await db.artist.create({
-      data: {
-        slug: `verified-preview-${suffix}`,
-        name: verified,
-        aliases: [billing],
-        genres: [],
-        identityState: "UNRESOLVED",
-        topTracks: [],
-        recentSetlists: [],
-        freshness: {},
-      },
-    });
-    const value = result(billing);
-    value.festivalSlug = slug;
-    value.candidate.festivalSlug = slug;
-    value.candidate.headliners = [billing];
-    delete value.candidate.lineup;
-    value.candidate.evidence[0].field = "headliners";
-    value.changes = [
-      { kind: "headliner_added", field: "headliners", after: billing, reviewRequired: false },
-    ];
-    const attempt = await persist(value);
-    assert.ok(
-      await publishStaged(db, {
-        attemptId: attempt.id,
-        result: value,
-        sourceCommit: suffix,
-      }),
-    );
-    assert.deepEqual(await headliners(), [verified]);
-
-    await db.festivalEdition.update({
-      where: { id: edition.id },
-      data: { startDate: null, endDate: null },
-    });
-    assert.equal(await preview(), festivalPreviewDate(2027, "en", null));
-  } finally {
-    await applicationDb.$disconnect();
-  }
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { startDate: null, endDate: null },
+  });
+  assert.equal(await preview(), festivalPreviewDate(2027, "en", null));
 });
 
 test("admin parser approval retains the source check time rather than the approval time", async () => {
@@ -1887,78 +1887,73 @@ test("scoped refresh previews show observed headliners, not carried-forward manu
     where: { festival: { slug }, year: 2027, recordState: "CURRENT" },
   });
   const { decideChange } = await import("../lib/admin-store.ts");
-  const { db: applicationDb } = await import("../lib/db.ts");
   const { readSocialPreview } = await import("../lib/catalog/social-preview.ts");
   const getHeadliners = async () =>
     (await readSocialPreview("festivals", slug, "en", 2027))?.headliners;
 
-  try {
-    const unverified = `Unverified Manual Headliner ${suffix}`;
-    const manual = await db.adminChange.create({
-      data: {
-        resourceKind: "FESTIVAL",
-        resourceKey: slug,
-        field: "headliners",
-        beforeValue: [],
-        afterValue: [unverified],
-        baseRevision: 0,
-        sourceEvidence: [],
-      },
-    });
-    await decideChange(manual.id, "approve", actor);
-    assert.equal(await getHeadliners(), undefined);
+  const unverified = `Unverified Manual Headliner ${suffix}`;
+  const manual = await db.adminChange.create({
+    data: {
+      resourceKind: "FESTIVAL",
+      resourceKey: slug,
+      field: "headliners",
+      beforeValue: [],
+      afterValue: [unverified],
+      baseRevision: 0,
+      sourceEvidence: [],
+    },
+  });
+  await decideChange(manual.id, "approve", actor);
+  assert.equal(await getHeadliners(), undefined);
 
-    const verified = `Earlier Verified Headliner ${suffix}`;
-    const prior = result(verified, { festivalSlug: slug });
-    prior.candidate.festivalSlug = slug;
-    prior.candidate.headliners = prior.candidate.lineup;
-    delete prior.candidate.lineup;
-    prior.candidate.evidence[0].field = "headliners";
-    prior.changes = [
-      { kind: "headliner_added", field: "headliners", after: verified, reviewRequired: false },
-    ];
-    const attempt = await persist(prior);
-    assert.ok(
-      await publishStaged(db, { attemptId: attempt.id, result: prior, sourceCommit: suffix }),
-    );
-    assert.deepEqual(await getHeadliners(), [verified]);
+  const verified = `Earlier Verified Headliner ${suffix}`;
+  const prior = result(verified, { festivalSlug: slug });
+  prior.candidate.festivalSlug = slug;
+  prior.candidate.headliners = prior.candidate.lineup;
+  delete prior.candidate.lineup;
+  prior.candidate.evidence[0].field = "headliners";
+  prior.changes = [
+    { kind: "headliner_added", field: "headliners", after: verified, reviewRequired: false },
+  ];
+  const attempt = await persist(prior);
+  assert.ok(
+    await publishStaged(db, { attemptId: attempt.id, result: prior, sourceCommit: suffix }),
+  );
+  assert.deepEqual(await getHeadliners(), [verified]);
 
-    const observed = `Observed Headliner ${suffix}`;
-    const checkedAt = new Date();
-    const run = await db.adminParserRun.create({
-      data: {
-        festivalSlug: slug,
-        sourceId: sourceUrl,
-        adapter: "fixture",
-        startedAt: checkedAt,
-        finishedAt: checkedAt,
-        status: "SUCCEEDED",
-        log: [],
+  const observed = `Observed Headliner ${suffix}`;
+  const checkedAt = new Date();
+  const run = await db.adminParserRun.create({
+    data: {
+      festivalSlug: slug,
+      sourceId: sourceUrl,
+      adapter: "fixture",
+      startedAt: checkedAt,
+      finishedAt: checkedAt,
+      status: "SUCCEEDED",
+      log: [],
+    },
+  });
+  const change = await db.adminChange.create({
+    data: {
+      resourceKind: "FESTIVAL",
+      resourceKey: slug,
+      field: "headliners",
+      beforeValue: [unverified, verified],
+      afterValue: [unverified, verified, observed],
+      baseRevision: 1,
+      sourceEvidence: {
+        kind: "scoped-refresh",
+        refreshId: run.id,
+        editionId: edition.id,
+        editionYear: 2027,
+        evidence: [{ field: "headliners", sourceUrl }],
       },
-    });
-    const change = await db.adminChange.create({
-      data: {
-        resourceKind: "FESTIVAL",
-        resourceKey: slug,
-        field: "headliners",
-        beforeValue: [unverified, verified],
-        afterValue: [unverified, verified, observed],
-        baseRevision: 1,
-        sourceEvidence: {
-          kind: "scoped-refresh",
-          refreshId: run.id,
-          editionId: edition.id,
-          editionYear: 2027,
-          evidence: [{ field: "headliners", sourceUrl }],
-        },
-        parserRunId: run.id,
-      },
-    });
-    await decideChange(change.id, "approve", actor);
-    assert.deepEqual(await getHeadliners(), [verified, observed]);
-  } finally {
-    await applicationDb.$disconnect();
-  }
+      parserRunId: run.id,
+    },
+  });
+  await decideChange(change.id, "approve", actor);
+  assert.deepEqual(await getHeadliners(), [verified, observed]);
 });
 
 test("an automatic lineup addition preserves comma billing as one canonical artist", async () => {
@@ -1982,7 +1977,7 @@ test("an automatic lineup addition preserves comma billing as one canonical arti
   const publication = await publish();
   assert.ok(publication);
   assert.equal((await publish())?.id, publication.id);
-  const visible = (await readCatalog({ database: db })).festivals.find(
+  const visible = (await readCatalog({ database: databaseOf(db) })).festivals.find(
     (festival) => festival.slug === value.festivalSlug,
   )!;
   assert.deepEqual(visible.lineup.slice(-2), [first, compound]);
@@ -2056,7 +2051,7 @@ test("a headliner addition requires an observed edition year, not a storage fall
     evidence: [{ ...fixture.candidate.evidence[0], field: "headliners" }],
     observedEditionYears: [],
   };
-  const current = (await readCatalog({ database: db })).festivals.find(
+  const current = (await readCatalog({ database: databaseOf(db) })).festivals.find(
     (festival) => festival.slug === fixture.festivalSlug,
   )!;
   const evaluated = evaluateCandidate(current, {

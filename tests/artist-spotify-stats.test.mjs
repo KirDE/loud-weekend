@@ -1,3 +1,4 @@
+import { storedRows } from "./support/stored-rows.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -292,15 +293,12 @@ test("repository projects serializable Spotify stats and suppresses a stale or u
     playlists: [],
     playlistLinks: [],
   };
-  const repository = new DatabaseCatalogRepository({
-    $transaction: async (fn) =>
-      fn({
-        ticketOfferProposalSnapshot: { findMany: async () => [] },
-        editionLifecycleProposalSnapshot: { groupBy: async () => [] },
-        artist: { findMany: async () => [{ ...f.artist, formerArtists: [] }] },
-        festivalEdition: { findMany: async () => [row] },
-      }),
-  });
+  const repository = new DatabaseCatalogRepository(
+    storedRows({
+      Artist: () => [{ ...f.artist, formerArtists: [] }],
+      FestivalEdition: [row],
+    }),
+  );
   let snapshot = await repository.read();
   assert.equal(snapshot.artists[0].spotifyStats.followers, 123);
   assert.equal(snapshot.artists[0].spotifyStats.checkedAt, "2026-10-01T00:00:00.000Z");

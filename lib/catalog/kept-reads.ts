@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../database.ts";
+import { constantSql } from "../database-values.ts";
 
 /** No page shows a kept read that is older, whatever changed. docs/performance/catalogue-mobile.md */
 const MAX_KEPT_MS = 5 * 60_000;
@@ -36,13 +37,16 @@ export const watchedTables = [
 const stamps = watchedTables.map(
   (table) => `(SELECT concat(count(*), ':', sum(xmin::text::bigint)) FROM "${table}")`,
 );
-const versionQuery = `SELECT concat_ws(' ', ${stamps.join(", ")}) AS version`;
+const versionSql = constantSql(`SELECT concat_ws(' ', ${stamps.join(", ")}) AS version`);
 
-type VersionReader = Pick<Prisma.TransactionClient, "$queryRawUnsafe">;
-export type ReuseRead<Result> = (tx: VersionReader, read: () => Promise<Result>) => Promise<Result>;
+export type ReuseRead<Result> = (
+  tx: DatabaseReader,
+  read: () => Promise<Result>,
+) => Promise<Result>;
 
-export async function readCatalogueVersion(tx: VersionReader) {
-  const [{ version }] = await tx.$queryRawUnsafe<{ version: string }[]>(versionQuery);
+export async function readCatalogueVersion(tx: DatabaseReader) {
+  const stored = tx.raw.sql(versionSql).returnsRow({ version: "pg/text@1" });
+  const [{ version }] = await tx.query(stored.build());
   return version;
 }
 

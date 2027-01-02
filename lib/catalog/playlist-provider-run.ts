@@ -1,5 +1,6 @@
 import path from "node:path";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { databaseOf } from "../database.ts";
 import { clearPlaylistDiscovery, discoverPlaylistChunk } from "./playlist-discovery.ts";
 import { publishYoutubeCheckpoint } from "./youtube-playlist-checkpoint.ts";
 import { readCatalog } from "./repository.ts";
@@ -48,7 +49,7 @@ export async function runPlaylistProvider(
       const publication = await db.catalogPublication.findUniqueOrThrow({
         where: { id: claim.publicationId },
       });
-      const snapshot = await readCatalog({ database: db });
+      const snapshot = await readCatalog({ database: databaseOf(db) });
       const festival = snapshot.festivals.find(
         (f) => f.slug === claim.festivalSlug && f.editionYear === publication.editionYear,
       );

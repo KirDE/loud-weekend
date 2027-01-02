@@ -1,3 +1,4 @@
+import { databaseOf } from "../../lib/database.ts";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
@@ -123,12 +124,12 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
 
     // A changed observation is one publication that moves only this edition's dates.
     const key = editionKey(slug, year);
-    const before = await readSitemapPublications(db, new Date());
+    const before = await readSitemapPublications(databaseOf(db), new Date());
     const changed = structuredClone(record);
     changed.facts[0].earliestDate = "2027-07-27";
     const publication = await publish(changed);
     const createdAt = publication.createdAt.toISOString();
-    const after = await readSitemapPublications(db, new Date());
+    const after = await readSitemapPublications(databaseOf(db), new Date());
     expect(after.get(key)).toEqual({
       ...before.get(key),
       festival: createdAt,

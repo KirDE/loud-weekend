@@ -9,8 +9,8 @@ const CATALOG_URL = "https://festivals.test/api/offline/catalog/";
 const STAMP = "x-festival-radar-cached-at";
 const edition = (name) => ({
   festival: { slug: "sample", name },
-  startDate: new Date("2027-06-04"),
-  endDate: new Date("2027-06-05"),
+  startDate: "2027-06-04",
+  endDate: "2027-06-05",
   timetable: [],
 });
 
@@ -154,8 +154,8 @@ test("the installed worker saves current editions of two years in one catalogue"
   const { state, load } = await device();
   const next = {
     festival: { slug: "next", name: "Next Festival" },
-    startDate: new Date("2028-06-02"),
-    endDate: new Date("2028-06-04"),
+    startDate: "2028-06-02",
+    endDate: "2028-06-04",
     timetable: [],
   };
   state.network = (request) => production(request, [next, edition("Sample Festival")], 2028);

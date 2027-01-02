@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -75,7 +76,7 @@ async function fixture() {
     });
   };
   const read = async () => {
-    const catalog = await readCatalog({ database: db, includeFreshness: true });
+    const catalog = await readCatalog({ database: databaseOf(db), includeFreshness: true });
     const festivals = catalog.festivals.filter((item) => item.slug === slug);
     const { checked, stale, notChecked } = summarizeDataQuality({ ...catalog, festivals });
     return {

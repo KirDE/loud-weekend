@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { FestivalArrival } from "../components/FestivalArrival.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 test("public arrival guidance skips paused editions without removing historical or active facts", async () => {
   const item = {
@@ -32,24 +33,20 @@ test("public arrival guidance skips paused editions without removing historical 
     descriptionDe: "Bestätigter Shuttle",
     descriptionRu: "Подтверждённый шаттл",
     sourceUrl: item.officialUrl + "shuttle",
-    checkedOn: new Date("2029-09-01"),
+    checkedOn: "2029-09-01",
   };
   let reads = 0;
-  const db = {
-    editionArrivalFact: {
-      async findMany({ where }) {
-        reads++;
-        assert.equal(where.editionYear, item.editionYear);
-        assert.equal(where.edition.festival.slug, item.slug);
-        return [row, { ...row, editionYear: 2029 }];
-      },
+  const database = storedRows({
+    EditionArrivalFact: () => {
+      reads++;
+      return [row, { ...row, editionYear: 2029 }];
     },
-  };
+  });
   for (const paused of [
     { ...item, editionLifecycle: pause },
     { ...item, recordState: "current", editionLifecycle: pause },
   ]) {
-    assert.deepEqual(await readArrivalFacts(db, paused), []);
+    assert.deepEqual(await readArrivalFacts(database, paused), []);
   }
   assert.equal(reads, 0);
 
@@ -61,9 +58,9 @@ test("public arrival guidance skips paused editions without removing historical 
       checkedOn: "2029-09-01",
     },
   ];
-  assert.deepEqual(await readArrivalFacts(db, { ...item, recordState: "current" }), expected);
+  assert.deepEqual(await readArrivalFacts(database, { ...item, recordState: "current" }), expected);
   assert.deepEqual(
-    await readArrivalFacts(db, { ...item, recordState: "archived", editionLifecycle: pause }),
+    await readArrivalFacts(database, { ...item, recordState: "archived", editionLifecycle: pause }),
     expected,
   );
   assert.equal(reads, 2);

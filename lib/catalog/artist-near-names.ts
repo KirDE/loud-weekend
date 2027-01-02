@@ -1,4 +1,5 @@
-import { listValues, type Database } from "../database.ts";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import type { AliasArtist } from "./artist-aliases.ts";
 import { artistSlug, artistWords } from "./artist-slug.ts";
 

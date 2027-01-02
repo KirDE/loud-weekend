@@ -1,3 +1,4 @@
+import { storedRows } from "./support/stored-rows.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement as h } from "react";
@@ -52,8 +53,8 @@ async function renderStoredArtist(stored, language = "en") {
     status: "PARTIAL",
     ticketStatus: "UNKNOWN",
     completeness: "PARTIAL",
-    startDate: new Date(festival.startDate),
-    endDate: new Date(festival.endDate),
+    startDate: festival.startDate,
+    endDate: festival.endDate,
     sourceUpdatedAt: checkedAt,
     snapshotAt: null,
     provenance: [],
@@ -64,15 +65,9 @@ async function renderStoredArtist(stored, language = "en") {
     lineupDays: [],
     timetable: [],
   };
-  const snapshot = {
-    festivalEdition: { findMany: async () => [edition] },
-    artist: { findMany: async () => [artistRow] },
-    editionLifecycleProposalSnapshot: { groupBy: async () => [] },
-    ticketOfferProposalSnapshot: { findMany: async () => [] },
-  };
-  const { artists, festivals } = await new DatabaseCatalogRepository({
-    $transaction: (read) => read(snapshot),
-  }).read();
+  const { artists, festivals } = await new DatabaseCatalogRepository(
+    storedRows({ FestivalEdition: [edition], Artist: [artistRow] }),
+  ).read();
   return renderToStaticMarkup(
     h(
       LanguageProvider,

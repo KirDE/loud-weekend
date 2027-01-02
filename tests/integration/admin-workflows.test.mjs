@@ -1,4 +1,5 @@
 // test-suite: admin:integration, integration
+import { databaseOf } from "../../lib/database.ts";
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../../lib/ingestion/recipes/activation.ts";
 import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
@@ -911,7 +912,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.ok(canonicalArtist.aliases.includes(originalArtist.name));
   assert.equal(canonicalArtist.links[0].url, officialSite);
   assert.equal(canonicalArtist.provenance[0].url, officialSite);
-  const publishedCatalog = await readCatalog({ database: db });
+  const publishedCatalog = await readCatalog({ database: databaseOf(db) });
   const scheduled = publishedCatalog.festivals
     .find(({ slug }) => slug === "wacken-open-air")
     .timetable.filter(({ stage }) => stage === "Integration Stage");
@@ -2430,7 +2431,7 @@ test("protected lineup events approve the due proof only through the automation 
     }),
     1,
   );
-  const catalogue = await readCatalog({ database: db });
+  const catalogue = await readCatalog({ database: databaseOf(db) });
   const publicEdition = catalogue.festivals.find(({ slug }) => slug === festival.slug);
   assert.ok(publicEdition);
   assert.deepEqual(publicEdition.lineup, [existing.name, addition.name]);

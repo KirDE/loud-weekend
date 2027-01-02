@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { AdminRequestError } from "../admin-request-error.ts";
+import type { DatabaseReader } from "../database.ts";
 import { TICKET_OFFER_MAX_AGE_MS } from "../domain/ticket-offer-proposal.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
 
@@ -43,15 +45,17 @@ export async function readPendingTicketOffers(db: PrismaClient, editionId: strin
   };
 }
 
-function validateSnapshot(
-  row: Awaited<ReturnType<PrismaClient["ticketOfferProposalSnapshot"]["findFirstOrThrow"]>> & {
-    edition: {
-      year: number;
-      recordState: string;
-      festival: { slug: string; officialUrl: string | null };
-    };
-  },
-) {
+function validateSnapshot(row: {
+  proposal: unknown;
+  sourceUrl: string;
+  observedAt: Date;
+  contentHash: string;
+  edition: {
+    year: number;
+    recordState: string;
+    festival: { slug: string; officialUrl: string | null };
+  };
+}) {
   const value = schema.parse(row.proposal);
   const target = row.edition.festival;
   if (
@@ -158,35 +162,34 @@ export async function approvedTicketOffers(tx: Prisma.TransactionClient, edition
   return { proposal: validateSnapshot(row), approval: { actorId, createdAt } };
 }
 
-export type ApprovedTicketOffersReader = Pick<PrismaClient, "ticketOfferProposalSnapshot">;
-
 /** Load the latest approved proposal only for the requested current editions.
  * New pending or rejected observations cannot replace an approval. A corrupt proof
  * throws; an expired approval is not current inventory. Nothing is published. */
-export async function readApprovedTicketOffers(
-  db: ApprovedTicketOffersReader,
-  editionIds: string[],
-) {
+export async function readApprovedTicketOffers(tx: DatabaseReader, editionIds: string[]) {
   if (!editionIds.length) return [];
-  const rows = await db.ticketOfferProposalSnapshot.findMany({
-    where: {
-      editionId: { in: editionIds },
-      edition: { recordState: "CURRENT" },
-      observedAt: { gte: new Date(Date.now() - TICKET_OFFER_MAX_AGE_MS) },
-      decision: { is: { decision: "approve" } },
-    },
-    distinct: ["editionId"],
-    orderBy: { observedAt: "desc" },
-    include: { decision: true, edition: { include: { festival: true } } },
-  });
+  const since = new Date(Date.now() - TICKET_OFFER_MAX_AGE_MS);
+  const rows = await tx.orm.public.TicketOfferProposalSnapshot.where((row) =>
+    and(
+      row.editionId.in(editionIds),
+      row.edition.some({ recordState: "CURRENT" }),
+      row.observedAt.gte(since),
+      row.decision.some({ decision: "approve" }),
+    ),
+  )
+    .orderBy([(row) => row.editionId.asc(), (row) => row.observedAt.desc()])
+    .distinctOn("editionId")
+    .include("decision")
+    .include("edition", (edition) => edition.include("festival"))
+    .all();
   return rows.flatMap((row) => {
-    const approved = projectApprovedOffer(row);
+    const approved = projectApprovedOffer({ ...row, edition: row.edition! });
     return approved ? [{ editionId: row.editionId, proposal: approved.proposal }] : [];
   });
 }
 
 function projectApprovedOffer(
   row: Parameters<typeof validateSnapshot>[0] & {
+    id: string;
     decision: { contentHash: string; createdAt: Date } | null;
   },
 ) {

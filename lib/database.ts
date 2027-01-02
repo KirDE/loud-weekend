@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import postgres, { type PostgresClient } from "@prisma/orm-postgres/runtime";
+import type { ModelAccessor } from "@prisma/orm-postgres/orm-client";
 import { contractFromJson } from "@prisma/orm-postgres/static";
 import type { Contract } from "./contract/contract.d.ts";
 import contractJson from "./contract/contract.json" with { type: "json" };
@@ -10,6 +11,15 @@ const contract = contractFromJson<Contract>(contractJson);
 
 /** The Prisma 8 client. Queries move to it step by step, while version 7 owns the migrations (#1524). */
 export type Database = PostgresClient<Contract>;
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+/** The client or one of its transactions. A transaction runs its queries one after the other. */
+export type DatabaseReader = Pick<Transaction, "orm" | "sql" | "raw" | "query">;
+/** The fields of a model inside a condition. */
+export type Fields<Model extends keyof Database["orm"]["public"] & string> = ModelAccessor<
+  Contract,
+  Model,
+  "public"
+>;
 
 const databases = new WeakMap<object, Database>();
 
@@ -22,7 +32,13 @@ export function databaseOf(client: PrismaClient): Database {
   // The contract names the schema of every table.
   if (connection.schema !== "public") throw new Error("Prisma 8 reads only the schema public");
   // The database gets its signature together with the move of the migrations.
-  const database = postgres({ contract, pg: connection.pool, verifyContractSignature: false });
+  const database = postgres({
+    contract,
+    pg: connection.pool,
+    verifyContractSignature: false,
+    // As in version 7. Without a limit, a transaction that waits for its own code would never end.
+    transactionOptions: { timeout: 5000 },
+  });
   databases.set(client, database);
   return database;
 }
@@ -32,8 +48,3 @@ const globalForPrisma = globalThis as unknown as { prisma8?: Database };
 /** Not in db.ts: loading Prisma 8 takes about half a second, and most scripts do not need it yet. */
 export const database = globalForPrisma.prisma8 ?? databaseOf(db);
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma8 = database;
-
-/** A PostgreSQL list column can hold null, and Prisma 8 shows that in its type. Version 7 hid it. */
-export function listValues<T>(values: readonly (T | null)[] | null): T[] {
-  return (values ?? []).filter((value) => value !== null);
-}

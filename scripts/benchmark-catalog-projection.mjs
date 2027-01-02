@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
+import { storedRows } from "../tests/support/stored-rows.mjs";
 
-const date = new Date("2027-06-11T00:00:00.000Z");
+const date = "2027-06-11";
 const observed = new Date("2026-11-20T11:00:00.000Z");
 const artists = Array.from({ length: 3_500 }, (_, index) => ({
   id: `artist-${index}`,
@@ -18,6 +19,7 @@ const artists = Array.from({ length: 3_500 }, (_, index) => ({
   identityState: "UNRESOLVED",
   topTracks: [],
   recentSetlists: [],
+  formerArtists: [],
 }));
 const editions = Array.from({ length: 550 }, (_, index) => {
   const festival = {
@@ -73,20 +75,10 @@ const editions = Array.from({ length: 550 }, (_, index) => {
   });
 }).flat();
 
-// This benchmark isolates the actual projection from database transport. Every
-// read goes through the production RepeatableRead boundary with fixture delegates.
-const snapshot = {
-  festivalEdition: { findMany: async () => editions },
-  artist: { findMany: async () => artists },
-  editionLifecycleProposalSnapshot: { groupBy: async () => [] },
-  ticketOfferProposalSnapshot: { findMany: async () => [] },
-};
-const catalogue = new DatabaseCatalogRepository({
-  $transaction: async (read, options) => {
-    assert.equal(options.isolationLevel, "RepeatableRead");
-    return read(snapshot);
-  },
-});
+// This benchmark isolates the actual projection from database transport.
+const catalogue = new DatabaseCatalogRepository(
+  storedRows({ FestivalEdition: editions, Artist: artists }),
+);
 for (let run = 0; run < 8; run++) await catalogue.read();
 
 const times = [];

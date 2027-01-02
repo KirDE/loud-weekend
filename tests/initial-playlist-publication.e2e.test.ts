@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -56,7 +57,7 @@ async function observe(edition: Awaited<ReturnType<typeof shell>>, lineup: strin
     new Date().toISOString(),
     { lineup, status: "partial", artistListMode: "additive" },
   );
-  const { festivals } = await readCatalog({ database: db });
+  const { festivals } = await readCatalog({ database: databaseOf(db) });
   const result = evaluateCandidate(
     festivals.find((item) => item.slug === slug)!,
     candidate,
@@ -311,7 +312,7 @@ test("an operator queues only the provider that the finished job left out", asyn
   const { request, receipts, finish } = await operator(edition);
   await finish();
   const soon = new Date(Date.now() + 60_000);
-  const before = await readFreshnessEvidence(db, soon);
+  const before = await readFreshnessEvidence(databaseOf(db), soon);
 
   const answers = await Promise.all([request(), request()]);
   assert.deepEqual(answers.map(({ status }) => status).sort(), ["queued", "waiting"]);
@@ -332,7 +333,7 @@ test("an operator queues only the provider that the finished job left out", asyn
     [{ editionYear: 2027, publicationId: publication.id, jobId: job.id }],
   );
   // The request is no catalogue change: visitors see no new entry and no new date.
-  assert.deepEqual(await readFreshnessEvidence(db, soon), before);
+  assert.deepEqual(await readFreshnessEvidence(databaseOf(db), soon), before);
 
   await finish();
   assert.equal((await request()).status, "finished");

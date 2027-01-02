@@ -1,37 +1,21 @@
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { DatabaseReader } from "../database.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import {
-  offlineTimetableSelect,
-  offlineTimetableWhere,
+  hasOfflineEvidence,
+  offlineTimetableFields,
   projectOfflinePerformance,
 } from "./offline-timetable.ts";
 import { catalogReadLimits } from "./read-limits.ts";
 
-// Only fields used by the public projection or its schedule validation are read.
-const offlineSelect = () =>
-  ({
-    id: true,
-    year: true,
-    festival: { select: { slug: true, name: true } },
-    startDate: true,
-    endDate: true,
-    timetable: {
-      where: offlineTimetableWhere(),
-      select: offlineTimetableSelect,
-    },
-  }) satisfies Prisma.FestivalEditionSelect;
-
-type OfflineEdition = Prisma.FestivalEditionGetPayload<{
-  select: ReturnType<typeof offlineSelect>;
-}>;
-type OfflineSnapshot = Pick<
-  Prisma.TransactionClient,
-  "festivalEdition" | "editionLifecycleProposalSnapshot"
->;
-type OfflineDatabase = PrismaClient | OfflineSnapshot;
+type OfflineEdition = {
+  year: number;
+  festival: { slug: string; name: string };
+  startDate: string | null;
+  endDate: string | null;
+  timetable: Parameters<typeof projectOfflinePerformance>[0][];
+};
 const compare = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
-const dateOnly = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
 
 export function projectOfflineCatalog(rows: readonly OfflineEdition[], editionYear: number) {
   if (!Number.isInteger(editionYear) || editionYear < 1000 || editionYear > 9999)
@@ -40,8 +24,8 @@ export function projectOfflineCatalog(rows: readonly OfflineEdition[], editionYe
     .map((row) => ({
       slug: row.festival.slug,
       name: row.festival.name,
-      startDate: dateOnly(row.startDate),
-      endDate: dateOnly(row.endDate),
+      startDate: row.startDate,
+      endDate: row.endDate,
       timetable: row.timetable
         .flatMap((performance) => projectOfflinePerformance(performance, row))
         .map(({ date, stage, start, artist, timeZone, status }) => ({
@@ -68,36 +52,45 @@ export function projectOfflineCatalog(rows: readonly OfflineEdition[], editionYe
   };
 }
 
-export async function readOfflineCatalog(database?: OfflineDatabase) {
-  const client = database ?? (await import("../db.ts")).db;
-  const read = async (tx: OfflineSnapshot) => {
-    // Festivals move to their next edition one by one, so current editions can have different years.
-    const rows = await tx.festivalEdition.findMany({
-      where: { recordState: "CURRENT" },
-      // The service worker refuses a catalogue that contains a festival twice.
-      distinct: ["festivalId"],
-      orderBy: { year: "desc" },
-      select: offlineSelect(),
-    });
-    if (!rows.length) throw new Error("Offline catalogue unavailable");
-    // Approved historical notice, not fresh inventory. Pending/rejected do not
-    // suppress events; damaged latest/approved proof throws (HTTP 503).
-    const paused = await readApprovedEditionLifecyclesInSnapshot(
-      tx,
-      rows.map(({ id }) => id),
-    );
-    const scheduled = rows.filter(({ id }) => !paused.has(id));
-    // A nonempty catalogue with every edition paused is a valid empty schedule.
-    return projectOfflineCatalog(scheduled, rows[0].year);
-  };
-  return "$transaction" in client
-    ? client.$transaction(read, { isolationLevel: "RepeatableRead", ...catalogReadLimits })
-    : read(client);
+/** Pass a RepeatableRead transaction to read its snapshot. */
+export async function readOfflineCatalog(snapshot?: DatabaseReader) {
+  if (snapshot) return readSnapshot(snapshot);
+  const { database } = await import("../database.ts");
+  return database.transaction(readSnapshot, {
+    isolationLevel: "RepeatableRead",
+    ...catalogReadLimits,
+  });
+}
+
+async function readSnapshot(tx: DatabaseReader) {
+  // Festivals move to their next edition one by one, so current editions can have different years.
+  const rows = await tx.orm.public.FestivalEdition.where({ recordState: "CURRENT" })
+    // The service worker refuses a catalogue that contains a festival twice.
+    .orderBy([(edition) => edition.festivalId.asc(), (edition) => edition.year.desc()])
+    .distinctOn("festivalId")
+    .select("id", "year", "startDate", "endDate")
+    .include("festival", (festival) => festival.select("slug", "name"))
+    .include("timetable", (performance) =>
+      performance.where(hasOfflineEvidence).select(...offlineTimetableFields),
+    )
+    .all();
+  if (!rows.length) throw new Error("Offline catalogue unavailable");
+  // Approved historical notice, not fresh inventory. Pending/rejected do not
+  // suppress events; damaged latest/approved proof throws (HTTP 503).
+  const paused = await readApprovedEditionLifecyclesInSnapshot(
+    tx,
+    rows.map(({ id }) => id),
+  );
+  const scheduled = rows
+    .filter(({ id }) => !paused.has(id))
+    .map((row) => ({ ...row, festival: row.festival! }));
+  // A nonempty catalogue with every edition paused is a valid empty schedule.
+  return projectOfflineCatalog(scheduled, Math.max(...rows.map(({ year }) => year)));
 }
 
 export async function serveOfflineCatalog(
   request: Request,
-  read: () => Promise<ReturnType<typeof projectOfflineCatalog>> = readOfflineCatalog,
+  read: () => Promise<ReturnType<typeof projectOfflineCatalog>> = () => readOfflineCatalog(),
 ) {
   try {
     // Always read before evaluating validators, including wildcard validators.

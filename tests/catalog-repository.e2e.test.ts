@@ -1,5 +1,5 @@
-import { databaseOf } from "../lib/database.ts";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { databaseOf, type Database } from "../lib/database.ts";
+import { watchStatements } from "./support/shared-connection.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -47,7 +47,7 @@ test.after(async () => {
 });
 
 test("database repository preserves the public catalogue projection", async () => {
-  const snapshot = await new DatabaseCatalogRepository(db).read();
+  const snapshot = await new DatabaseCatalogRepository(databaseOf(db)).read();
   assert.deepEqual(
     JSON.parse(JSON.stringify(snapshot.festivals)),
     JSON.parse(
@@ -81,7 +81,7 @@ test("database repository preserves the public catalogue projection", async () =
 
 test("the catalogue marks a festival that has a stored logo", async () => {
   const read = async () => {
-    const { festivals, editions } = await new DatabaseCatalogRepository(db).read();
+    const { festivals, editions } = await new DatabaseCatalogRepository(databaseOf(db)).read();
     return [...festivals, ...editions].map(({ hasLogo }) => hasLogo);
   };
   assert.deepEqual(await read(), [undefined, undefined, undefined]);
@@ -133,7 +133,7 @@ test("the sitemap has only public editions and seasons, and preview images exist
     }
     assert.ok(!paths.has("/festivals/synthetic-fest/2029/"));
     assert.ok(!paths.has("/editions/2029/"));
-    const { editions } = await readCatalog({ database: db });
+    const { editions } = await readCatalog({ database: databaseOf(db) });
     for (const { slug, editionYear, recordState } of publicSeasonEditions(editions)) {
       const image = await readSocialPreview("festivals", slug, "en", editionYear);
       assert.equal(Boolean(image), hasPreviewImage(recordState), `${slug} ${editionYear}`);
@@ -255,7 +255,7 @@ test("an act of finished editions keeps its page, but not its place in search an
     }
     assert.equal(await correct("unpublished-act"), "missing");
 
-    const { artists, discoveryLineups } = await readCatalog({ database: db });
+    const { artists, discoveryLineups } = await readCatalog({ database: databaseOf(db) });
     assert.deepEqual(
       artists.map((artist) => artist.slug),
       ["sample-artist"],
@@ -298,7 +298,7 @@ test("a cancelled act keeps its appearance with a mark and leaves the preview im
   const key = { editionId: edition.id, artistId: act.id };
   try {
     assert.deepEqual(await headliners(), [act.name, act.name]);
-    const { festivals } = await readCatalog({ database: db });
+    const { festivals } = await readCatalog({ database: databaseOf(db) });
     assert.deepEqual(festivals.find((item) => item.slug === slug)!.namesakes, {
       [act.name]: [act.slug, namesake.slug],
     });
@@ -384,11 +384,10 @@ test("the announcements feed lists only changes of public festival editions", as
 test("database reads fail closed without a file fallback", async () => {
   const failure = new Error("catalogue database unavailable");
   const failingDatabase = {
-    $transaction: async () => {
+    transaction: async () => {
       throw failure;
     },
-    artist: { findMany: async () => [] },
-  } as unknown as PrismaClient;
+  } as unknown as Database;
   await assert.rejects(
     readCatalog({ database: failingDatabase }),
     /catalogue database unavailable/,
@@ -396,7 +395,7 @@ test("database reads fail closed without a file fallback", async () => {
 });
 
 test("database reads do not retain a process-lifetime catalogue snapshot", async () => {
-  const before = await readCatalog({ database: db });
+  const before = await readCatalog({ database: databaseOf(db) });
   const originalName = before.festivals[0].name;
   const changedName = `${originalName} fresh-read-check`;
   await db.festival.update({
@@ -404,7 +403,7 @@ test("database reads do not retain a process-lifetime catalogue snapshot", async
     data: { name: changedName },
   });
   try {
-    const after = await readCatalog({ database: db });
+    const after = await readCatalog({ database: databaseOf(db) });
     assert.equal(after.festivals[0].name, changedName);
   } finally {
     await db.festival.update({
@@ -415,13 +414,14 @@ test("database reads do not retain a process-lifetime catalogue snapshot", async
 });
 
 test("a catalogue read loads full artist rows once, not again for every lineup entry", async () => {
-  const client = createPrismaClient({
-    log: [{ emit: "event", level: "query" }],
-  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
+  const client = createPrismaClient();
   const queries: string[] = [];
-  client.$on("query", ({ query }) => queries.push(query));
+  watchStatements(client, (text) => {
+    queries.push(text);
+    return () => {};
+  });
   try {
-    const { festivals } = await readCatalog({ database: client });
+    const { festivals } = await readCatalog({ database: databaseOf(client) });
     assert.deepEqual(festivals[0].headliners, festival.headliners);
     assert.equal(queries.filter((query) => query.includes('"biography"')).length, 1);
   } finally {
@@ -430,22 +430,16 @@ test("a catalogue read loads full artist rows once, not again for every lineup e
 });
 
 test("a catalogue read does not start queries in parallel in its transaction", async () => {
+  const client = createPrismaClient();
   let running = 0;
   let mostRunning = 0;
-  const database = db.$extends({
-    query: {
-      async $allOperations({ args, query }) {
-        running += 1;
-        mostRunning = Math.max(mostRunning, running);
-        try {
-          return await query(args);
-        } finally {
-          running -= 1;
-        }
-      },
-    },
-  }) as unknown as PrismaClient;
-  await readCatalog({ database, includeFreshness: true });
+  watchStatements(client, () => {
+    running += 1;
+    mostRunning = Math.max(mostRunning, running);
+    return () => (running -= 1);
+  });
+  await readCatalog({ database: databaseOf(client), includeFreshness: true });
+  await client.$disconnect();
   assert.equal(mostRunning, 1);
 });
 
@@ -482,7 +476,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     entries: [{ artistSlug: artist.slug, dates: ["2027-07-31"], status: "announced" }],
   };
   const read = async () =>
-    (await readCatalog({ database: db, includeFreshness: true })).festivals[0];
+    (await readCatalog({ database: databaseOf(db), includeFreshness: true })).festivals[0];
   try {
     await db.festivalEdition.update({
       where: { id: edition.id },
@@ -626,7 +620,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       },
     });
     try {
-      const { playlists } = await readCatalog({ database: db });
+      const { playlists } = await readCatalog({ database: databaseOf(db) });
       assert.equal(playlists[slug].artists, 1);
     } finally {
       await db.festivalPlaylist.delete({ where: { id: playlist.id } });
@@ -781,8 +775,15 @@ test("public data quality does not count schedule rows with only fallback eviden
   });
   try {
     const qualityRead = () =>
-      readCatalog({ database: db, includeFreshness: true, requireTimetableEvidence: true });
-    assert.equal((await readCatalog({ database: db })).festivals[0].timetable?.length, 4);
+      readCatalog({
+        database: databaseOf(db),
+        includeFreshness: true,
+        requireTimetableEvidence: true,
+      });
+    assert.equal(
+      (await readCatalog({ database: databaseOf(db) })).festivals[0].timetable?.length,
+      4,
+    );
     const { summarizeDataQuality } = await import("../lib/catalog/data-quality.ts");
     assert.equal(summarizeDataQuality(await qualityRead()).timetable, 0);
     await db.timetablePerformance.create({ data: { ...base, artistName: "Verified fixture" } });
@@ -807,7 +808,7 @@ test("cancelled artists do not count as announced in the public catalogue", asyn
   });
   await db.lineupEntry.update({ where: { id: entry.id }, data: { status: "CANCELLED" } });
   try {
-    const snapshot = await readCatalog({ database: db });
+    const snapshot = await readCatalog({ database: databaseOf(db) });
     assert.deepEqual(snapshot.festivals[0].headliners, []);
     assert.deepEqual(
       snapshot.editions.find(({ recordState }) => recordState === "current")?.headliners,
@@ -831,7 +832,8 @@ test("provider playlist coverage reads the current edition and independent measu
   const youtubeUrl = "https://music.youtube.com/playlist?list=Synthetic01";
   const firstSync = new Date("2026-11-18T14:00:00.000Z");
   const secondSync = new Date("2026-11-20T12:00:00.000Z");
-  const get = async () => (await readCatalog({ database: db })).playlists["synthetic-fest"];
+  const get = async () =>
+    (await readCatalog({ database: databaseOf(db) })).playlists["synthetic-fest"];
   await db.festivalPlaylist.createMany({
     data: [
       {
@@ -876,7 +878,7 @@ test("provider playlist coverage reads the current edition and independent measu
   await db.festivalPlaylistLink.create({
     data: { editionId: archived.id, provider: "youtube_music", url: reviewedUrl },
   });
-  const { editionPlaylists, playlists, editions } = await readCatalog({ database: db });
+  const { editionPlaylists, playlists, editions } = await readCatalog({ database: databaseOf(db) });
   assert.deepEqual(
     Object.entries(editionPlaylists).map(([key, value]) => [
       key,
@@ -936,7 +938,7 @@ test("public freshness separates edition-bound checks, publication and source fa
   });
   const now = new Date();
   const ago = (hours: number) => new Date(now.getTime() - hours * 3600_000);
-  const read = () => readCatalog({ database: db, includeFreshness: true });
+  const read = () => readCatalog({ database: databaseOf(db), includeFreshness: true });
   const sitemapDates = async () =>
     Object.fromEntries(
       (await sitemap()).map(({ url, lastModified }) => [new URL(url).pathname, lastModified]),
@@ -1342,7 +1344,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
     });
   };
   await publishVenue("Updated fixture venue");
-  const { festivals } = await new DatabaseCatalogRepository(db).read();
+  const { festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read();
   assert.equal(festivals.find((item) => item.slug === slug)?.venue?.name, "Updated fixture venue");
   const receipt = await db.catalogPublication.findFirstOrThrow({
     where: { festivalSlug: slug, editionYear: 2027, fields: { has: "venue" } },

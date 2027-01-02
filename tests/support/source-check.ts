@@ -1,10 +1,11 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { databaseOf } from "../../lib/database.ts";
+import type { PrismaClient } from "@prisma/client";
 import { readFreshnessEvidence } from "../../lib/catalog/freshness.ts";
 import { missingFactDiagnostics } from "../../lib/ingestion/missing-facts.ts";
 
 /** The public check time of an edition with one monitored source. */
-export async function sourceCheckedAt(db: Prisma.TransactionClient, editionId: string) {
-  const { checksByEdition } = await readFreshnessEvidence(db, new Date());
+export async function sourceCheckedAt(db: PrismaClient, editionId: string) {
+  const { checksByEdition } = await readFreshnessEvidence(databaseOf(db), new Date());
   const [check, other] = checksByEdition.get(editionId) ?? [];
   if (!check || other) throw new Error("Expected one monitored source");
   return check.checkedAt;

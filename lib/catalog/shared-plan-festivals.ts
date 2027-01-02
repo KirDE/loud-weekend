@@ -1,9 +1,8 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import type { Festival } from "../domain/festival";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import { legacyPlannerYear } from "../planner-storage";
-import { catalogReadLimits } from "./read-limits";
-import { publicEditionWhere } from "./season-attendance";
+import { isPublicEdition } from "./season-attendance";
 
 export type SharedPlanFestival = Pick<Festival, "slug" | "name"> &
   Partial<
@@ -13,43 +12,34 @@ export type SharedPlanFestival = Pick<Festival, "slug" | "name"> &
     >
   >;
 
-const dateOnly = (value: Date | null) => value?.toISOString().slice(0, 10);
-
 /**
  * Public catalogue facts for shared attendance, one row for each chosen edition.
  * Slug-only choices belong to the original 2027 planner. They stay listed by name without a public edition.
  */
 export async function readSharedPlanFestivals(
-  db: PrismaClient,
+  database: Database,
   slugs: string[],
   seasonKeys: string[] = [],
 ): Promise<SharedPlanFestival[]> {
   const chosen = new Set([...slugs.map((slug) => `${legacyPlannerYear}:${slug}`), ...seasonKeys]);
   if (!chosen.size) return [];
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const festivals = await tx.festival.findMany({
-        where: { slug: { in: [...chosen].map((key) => key.slice(5)) } },
-        orderBy: [{ catalogOrder: "asc" }, { slug: "asc" }],
-        select: {
-          slug: true,
-          name: true,
-          city: true,
-          officialUrl: true,
-          editions: {
-            where: publicEditionWhere,
-            orderBy: { year: "asc" },
-            select: {
-              id: true,
-              year: true,
-              recordState: true,
-              startDate: true,
-              endDate: true,
-              archivedFestival: { select: { name: true, city: true, officialUrl: true } },
-            },
-          },
-        },
-      });
+      const festivals = await tx.orm.public.Festival.where((festival) =>
+        festival.slug.in([...chosen].map((key) => key.slice(5))),
+      )
+        .orderBy([(festival) => festival.catalogOrder.asc(), (festival) => festival.slug.asc()])
+        .select("slug", "name", "city", "officialUrl")
+        .include("editions", (edition) =>
+          edition
+            .where(isPublicEdition)
+            .orderBy((row) => row.year.asc())
+            .select("id", "year", "recordState", "startDate", "endDate")
+            .include("archivedFestival", (festival) =>
+              festival.select("name", "city", "officialUrl"),
+            ),
+        )
+        .all();
       const rows = festivals.map((festival) => ({
         ...festival,
         editions: festival.editions.filter(({ year }) => chosen.has(`${year}:${festival.slug}`)),
@@ -67,8 +57,8 @@ export async function readSharedPlanFestivals(
             city: edition.archivedFestival.city ?? undefined,
           }),
           editionYear: edition.year,
-          startDate: dateOnly(edition.startDate),
-          endDate: dateOnly(edition.endDate),
+          startDate: edition.startDate ?? undefined,
+          endDate: edition.endDate ?? undefined,
           editionLifecycle: lifecycles.get(edition.id),
         }));
         const unlisted =
@@ -77,6 +67,6 @@ export async function readSharedPlanFestivals(
         return unlisted ? [item, ...listed] : listed;
       });
     },
-    { isolationLevel: "RepeatableRead", maxWait: catalogReadLimits.maxWait },
+    { isolationLevel: "RepeatableRead" },
   );
 }

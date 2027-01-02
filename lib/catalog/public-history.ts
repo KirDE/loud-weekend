@@ -1,5 +1,6 @@
 import { param } from "@prisma/orm-postgres/runtime";
-import { listValues, type Database } from "../database.ts";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { publishedChangeReader, type PublishedChange } from "./public-history-changes.ts";
 

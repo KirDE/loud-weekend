@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
@@ -332,7 +333,7 @@ test("failures step the retry up to weekly, deprecate after 21 days and recover 
     at = row.nextRunAt!;
   }
   const deprecated = async () => {
-    const { festivals } = await new DatabaseCatalogRepository(first).read();
+    const { festivals } = await new DatabaseCatalogRepository(databaseOf(first)).read();
     return festivals.find((festival) => festival.slug === slug)?.sourceDeprecated;
   };
   // The deadline is marked even when the next weekly probe is later.

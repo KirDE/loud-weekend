@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import sitemap from "../app/sitemap.ts";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -19,9 +20,12 @@ const officialUrl = "https://tier-fixture.example/";
 let editionId: string;
 let fixtureArtistId: string;
 const publicItem = async () =>
-  (await new DatabaseCatalogRepository(db).read()).festivals.find((f) => f.slug === slug)!;
+  (await new DatabaseCatalogRepository(databaseOf(db)).read()).festivals.find(
+    (f) => f.slug === slug,
+  )!;
 const time = Date.now() - 10_000;
-const readApproved = async () => (await readApprovedTicketOffers(db, [editionId]))[0] ?? null;
+const readApproved = async () =>
+  (await readApprovedTicketOffers(databaseOf(db), [editionId]))[0] ?? null;
 const input = (delta = 0) => ({
   editionId,
   observedAt: new Date(time + delta).toISOString(),
@@ -256,8 +260,9 @@ test("explicit review validates revision and authorization, audits and supports 
       /actorId|contentHash|excerpt|approvedAt|snapshotId|reviewState/,
     );
     assert.equal(
-      (await new DatabaseCatalogRepository(db).read()).editions.find((e) => e.slug === slug)!
-        .ticketOffers!.editionYear,
+      (await new DatabaseCatalogRepository(databaseOf(db)).read()).editions.find(
+        (e) => e.slug === slug,
+      )!.ticketOffers!.editionYear,
       2027,
     );
     assert.equal((await readApproved())!.proposal.observedAt, row.observedAt.toISOString());
@@ -288,7 +293,7 @@ test("explicit review validates revision and authorization, audits and supports 
       where: { id: editionId },
       data: { recordState: "ARCHIVED" },
     });
-    const archived = (await new DatabaseCatalogRepository(db).read()).editions.find(
+    const archived = (await new DatabaseCatalogRepository(databaseOf(db)).read()).editions.find(
       (e) => e.slug === slug,
     )!;
     assert.equal(archived.ticketOffers, undefined, "the batch reader excludes archived approvals");
