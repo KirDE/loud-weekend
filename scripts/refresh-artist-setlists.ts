@@ -166,7 +166,8 @@ async function main() {
   const { db } = await import("../lib/db.ts");
   let lease;
   try {
-    lease = await claimOperationalState(db, "artist-setlists");
+    const { database } = await import("../lib/database.ts");
+    lease = await claimOperationalState(database, "artist-setlists");
     console.log(JSON.stringify(await refreshArtistSetlists({ db, lease })));
   } finally {
     await lease?.release();

@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -116,10 +117,10 @@ const requests: MediaSources = {
 async function checkOnDay(day: number) {
   downloads.length = 0;
   const now = new Date(start + day * 86_400_000);
-  const store = await claimOperationalState(db, key);
+  const store = await claimOperationalState(databaseOf(db), key);
   try {
     return await runArtistMedia({
-      db,
+      database: databaseOf(db),
       store,
       sources: requests,
       pause: async () => {},
@@ -148,7 +149,7 @@ test("a picture and texts are published, replaced and withdrawn with their sourc
   const first = await checkOnDay(0);
   assert.partialDeepStrictEqual(first, { checked: 1, failed: 0, changed: 1, withPicture: 1 });
   assert.deepEqual(first.withText, { de: 1, en: 1 });
-  const media = await readArtistMedia(slug, db);
+  const media = await readArtistMedia(slug, databaseOf(db));
   assert.deepEqual(media?.texts.de, {
     text: german,
     title: "Band",
@@ -180,7 +181,7 @@ test("a picture and texts are published, replaced and withdrawn with their sourc
   source.picture = "Second";
   delete source.articles.de;
   assert.equal((await checkOnDay(28)).changed, 1);
-  const next = await readArtistMedia(slug, db);
+  const next = await readArtistMedia(slug, databaseOf(db));
   assert.deepEqual(Object.keys(next!.texts), ["en"]);
   assert.notEqual(next!.picture!.url, url);
   // The replaced copy is deleted and no longer served, also to a browser that has it.
@@ -191,7 +192,7 @@ test("a picture and texts are published, replaced and withdrawn with their sourc
   source.license = "cc-by-nc-4.0";
   source.articles = {};
   await checkOnDay(42);
-  assert.equal(await readArtistMedia(slug, db), undefined);
+  assert.equal(await readArtistMedia(slug, databaseOf(db)), undefined);
   assert.equal(await audits(slug), 3);
 });
 
@@ -199,49 +200,49 @@ test("a changed item waits a day, and an artist without its identity loses the m
   const { id, slug, source } = await createArtist("changed", { articles: { en: english } });
   source.modified = new Date(start - 3_600_000).toISOString();
   assert.partialDeepStrictEqual(await checkOnDay(0), { checked: 0, deferred: 1 });
-  assert.equal(await readArtistMedia(slug, db), undefined);
+  assert.equal(await readArtistMedia(slug, databaseOf(db)), undefined);
   assert.equal((await checkOnDay(1)).changed, 1);
-  assert.equal((await readArtistMedia(slug, db))?.texts.en?.text, english);
+  assert.equal((await readArtistMedia(slug, databaseOf(db)))?.texts.en?.text, english);
   await db.artistIdentity.deleteMany({ where: { artistId: id, provider: "musicbrainz" } });
   assert.equal((await checkOnDay(2)).changed, 1);
-  assert.equal(await readArtistMedia(slug, db), undefined);
+  assert.equal(await readArtistMedia(slug, databaseOf(db)), undefined);
 });
 
 test("a picture stays while its replacement is younger than a day", async () => {
   const { slug, source } = await createArtist("replaced", { picture: "Old", articles: {} });
   await checkOnDay(0);
-  const { url } = (await readArtistMedia(slug, db))!.picture!;
+  const { url } = (await readArtistMedia(slug, databaseOf(db)))!.picture!;
   source.picture = "New";
   source.replaced = new Date(start + 14 * 86_400_000 - 3_600_000).toISOString();
   assert.partialDeepStrictEqual(await checkOnDay(14), { checked: 0, deferred: 1, changed: 0 });
-  assert.equal((await readArtistMedia(slug, db))!.picture!.url, url);
+  assert.equal((await readArtistMedia(slug, databaseOf(db)))!.picture!.url, url);
   assert.partialDeepStrictEqual(await checkOnDay(15), { checked: 1, changed: 1 });
-  assert.notEqual((await readArtistMedia(slug, db))!.picture!.url, url);
+  assert.notEqual((await readArtistMedia(slug, databaseOf(db)))!.picture!.url, url);
 });
 
 test("withheld media stay away until they are allowed again, also in a joined record", async () => {
   const { slug } = await createArtist("complaint", { picture: "Own", articles: { en: english } });
   await checkOnDay(0);
-  const { url } = (await readArtistMedia(slug, db))!.picture!;
+  const { url } = (await readArtistMedia(slug, databaseOf(db)))!.picture!;
   const withhold = (reason: string | null) =>
-    withholdArtistMedia(db, { slug, reason, actorLabel: "test" });
+    withholdArtistMedia(databaseOf(db), { slug, reason, actorLabel: "test" });
   assert.deepEqual(await withhold("Complaint of the author"), { status: "withheld" });
   assert.deepEqual(await withhold("Complaint of the author"), { status: "unchanged" });
-  assert.equal(await readArtistMedia(slug, db), undefined);
+  assert.equal(await readArtistMedia(slug, databaseOf(db)), undefined);
   assert.equal((await request(url)).status, 404);
   assert.equal((await checkOnDay(1)).checked, 0);
   assert.equal(await audits(slug, "ARTIST_MEDIA_WITHHELD"), 1);
 
   const into = await createArtist("whole", { picture: "Other", articles: { en: english } });
   await checkOnDay(1);
-  const other = (await readArtistMedia(into.slug, db))!.picture!;
+  const other = (await readArtistMedia(into.slug, databaseOf(db)))!.picture!;
   await db.artistIdentity.deleteMany({ where: { artistId: into.id } });
   await db.artistLink.deleteMany({ where: { artistId: into.id } });
   const names = { from: slug, into: into.slug, actorLabel: "test", evidence: "test" };
   await joinArtists(db, names, true);
   assert.equal((await checkOnDay(2)).checked, 0);
-  assert.equal(await readArtistMedia(into.slug, db), undefined);
+  assert.equal(await readArtistMedia(into.slug, databaseOf(db)), undefined);
   assert.equal((await request(other.url)).status, 404);
-  await withholdArtistMedia(db, { slug: into.slug, reason: null, actorLabel: "test" });
+  await withholdArtistMedia(databaseOf(db), { slug: into.slug, reason: null, actorLabel: "test" });
   assert.equal((await checkOnDay(3)).checked, 1);
 });

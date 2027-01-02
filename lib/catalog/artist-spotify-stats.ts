@@ -1,6 +1,7 @@
-import type { PrismaClient } from "@prisma/client";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
+import type { Database, DatabaseReader } from "../database.ts";
 import { retryAfterMs } from "../notification-retry.ts";
+import { type Lease, requireLease } from "./operational-state.ts";
 
 export function parseSpotifyArtistStats(raw: unknown, id: string) {
   const value = raw as {
@@ -86,23 +87,22 @@ export function spotifyArtistFetcher(
 }
 
 export async function refreshSpotifyArtistStats({
-  db,
+  database,
   lease,
   slug,
   fetchArtist,
   now = () => new Date(),
 }: {
-  db: PrismaClient;
-  lease: { key: string; owner: string };
+  database: Database;
+  lease: Lease;
   slug: string;
   fetchArtist: (id: string) => Promise<unknown>;
   now?: () => Date;
 }) {
   if (lease.key !== "artist-enrichment") throw new Error("Invalid enrichment lease key");
-  const artist = await db.artist.findUnique({
-    where: { slug },
-    include: { identities: true, links: true },
-  });
+  const readArtist = ({ orm }: DatabaseReader) =>
+    orm.public.Artist.where({ slug }).include("identities").include("links").first();
+  const artist = await readArtist(database);
   const id = artist && verifiedSpotifyArtistId(artist);
   if (!artist || !id) return "unverified";
   const checkedAt = now();
@@ -112,38 +112,26 @@ export async function refreshSpotifyArtistStats({
   } catch {
     return "unavailable";
   }
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const held = await tx.$queryRaw<{ key: string }[]>`SELECT key FROM "OperationalState"
-      WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
-      if (held.length !== 1) throw new Error("Operational state lease lost");
-      const current = await tx.artist.findUnique({
-        where: { slug },
-        include: { identities: true, links: true },
-      });
+      const { Artist, ArtistIdentity } = tx.orm.public;
+      await requireLease(tx, lease);
+      const current = await readArtist(tx);
       if (!current || current.id !== artist.id || verifiedSpotifyArtistId(current) !== id)
         return "unverified";
-      const owner = await tx.artistIdentity.findUnique({
-        where: { provider_externalId: { provider: "spotify", externalId: id } },
-      });
+      const owner = await ArtistIdentity.where({ provider: "spotify", externalId: id }).first();
       if (!owner || owner.artistId !== current.id) return "unverified";
       if (current.spotifyStatsCheckedAt && current.spotifyStatsCheckedAt >= checkedAt)
         return "older";
-      await tx.artist.update({
-        where: { id: current.id },
-        data: {
-          spotifyPopularity: stats.popularity,
-          spotifyFollowers: stats.followers === null ? null : BigInt(stats.followers),
-          spotifyStatsCheckedAt: checkedAt,
-          spotifyStatsArtistId: id,
-          spotifyStatsSourceUrl: `https://api.spotify.com/v1/artists/${id}`,
-        },
+      await Artist.where({ id: current.id }).updateAll({
+        spotifyPopularity: stats.popularity,
+        spotifyFollowers: stats.followers === null ? null : BigInt(stats.followers),
+        spotifyStatsCheckedAt: checkedAt,
+        spotifyStatsArtistId: id,
+        spotifyStatsSourceUrl: `https://api.spotify.com/v1/artists/${id}`,
       });
-      const valid = await tx.$queryRaw<{ key: string }[]>`SELECT key FROM "OperationalState"
-      WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')`;
-      if (valid.length !== 1) throw new Error("Operational state lease lost");
+      // The lease can also end while this transaction runs.
+      await requireLease(tx, lease);
       return "updated";
     },
     { isolationLevel: "Serializable", timeout: 30_000 },

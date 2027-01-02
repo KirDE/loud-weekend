@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -45,10 +46,10 @@ async function statisticsJob(retryAfter = "7200") {
     requests++;
     return new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
   };
-  const lease = await claimOperationalState(db, "artist-enrichment");
+  const lease = await claimOperationalState(databaseOf(db), "artist-enrichment");
   try {
     const { providerStopped } = await runSpotifyStats({
-      db,
+      database: databaseOf(db),
       lease,
       fetchArtist: spotifyArtistFetcher(transport, () => ({ clientId: "id", secret: "key" })),
     });
@@ -101,11 +102,16 @@ async function identityJob(
     const accepted = { access_token: "synthetic", artists: { items: [] } };
     return (await refuse(request)) ?? Response.json(accepted);
   });
-  const store = await claimOperationalState(db, identitiesKey);
+  const store = await claimOperationalState(databaseOf(db), identitiesKey);
   try {
     const credentialsPath = path.join(directory, "credentials");
     const repeatNames = ["Older", "Old"];
-    const { providerStopped } = await runIdentities({ db, store, credentialsPath, repeatNames });
+    const { providerStopped } = await runIdentities({
+      database: databaseOf(db),
+      store,
+      credentialsPath,
+      repeatNames,
+    });
     const saved = await db.operationalState.findUniqueOrThrow({ where: { key: identitiesKey } });
     const { artists } = saved.payload as { artists: Record<string, { lookedUpAt?: string }> };
     return { requests, providerStopped, artists };
@@ -275,8 +281,8 @@ test("a long Retry-After in the statistics job stops both jobs, for at most 24 h
 
 test("a shorter answer to the other job does not shorten a running pause", async () => {
   const { pauseProvider } = await import("../lib/catalog/provider-pause.ts");
-  await pauseProvider(db, "spotify", 3 * hour);
-  await pauseProvider(db, "spotify", 1000);
+  await pauseProvider(databaseOf(db), "spotify", 3 * hour);
+  await pauseProvider(databaseOf(db), "spotify", 1000);
   assert.ok(Math.abs((await pauseHours()) - 3) < 0.1);
 });
 
@@ -320,7 +326,7 @@ for (const [refusedRequest, retryAfter, sent] of [
 
 test("a pause of another job stops the identity job before and during its run", async (t) => {
   const { pauseProvider } = await import("../lib/catalog/provider-pause.ts");
-  const pause = () => pauseProvider(db, "spotify", hour);
+  const pause = () => pauseProvider(databaseOf(db), "spotify", hour);
   await forgetEarlierRuns();
   const { New, Older, Old } = await storeIdentities();
   await pause();

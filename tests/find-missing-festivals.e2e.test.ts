@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -82,14 +83,14 @@ async function search(
   { days = 0, pages = {}, onRead, dryRun = false, ...limits }: Options = {},
 ) {
   const read: string[] = [];
-  const lease = dryRun ? undefined : await claimOperationalState(db, key);
+  const lease = dryRun ? undefined : await claimOperationalState(databaseOf(db), key);
   try {
     const {
       festivals: results,
       found,
       counts,
     } = await findMissingFestivals({
-      db,
+      database: databaseOf(db),
       lease,
       festivals,
       now: new Date(start + days * 86_400_000),
@@ -334,7 +335,7 @@ test("a run that has lost its lease stores nothing more", async () => {
   const onRead = async (label: string) => {
     if (label !== "second") return;
     await db.operationalState.update({ where: { key }, data: { leaseExpiresAt: new Date(0) } });
-    next = await claimOperationalState(db, key);
+    next = await claimOperationalState(databaseOf(db), key);
   };
   try {
     await assert.rejects(search(festivals, { pages, onRead }), /Operational state lease lost/);
@@ -376,7 +377,7 @@ test("an entry that arrives during the search is not stored twice", async (t) =>
   });
   assert.deepEqual([read, counts.waiting], [["arrived"], 2]);
 
-  const lease = await claimOperationalState(db, key);
+  const lease = await claimOperationalState(databaseOf(db), key);
   t.after(lease.release);
   const suggestion = (label: string, editionYear: number) =>
     festivalSuggestion.parse({
@@ -443,7 +444,7 @@ test("the script runs alone, prints its report and names the reason of a failure
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /^Festival search failed: wikidata_http_429$/m);
   assert.deepEqual((await storedState())!.payload, state.payload);
-  const lease = await claimOperationalState(db, key);
+  const lease = await claimOperationalState(databaseOf(db), key);
   assert.match(start([]).stderr, /Operational task already running/);
   await lease.release();
   assert.match(start(["--dryrun"]).stderr, /ERR_PARSE_ARGS/);

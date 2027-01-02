@@ -1,3 +1,4 @@
+import { storedRows } from "./support/stored-rows.mjs";
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import { freshState, run as runJob } from "../scripts/resolve-artist-identities.mjs";
@@ -11,8 +12,7 @@ const iso = (time) => new Date(time).toISOString();
 const spotifyUrl = "https://open.spotify.com/artist/1234567890123456789012";
 
 // No job stored a Spotify pause.
-const db = { operationalState: { findUnique: async () => null } };
-const run = (options) => runJob({ db, ...options });
+const run = (options) => runJob({ database: storedRows(), ...options });
 
 // Name -> { down, refusals, found, links }: Spotify fails, the Retry-After of each request that
 // Spotify refuses first, Spotify finds the artist, and the Spotify links of each MusicBrainz

@@ -25,7 +25,7 @@ export function jobFailureReason(error: any): string {
   if (ownFailures.includes(error?.message) || refusedBySource.test(error?.message))
     return error.message;
   const cause = error?.meta?.driverAdapterError?.cause;
-  return [error?.name, error?.code, cause?.kind, cause?.originalCode]
+  return [error?.name, error?.code, error?.cause?.code, cause?.kind, cause?.originalCode]
     .filter((part) => /^\w+$/.test(part ?? ""))
     .join(" ");
 }

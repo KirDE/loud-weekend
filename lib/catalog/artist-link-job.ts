@@ -1,5 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
 import { linkNetwork } from "../artist-links.ts";
+import type { Database } from "../database.ts";
 import { artistBatch } from "./artist-batch.ts";
 import { checkArtistLink } from "./artist-link-check.ts";
 import {
@@ -24,7 +24,7 @@ type State = {
  * MusicBrainz and Wikidata only for an artist with a verified identity.
  */
 export async function runArtistLinks({
-  db,
+  database,
   store,
   fetchMusicBrainz,
   fetchWikidata,
@@ -36,7 +36,7 @@ export async function runArtistLinks({
   // Hourly runs work through 1500 artists in less than two days.
   maxArtists = 40,
 }: {
-  db: PrismaClient;
+  database: Database;
   store: Pick<Awaited<ReturnType<typeof claimOperationalState>>, "key" | "owner" | "save">;
   fetchMusicBrainz: (musicBrainzId: string) => Promise<unknown>;
   fetchWikidata: (item: string) => Promise<unknown>;
@@ -48,24 +48,21 @@ export async function runArtistLinks({
   longestWaitMs: number;
   maxArtists?: number;
 }) {
-  const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: store.key } });
+  const { Artist, OperationalState } = database.orm.public;
+  const { payload } = await OperationalState.where({ key: store.key }).firstOrThrow();
   const state = payload as State;
   let pausedUntil = state.enrichmentRun?.pausedUntil ?? null;
-  const artists = await db.artist.findMany({
-    // A verified identity includes a verified Spotify link.
-    where: { links: { some: { verified: true } } },
-    select: {
-      id: true,
-      linksCheckedAt: true,
-      identityState: true,
-      identities: { select: { provider: true, externalId: true } },
-      links: {
-        where: { verified: true },
-        select: { label: true, url: true, source: true, verified: true, withdrawnReason: true },
-      },
-    },
-    orderBy: { slug: "asc" },
-  });
+  // A verified identity includes a verified Spotify link.
+  const artists = await Artist.where((artist) => artist.links.some({ verified: true }))
+    .orderBy((artist) => artist.slug.asc())
+    .select("id", "linksCheckedAt", "identityState")
+    .include("identities", (rows) => rows.select("provider", "externalId"))
+    .include("links", (rows) =>
+      rows
+        .where({ verified: true })
+        .select("label", "url", "source", "verified", "withdrawnReason"),
+    )
+    .all();
   const batch = artistBatch({
     artists: artists.filter((artist) => linkIdentity(artist) || artist.links.some(linkKind)),
     checkedAt: (artist) => artist.linksCheckedAt,
@@ -109,7 +106,7 @@ export async function runArtistLinks({
       await Promise.all([...urls].map(async (url) => [url, await checkLink(url)] as const)),
     );
     const check = { artistId: artist.id, sources, answers, checkedAt: now() };
-    if (await publishArtistLinks(db, store, check)) run.changed++;
+    if (await publishArtistLinks(database, store, check)) run.changed++;
     batch.stored(artist);
     run.checked++;
   }
@@ -118,15 +115,15 @@ export async function runArtistLinks({
     enrichmentRun: { ...state.enrichmentRun, pausedUntil },
     linkRun: { ...run, checkedAt: now().toISOString(), failedChecks: batch.failedChecks() },
   });
-  return { ...run, ...(await linkCoverage(db)) };
+  return { ...run, ...(await linkCoverage(database)) };
 }
 
 /** How many artists have a public website and a public social profile. */
-async function linkCoverage(db: PrismaClient) {
-  const links = await db.artistLink.findMany({
-    where: { verified: true, withdrawnReason: null },
-    select: { artistId: true, label: true, url: true },
-  });
+async function linkCoverage({ orm }: Database) {
+  const links = await orm.public.ArtistLink.where({ verified: true })
+    .where((link) => link.withdrawnReason.isNull())
+    .select("artistId", "label", "url")
+    .all();
   const artists = (counted: (link: (typeof links)[number]) => boolean) =>
     new Set(links.filter(counted).map(({ artistId }) => artistId)).size;
   return {

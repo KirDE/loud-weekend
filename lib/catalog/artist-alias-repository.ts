@@ -1,9 +1,10 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 
 /** Explicitly verified aliases only. Source strings never teach arbitrary aliases. */
 export async function addArtistAliases(
-  db: PrismaClient,
+  database: Database,
   input: {
     slug: string;
     aliases: string[];
@@ -20,11 +21,11 @@ export async function addArtistAliases(
     aliases.some((value) => !value || value.length > 200 || /[\u0000-\u001f]/.test(value))
   )
     throw new Error("Invalid artist aliases");
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const artists = await tx.artist.findMany({
-        select: { id: true, slug: true, name: true, aliases: true },
-      });
+      const { AdminAuditEntry, Artist } = tx.orm.public;
+      const rows = await Artist.select("id", "slug", "name", "aliases").all();
+      const artists = rows.map((artist) => ({ ...artist, aliases: listValues(artist.aliases) }));
       const target = artists.find((artist) => artist.slug === input.slug);
       if (!target) throw new Error("Unknown artist slug");
       const lookup = artistAliasIndex(artists, { orthography: true });
@@ -36,20 +37,18 @@ export async function addArtistAliases(
       ];
       if (JSON.stringify(next) === JSON.stringify(target.aliases))
         return { ...target, changed: false };
-      await tx.artist.update({ where: { id: target.id }, data: { aliases: next } });
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel: input.actorLabel,
-          action: "artist.aliases.add",
-          resourceKind: "ARTIST",
-          resourceKey: target.slug,
-          beforeValue: target.aliases,
-          afterValue: next,
-          evidence: { verification: input.evidence },
-        },
+      await Artist.where({ id: target.id }).updateAll({ aliases: next });
+      await AdminAuditEntry.create({
+        actorLabel: input.actorLabel,
+        action: "artist.aliases.add",
+        resourceKind: "ARTIST",
+        resourceKey: target.slug,
+        beforeValue: target.aliases,
+        afterValue: next,
+        evidence: { verification: input.evidence },
       });
       return { ...target, aliases: next, changed: true };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }

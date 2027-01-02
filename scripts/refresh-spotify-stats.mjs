@@ -6,6 +6,7 @@ import {
   refreshSpotifyArtistStats,
 } from "../lib/catalog/artist-spotify-stats.ts";
 import { jobFailureReason } from "../lib/catalog/job-failure.ts";
+import { claimOperationalState, saveLeasedState } from "../lib/catalog/operational-state.ts";
 import { isProviderPaused, pauseProvider } from "../lib/catalog/provider-pause.ts";
 import {
   spotifyResolution,
@@ -15,24 +16,25 @@ import {
 // Separate from MusicBrainz checkpoints: an old "completed" slug must not skip
 // newly introduced metrics or an identity resolved after that checkpoint.
 export async function runSpotifyStats({
-  db,
+  database,
   lease,
   fetchArtist = spotifyArtistFetcher(),
   now = () => new Date(),
   // Hourly runs of 200 requests can renew 4800 artists within the 24-hour freshness period.
   maxRequests = 200,
 }) {
-  const artists = await db.artist.findMany({
-    include: { identities: true, links: true },
-    orderBy: { slug: "asc" },
-  });
+  const { Artist, OperationalState } = database.orm.public;
+  const artists = await Artist.orderBy((artist) => artist.slug.asc())
+    .include("identities")
+    .include("links")
+    .all();
   const batch = artistBatch({
     artists,
     checkedAt: (artist) => artist.spotifyStatsCheckedAt,
     failedChecks: lease.payload?.spotifyStatsRun?.failedChecks,
     maxRequests,
   });
-  const state = await db.operationalState.findUnique({ where: { key: "artist-identities" } });
+  const state = await OperationalState.where({ key: "artist-identities" }).first();
   const evidence = state?.payload?.artists ?? {};
   const summary = {
     total: artists.length,
@@ -63,7 +65,7 @@ export async function runSpotifyStats({
       continue;
     }
     // The playlist job can store a pause during this run.
-    summary.providerStopped ||= await isProviderPaused(db, "spotify");
+    summary.providerStopped ||= await isProviderPaused(database, "spotify");
     if (summary.providerStopped || !batch.startRequest(artist, now())) {
       summary.deferred++;
       continue;
@@ -74,12 +76,11 @@ export async function runSpotifyStats({
     } catch (error) {
       summary.unavailable++;
       summary.providerStopped = !error.cause?.continueBatch;
-      if (error.cause?.retryAfterMs) await pauseProvider(db, "spotify", error.cause.retryAfterMs);
+      if (error.cause?.retryAfterMs)
+        await pauseProvider(database, "spotify", error.cause.retryAfterMs);
       continue;
     }
     if (proof) {
-      const { databaseOf } = await import("../lib/database.ts");
-      const database = databaseOf(db);
       const result = await publishSpotifyIdentity(database, lease, artist.slug, observation);
       if (result === "conflict" || result === "unverified") {
         summary[result]++;
@@ -88,7 +89,7 @@ export async function runSpotifyStats({
       if (result === "published") summary.linked++;
     }
     const result = await refreshSpotifyArtistStats({
-      db,
+      database,
       lease,
       slug: artist.slug,
       fetchArtist: async () => observation,
@@ -100,16 +101,13 @@ export async function runSpotifyStats({
     } else if (result === "unavailable" || result === "unverified") summary[result]++;
   }
   // The summary is durable and contains no credentials or raw provider errors.
-  const saved =
-    await db.$executeRaw`UPDATE "OperationalState" SET payload = jsonb_set(payload, '{spotifyStatsRun}',
-${JSON.stringify({
-  ...summary,
-  failedChecks: batch.failedChecks(),
-  checkedAt: now().toISOString(),
-})}::jsonb),
-    "updatedAt" = (clock_timestamp() AT TIME ZONE 'UTC') WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-    AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')`;
-  if (saved !== 1) throw new Error("Operational state lease lost");
+  const spotifyStatsRun = {
+    ...summary,
+    failedChecks: batch.failedChecks(),
+    checkedAt: now().toISOString(),
+  };
+  const { payload } = await OperationalState.where({ key: lease.key }).firstOrThrow();
+  await saveLeasedState(database, lease, { ...payload, spotifyStatsRun });
   return summary;
 }
 
@@ -117,9 +115,9 @@ async function main() {
   let db, lease;
   try {
     ({ db } = await import("../lib/db.ts"));
-    const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
-    lease = await claimOperationalState(db, "artist-enrichment");
-    console.log(JSON.stringify(await runSpotifyStats({ db, lease })));
+    const { database } = await import("../lib/database.ts");
+    lease = await claimOperationalState(database, "artist-enrichment");
+    console.log(JSON.stringify(await runSpotifyStats({ database, lease })));
   } finally {
     await lease?.release();
     await db?.$disconnect();

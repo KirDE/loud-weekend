@@ -226,7 +226,7 @@ async function enrich(candidate) {
 }
 
 export async function run({
-  db,
+  database,
   statePath,
   store,
   credentialsPath,
@@ -247,11 +247,11 @@ export async function run({
   }
   for (const name of names) state.artists[name] ??= freshState([name]).artists[name];
   const save = (value) => (store ? store.save(value) : atomicWrite(statePath, value));
-  let providerStopped = await isProviderPaused(db, "spotify");
+  let providerStopped = await isProviderPaused(database, "spotify");
   const stopSpotify = async (error) => {
     if (!(error instanceof SpotifyRefused)) throw error;
     providerStopped = true;
-    if (error.waitMs) await pauseProvider(db, "spotify", error.waitMs);
+    if (error.waitMs) await pauseProvider(database, "spotify", error.waitMs);
   };
   const token = providerStopped
     ? undefined
@@ -259,7 +259,7 @@ export async function run({
   const repeated = { lookedUp: 0, linked: 0 };
   for (const artist of dueArtists(state, now, limit, repeatNames)) {
     // Another job can store a pause during this run.
-    providerStopped ||= await isProviderPaused(db, "spotify");
+    providerStopped ||= await isProviderPaused(database, "spotify");
     if (providerStopped) break;
     const before = structuredClone(artist);
     if (artist.enrichment.status === "complete") {
@@ -326,13 +326,14 @@ export async function run({
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
   const { db } = await import("../lib/db.ts");
+  const { database } = await import("../lib/database.ts");
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   let store;
   try {
     const { artists } = await readCatalog();
-    store = await claimOperationalState(db, "artist-identities");
+    store = await claimOperationalState(database, "artist-identities");
     const { state, repeated, providerStopped } = await run({
-      db,
+      database,
       store,
       credentialsPath: process.env.SPOTIFY_CREDENTIALS_PATH,
       names: artists.map(({ name }) => name),

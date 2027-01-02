@@ -1,17 +1,19 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import type { ArtistMedia } from "../domain/artist.ts";
 
 /** The picture and the Wikipedia texts of one artist page. */
 export async function readArtistMedia(
   slug: string,
-  database?: PrismaClient,
+  database?: Database,
 ): Promise<ArtistMedia | undefined> {
-  const db = database ?? (await import("../db.ts")).db;
-  const artist = await db.artist.findUnique({
+  const { orm } = database ?? (await import("../database.ts")).database;
+  const artist = await orm.public.Artist.where({ slug })
     // A joined record can hold media from before the complaint about the other record.
-    where: { slug, mediaWithheldReason: null },
-    select: { picture: true, texts: true },
-  });
+    .where((row) => row.mediaWithheldReason.isNull())
+    .select("id")
+    .include("picture")
+    .include("texts")
+    .first();
   if (!artist?.picture && !artist?.texts.length) return;
   const { picture, texts } = artist;
   return {

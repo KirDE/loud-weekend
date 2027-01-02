@@ -1,3 +1,4 @@
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { addArtistAliases } from "../lib/catalog/artist-alias-repository.ts";
 const args = process.argv.slice(2);
@@ -12,7 +13,7 @@ if (!slug || !actorLabel || !evidence)
 try {
   console.log(
     JSON.stringify(
-      await addArtistAliases(db, {
+      await addArtistAliases(database, {
         slug,
         aliases: args.filter((arg) => arg.startsWith("--alias=")).map((arg) => arg.slice(8)),
         actorLabel,

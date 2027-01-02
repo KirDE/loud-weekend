@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { type ArtistIdentityState, Prisma, type PrismaClient } from "@prisma/client";
+import { within } from "../transaction-bridge.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { setlistKeyPrefix } from "./artist-setlists.ts";
 import { deleteUnusedPicture } from "./artist-media-publication.ts";
@@ -388,7 +389,7 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
         data: { artistId: into.id },
       });
       await tx.artist.delete({ where: { id: from.id } });
-      if (from.picture) await deleteUnusedPicture(tx, from.picture.assetHash);
+      if (from.picture) await deleteUnusedPicture(await within(tx), from.picture.assetHash);
       await tx.formerArtist.create({ data: { id: from.id, slug: from.slug, artistId: into.id } });
       const plan: JoinPlan = {
         slug: into.slug,

@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -194,7 +195,7 @@ test("a stored pause of the provider explains a job that only waits", async () =
     ["waiting", "waiting"],
   );
   assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), {});
-  await pauseProvider(db, "spotify", day);
+  await pauseProvider(databaseOf(db), "spotify", day);
   assert.deepEqual(
     (await gaps()).map(({ reason }) => reason),
     ["providerLimit", "providerLimit"],

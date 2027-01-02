@@ -30,28 +30,28 @@ function fixture() {
     ownerId = "canonical",
     reads = 0,
     writes = 0;
-  const findUnique = async () => structuredClone(artist);
-  const db = {
-    artist: { findUnique },
-    async $transaction(fn) {
-      const snapshot = structuredClone(artist);
-      try {
-        return await fn({
-          $queryRaw: async () => (++reads === 2 && !validLease ? [] : [{ key: lease.key }]),
-          artist: {
-            findUnique,
-            update: async ({ data }) => {
-              writes++;
-              Object.assign(artist, data);
-            },
-          },
-          artistIdentity: { findUnique: async () => ({ artistId: ownerId }) },
-        });
-      } catch (e) {
-        artist = snapshot;
-        throw e;
-      }
+  const db = storedRows(
+    {
+      Artist: {
+        rows: () => [structuredClone(artist)],
+        where: () => db.orm.public.Artist,
+        async updateAll(data) {
+          writes++;
+          Object.assign(artist, data);
+        },
+      },
+      ArtistIdentity: () => [{ artistId: ownerId }],
     },
+    () => (++reads === 2 && !validLease ? [] : [{ key: lease.key }]),
+  );
+  db.transaction = async (run) => {
+    const snapshot = structuredClone(artist);
+    try {
+      return await run(db);
+    } catch (error) {
+      artist = snapshot;
+      throw error;
+    }
   };
   return {
     db,
@@ -78,7 +78,7 @@ const response = (popularity = 80, total = 2345) => ({
 });
 const refresh = (f, fetchArtist) =>
   refreshSpotifyArtistStats({
-    db: f.db,
+    database: f.db,
     lease,
     slug: "synthetic",
     fetchArtist,

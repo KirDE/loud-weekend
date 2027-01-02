@@ -1,3 +1,4 @@
+import { storedRows } from "./support/stored-rows.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -60,8 +61,8 @@ async function lookUp(t, names, known) {
     const resource = spotifyUrl(url.pathname.split("/").at(-1));
     return Response.json({ relations: [{ url: { resource } }] });
   });
-  const db = { operationalState: { findUnique: async () => null } };
-  const { state } = await run({ db, store: { save: async () => {} }, names });
+  const database = storedRows();
+  const { state } = await run({ database, store: { save: async () => {} }, names });
   return names.map((name) => {
     const { status, linked, spotify } = state.artists[name];
     return {
