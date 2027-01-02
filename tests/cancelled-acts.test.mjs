@@ -48,6 +48,30 @@ const render = (language, page) =>
     h(LanguageProvider, { initialLanguage: language }, h(LocalPlannerProvider, null, page)),
   );
 
+const lineupOf = (value) =>
+  load(
+    render(
+      "en",
+      h(FestivalDetail, { item: { ...item, ...value }, festivals: [], artistSlugs: {} }),
+    ),
+  )("#lineup");
+
+test("an act keeps its own billing when a headliner has the same name", () => {
+  const lineup = lineupOf({ lineup: ["Second Act", "Sample Artist"], lineupDays: undefined });
+  const names = (list) => lineup.find(`${list} li`).toArray().length;
+  assert.deepEqual([names(".headlinerGrid"), names(".lineupGrid")], [1, 2]);
+});
+
+test("a bill with one announced day offers that day", () => {
+  const source = { sourceUrl: "https://synthetic.example/days/" };
+  const friday = day("Second Act", "second-act", false, ["2027-06-11"]);
+  const options = (lineupDays) =>
+    lineupOf({ lineupDays }).find('select[aria-label="Show lineup day"] option').toArray();
+  const values = options([{ ...friday, ...source }]).map(({ attribs }) => attribs.value);
+  assert.deepEqual(values, ["", "2027-06-11"]);
+  assert.deepEqual(options(undefined), []);
+});
+
 for (const [language, cancelled, count] of [
   ["en", "Cancelled", "1 festival"],
   ["de", "Abgesagt", "1 Festival"],

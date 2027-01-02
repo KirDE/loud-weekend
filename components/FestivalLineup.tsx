@@ -45,7 +45,7 @@ const labels = {
 const searchFrom = 25;
 
 /** Different acts can share a name. Only the reviewed day list knows which of them it means. */
-type Act = { key: string; name: string; slug?: string; cancelled: boolean };
+type Act = { key: string; name: string; slug?: string; headliner: boolean; cancelled: boolean };
 
 /** The bill of one edition. Names are larger only where the source marks headliners. */
 export function FestivalLineup({
@@ -73,13 +73,13 @@ export function FestivalLineup({
   const copy = labels[language];
 
   const names = [...item.headliners, ...sortFestivalLineup(item, sort, locale, artistPopularity)];
-  const headliners = new Set(item.headliners);
   const position = new Map(names.map((name, index) => [name, index]));
   const cancelled = cancelledNames(item.lineupDays);
-  const whole = names.map<Act>((name) => ({
-    key: name,
+  const whole = names.map<Act>((name, index) => ({
+    key: `${index} ${name}`,
     name,
     slug: artistSlugs[name],
+    headliner: index < item.headliners.length,
     cancelled: cancelled.has(name),
   }));
 
@@ -89,10 +89,11 @@ export function FestivalLineup({
     selectedDay === "each" ? allDays : allDays.filter(({ date }) => date === selectedDay);
   const ofDay = (acts: readonly LineupDayAppearance[]) =>
     acts
-      .map<Act>(({ artist, artistSlug, cancelled }) => ({
+      .map<Act>(({ artist, artistSlug, headliner = false, cancelled }) => ({
         key: artistSlug,
         name: artist,
         slug: profiles.has(artistSlug) ? artistSlug : undefined,
+        headliner,
         cancelled,
       }))
       .sort(
@@ -134,12 +135,12 @@ export function FestivalLineup({
       </ul>
     );
   const bill = (acts: readonly Act[]) => {
-    const top = acts.filter(({ name }) => visible(name) && headliners.has(name));
-    const others = acts.filter(({ name }) => visible(name) && !headliners.has(name));
+    const top = acts.filter(({ name, headliner }) => visible(name) && headliner);
+    const others = acts.filter(({ name, headliner }) => visible(name) && !headliner);
     return (
       <>
         {list(top, "headlinerGrid", t("headliners"))}
-        {list(others, "lineupGrid", t(headliners.size ? "alsoAnnounced" : "announcedActs"))}
+        {list(others, "lineupGrid", t(item.headliners.length ? "alsoAnnounced" : "announcedActs"))}
       </>
     );
   };
@@ -175,7 +176,7 @@ export function FestivalLineup({
             onChange={(event) => setQuery(event.target.value)}
           />
         )}
-        {allDays.length > 1 && (
+        {allDays.length > 0 && (
           <LineupDaySelect
             days={allDays}
             value={days.length ? selectedDay : ""}

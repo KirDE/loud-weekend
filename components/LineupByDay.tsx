@@ -20,7 +20,7 @@ function useDayLabel() {
     date === "unassigned" ? t("lineupDayUnassigned") : format.format(new Date(`${date}T00:00:00Z`));
 }
 
-/** The whole bill (""), every day under its own date ("each"), or one day. */
+/** The whole bill (""), every day under its own date ("each"), or one day. A single day is already every day. */
 export function LineupDaySelect({
   days,
   value,
@@ -39,7 +39,7 @@ export function LineupDaySelect({
       onChange={(event) => onChange(event.target.value)}
     >
       <option value="">{t("lineupDayAll")}</option>
-      <option value="each">{t("lineupByDay")}</option>
+      {days.length > 1 && <option value="each">{t("lineupByDay")}</option>}
       {days.map(({ date }) => (
         <option value={date} key={date}>
           {label(date)}

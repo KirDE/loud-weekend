@@ -1,7 +1,13 @@
 import type { EditionProvenance } from "./domain/edition.ts";
 
 /** Newest published change of one field; `url` only when a public source page supports it. */
-export type FieldChange = Readonly<{ field: string; checkedAt: string; url?: string }>;
+export type FieldChange = Readonly<{
+  field: string;
+  checkedAt: string;
+  url?: string;
+  /** No observation of a source is recorded, so `checkedAt` is only the time of the publication. */
+  publishedOnly?: true;
+}>;
 type SourceEntry = FieldChange & { readonly note?: string };
 
 // A note about both dates or the whole roster is outdated as soon as one part changes.

@@ -64,6 +64,8 @@ export async function readFieldChanges(
     ).find((item) => item.field === field);
     const url = observed && (publicPage(observed.sourceUrl) ?? publicPage(receipt?.sourceUrl));
     const checkedAt = new Date(observed?.observedAt ?? publishedAt).toISOString();
-    return [{ field, checkedAt, ...(url && { url }) }];
+    return [
+      { field, checkedAt, ...(url && { url }), ...(!observed && { publishedOnly: true as const }) },
+    ];
   });
 }

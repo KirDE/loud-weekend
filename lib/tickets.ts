@@ -89,8 +89,8 @@ export function ticketsOnSale({ status, href }: TicketPresentation) {
 }
 
 /**
- * The newest evidence for the ticket state of an edition. A check of the whole source says nothing about
- * tickets, so without such evidence the date stays unknown.
+ * The newest evidence for the ticket state of an edition. A check of the whole source or the time of a
+ * publication says nothing about tickets, so without such evidence the date stays unknown.
  */
 export function ticketsCheckedAt(
   { ticketOffers }: Pick<Festival, "ticketOffers">,
@@ -98,7 +98,7 @@ export function ticketsCheckedAt(
 ) {
   if (ticketOffers) return ticketOffers.observedAt;
   return evidence
-    .filter(({ field }) => field === "ticketStatus")
+    .filter(({ field, publishedOnly }) => field === "ticketStatus" && !publishedOnly)
     .map(({ checkedAt }) => checkedAt)
     .sort((a, b) => Date.parse(a) - Date.parse(b))
     .at(-1);
