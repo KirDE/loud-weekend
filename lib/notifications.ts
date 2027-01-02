@@ -57,7 +57,10 @@ export const subscriptionActive = (
 ) => item.enabled && (item.channel !== NotificationChannel.TELEGRAM || item.confirmedAt !== null);
 
 /** Rows `p` that follow an event. Settings store a festival slug, events carry `slug:year`. */
-function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "type">) {
+function followers(
+  event: Pick<NotificationEvent, "artistId" | "festivalId">,
+  type: NotificationEventType | Prisma.Sql,
+) {
   if (event.artistId)
     return {
       table: Prisma.sql`"ArtistWatch"`,
@@ -66,30 +69,55 @@ function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "t
   const slug = event.festivalId.replace(/:\d{4}$/, "");
   return {
     table: Prisma.sql`"NotificationPreference"`,
-    scope: Prisma.sql`p."eventType" = ${event.type}::"NotificationEventType"
+    scope: Prisma.sql`p."eventType" = ${type}::"NotificationEventType"
       AND (p."festivalId" IN (${event.festivalId}, ${slug}) OR p."festivalId" IS NULL)`,
   };
 }
 
-const ticketStates = new Set<NotificationEventType>([
+/**
+ * Whether delivery `d` of event `e` still has a matching preference that was active before the event.
+ * `event` is that event or another one about the same festival or artist.
+ */
+function stillFollowed(
+  event: Pick<NotificationEvent, "artistId" | "festivalId">,
+  d = Prisma.sql`d`,
+  e = Prisma.sql`e`,
+) {
+  const { table, scope } = followers(event, Prisma.sql`${e}.type`);
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM ${table} p WHERE p."userId" = ${d}."userId" AND p.channel = ${d}.channel
+      AND ${scope} AND p.enabled AND p."activatedAt" <= ${e}."createdAt")`;
+}
+
+const ticketStates: NotificationEventType[] = [
   "TICKETS_ON_SALE",
   "TICKETS_LOW",
   "TICKETS_SOLD_OUT",
-]);
+];
 /**
  * A source can change its state often: the same ticket state reaches a user at most once in 24 hours.
- * A message that still waits, for example for a weekly digest, holds back another one as well.
+ * An alert that still waits on this channel, for example for a weekly digest, holds back another one as well.
+ * Neither counts while a later alert about a different state waits there and is still on: its message would end with
+ * an old state.
  */
 const notToldRecently = (event: NotificationEvent) =>
-  ticketStates.has(event.type)
+  ticketStates.includes(event.type)
     ? Prisma.sql`AND NOT EXISTS (
         SELECT 1 FROM "NotificationDelivery" d
-        JOIN "NotificationEvent" earlier ON earlier.id = d."eventId"
+        JOIN "NotificationEvent" e ON e.id = d."eventId"
         JOIN "NotificationEvent" latest ON latest.id = ${event.id}
-        WHERE d."userId" = p."userId" AND earlier.id <> latest.id
-          AND earlier."festivalId" = latest."festivalId" AND earlier.type = latest.type
-          AND (d.status IN ('PENDING', 'CLAIMED')
-            OR d.status = 'SENT' AND d."sentAt" > latest."createdAt" - INTERVAL '24 hours'))`
+        WHERE d."userId" = p."userId" AND e.id <> latest.id
+          AND e."festivalId" = latest."festivalId" AND e.type = latest.type
+          AND (d.status = 'SENT' AND d."sentAt" > latest."createdAt" - INTERVAL '24 hours'
+            OR d.status IN ('PENDING', 'CLAIMED') AND d.channel = p.channel AND ${stillFollowed(event)})
+          AND NOT EXISTS (
+            SELECT 1 FROM "NotificationDelivery" waiting
+            JOIN "NotificationEvent" other ON other.id = waiting."eventId"
+            WHERE waiting."userId" = p."userId" AND waiting.channel = p.channel
+              AND waiting.status = 'PENDING' AND other."festivalId" = e."festivalId"
+              AND other.type <> e.type AND other."createdAt" > e."createdAt"
+              AND other.type = ANY(${ticketStates}::"NotificationEventType"[])
+              AND ${stillFollowed(event, Prisma.sql`waiting`, Prisma.sql`other`)}))`
     : Prisma.empty;
 
 export async function recordChange(
@@ -98,10 +126,10 @@ export async function recordChange(
   subscriptionCutoff?: { outboxId: string },
 ): Promise<NotificationEvent> {
   if (client === db) return db.$transaction((tx) => recordChange(change, tx, subscriptionCutoff));
-  // Two publications of one ticket state must see the deliveries of each other.
-  if (ticketStates.has(change.type))
+  // Two publications of ticket states must see the deliveries of each other.
+  if (ticketStates.includes(change.type))
     await client.$executeRaw`SELECT pg_advisory_xact_lock(
-      hashtextextended(${`ticket-alert:${change.festivalId}:${change.type}`}, 0))`;
+      hashtextextended(${`ticket-alert:${change.festivalId}`}, 0))`;
   const created = await client.notificationEvent.createMany({
     data: [change],
     skipDuplicates: true,
@@ -122,7 +150,7 @@ export async function recordChange(
     frequency: NotificationFrequency;
     emailVerifiedAt: Date | null;
   };
-  const { table, scope } = followers(event);
+  const { table, scope } = followers(event, event.type);
   const festivalScope = event.artistId ? Prisma.sql`NULL::text` : Prisma.sql`p."festivalId"`;
   const preferences = await client.$queryRaw<EligiblePreference[]>(Prisma.sql`
     SELECT p."userId", p.channel, p.frequency, ${festivalScope} AS "festivalId", u."emailVerifiedAt"
@@ -303,13 +331,10 @@ async function dispatchChannel(
     const followed: typeof deliveries = [];
     for (const delivery of deliveries) {
       if (!delivery.event.dedupeKey.startsWith(channelTestKey(userId))) {
-        const { table, scope } = followers(delivery.event);
         const [follower] = await db.$queryRaw<Array<{ present: boolean }>>`
-          SELECT EXISTS (
-            SELECT 1 FROM ${table} p JOIN "NotificationEvent" e ON e.id = ${delivery.eventId}
-            WHERE p."userId" = ${userId} AND p.channel = ${channel}::"NotificationChannel"
-              AND ${scope} AND p.enabled AND p."activatedAt" <= e."createdAt"
-          ) AS present
+          SELECT ${stillFollowed(delivery.event)} AS present
+          FROM "NotificationDelivery" d JOIN "NotificationEvent" e ON e.id = d."eventId"
+          WHERE d.id = ${delivery.id}
         `;
         if (!follower?.present) {
           await skip(
