@@ -104,7 +104,7 @@ test("channel onboarding is permission-aware and endpoints stay redacted", () =>
     /disabled=\{busy \|\| !providers\[channel\] \|\| \(channel === "EMAIL" && !emailVerified\)\}/,
   );
   assert.match(component, /disabled=\{busy \|\| !providers\.TELEGRAM/);
-  assert.match(component, /disabled=\{busy \|\| !providers\.WEB_PUSH \|\| !vapid\}/);
+  assert.match(component, /disabled=\{busy \|\| pushBusy \|\| !providers\.WEB_PUSH \|\| !vapid\}/);
 });
 
 test("user-owned preferences and subscriptions can be disabled and deleted", () => {
