@@ -158,6 +158,7 @@ another account that has no browser of its own, offers **Stop alerts in this bro
 The button appears as soon as the browser reports its subscription, also if this takes longer than three seconds.
 It unsubscribes the browser, and the server removes the entry when the push service refuses the next message.
 Without a confirmation from the browser within three seconds, the settings report a failure and keep the button.
+Enabling push first waits up to three seconds for such a late end, which could otherwise remove the new subscription.
 
 ## Connect Telegram
 

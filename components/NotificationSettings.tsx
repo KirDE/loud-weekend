@@ -1,6 +1,7 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
+import { pushEndsOver } from "@/lib/browser-push";
 import type { DeliveryReason } from "@/lib/notifications";
 import type { AlertCatalogue } from "@/lib/saved-alerts";
 import { useEffect, useRef, useState } from "react";
@@ -539,6 +540,10 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
         setMessage(t.pushDenied);
+        return;
+      }
+      if (!(await pushEndsOver())) {
+        setMessage(t.failed);
         return;
       }
       const { pushManager } = await navigator.serviceWorker.ready;

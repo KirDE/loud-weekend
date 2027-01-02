@@ -18,6 +18,12 @@ export const findPushEndpoint = () =>
 /** The same address for an action that must not wait. `undefined` also if the browser does not tell it in time. */
 export const pushEndpoint = () => answerInTime(findPushEndpoint());
 
+/** Every end that was started. Nobody waits for a late one, but it can still unsubscribe this browser. */
+let ends: Promise<unknown> = Promise.resolve();
+
+/** Whether every end is over, so that none can remove a new subscription. It waits at most three seconds. */
+export const pushEndsOver = async () => (await answerInTime(ends.then(() => true))) === true;
+
 /**
  * Unsubscribes this browser and closes the alerts that it still shows. It never fails.
  * The result is true only if the browser confirmed that it has no subscription.
@@ -33,5 +39,7 @@ export async function endBrowserPush() {
     ]);
     return !(await registration.pushManager.getSubscription());
   };
-  return (await answerInTime(end().catch(() => false))) === true;
+  const ended = end().catch(() => false);
+  ends = Promise.all([ends, ended]);
+  return (await answerInTime(ended)) === true;
 }

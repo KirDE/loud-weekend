@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { endBrowserPush, findPushEndpoint, pushEndpoint } from "../lib/browser-push.ts";
+import {
+  endBrowserPush,
+  findPushEndpoint,
+  pushEndpoint,
+  pushEndsOver,
+} from "../lib/browser-push.ts";
 
 const endpoint = "https://fcm.googleapis.com/wp/test";
 const silent = () => new Promise(() => {});
@@ -29,6 +34,25 @@ function openBrowser(t, answers = {}) {
   t.mock.getter(globalThis, "navigator", () => ({ serviceWorker: api }));
   return state;
 }
+
+test("push is enabled again only after a late end is over", async (t) => {
+  const registration = Promise.withResolvers();
+  const state = openBrowser(t, { getRegistration: () => registration.promise });
+  const ended = endBrowserPush();
+  t.mock.timers.tick(3_000);
+  assert.equal(await now(ended), false);
+  const tooEarly = pushEndsOver();
+  assert.equal(await now(tooEarly), "waiting");
+  t.mock.timers.tick(3_000);
+  assert.equal(await now(tooEarly), false);
+
+  registration.resolve({
+    pushManager: { getSubscription: () => navigator.serviceWorker.getSubscription() },
+    getNotifications: async () => [],
+  });
+  assert.equal(await now(pushEndsOver()), true);
+  assert.equal(state.subscribed, false);
+});
 
 test("a silent push function holds nobody back for more than three seconds", async (t) => {
   for (const [name, address] of Object.entries({
