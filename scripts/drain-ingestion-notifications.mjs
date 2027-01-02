@@ -1,4 +1,5 @@
 import { drainImportEvents } from "../lib/ingestion/import-events.ts";
+import { sendFestivalRequests } from "../lib/festival-requests/dispatch.ts";
 import { sendImportEvent, transportConfigured } from "../lib/ingestion/import-event-transport.mjs";
 import { db } from "../lib/db.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
@@ -13,10 +14,15 @@ try {
   const events = transportConfigured()
     ? await drainImportEvents(db, sendImportEvent)
     : { delivered: 0, failed: 0 };
+  // After the events of the importer, so a full form cannot hold them up.
+  const festivalRequests = transportConfigured()
+    ? await sendFestivalRequests(db, sendImportEvent)
+    : { delivered: 0, failed: 0 };
   console.log(
     JSON.stringify({
       delivered: await drainIngestionNotificationOutbox(db, { limit: 100 }),
       importEvents: events,
+      festivalRequests,
     }),
   );
 } finally {

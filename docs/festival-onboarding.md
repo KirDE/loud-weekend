@@ -217,7 +217,7 @@ festival, and the next call continues with it.
 | `invalidRecipe` | The binding, the recipe, the roles or the required fields are not valid, or the verifier is missing. |
 | `wrongEdition` | The recipe and the request name different years, or the year is over. |
 | `wrongSource` | The recipe starts at another page than `source.url`, or the page is not on the official host. |
-| `submissionPending` | A visitor or the search for missing festivals sent the same festival. An editor has to decide on it first. |
+| `submissionPending` | A visitor or the search for missing festivals sent the same festival. [Decide on the request](festival-requests.md#decide) first. |
 | `submissionRejected` | The submission of an earlier request or of the search was rejected. Do not send it again. |
 | `evidenceSite` | `evidenceUrl` or the visitor's address is not on the official site. |
 | `evidenceName`, `evidenceEdition`, `evidenceCity`, `evidenceCountry` | The excerpt does not contain this fact. |

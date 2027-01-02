@@ -17,6 +17,7 @@ errors. The tick audit may include a fixed `stage` on fetch-side failure:
 After a successful drain, `import_failed` counts the import events that will be tried again.
 `import_settled` counts those settled without a message by [reason](import-conflict-agent.md#outbox-and-transport),
 for example `import_settled=superseded:2,already_sent:1`.
+`request_failed=1` means that a [festival request](festival-requests.md) did not reach the agent and will be sent again.
 Missing or stale heartbeat evidence is not healthy.
 
 A failed `ingest` operation prints the same stage, for example `DB_DUE_FAILURE_STAGE fetch`.
