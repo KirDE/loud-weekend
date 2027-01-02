@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -37,11 +38,11 @@ test.after(async () => {
   await other.$disconnect();
 });
 test("operational checkpoint survives release and only one owner writes", async () => {
-  const first = await claimOperationalState(db, slug);
-  await assert.rejects(() => claimOperationalState(other, slug), /already running/);
+  const first = await claimOperationalState(databaseOf(db), slug);
+  await assert.rejects(() => claimOperationalState(databaseOf(other), slug), /already running/);
   await first.save({ schemaVersion: 1, progress: 4 });
   await first.release();
-  const second = await claimOperationalState(other, slug);
+  const second = await claimOperationalState(databaseOf(other), slug);
   assert.deepEqual(second.payload, { schemaVersion: 1, progress: 4 });
   await assert.rejects(() => first.save({ progress: 99 }), /lease lost/);
   await second.release();
@@ -74,10 +75,10 @@ test("a job that a deployment stops releases its lease for the next start", asyn
   const [output] = await Promise.race([once(job.stdout, "data"), closed]);
   assert.equal(String(output), "running\n");
   t.after(() => db.operationalState.deleteMany({ where: { key } }));
-  await assert.rejects(() => claimOperationalState(db, key), /already running/);
+  await assert.rejects(() => claimOperationalState(databaseOf(db), key), /already running/);
   job.kill("SIGTERM");
   await closed;
-  await (await claimOperationalState(db, key)).release();
+  await (await claimOperationalState(databaseOf(db), key)).release();
 });
 test("reviewed timetable preview, apply and repeat have count/hash parity; unsafe input preserves rows", async () => {
   await db.festival.create({

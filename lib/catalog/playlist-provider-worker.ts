@@ -5,6 +5,8 @@
 import { prunePlaylistDiscovery } from "./playlist-discovery.ts";
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { databaseOf } from "../database.ts";
+import { within } from "../transaction-bridge.ts";
 import {
   assertPlaylistRefreshLease,
   isSpotifyPlanSuperseded,
@@ -122,7 +124,7 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
   // never overwrite a newer one just because its other provider is blocked.
   // Do not limit this list (at most one row per current edition): most reasons to skip a job are
   // checked under the festival lock below, so a limit would let such jobs hide a newer one.
-  if (await isProviderPaused(db, provider)) return null;
+  if (await isProviderPaused(databaseOf(db), provider)) return null;
   const candidates = await db.$queryRaw<{ id: string; festivalSlug: string }[]>`
   SELECT latest.id, latest."festivalSlug" FROM (
    SELECT DISTINCT ON (j."festivalSlug",p."editionYear") j.id,j."festivalSlug",j.status,j."requestedAt"
@@ -278,7 +280,7 @@ export async function runProviderWorker(
     await renewal;
   }
   const { retryAfterSeconds } = (error ?? {}) as { retryAfterSeconds?: number };
-  if (retryAfterSeconds) await pauseProvider(db, provider, retryAfterSeconds * 1000);
+  if (retryAfterSeconds) await pauseProvider(databaseOf(db), provider, retryAfterSeconds * 1000);
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(210,hashtext(${claim.festivalSlug}))`;
     const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -309,7 +311,7 @@ ${claim.attempts}
         ),
       )
     )
-      retryAt = await pauseUntilQuotaReset(tx, claim.id);
+      retryAt = await pauseUntilQuotaReset(await within(tx), claim.id);
     // Only explicit identity/write ambiguity needs a permanent hold. Generic
     // reconciliation errors also cover transient read-only pagination anomalies.
     const blocked =

@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -97,7 +98,7 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
         identityState: "UNRESOLVED",
       },
     });
-    lease = await claimOperationalState(db, "artist-enrichment");
+    lease = await claimOperationalState(databaseOf(db), "artist-enrichment");
     await lease.save(payload);
     // Force a failure at the receipt write after all canonical writes. PostgreSQL
     // must roll back both artist rows and audit, leaving the result retryable.
@@ -113,7 +114,10 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
     const auditCount = await db.adminAuditEntry.count({
       where: { action: "ARTIST_ENRICHMENT_PUBLICATION" },
     });
-    await assert.rejects(publishArtistEnrichment(db, lease), /synthetic receipt failure/);
+    await assert.rejects(
+      publishArtistEnrichment(databaseOf(db), lease),
+      /synthetic receipt failure/,
+    );
     assert.equal(await db.artistIdentity.count({ where: { artist: { slug } } }), 0);
     assert.equal(await db.artistProvenance.count({ where: { artist: { slug } } }), 0);
     assert.equal((await db.artist.findUniqueOrThrow({ where: { slug } })).origin, null);
@@ -131,15 +135,15 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
         "--experimental-strip-types",
         "--input-type=module",
         "-e",
-        "\n      import { createPrismaClient } from './lib/prisma-clie" +
-          "nt.mjs';\n      import { claimOperationalState } from './lib/" +
-          "catalog/operational-state.ts';\n      import { publishArtistE" +
-          "nrichment } from './lib/catalog/artist-enrichment-publicatio" +
-          "n.ts';\n      const db = createPrismaClient(); let lease;\n   " +
-          "   try { lease = await claimOperationalState(db, 'artist-enr" +
-          "ichment'); console.log(JSON.stringify(await publishArtistEnr" +
-          "ichment(db, lease))); }\n      finally { await lease?.release" +
-          "(); await db.$disconnect(); }\n    ",
+        `import { databaseOf } from "./lib/database.ts";
+        import { createPrismaClient } from "./lib/prisma-client.mjs";
+        import { claimOperationalState } from "./lib/catalog/operational-state.ts";
+        import { publishArtistEnrichment } from "./lib/catalog/artist-enrichment-publication.ts";
+        const db = createPrismaClient();
+        const database = databaseOf(db);
+        const lease = await claimOperationalState(database, "artist-enrichment");
+        try { await publishArtistEnrichment(database, lease); }
+        finally { await lease.release(); await db.$disconnect(); }`,
       ],
       {
         cwd: process.cwd(),
@@ -156,14 +160,14 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
     assert.equal(snapshot.canonical.identities.length, 1);
     assert.equal(snapshot.canonical.identityState, "UNRESOLVED");
     assert.equal(snapshot.enrichmentReason, null);
-    lease = await claimOperationalState(db, "artist-enrichment");
-    assert.equal((await publishArtistEnrichment(db, lease)).changed, 0);
+    lease = await claimOperationalState(databaseOf(db), "artist-enrichment");
+    assert.equal((await publishArtistEnrichment(databaseOf(db), lease)).changed, 0);
     assert.deepEqual(await canonicalArtist(), snapshot);
     payload.result.generatedAt = "2026-10-03T00:00:00.000Z";
     payload.cache[slug].artists[0].area.name = "Changed provider origin";
     payload.result.profiles[slug].origin = "Changed provider origin";
     await lease.save(payload);
-    const protectedResult = await publishArtistEnrichment(db, lease);
+    const protectedResult = await publishArtistEnrichment(databaseOf(db), lease);
     assert.equal(protectedResult.changed, 0);
     assert.ok(
       protectedResult.reviews.some((r) => r.field === "origin" && r.reason === "protected_field"),
@@ -174,16 +178,16 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
       where: { key: lease.key },
       data: { leaseExpiresAt: new Date("2020-01-01") },
     });
-    await assert.rejects(publishArtistEnrichment(db, lease), /lease lost/);
-    const newLease = await claimOperationalState(db, "artist-enrichment");
-    await assert.rejects(publishArtistEnrichment(db, lease), /lease lost/);
+    await assert.rejects(publishArtistEnrichment(databaseOf(db), lease), /lease lost/);
+    const newLease = await claimOperationalState(databaseOf(db), "artist-enrichment");
+    await assert.rejects(publishArtistEnrichment(databaseOf(db), lease), /lease lost/);
     lease = newLease;
     // A new result never overwrites existing values; ambiguity stays in durable review.
     payload.result.generatedAt = "2026-10-04T00:00:00.000Z";
     payload.cache[slug].artists.push({ id: randomUUID(), name });
     payload.cache[slug].count = 2;
     await lease.save(payload);
-    const ambiguous = await publishArtistEnrichment(db, lease);
+    const ambiguous = await publishArtistEnrichment(databaseOf(db), lease);
     assert.equal(ambiguous.changed, 0);
     assert.equal(ambiguous.reviews[0].reason, "multiple_exact_matches");
     assert.deepEqual(await canonicalArtist(), {
@@ -193,7 +197,10 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
     // Invalid top-level input produces no receipt and no writes.
     payload.result.schemaVersion = 2;
     await lease.save(payload);
-    await assert.rejects(publishArtistEnrichment(db, lease), /invalid_persisted_evidence/);
+    await assert.rejects(
+      publishArtistEnrichment(databaseOf(db), lease),
+      /invalid_persisted_evidence/,
+    );
     assert.equal(
       (await db.operationalState.findUniqueOrThrow({ where: { key: lease.key } })).payload
         .publication,
@@ -230,10 +237,10 @@ test("disposable PostgreSQL: hourly batches reach every artist once", async () =
   const run = async () => {
     const pauses = [];
     const before = requested.length;
-    const store = await claimOperationalState(db, "artist-enrichment");
+    const store = await claimOperationalState(databaseOf(db), "artist-enrichment");
     try {
       const summary = await runEnrichment({
-        db,
+        database: databaseOf(db),
         store,
         maxArtists: 10,
         now: () => new Date(Date.UTC(2026, 11, 1, hour)),
@@ -318,10 +325,10 @@ test("disposable PostgreSQL: hourly batches reach every artist once", async () =
       where: { slug: { in: slugs.slice(0, 9) } },
       data: { enrichmentCheckedAt: null },
     });
-    const slow = await claimOperationalState(db, "artist-enrichment");
+    const slow = await claimOperationalState(databaseOf(db), "artist-enrichment");
     let minutes = 0;
     const answers = await runEnrichment({
-      db,
+      database: databaseOf(db),
       store: slow,
       now: () => new Date(Date.UTC(2026, 10, 30, 0, minutes)),
       pause: async () => {},

@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../lib/database.ts";
 import { jobFailureReason } from "../lib/catalog/job-failure.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import {
@@ -36,7 +36,7 @@ type PageCheck = { checkedAt: string; outcome: Extract<UpcomingEdition, string> 
 
 /** Suggests festivals that the catalogue does not have. Without a lease it is a dry run and stores nothing. */
 export async function findMissingFestivals({
-  db,
+  database,
   lease,
   festivals,
   requestPage = requestPublic,
@@ -44,7 +44,7 @@ export async function findMissingFestivals({
   maxPages = 100,
   maxWaiting = 20,
 }: {
-  db: PrismaClient;
+  database: Database;
   lease?: Omit<Awaited<ReturnType<typeof claimOperationalState>>, "release">;
   festivals: WikidataFestival[];
   requestPage?: typeof requestPublic;
@@ -52,8 +52,8 @@ export async function findMissingFestivals({
   maxPages?: number;
   maxWaiting?: number;
 }) {
-  const state =
-    lease ?? (await db.operationalState.findUnique({ where: { key: festivalSearchKey } }));
+  const { OperationalState } = database.orm.public;
+  const state = lease ?? (await OperationalState.where({ key: festivalSearchKey }).first());
   /** By the address of the page. An entry of the open data can get another address, and two can share one. */
   const { checks: earlier, ...lastReport } = (state?.payload ?? {}) as {
     checks?: Record<string, PageCheck>;
@@ -64,8 +64,6 @@ export async function findMissingFestivals({
   const checks = Object.fromEntries(
     Object.entries(earlier ?? {}).filter(([, check]) => isRecent(check)),
   );
-  const { databaseOf } = await import("../lib/database.ts");
-  const database = databaseOf(db);
   const known = await readKnownFestivals(database);
   let places = maxWaiting - (await countWaitingSuggestions(database));
   let pages = maxPages;
@@ -144,11 +142,14 @@ export async function findMissingFestivals({
 async function main() {
   const { values } = parseArgs({ options: { "dry-run": { type: "boolean" } } });
   const { db } = await import("../lib/db.ts");
+  const { database } = await import("../lib/database.ts");
   let lease;
   try {
-    if (!values["dry-run"]) lease = await claimOperationalState(db, festivalSearchKey);
+    if (!values["dry-run"]) lease = await claimOperationalState(database, festivalSearchKey);
     const festivals = await fetchWikidataFestivals();
-    console.log(JSON.stringify(await findMissingFestivals({ db, lease, festivals }), null, 2));
+    console.log(
+      JSON.stringify(await findMissingFestivals({ database, lease, festivals }), null, 2),
+    );
   } finally {
     await lease?.release();
     await db.$disconnect();

@@ -132,7 +132,7 @@ export async function send(url, pause) {
  * stores the check of each artist, so the next run continues with the remaining artists.
  */
 export async function runEnrichment({
-  db,
+  database,
   store,
   pause = sleep,
   fetchSearch = (name) =>
@@ -160,24 +160,16 @@ export async function runEnrichment({
 }) {
   // First publish what an interrupted run has checked. A published batch is kept in its
   // audit entry, so the next batch can replace it here.
-  const published = await publishArtistEnrichment(db, store);
+  const published = await publishArtistEnrichment(database, store);
   const state = readEnrichmentState(store.payload);
   for (const key of ["cache", "result", "publication", "work", "nextRunAt"]) delete state[key];
   if (published) delete state.importedEvidence;
   const batch = artistBatch({
-    artists: await db.artist.findMany({
-      select: {
-        id: true,
-        slug: true,
-        name: true,
-        enrichmentCheckedAt: true,
-        enrichmentReason: true,
-        identityState: true,
-        identities: { select: { provider: true, externalId: true } },
-        links: { select: { source: true, url: true, verified: true } },
-      },
-      orderBy: { slug: "asc" },
-    }),
+    artists: await database.orm.public.Artist.orderBy((artist) => artist.slug.asc())
+      .select("id", "slug", "name", "enrichmentCheckedAt", "enrichmentReason", "identityState")
+      .include("identities", (rows) => rows.select("provider", "externalId"))
+      .include("links", (rows) => rows.select("source", "url", "verified"))
+      .all(),
     checkedAt: (artist) => artist.enrichmentCheckedAt,
     failedChecks: state.enrichmentRun?.failedChecks,
     maxRequests: maxArtists,
@@ -295,15 +287,22 @@ export async function runEnrichment({
     if (run.checked % 10 === 0) await checkpoint();
   }
   await checkpoint();
-  const publication = run.checked ? await publishArtistEnrichment(db, store) : null;
-  return { ...run, changed: publication?.changed ?? 0, catalogue: await enrichmentCoverage(db) };
+  const publication = run.checked ? await publishArtistEnrichment(database, store) : null;
+  return {
+    ...run,
+    changed: publication?.changed ?? 0,
+    catalogue: await enrichmentCoverage(database),
+  };
 }
 
 /** What the job has established for the whole catalogue so far. */
-async function enrichmentCoverage(db) {
-  const artists = await db.artist.findMany({
-    select: { genres: true, origin: true, enrichmentCheckedAt: true, enrichmentReason: true },
-  });
+async function enrichmentCoverage({ orm }) {
+  const artists = await orm.public.Artist.select(
+    "genres",
+    "origin",
+    "enrichmentCheckedAt",
+    "enrichmentReason",
+  ).all();
   const checked = artists.filter((artist) => artist.enrichmentCheckedAt);
   const unresolved = {};
   for (const { enrichmentReason: reason } of checked)
@@ -313,7 +312,7 @@ async function enrichmentCoverage(db) {
     checked: checked.length,
     resolved: checked.filter((artist) => !artist.enrichmentReason).length,
     unresolved,
-    withGenres: artists.filter((artist) => artist.genres.length).length,
+    withGenres: artists.filter((artist) => artist.genres?.length).length,
     withOrigin: artists.filter((artist) => artist.origin).length,
   };
 }
@@ -347,14 +346,15 @@ const mediaSources = {
 
 async function main() {
   const { db } = await import("../lib/db.ts");
+  const { database } = await import("../lib/database.ts");
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   let store;
   try {
-    store = await claimOperationalState(db, "artist-enrichment");
+    store = await claimOperationalState(database, "artist-enrichment");
     const startedAt = Date.now();
-    const enrichment = await runEnrichment({ db, store });
+    const enrichment = await runEnrichment({ database, store });
     const pause = () => sleep(requestIntervalMs);
-    const limits = { db, store, pause, longestWaitMs };
+    const limits = { database, store, pause, longestWaitMs };
     const links = await runArtistLinks({
       ...limits,
       ...linkSources,

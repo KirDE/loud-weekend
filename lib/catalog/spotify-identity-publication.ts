@@ -1,4 +1,5 @@
 import type { Database, DatabaseReader } from "../database.ts";
+import { type Lease, requireLease } from "./operational-state.ts";
 
 export const spotifyIdentityField = "spotifyIdentity";
 
@@ -81,7 +82,7 @@ export function spotifyResolution(evidence: any, name: string, observed?: any) {
 
 export async function publishSpotifyIdentity(
   database: Database,
-  lease: { key: string; owner: string },
+  lease: Lease,
   slug: string,
   observed: unknown,
 ) {
@@ -90,16 +91,7 @@ export async function publishSpotifyIdentity(
     async (tx) => {
       const { AdminAuditEntry, AdminChange, AdminResourceState, Artist, ArtistIdentity } =
         tx.orm.public;
-      const holdsLease = async () => {
-        const held = await tx.query(
-          tx.raw.sql`SELECT key FROM "OperationalState" WHERE key = ${lease.key}
-      AND "leaseOwner" = ${lease.owner} AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`
-            .returnsRow({ key: "pg/text@1" })
-            .build(),
-        );
-        if (held.length !== 1) throw new Error("Operational state lease lost");
-      };
-      await holdsLease();
+      await requireLease(tx, lease);
       const state = await tx.orm.public.OperationalState.where({
         key: "artist-identities",
       }).first();
@@ -169,7 +161,7 @@ export async function publishSpotifyIdentity(
           sourceUrl: proof.sourceUrl,
         },
       });
-      await holdsLease();
+      await requireLease(tx, lease);
       return "published";
     },
     { isolationLevel: "Serializable", timeout: 30_000 },

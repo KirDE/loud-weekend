@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { databaseOf } from "../database.ts";
 import type { Festival, PlaylistStatus } from "../domain/festival.ts";
 import { hasAnnouncedLineup } from "../festival-lineup.ts";
 import { playlistFailureCause, type PlaylistFailureCause } from "./playlist-failure.ts";
@@ -32,11 +33,11 @@ export type PlaylistGap = Pick<Row, "slug" | "year" | "provider"> & {
 
 /** Current festivals whose artists have been published for more than seven days without a playlist. */
 export async function readPlaylistGaps(
-  database: PrismaClient,
+  db: PrismaClient,
   { festivals, playlists }: { festivals: Festival[]; playlists: Record<string, PlaylistStatus> },
 ): Promise<PlaylistGap[]> {
   // Without a line-up publication the date is unknown, and no job can exist either.
-  const rows = await database.$queryRaw<Row[]>`
+  const rows = await db.$queryRaw<Row[]>`
     SELECT f.slug, e.year, providers.provider, published."artistsSince", job.status AS "jobStatus",
       job."retryAt" AS "jobRetryAt", job."needsSongList", own.payload AS own, spotify.payload AS spotify
     FROM "FestivalEdition" e
@@ -53,6 +54,7 @@ export async function readPlaylistGaps(
     WHERE e."recordState" = 'CURRENT' AND (published."artistsSince" IS NULL OR
       published."artistsSince" < (clock_timestamp() AT TIME ZONE 'UTC') - interval '7 days')
     ORDER BY f.name, f.slug, providers.provider`;
+  const database = databaseOf(db);
   const paused = {
     spotify: await isProviderPaused(database, "spotify"),
     youtube_music: await isProviderPaused(database, "youtube_music"),

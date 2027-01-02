@@ -412,7 +412,7 @@ test("a reviewer sees the evidence of a suggestion and saves it without retyping
   const identity = { slug: `suggested-festival-${run}`, name, countryCode: "DE", officialUrl };
   const aliases = [`Recommended Open Air ${run}`];
   const edition = { url: `${officialUrl}news/`, excerpt: `${name} 2030 takes place in Germany` };
-  const lease = await claimOperationalState(db, festivalSearchKey);
+  const lease = await claimOperationalState(databaseOf(db), festivalSearchKey);
   const { match: reference } = await storeFestivalSuggestion(database, lease, {
     festival: { ...identity, aliases },
     countryCodes: [identity.countryCode],

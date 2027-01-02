@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { type Lease, requireLease } from "../catalog/operational-state.ts";
 import type { Database, DatabaseReader } from "../database.ts";
 import { submissionEditionLinked } from "../submission-edition-link.ts";
 import { submissionFingerprint } from "../submission-fingerprint.ts";
@@ -82,21 +83,14 @@ export async function countWaitingSuggestions(database: DatabaseReader) {
  */
 export function storeFestivalSuggestion(
   database: Database,
-  lease: { key: string; owner: string },
+  lease: Lease,
   suggestion: FestivalSuggestion,
 ) {
   const { festival, editionYear } = suggestion;
   const { name, aliases = [], officialUrl } = festival;
   const fingerprint = submissionFingerprint(name, editionYear, officialUrl);
   return database.transaction(async (tx) => {
-    const held = await tx.query(
-      tx.raw.sql`
-      SELECT key FROM "OperationalState" WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`
-        .returnsRow({ key: "pg/text@1" })
-        .build(),
-    );
-    if (held.length !== 1) throw new Error("Operational state lease lost");
+    await requireLease(tx, lease);
     await lockNewFestivals(tx);
     const known = await readKnownFestivals(tx);
     const found = known.find(sameFestival([name, ...aliases], officialUrl));

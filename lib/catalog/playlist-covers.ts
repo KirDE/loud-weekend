@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { databaseOf } from "../database.ts";
 import { renderPlaylistCover } from "../render-playlist-cover.ts";
 import type { PlaylistProvider } from "./playlist-provider-scope.ts";
 import { isProviderPaused, pauseProvider, pauseUntilQuotaReset } from "./provider-pause.ts";
@@ -57,7 +58,8 @@ export async function applyDuePlaylistCover(
   provider: PlaylistProvider,
   send: (value: CoverRequest) => Promise<CoverReply>,
 ) {
-  if (await isProviderPaused(db, provider)) return null;
+  const database = databaseOf(db);
+  if (await isProviderPaused(database, provider)) return null;
   const now = new Date();
   const checkedAt = now.toISOString();
   const read = async (key: string) =>
@@ -114,8 +116,9 @@ export async function applyDuePlaylistCover(
   };
   const request = async (value: CoverRequest) => {
     const reply = await send(value);
-    if (reply.retryAfterSeconds) await pauseProvider(db, provider, reply.retryAfterSeconds * 1000);
-    if (reply.reason === "youtube_rejected_403_quotaExceeded") await pauseUntilQuotaReset(db);
+    if (reply.retryAfterSeconds)
+      await pauseProvider(database, provider, reply.retryAfterSeconds * 1000);
+    if (reply.reason === "youtube_rejected_403_quotaExceeded") await pauseUntilQuotaReset(database);
     return reply;
   };
   let result: (Outcome & { festivalSlug: string }) | null = null;
