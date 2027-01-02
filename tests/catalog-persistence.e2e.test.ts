@@ -1,4 +1,3 @@
-// test-suite: persistence-db
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";

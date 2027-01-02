@@ -1,4 +1,3 @@
-// test-suite: persistence-db
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";

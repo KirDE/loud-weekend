@@ -1,4 +1,3 @@
-// test-suite: artist-enrichment-db
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

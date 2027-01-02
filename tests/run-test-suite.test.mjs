@@ -20,15 +20,15 @@ function project(t, files) {
 
 test("a suite contains the files that name it in the first line, sorted by path", (t) => {
   const directory = project(t, {
-    "tests/orders.e2e.test.ts": "// test-suite: catalog-db\n",
-    "tests/integration/routes.test.mjs": "// test-suite: sources, catalog-db\n",
-    "tests/bands.e2e.test.mjs": "// test-suite: catalog-db\n",
-    "tests/other.e2e.test.ts": "// test-suite: sources\n",
-    "tests/late.e2e.test.ts": "\n// test-suite: catalog-db\n",
-    "tests/helper.mjs": "// test-suite: catalog-db\n",
+    "tests/orders.e2e.test.ts": "// test-suite: integration\n",
+    "tests/integration/routes.test.mjs": "// test-suite: runtime, integration\n",
+    "tests/bands.e2e.test.mjs": "// test-suite: integration\n",
+    "tests/other.e2e.test.ts": "// test-suite: runtime\n",
+    "tests/late.e2e.test.ts": "\n// test-suite: integration\n",
+    "tests/helper.mjs": "// test-suite: integration\n",
   });
   assert.deepEqual(
-    suiteFiles("catalog-db", directory),
+    suiteFiles("integration", directory),
     [
       "tests/bands.e2e.test.mjs",
       "tests/integration/routes.test.mjs",
@@ -38,11 +38,11 @@ test("a suite contains the files that name it in the first line, sorted by path"
 });
 
 test("an unknown suite, an unknown marker and a suite without files are errors", (t) => {
-  const directory = project(t, { "tests/bands.e2e.test.ts": "// test-suite: catalog-db\n" });
+  const directory = project(t, { "tests/bands.e2e.test.ts": "// test-suite: integration\n" });
   assert.throws(() => suiteFiles("catalogue", directory), /The command .* unknown .* "catalogue"/);
-  assert.throws(() => suiteFiles("sources", directory), /No test file names .* "sources"/);
-  writeFileSync(path.join(directory, "tests/typo.e2e.test.ts"), "// test-suite: catalog-bd\n");
-  assert.throws(() => suiteFiles("catalog-db", directory), /typo\.e2e.* unknown .* "catalog-bd"/);
+  assert.throws(() => suiteFiles("runtime", directory), /No test file names .* "runtime"/);
+  writeFileSync(path.join(directory, "tests/typo.e2e.test.ts"), "// test-suite: integratoin\n");
+  assert.throws(() => suiteFiles("integration", directory), /typo\.e2e.* unknown .* "integratoin"/);
 });
 
 test("the command runs the suite with its options and fails when a test fails", (t) => {
@@ -69,7 +69,7 @@ test("the command runs the suite with its options and fails when a test fails", 
     "// test-suite: integration\n",
   );
   assert.equal(run("integration").status, 0);
-  assert.equal(run("sources").status, 1);
+  assert.equal(run("runtime").status, 1);
 });
 
 test("each suite has files, and several database files run one at a time", () => {

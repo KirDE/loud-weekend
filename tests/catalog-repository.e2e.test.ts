@@ -1,4 +1,3 @@
-// test-suite: catalog-repository
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";

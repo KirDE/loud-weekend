@@ -1,4 +1,3 @@
-// test-suite: sources
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FestivalSource } from "../lib/ingestion/types.ts";

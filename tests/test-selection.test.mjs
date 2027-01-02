@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { databaseTestFiles } from "../scripts/run-database-tests.mjs";
 import { suiteFiles } from "../scripts/run-test-suite.mjs";
 
 test("the Quality workflow runs every Node test file", () => {
@@ -15,6 +16,8 @@ test("the Quality workflow runs every Node test file", () => {
   const selected = new Set(globSync(text.match(/tests\/[^\s"']+\.test\.[^\s"']+/g)));
   for (const [, suite] of text.matchAll(/run-test-suite\.mjs ([\w:-]+)/g))
     for (const file of suiteFiles(suite)) selected.add(file);
+  if (text.includes("scripts/run-database-tests.mjs"))
+    for (const file of databaseTestFiles()) selected.add(file);
   const skipped = globSync("tests/**/*.test.*").filter((file) => !selected.has(file));
   assert.deepEqual(skipped, [], "name their suite in the first line, see docs/code-quality.md");
 });

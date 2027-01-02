@@ -1,4 +1,3 @@
-// test-suite: catalog-db
 import {
   announcementFilters,
   readEditionHistory,

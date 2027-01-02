@@ -8,30 +8,18 @@ const oneByOne = "--test-concurrency=1";
 
 /**
  * The Node options of each suite. The test files themselves name their suites in the first line, for example
- * "// test-suite: catalog-db" or "// test-suite: logo-serving, runtime". A list here would conflict in Git.
+ * "// test-suite: integration" or "// test-suite: logo-serving, runtime". A list here would conflict in Git.
  * @type {Record<string, string[]>}
  */
 export const suites = {
   "admin-auth": tsx,
   "admin:integration": [oneByOne],
   "artist-enrichment": ["--experimental-strip-types"],
-  "artist-enrichment-db": ["--experimental-strip-types", oneByOne],
-  "artist-links-db": tsx,
-  "artist-media-db": tsx,
-  "catalog-db": [...tsx, oneByOne],
-  "catalog-repository": tsx,
-  "due-worker": [...tsx, oneByOne],
-  "ingestion-db": [...tsx, oneByOne],
   "ingestion-review-queue": [],
   integration: [oneByOne],
-  "logo-assets": [...tsx, oneByOne],
   "logo-serving": tsx,
   "logo-serving-db": tsx,
-  "notifications:e2e": [...tsx, oneByOne],
-  "persistence-db": [...tsx, oneByOne],
-  "playlist-queue": [...tsx, oneByOne],
   runtime: tsx,
-  sources: tsx,
 };
 
 /** @param {string} suite */

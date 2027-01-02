@@ -1,4 +1,3 @@
-// test-suite: playlist-queue
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
