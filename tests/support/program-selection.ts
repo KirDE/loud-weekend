@@ -192,7 +192,7 @@ export async function selectProgram(
     target,
   };
   return current?.revision || "authorityAuditId" in authority
-    ? changeRecipeActivation(db, change)
+    ? changeRecipeActivation(databaseOf(db), change)
     : storeFirstLineupSelection(db, change);
 }
 

@@ -235,7 +235,7 @@ async function fixture(
     expectedGeneration: number,
     target: Parameters<typeof changeRecipeActivation>[1]["target"],
   ) =>
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration,
       target,
@@ -322,7 +322,7 @@ test("early archive observation preserves the normal slot and replays its exact 
   };
   let fetches = 0;
   const observe = (command: typeof request, body: string) =>
-    observeRecipeEarly(db, command, OPERATOR_ID, () => async (url, options) => {
+    observeRecipeEarly(databaseOf(db), command, OPERATOR_ID, () => async (url, options) => {
       assert.equal(url, f.fetchUrl);
       assert.equal(options?.redirect, "manual");
       fetches++;
@@ -646,7 +646,7 @@ test("initial and recurring archive warnings never become automatic repair contr
     const failed = await f.observe(invalid);
     assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
     assert(failed.event?.profile === "program-repair");
-    return openProgramRepairCase(db, {
+    return openProgramRepairCase(databaseOf(db), {
       actorId: OPERATOR_ID,
       sourceId: f.source.id,
       failureAuditId: failed.event.failureAuditId,
@@ -662,7 +662,7 @@ test("initial and recurring archive warnings never become automatic repair contr
   assert.equal(afterQuiet.healthy.captureId, control.capture.id);
   const replacement = await f.register(2);
   assert.deepEqual(
-    await prepareProgramRepair(db, {
+    await prepareProgramRepair(databaseOf(db), {
       caseId: afterQuiet.caseId,
       sourceId: f.source.id,
       actorId: OPERATOR_ID,
@@ -679,7 +679,7 @@ test("initial and recurring archive warnings never become automatic repair contr
     effects: ["publication", "provider", "otherNotifications"],
   });
   assert.deepEqual(
-    await openProgramRepairCase(db, {
+    await openProgramRepairCase(databaseOf(db), {
       actorId: OPERATOR_ID,
       sourceId: f.source.id,
       failureAuditId: afterQuiet.failureAuditId,
@@ -726,7 +726,7 @@ test("large archive repair exposes the approved entry limit but still requires r
     (await prepareRecipeImportEvent(databaseOf(db), failure.event)).event,
   );
   const command = { actorId: OPERATOR_ID, event };
-  const inspection = await reviewProgramRepairEvent(db, {
+  const inspection = await reviewProgramRepairEvent(databaseOf(db), {
     ...command,
     operation: "inspectProgramRepairEvent",
   });
@@ -734,7 +734,7 @@ test("large archive repair exposes the approved entry limit but still requires r
   assert.equal(inspection.entryMaxBytes, 1_048_576);
   assert.deepEqual(inspection.healthy, { text: healthy, sha256: sha256Text(healthy) });
   assert.deepEqual(inspection.failed, { text: failed, sha256: sha256Text(failed) });
-  const result = await reviewProgramRepairEvent(db, {
+  const result = await reviewProgramRepairEvent(databaseOf(db), {
     ...command,
     operation: "applyProgramRepairEvent",
     caseId: inspection.caseId,

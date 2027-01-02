@@ -170,7 +170,7 @@ async function sourceFixture(t: TestContext) {
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
   const registered = await registerRecipeSource(
-    db,
+    databaseOf(db),
     {
       operation: "registerSource",
       festivalSlug: slug,
@@ -393,24 +393,30 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     i === 4 ? { ...doc, body: doc.body.replace("Travel", "Parking") } : doc,
   );
   await assert.rejects(
-    changeRecipeActivation(db, { ...select, target: { ...target, captures: substituted } }),
+    changeRecipeActivation(databaseOf(db), {
+      ...select,
+      target: { ...target, captures: substituted },
+    }),
     /manifest/i,
   );
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
-  await changeRecipeActivation(db, select);
-  const activation = await findRecipeActivationReceipt(db, select);
+  await changeRecipeActivation(databaseOf(db), select);
+  const activation = await findRecipeActivationReceipt(databaseOf(db), select);
   assert.equal(activation?.generation, 1);
   const reordered = captures.slice();
   [reordered[2], reordered[3]] = [reordered[3], reordered[2]];
   assert.equal(
-    await findRecipeActivationReceipt(db, {
+    await findRecipeActivationReceipt(databaseOf(db), {
       ...select,
       target: { ...target, captures: reordered },
     }),
     null,
   );
   await assert.rejects(
-    findRecipeActivationReceipt(db, { ...select, target: { ...target, revision: 2147483648 } }),
+    findRecipeActivationReceipt(databaseOf(db), {
+      ...select,
+      target: { ...target, revision: 2147483648 },
+    }),
     /revision/i,
   );
   assert(await readActiveStoredRecipe(databaseOf(db), source.id, "preview"));
@@ -559,7 +565,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     obsolete: false,
   });
   const requestRepair = { operation: "inspectProgramRepairEvent" as const, event: repair };
-  const inspected = await reviewProgramRepairEvent(db, { ...requestRepair, actorId });
+  const inspected = await reviewProgramRepairEvent(databaseOf(db), { ...requestRepair, actorId });
   assert(inspected.status === "readyDocuments", inspected.status);
   const reply = relayLineupRequest(requestRepair, () => ({
     status: 0,
@@ -582,14 +588,14 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
       'includes("<strong>Provisional</strong>")',
     ),
   };
-  const wrong = await reviewProgramRepairEvent(db, {
+  const wrong = await reviewProgramRepairEvent(databaseOf(db), {
     ...fix,
     source: recipe.source.replace('includes("Provisional")', 'includes("Confirmed")'),
   });
   assert(wrong.status === "blocked" && wrong.reason === "healthyOutputChanged");
-  const applied = await reviewProgramRepairEvent(db, fix);
+  const applied = await reviewProgramRepairEvent(databaseOf(db), fix);
   assert(applied.status === "applied", JSON.stringify(applied));
-  assert.deepEqual(await reviewProgramRepairEvent(db, fix), applied);
+  assert.deepEqual(await reviewProgramRepairEvent(databaseOf(db), fix), applied);
   const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
   assert.deepEqual(active.binding, binding);
@@ -677,7 +683,7 @@ test("a renamed module script keeps its reviewed dates and city on the ordinary 
   );
   assert(shadow.status === "captured", JSON.stringify(shadow));
   const target = await review.seal(shadow, before);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 0,
     reason: "Select the reviewed module script reader",
@@ -889,7 +895,7 @@ test("an inventory document past the third page binds the worker and the canonic
   assert.throws(() =>
     prepareProgramCaptureSet(binding, recipe, captures, expiresAt, other, undefined, proof),
   );
-  await changeRecipeActivation(db, select);
+  await changeRecipeActivation(databaseOf(db), select);
   const run = async () => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     const lease = await claimRecipeSourceLease(databaseOf(db), {
@@ -991,7 +997,7 @@ async function activateRoster(t: TestContext) {
     reason: "Verify a sealed announcement",
     target: await targetFor({ revision: null, generation: 0 }, request),
   };
-  await changeRecipeActivation(db, select);
+  await changeRecipeActivation(databaseOf(db), select);
   return { ...fixture, request, before, added, select, targetFor };
 }
 
@@ -1190,7 +1196,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     true,
   );
   const before = await baseline();
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Select the original review-only pair",
@@ -1217,7 +1223,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   const event = programRepairEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
   );
-  const inspected = await reviewProgramRepairEvent(db, {
+  const inspected = await reviewProgramRepairEvent(databaseOf(db), {
     ...scope,
     operation: "inspectProgramRepairEvent",
     event,
@@ -1249,7 +1255,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
 
   const deduplicate = (code: string) =>
     code.replace('artists.body.split("|")', '[...new Set(artists.body.split("|"))]');
-  const sourceOnly = await reviewProgramRepairEvent(db, {
+  const sourceOnly = await reviewProgramRepairEvent(databaseOf(db), {
     ...scope,
     operation: "applyProgramRepairEvent",
     caseId,
@@ -1268,7 +1274,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   };
   assert(!inspected.verification);
   assert.partialDeepStrictEqual(
-    await reviewProgramRepairEvent(db, {
+    await reviewProgramRepairEvent(databaseOf(db), {
       ...scope,
       operation: "applyProgramRepairEvent",
       event,
@@ -1310,19 +1316,19 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     data: { email: randomUUID() + "@example.test", role: "EDITOR" },
   });
   await assert.rejects(
-    changeRecipeActivation(db, ordinary),
+    changeRecipeActivation(databaseOf(db), ordinary),
     /preserve the current source authority/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, actorId: editor.id }),
+    changeRecipeActivation(databaseOf(db), { ...command, actorId: editor.id }),
     /administrator/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, reviewedPageRepairCaseId: "stale" }),
+    changeRecipeActivation(databaseOf(db), { ...command, reviewedPageRepairCaseId: "stale" }),
     /invalidCase/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, target: wrongControl }),
+    changeRecipeActivation(databaseOf(db), { ...command, target: wrongControl }),
     /healthyVerificationChanged/,
   );
   const { programEvidence } = target;
@@ -1330,7 +1336,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   const verification = programEvidence.evidenceAuthority.storedVerification;
   assert(verification?.completeCandidate);
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...command,
       target: {
         ...target,
@@ -1352,7 +1358,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     /reviewedPageAuthorityChanged/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...command,
       target: {
         ...target,
@@ -1366,21 +1372,21 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     /reviewedPageCapturesChanged/,
   );
   assert.equal((await readActiveStoredRecipe(databaseOf(db), source.id, "preview"))?.generation, 1);
-  assert.equal(await findRecipeActivationReceipt(db, command), null);
-  assert.equal((await changeRecipeActivation(db, command)).generation, 2);
+  assert.equal(await findRecipeActivationReceipt(databaseOf(db), command), null);
+  assert.equal((await changeRecipeActivation(databaseOf(db), command)).generation, 2);
   const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
   assert.deepEqual(active.recipe, fixed);
   assert.deepEqual(active.binding, binding);
-  const receipt = await findRecipeActivationReceipt(db, command);
+  const receipt = await findRecipeActivationReceipt(databaseOf(db), command);
   assert(receipt);
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
   assert.partialDeepStrictEqual(audit.metadata, {
     reviewedPageRepair: { caseId, failedManifestSha256: failure.manifestSha256 },
   });
-  assert.equal(await findRecipeActivationReceipt(db, ordinary), null);
-  await assert.rejects(changeRecipeActivation(db, command), /activation has changed/);
-  assert.deepEqual(await findRecipeActivationReceipt(db, command), receipt);
+  assert.equal(await findRecipeActivationReceipt(databaseOf(db), ordinary), null);
+  await assert.rejects(changeRecipeActivation(databaseOf(db), command), /activation has changed/);
+  assert.deepEqual(await findRecipeActivationReceipt(databaseOf(db), command), receipt);
   assert.partialDeepStrictEqual(await db.festivalSource.findUniqueOrThrow({ where }), {
     nextRunAt: backoff.nextRunAt,
     lastAttemptAt: backoff.lastAttemptAt,
@@ -1462,7 +1468,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
   };
   const registered = await reviewCompleteProgram(fixture, { binding, recipe: old }, roles, effects);
   const before = await baseline();
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Select the original direct entry",
@@ -1496,7 +1502,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
   const event = programRepairEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
   );
-  const inspected = await reviewProgramRepairEvent(db, {
+  const inspected = await reviewProgramRepairEvent(databaseOf(db), {
     ...scope,
     operation: "inspectProgramRepairEvent",
     event,
@@ -1531,7 +1537,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
       .replace("}))};", "})).filter(claim=>claim.value!==undefined)};");
   }
   assert.partialDeepStrictEqual(
-    await reviewProgramRepairEvent(db, {
+    await reviewProgramRepairEvent(databaseOf(db), {
       ...scope,
       operation: "applyProgramRepairEvent",
       caseId,
@@ -1592,7 +1598,7 @@ test("a repair event selects both readers when only dates and the ticket link re
     where,
   });
   assert.equal(
-    (await reviewProgramRepairEvent(db, { ...apply, caseId: "unrelated" })).status,
+    (await reviewProgramRepairEvent(databaseOf(db), { ...apply, caseId: "unrelated" })).status,
     "blocked",
   );
   for (const [verification, reason] of [
@@ -1603,16 +1609,19 @@ test("a repair event selects both readers when only dates and the ticket link re
     ],
     [fixed.verification.replace("values[3] &&", "true &&"), "replacementUnproven"],
   ]) {
-    assert.partialDeepStrictEqual(await reviewProgramRepairEvent(db, { ...apply, verification }), {
-      status: "blocked",
-      reason,
-    });
+    assert.partialDeepStrictEqual(
+      await reviewProgramRepairEvent(databaseOf(db), { ...apply, verification }),
+      {
+        status: "blocked",
+        reason,
+      },
+    );
   }
   assert.equal((await readActiveStoredRecipe(databaseOf(db), where.id, "preview"))?.generation, 1);
   const inventedStock = (code: string) =>
     code.replace('attr("data-stock")', 'attr("data-stock") || "available"');
   assert.partialDeepStrictEqual(
-    await reviewProgramRepairEvent(db, {
+    await reviewProgramRepairEvent(databaseOf(db), {
       ...apply,
       source: inventedStock(fixed.source),
       verification: inventedStock(fixed.verification),
@@ -1623,14 +1632,14 @@ test("a repair event selects both readers when only dates and the ticket link re
   const inventedLink = (code: string) =>
     code.replace('attr("href")', 'attr("href")+($("a.legacy-details").length ? "" : "vip/")');
   assert.partialDeepStrictEqual(
-    await reviewProgramRepairEvent(db, {
+    await reviewProgramRepairEvent(databaseOf(db), {
       ...apply,
       source: inventedLink(fixed.source),
       verification: inventedLink(fixed.verification),
     }),
     { status: "blocked", reason: "factsNotOnPage", detail: "ticketsUrl" },
   );
-  const result = await reviewProgramRepairEvent(db, apply);
+  const result = await reviewProgramRepairEvent(databaseOf(db), apply);
   assert(result.status === "applied", JSON.stringify(result));
   assert.deepEqual(inspected.verification, {
     text: old.verification,
@@ -1638,9 +1647,9 @@ test("a repair event selects both readers when only dates and the ticket link re
   });
   assert.equal(result.verificationSha256, sha256Text(fixed.verification));
   assert.equal(result.generation, 2);
-  assert.deepEqual(await reviewProgramRepairEvent(db, apply), result);
+  assert.deepEqual(await reviewProgramRepairEvent(databaseOf(db), apply), result);
   for (const verification of [undefined, old.verification, fixed.verification + " "])
-    assert.deepEqual(await reviewProgramRepairEvent(db, { ...apply, verification }), {
+    assert.deepEqual(await reviewProgramRepairEvent(databaseOf(db), { ...apply, verification }), {
       status: "blocked",
       reason: "repairAlreadyApplied",
       noReply: true,
@@ -1719,7 +1728,7 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
   const ordinary = { ...scope, expectedGeneration: 1, reason: "Repair both entry readers", target };
   const command = { ...ordinary, reviewedPageRepairCaseId: caseId };
   await assert.rejects(
-    changeRecipeActivation(db, ordinary),
+    changeRecipeActivation(databaseOf(db), ordinary),
     /preserve the current source authority/,
   );
   const changedEffects = await replacementTarget({ ...fixed, revision: 11 }, [
@@ -1727,7 +1736,7 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
     "manualReview",
   ]);
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, target: changedEffects }),
+    changeRecipeActivation(databaseOf(db), { ...command, target: changedEffects }),
     /reviewedPageAuthorityChanged/,
   );
   const changedWitness = await replacementTarget({
@@ -1739,28 +1748,28 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
     ),
   });
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, target: changedWitness }),
+    changeRecipeActivation(databaseOf(db), { ...command, target: changedWitness }),
     /healthyVerificationChanged/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...command,
       target: { ...target, captures: [{ ...captures[0], body: healthyPage }] },
     }),
     /reviewedPageCapturesChanged/,
   );
   assert.equal((await readActiveStoredRecipe(databaseOf(db), where.id, "preview"))?.generation, 1);
-  assert.equal(await findRecipeActivationReceipt(db, command), null);
+  assert.equal(await findRecipeActivationReceipt(databaseOf(db), command), null);
   const { legacyReviewAfter: _fence, ...backoff } = await db.festivalSource.findUniqueOrThrow({
     where,
   });
-  const selected = await changeRecipeActivation(db, command);
+  const selected = await changeRecipeActivation(databaseOf(db), command);
   assert.equal(selected.generation, 2);
   const active = await readActiveStoredRecipe(databaseOf(db), where.id, "preview");
   assert(active);
   assert.deepEqual(active.recipe, fixed);
   assert.deepEqual(active.binding, binding);
-  const receipt = await findRecipeActivationReceipt(db, command);
+  const receipt = await findRecipeActivationReceipt(databaseOf(db), command);
   assert(receipt);
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
   assert.partialDeepStrictEqual(audit.metadata, {
@@ -1770,7 +1779,7 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
       healthyManifestSha256: healthy.capture.manifestSha256,
     },
   });
-  assert.equal(await findRecipeActivationReceipt(db, ordinary), null);
+  assert.equal(await findRecipeActivationReceipt(databaseOf(db), ordinary), null);
   assert.deepEqual(
     await db.festivalSource.findUniqueOrThrow({ where, omit: { legacyReviewAfter: true } }),
     backoff,
@@ -1785,7 +1794,7 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
 test("a full page recipe replaces only the approved roster and rolls back without legacy", async (t) => {
   const fixture = await activateRoster(t);
   const { scope, where, baseline, slug, select, before } = fixture;
-  const prior = await findRecipeActivationReceipt(db, select);
+  const prior = await findRecipeActivationReceipt(databaseOf(db), select);
   assert(prior);
   const now = new Date(),
     nextRunAt = new Date(now.getTime() + 86400_000);
@@ -1801,10 +1810,13 @@ test("a full page recipe replaces only the approved roster and rolls back withou
     reason: "Restore complete announcement",
     target,
   };
-  await assert.rejects(changeRecipeActivation(db, replace), RecipeSelectionConflictError);
+  await assert.rejects(
+    changeRecipeActivation(databaseOf(db), replace),
+    RecipeSelectionConflictError,
+  );
   const upgrade = { ...replace, replacesSelectionAuditId: prior.id };
   await assert.rejects(
-    changeRecipeActivation(db, { ...upgrade, replacesSelectionAuditId: "stale" }),
+    changeRecipeActivation(databaseOf(db), { ...upgrade, replacesSelectionAuditId: "stale" }),
     RecipeSelectionConflictError,
   );
   const due = () => db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
@@ -1815,15 +1827,18 @@ test("a full page recipe replaces only the approved roster and rolls back withou
     ttlMs: 120_000,
   });
   assert(claim);
-  await assert.rejects(changeRecipeActivation(db, upgrade), RecipeSelectionConflictError);
+  await assert.rejects(
+    changeRecipeActivation(databaseOf(db), upgrade),
+    RecipeSelectionConflictError,
+  );
   assert(await releaseOwnedSourceLease(databaseOf(db), claim.lease));
   await db.festivalSource.update({ where, data: { nextRunAt } });
-  await changeRecipeActivation(db, upgrade);
-  const receipt = await findRecipeActivationReceipt(db, upgrade);
+  await changeRecipeActivation(databaseOf(db), upgrade);
+  const receipt = await findRecipeActivationReceipt(databaseOf(db), upgrade);
   assert.equal(receipt?.generation, 2);
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
   assert.partialDeepStrictEqual(audit.metadata, { replacesSelectionAuditId: prior.id });
-  assert.equal(await findRecipeActivationReceipt(db, replace), null);
+  assert.equal(await findRecipeActivationReceipt(databaseOf(db), replace), null);
   assert.deepEqual((await db.festivalSource.findUniqueOrThrow({ where })).nextRunAt, nextRunAt);
   const run = scheduledRun(scope, request);
   await due();
@@ -1856,15 +1871,15 @@ test("a full page recipe replaces only the approved roster and rolls back withou
     replacesSelectionAuditId: receipt.id,
     target: await fixture.targetFor({ revision: 2, generation: 2 }, fixture.request),
   };
-  await changeRecipeActivation(db, rollback);
+  await changeRecipeActivation(databaseOf(db), rollback);
   const active = await readActiveStoredRecipe(databaseOf(db), scope.sourceId, "preview");
   assert.equal(active?.revision, 1);
   assert.equal(active?.generation, 3);
   assert.deepEqual(await baseline(), after);
 
-  const restored = await findRecipeActivationReceipt(db, rollback);
+  const restored = await findRecipeActivationReceipt(databaseOf(db), rollback);
   assert(restored);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...upgrade,
     expectedGeneration: 3,
     replacesSelectionAuditId: restored.id,
@@ -1887,7 +1902,7 @@ test("a registered source that never ran gets its first check at once", async (t
 test("replacing a recipe before its first check restores the normal cadence", async (t) => {
   const { scope, actorId, where } = await activateRoster(t);
   const { receipt, ask } = await assertFirstCheck(scope, actorId);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 1,
     reason: "Cancel the selected recipe before collection",
@@ -1911,12 +1926,15 @@ test("each new selection gets one first check, also after a failure of the repla
     },
   });
   const change = { ...scope, reason: "Replace the failing recipe" };
-  await changeRecipeActivation(db, { ...change, expectedGeneration: 1, target: null });
+  await changeRecipeActivation(databaseOf(db), { ...change, expectedGeneration: 1, target: null });
   const target = await targetFor({ revision: null, generation: 2 }, request);
-  await changeRecipeActivation(db, { ...change, expectedGeneration: 2, target });
+  await changeRecipeActivation(databaseOf(db), { ...change, expectedGeneration: 2, target });
   const command = { ...firstCheckCommand(scope), generation: 3 };
   // The claim of the first recipe recorded no attempt, so it was deferred and the date is its retry deadline.
-  await assert.rejects(scheduleFirstCheck(db, command, actorId), RecipeSelectionConflictError);
+  await assert.rejects(
+    scheduleFirstCheck(databaseOf(db), command, actorId),
+    RecipeSelectionConflictError,
+  );
   const failed = await db.festivalSource.update({
     where,
     data: {
@@ -1927,14 +1945,14 @@ test("each new selection gets one first check, also after a failure of the repla
       nextRunAt: new Date(attemptedAt.getTime() + 7 * 86400_000),
     },
   });
-  const receipt = await scheduleFirstCheck(db, command, actorId);
+  const receipt = await scheduleFirstCheck(databaseOf(db), command, actorId);
   const due = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(due.nextRunAt?.toISOString(), receipt.scheduledAt);
   assert.equal(due.consecutiveFailures, failed.consecutiveFailures);
   assert.equal((await scheduledRun(scope, request)()).status, "published");
   const done = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(done.consecutiveFailures, 0);
-  assert.deepEqual(await scheduleFirstCheck(db, command, actorId), receipt);
+  assert.deepEqual(await scheduleFirstCheck(databaseOf(db), command, actorId), receipt);
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), done);
 });
 
@@ -1950,7 +1968,10 @@ test("a previous claim consumes the first check even after the review pin clears
       where,
       data: { lastAttemptAt: claimedAt, lastSuccessAt: claimedAt, nextRunAt, reviewPinId },
     });
-    await assert.rejects(scheduleFirstCheck(db, firstCheckCommand(scope), actorId), /first check/i);
+    await assert.rejects(
+      scheduleFirstCheck(databaseOf(db), firstCheckCommand(scope), actorId),
+      /first check/i,
+    );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
   }
 });
@@ -1972,7 +1993,7 @@ test("a healthy source can be checked again without another selection", async (t
   const healthy = { lastAttemptAt: checkedAt, lastSuccessAt: checkedAt, nextRunAt };
   const ask = () =>
     recheckRecipeSource(
-      db,
+      databaseOf(db),
       { operation: "recheckSource", sourceId: scope.sourceId, reason: "A new artist alias" },
       actorId,
     );
@@ -2064,7 +2085,7 @@ for (const billed of ["headliners", "lineup"] as const) {
       "lineupChanges",
     );
     const request = requestFor(endDate);
-    await changeRecipeActivation(db, {
+    await changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration: 0,
       reason: "Select a source with one billing group",
@@ -2214,7 +2235,7 @@ for (const mode of [
           },
         );
       };
-    await changeRecipeActivation(db, {
+    await changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration: 0,
       reason: "Select a review-only complete billing page sequence",
@@ -2467,7 +2488,7 @@ test("a refused page roster decision names its cause, and a name conflict shows 
     "lineupChanges",
   );
   const request = requestFor(endDate);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Select a source with reviewed line-up changes",
@@ -2583,7 +2604,7 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
         })
       : response;
   };
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Select the original pair",
@@ -2603,7 +2624,7 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
   const { reviewProgramRevision } =
     await import("../lib/ingestion/recipe-program/revision-event.ts");
   const key = { actorId, event };
-  const inspected = await reviewProgramRevision(db, {
+  const inspected = await reviewProgramRevision(databaseOf(db), {
     ...key,
     operation: "inspectProgramRevision",
   });
@@ -2629,10 +2650,10 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
     verification,
   };
   const refused = async (change: object, reason: string) => {
-    const result = await reviewProgramRevision(db, { ...command, ...change });
+    const result = await reviewProgramRevision(databaseOf(db), { ...command, ...change });
     assert.equal("reason" in result && result.reason, reason, JSON.stringify(result));
   };
-  await assert.rejects(reviewProgramRevision(db, { ...command, actorId: "other" }));
+  await assert.rejects(reviewProgramRevision(databaseOf(db), { ...command, actorId: "other" }));
   await refused({ caseSha256: "f".repeat(64) }, "caseChanged");
   await refused({ source: recipe.source, verification: undefined }, "replacementUnchanged");
   await refused(
@@ -2656,10 +2677,10 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
     obsolete: false,
   });
 
-  const applied = await reviewProgramRevision(db, command);
+  const applied = await reviewProgramRevision(databaseOf(db), command);
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.match(applied.terminalMessage, /Новая проверка источника запланирована/);
-  assert.deepEqual(await reviewProgramRevision(db, command), applied);
+  assert.deepEqual(await reviewProgramRevision(databaseOf(db), command), applied);
   await refused({ source: source + " " }, "revisionAlreadyApplied");
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
     ready: false,
@@ -2712,7 +2733,7 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
     ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
     "lineupChanges",
   );
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Select the original pair",
@@ -2740,14 +2761,14 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
   const { reviewProgramRevision } =
     await import("../lib/ingestion/recipe-program/revision-event.ts");
   const key = { actorId, event };
-  const inspected = await reviewProgramRevision(db, {
+  const inspected = await reviewProgramRevision(databaseOf(db), {
     ...key,
     operation: "inspectProgramRevision",
   });
   assert(inspected.status === "readyRevision", JSON.stringify(inspected));
   // The corrected parser reads the rebuilt page only.
   const cards = '[...new Set(artists.body.split("|"))]';
-  const applied = await reviewProgramRevision(db, {
+  const applied = await reviewProgramRevision(databaseOf(db), {
     ...key,
     operation: "applyProgramRevision",
     caseSha256: inspected.caseSha256,
@@ -2842,7 +2863,7 @@ async function soldOutPassFixture(t: TestContext) {
         : startDate,
       { headers: { "content-type": "text/html" } },
     );
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Select previous admission reader",
@@ -2864,7 +2885,7 @@ test("a separately reviewed pass correction does not publish the held observatio
   );
   const { reviewProgramRevision } =
     await import("../lib/ingestion/recipe-program/revision-event.ts");
-  const inspected = await reviewProgramRevision(db, {
+  const inspected = await reviewProgramRevision(databaseOf(db), {
     operation: "inspectProgramRevision",
     actorId,
     event,
@@ -2872,7 +2893,7 @@ test("a separately reviewed pass correction does not publish the held observatio
   assert(inspected.status === "readyRevision");
   const { recipe } = pair(2);
   const apply = () =>
-    reviewProgramRevision(db, {
+    reviewProgramRevision(databaseOf(db), {
       operation: "applyProgramRevision",
       actorId,
       event,
@@ -2955,7 +2976,7 @@ test("the operator decides a registered recipe on the live pages of its source",
     });
   const replace = (revision: number, decisionSha256?: string, stock = "sold out") =>
     replaceSourceRecipe(
-      db,
+      databaseOf(db),
       replaceRecipeInput.parse({
         operation: "replaceRecipe",
         sourceId,
@@ -2994,7 +3015,7 @@ test("the operator decides a registered recipe on the live pages of its source",
   });
   await assert.rejects(
     replaceSourceRecipe(
-      db,
+      databaseOf(db),
       { operation: "replaceRecipe", sourceId, revision: 4, reason: "Other" },
       "other",
       request("sold out"),
@@ -3016,7 +3037,7 @@ test("the operator decides a registered recipe on the live pages of its source",
   assert(source.nextRunAt && source.nextRunAt <= new Date());
 
   // Stopped checks keep the scope of the recipe that ran last.
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     sourceId,
     actorId,
     expectedGeneration: 2,

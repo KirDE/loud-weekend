@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../../database.ts";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { changeRecipeActivation, RecipeSelectionConflictError } from "../recipes/activation.ts";
@@ -31,7 +31,6 @@ import {
 } from "./revision-case.ts";
 import { runStoredProgram } from "./stored-verification.ts";
 import { replacementUnproven } from "./unproven-detail.ts";
-import { databaseOf } from "../../database.ts";
 
 /** Stop an agent and a changing page from replacing each other's recipe without end. */
 const MAX_DAILY_REVISIONS = 4;
@@ -48,17 +47,22 @@ type RevisionCommand = { actorId: string; event: ProgramRevisionEvent } & (
 );
 type Submission = Extract<RevisionCommand, { operation: "applyProgramRevision" }>;
 
-async function readAppliedRevision(db: PrismaClient, { sourceId, eventId }: ProgramRevisionEvent) {
-  const record = await db.adminAuditEntry.findFirst({
-    where: {
-      action: recipeSelectionAction,
-      actorId: OPERATOR_ID,
-      actorLabel: revisionActorLabel,
-      resourceKey: sourceId,
-      metadata: { path: ["programRevision", "eventId"], equals: eventId },
-    },
-    select: { id: true, afterValue: true, metadata: true },
-  });
+async function readAppliedRevision(
+  database: Database,
+  { sourceId, eventId }: ProgramRevisionEvent,
+) {
+  const { orm, raw } = database;
+  const record = await orm.public.AdminAuditEntry.where({
+    action: recipeSelectionAction,
+    actorId: OPERATOR_ID,
+    actorLabel: revisionActorLabel,
+    resourceKey: sourceId,
+  })
+    .where(({ metadata }) =>
+      raw.sql`${metadata}->'programRevision'->>'eventId' = ${eventId}`.returns("pg/bool@1"),
+    )
+    .select("id", "afterValue", "metadata")
+    .first();
   if (!record) return null;
   const { revision, generation, editionId } = record.afterValue as {
     revision: number;
@@ -138,10 +142,10 @@ function inspection(current: ProgramRevisionCase) {
   };
 }
 
-async function prepareRevision(db: PrismaClient, command: Submission) {
+async function prepareRevision(database: Database, command: Submission) {
   const { actorId, event, source } = command;
   const { sourceId } = event;
-  const current = await repairTransaction(db, (tx) => readProgramRevisionCase(tx, command));
+  const current = await repairTransaction(database, (tx) => readProgramRevisionCase(tx, command));
   if (current.status === "blocked") return current;
   if (current.caseSha256 !== command.caseSha256) return repairBlocked("caseChanged");
   const { draft, capture, baseline, authority } = current;
@@ -150,13 +154,12 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
     return repairBlocked("unsupportedScope");
   if (source === draft.recipe.source && verification === draft.recipe.verification)
     return repairBlocked("replacementUnchanged");
-  const recent = await db.adminAuditEntry.count({
-    where: {
-      action: programRevisionAction,
-      resourceKey: sourceId,
-      createdAt: { gt: new Date(Date.now() - 86_400_000) },
-    },
-  });
+  const { recent } = await database.orm.public.AdminAuditEntry.where({
+    action: programRevisionAction,
+    resourceKey: sourceId,
+  })
+    .where((audit) => audit.createdAt.gt(new Date(Date.now() - 86_400_000)))
+    .aggregate((audits) => ({ recent: audits.count() }));
   if (recent >= MAX_DAILY_REVISIONS) return repairBlocked("revisionLimitReached");
 
   // Run outside the source lock. The selection repeats this proof before it changes the pointer.
@@ -169,7 +172,7 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
   const code = (recipe: typeof pair) => recipe.source + "\n" + (recipe.verification ?? "");
   if (writesFactsIntoCode(result.value, code(draft.recipe), code(pair)))
     return repairBlocked("factsWrittenIntoCode");
-  const registered = await registerReplacement(db, sourceId, draft, source, verification);
+  const registered = await registerReplacement(database, sourceId, draft, source, verification);
   const { revision } = registered;
   // These limits belong to this event. The reviewer can decide the registered pair with replaceRecipe.
   const undecided = (reason: string, fields: string[] = []) => ({
@@ -205,7 +208,7 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
       ? []
       : factsMissingFromPages(result.value, input.documents, draft.binding, baseline);
   if (missing.length) return undecided("factsNotOnPage", missing);
-  const replacement = await loadApplicableStoredRecipeDraft(databaseOf(db), { sourceId, revision });
+  const replacement = await loadApplicableStoredRecipeDraft(database, { sourceId, revision });
   const scope = revisedAuthority(current, replacement);
   const checked = verifyRepairResult(replacement, { ...capture, baseline }, result, scope, proof);
   if (checked.status !== "verified")
@@ -229,7 +232,7 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
     undefined,
     capture.chainProof,
   );
-  return repairTransaction(db, async (tx) => {
+  return repairTransaction(database, async (tx) => {
     const locked = await readProgramRevisionCase(tx, command);
     if (locked.status === "blocked") return locked;
     if (locked.caseSha256 !== command.caseSha256) return repairBlocked("caseChanged");
@@ -275,22 +278,19 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
         ...evidenceScope,
       },
     });
-    const { id: preparationId } = await tx.adminAuditEntry.create({
-      data: {
-        actorId,
-        actorLabel: revisionActorLabel,
-        action: programRevisionAction,
-        resourceKey: sourceId,
-        target: event.eventId,
-        afterValue: {
-          caseSha256: command.caseSha256,
-          targetSha256: revisionTargetSha256(target),
-          previousRevision: draft.revision,
-          revision,
-        },
-        metadata: { event },
+    const { id: preparationId } = await tx.orm.public.AdminAuditEntry.select("id").create({
+      actorId,
+      actorLabel: revisionActorLabel,
+      action: programRevisionAction,
+      resourceKey: sourceId,
+      target: event.eventId,
+      afterValue: {
+        caseSha256: command.caseSha256,
+        targetSha256: revisionTargetSha256(target),
+        previousRevision: draft.revision,
+        revision,
       },
-      select: { id: true },
+      metadata: { event },
     });
     return {
       status: "prepared" as const,
@@ -303,13 +303,13 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
 }
 
 /** Let the reviewer of one observation correct the stored parser that produced it. */
-export async function reviewProgramRevision(db: PrismaClient, command: RevisionCommand) {
+export async function reviewProgramRevision(database: Database, command: RevisionCommand) {
   const { actorId, event, operation } = command;
   if (actorId !== OPERATOR_ID)
     throw new RecipeAdministratorRequiredError("Program revisions require the operator");
   const { sourceId, eventId } = event;
   const receipt = async () => {
-    const applied = await readAppliedRevision(db, event);
+    const applied = await readAppliedRevision(database, event);
     if (!applied) return null;
     if (
       operation === "applyProgramRevision" &&
@@ -319,7 +319,7 @@ export async function reviewProgramRevision(db: PrismaClient, command: RevisionC
     const { auditId, revision, generation, editionId } = applied;
     // The recipe is active either way. Without an early slot the ordinary schedule checks it.
     const scheduled = await scheduleFirstCheck(
-      db,
+      database,
       { operation: "scheduleFirstCheck", sourceId, editionId, revision, generation, reason },
       actorId,
     ).then(
@@ -343,7 +343,7 @@ export async function reviewProgramRevision(db: PrismaClient, command: RevisionC
   const previous = await receipt();
   if (previous) return previous;
   if (operation === "inspectProgramRevision") {
-    const current = await repairTransaction(db, (tx) => readProgramRevisionCase(tx, command));
+    const current = await repairTransaction(database, (tx) => readProgramRevisionCase(tx, command));
     return current.status === "blocked" ? current : inspection(current);
   }
   if (
@@ -351,11 +351,11 @@ export async function reviewProgramRevision(db: PrismaClient, command: RevisionC
     (command.verification !== undefined && !isRecipeProgramSource(command.verification))
   )
     return repairBlocked("invalidReplacement");
-  const prepared = await prepareRevision(db, command);
+  const prepared = await prepareRevision(database, command);
   if (prepared.status === "blocked") return prepared;
   const { target, expectedGeneration, preparationId } = prepared;
   try {
-    await changeRecipeActivation(db, {
+    await changeRecipeActivation(database, {
       sourceId,
       actorId,
       expectedGeneration,

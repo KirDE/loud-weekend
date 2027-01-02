@@ -131,7 +131,7 @@ async function fixture(t: TestContext) {
     await decideSubmission(publicReference, decision, "", actor);
     return (day: string, actorId = actor.id) =>
       reviewFollowOnEdition(
-        db,
+        databaseOf(db),
         publicReference,
         { action: "publish", draftId: draft.id },
         actorId,
@@ -391,7 +391,7 @@ test("a person opens a tracked edition by hand if the importer cannot read the p
   };
   const publish = async (reference: string, day: string) => {
     const review = (action: Parameters<typeof reviewFollowOnEdition>[2]) =>
-      reviewFollowOnEdition(db, reference, action, admin.id, at(day));
+      reviewFollowOnEdition(databaseOf(db), reference, action, admin.id, at(day));
     const excerpt = "Sample Festival: Do 6. – So 9. Juli 2028";
     const staged = await review({ action: "stage", slug, evidenceUrl: pageUrl, excerpt });
     return staged?.state === "staged"
@@ -436,7 +436,13 @@ test("the review agent accepts only fresh evidence of the importer", async (t) =
   await edited.decide("approve", agent);
   const [{ publicReference }] = await edited.reviews();
   const review = (action: Parameters<typeof reviewFollowOnEdition>[2]) =>
-    reviewFollowOnEdition(db, publicReference, action, agent.id, new Date("2026-12-02"));
+    reviewFollowOnEdition(
+      databaseOf(db),
+      publicReference,
+      action,
+      agent.id,
+      new Date("2026-12-02"),
+    );
   const staged = await review({
     action: "stage",
     slug: edited.slug,

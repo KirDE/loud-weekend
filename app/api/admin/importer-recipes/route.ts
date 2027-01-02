@@ -3,7 +3,6 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
 import { logAdminFailure } from "@/lib/admin-responses";
-import { db } from "@/lib/db";
 import { onboardFestival, onboardFestivalInput } from "@/lib/ingestion/festival-onboarding";
 import {
   inspectLineupDays,
@@ -115,7 +114,7 @@ import {
   recordSourceMaintenance,
   sourceMaintenanceInput,
 } from "@/lib/ingestion/source-maintenance";
-import { databaseOf } from "@/lib/database";
+import { database } from "@/lib/database";
 import { isDuplicate } from "@/lib/database-errors";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -383,73 +382,70 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "register": {
       const { template, binding, recipe, ...draft } = command;
       const registered = template
-        ? await registerTemplateDraft(databaseOf(db), { ...draft, template }, actorId)
-        : await registerRecipeDraft(databaseOf(db), { ...draft, actorId }, binding, recipe);
+        ? await registerTemplateDraft(database, { ...draft, template }, actorId)
+        : await registerRecipeDraft(database, { ...draft, actorId }, binding, recipe);
       return reply(registered, 201);
     }
     case "registerTemplate":
-      return reply(await registerRecipeTemplate(databaseOf(db), command, actorId), 201);
+      return reply(await registerRecipeTemplate(database, command, actorId), 201);
     case "expandTemplate":
-      return reply(await expandRecipeTemplate(databaseOf(db), command, actorId));
+      return reply(await expandRecipeTemplate(database, command, actorId));
     case "inspectTemplate":
-      return reply(await inspectRecipeTemplate(databaseOf(db), command, actorId));
+      return reply(await inspectRecipeTemplate(database, command, actorId));
     case "recordSourceAuthority":
-      return reply(await recordRecipeSourceAuthority(databaseOf(db), { ...command, actorId }), 201);
+      return reply(await recordRecipeSourceAuthority(database, { ...command, actorId }), 201);
     case "preview":
       return reply(
         await previewRecipeDraft(
-          databaseOf(db),
+          database,
           { sourceId: command.sourceId, revision: command.revision },
           command.captures,
         ),
       );
     case "recheckSource":
-      return reply(await recheckRecipeSource(db, command, actorId));
+      return reply(await recheckRecipeSource(database, command, actorId));
     case "scheduleFirstCheck":
-      return reply(await scheduleFirstCheck(db, command, actorId));
+      return reply(await scheduleFirstCheck(database, command, actorId));
     case "replaceRecipe":
-      return decision(await replaceSourceRecipe(db, command, actorId));
+      return decision(await replaceSourceRecipe(database, command, actorId));
     case "moveSource":
-      return reply(await moveRecipeSource(db, command, actorId));
+      return reply(await moveRecipeSource(database, command, actorId));
     case "retireSource":
-      return reply(await retireRecipeSource(db, command, actorId));
+      return reply(await retireRecipeSource(database, command, actorId));
     case "enableSource":
-      return reply(await enableRecipeSource(db, command, actorId));
+      return reply(await enableRecipeSource(database, command, actorId));
     case "changeSourceCadence":
-      return reply(await changeSourceCadence(db, command, actorId));
+      return reply(await changeSourceCadence(database, command, actorId));
     case "registerSource":
-      return reply(await registerRecipeSource(db, command, actorId));
+      return reply(await registerRecipeSource(database, command, actorId));
     case "recordMaintenance":
-      return reply(await recordSourceMaintenance(databaseOf(db), command, actorId), 201);
+      return reply(await recordSourceMaintenance(database, command, actorId), 201);
     case "inspectLineupDays":
-      return reply(await inspectLineupDays(databaseOf(db), command, actorId));
+      return reply(await inspectLineupDays(database, command, actorId));
     case "previewLineupDays":
-      return reply(await previewLineupDays(databaseOf(db), command, actorId));
+      return reply(await previewLineupDays(database, command, actorId));
     case "storeLineupDays": {
-      const result = await storeLineupDays(databaseOf(db), command, actorId);
+      const result = await storeLineupDays(database, command, actorId);
       return reply(result, "revision" in result ? 201 : 409);
     }
     case "onboardFestival": {
-      const result = await onboardFestival(db, command, actorId);
+      const result = await onboardFestival(database, command, actorId);
       return reply(result, result.status === "refused" ? 409 : 200);
     }
     case "observeEarly": {
-      const result = await observeRecipeEarly(db, command, actorId);
+      const result = await observeRecipeEarly(database, command, actorId);
       return reply(
         result,
         result.status === "running" ? 202 : result.status === "blocked" ? 409 : 200,
       );
     }
     case "compare":
-      return reply(await compareRecipeDrafts(databaseOf(db), { ...command, actorId }));
+      return reply(await compareRecipeDrafts(database, { ...command, actorId }));
     case "selection": {
-      const source = await db.festivalSource.findUnique({
-        where: { id: command.sourceId },
-        select: {
-          editionId: true,
-          recipeActivation: { select: { revision: true, generation: true } },
-        },
-      });
+      const source = await database.orm.public.FestivalSource.where({ id: command.sourceId })
+        .select("editionId")
+        .include("recipeActivation", (row) => row.select("revision", "generation"))
+        .first();
       return source
         ? reply({
             editionId: source.editionId,
@@ -458,41 +454,43 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
         : reply({ error: "Source not found." }, 404);
     }
     case "select":
-      return reply(await changeRecipeActivation(db, { ...command, actorId }));
+      return reply(await changeRecipeActivation(database, { ...command, actorId }));
     case "selectionReceipt":
-      return reply({ receipt: await findRecipeActivationReceipt(db, { ...command, actorId }) });
+      return reply({
+        receipt: await findRecipeActivationReceipt(database, { ...command, actorId }),
+      });
     case "pending":
       return reply({
-        candidates: await listPendingRecipeCandidates(databaseOf(db), { ...command, actorId }),
+        candidates: await listPendingRecipeCandidates(database, { ...command, actorId }),
       });
     case "candidate": {
-      const result = await inspectStagedRecipeReview(databaseOf(db), { ...command, actorId });
+      const result = await inspectStagedRecipeReview(database, { ...command, actorId });
       return reply(result, result.status === "notFound" ? 404 : 200);
     }
     case "identities":
-      return reply(await inspectRecipeLineupIdentities(databaseOf(db), actorId, command.artistIds));
+      return reply(await inspectRecipeLineupIdentities(database, actorId, command.artistIds));
     case "inspectDateInterval":
-      return decision(await inspectDateIntervalReview(databaseOf(db), { ...command, actorId }));
+      return decision(await inspectDateIntervalReview(database, { ...command, actorId }));
     case "approveDateInterval":
-      return decision(await approveDateIntervalReview(databaseOf(db), { ...command, actorId }));
+      return decision(await approveDateIntervalReview(database, { ...command, actorId }));
     case "inspectProgramCandidate":
-      return decision(await inspectProgramCandidateReview(databaseOf(db), { ...command, actorId }));
+      return decision(await inspectProgramCandidateReview(database, { ...command, actorId }));
     case "approveProgramCandidate":
-      return decision(await approveProgramCandidateReview(databaseOf(db), { ...command, actorId }));
+      return decision(await approveProgramCandidateReview(database, { ...command, actorId }));
     case "holdProgramCandidateEvent":
-      return decision(await reviewProgramCandidateHold(databaseOf(db), { ...command, actorId }));
+      return decision(await reviewProgramCandidateHold(database, { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
       if (event.decision === "camping" || event.decision === "editionFacts")
-        return decision(await reviewProgramFactsEvent(databaseOf(db), { event, actorId }));
+        return decision(await reviewProgramFactsEvent(database, { event, actorId }));
       if (event.decision === "rosterAdditions" || event.decision === "pageRosterAdditions")
-        return decision(await reviewProgramRosterEvent(databaseOf(db), { event, actorId }));
+        return decision(await reviewProgramRosterEvent(database, { event, actorId }));
       if (event.decision)
-        return decision(await reviewProgramCandidateHold(databaseOf(db), { ...command, actorId }));
+        return decision(await reviewProgramCandidateHold(database, { ...command, actorId }));
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
         await inspectProgramCandidateReview(
-          databaseOf(db),
+          database,
           {
             actorId,
             candidateId,
@@ -505,16 +503,16 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     }
     case "approveProgramCampingEvent":
     case "approveProgramFactsEvent":
-      return decision(await reviewProgramFactsEvent(databaseOf(db), { ...command, actorId }));
+      return decision(await reviewProgramFactsEvent(database, { ...command, actorId }));
     case "requeuePageSequenceRoster":
-      return decision(await requeuePageSequenceRoster(databaseOf(db), { ...command, actorId }));
+      return decision(await requeuePageSequenceRoster(database, { ...command, actorId }));
     case "approveProgramRosterEvent":
-      return decision(await reviewProgramRosterEvent(databaseOf(db), { ...command, actorId }));
+      return decision(await reviewProgramRosterEvent(database, { ...command, actorId }));
     case "approveProgramCandidateEvent": {
       const { event, decisionSha256, confirmDateCorrection } = command;
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
-        await approveProgramCandidateReview(databaseOf(db), {
+        await approveProgramCandidateReview(database, {
           actorId,
           candidateId,
           intent: { captureId, manifestSha256, decisionSha256 },
@@ -528,7 +526,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
         await inspectDateIntervalReview(
-          databaseOf(db),
+          database,
           { actorId, candidateId, captureId, manifestSha256 },
           event,
         ),
@@ -538,7 +536,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const { event, decisionSha256, confirmDateCorrection } = command;
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
-        await approveDateIntervalReview(databaseOf(db), {
+        await approveDateIntervalReview(database, {
           actorId,
           candidateId,
           intent: { captureId, manifestSha256, decisionSha256 },
@@ -549,7 +547,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     }
     case "approveLineup":
       return decision(
-        await approveRecipeLineup(databaseOf(db), {
+        await approveRecipeLineup(database, {
           ...command.intent,
           candidateId: command.candidateId,
           actorId,
@@ -557,26 +555,26 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     case "inspectLineupEvent":
     case "approveLineupEvent":
-      return decision(await reviewRecipeLineupEvent(databaseOf(db), { ...command, actorId }));
+      return decision(await reviewRecipeLineupEvent(database, { ...command, actorId }));
     case "inspectProgramRevision":
     case "inspectProgramRepairEvent": {
       const result =
         command.operation === "inspectProgramRevision"
-          ? await reviewProgramRevision(db, { ...command, actorId })
-          : await reviewProgramRepairEvent(db, { ...command, actorId });
+          ? await reviewProgramRevision(database, { ...command, actorId })
+          : await reviewProgramRepairEvent(database, { ...command, actorId });
       return new Response(repairResponseJson(result), {
         status: result.status === "blocked" ? 409 : 200,
         headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },
       });
     }
     case "applyProgramRevision":
-      return decision(await reviewProgramRevision(db, { ...command, actorId }));
+      return decision(await reviewProgramRevision(database, { ...command, actorId }));
     case "applyProgramRepairEvent":
-      return decision(await reviewProgramRepairEvent(db, { ...command, actorId }));
+      return decision(await reviewProgramRepairEvent(database, { ...command, actorId }));
     case "reject":
-      return decision(await rejectRecipeReview(databaseOf(db), { ...command, actorId }));
+      return decision(await rejectRecipeReview(database, { ...command, actorId }));
     case "supersede":
-      return decision(await supersedeRecipeReview(databaseOf(db), { ...command, actorId }));
+      return decision(await supersedeRecipeReview(database, { ...command, actorId }));
   }
 }
 

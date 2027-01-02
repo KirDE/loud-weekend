@@ -350,10 +350,10 @@ test("complete admission selection rejects split roles even on small captured pa
       captures: [{ ...captures[0], body: larger.body }, captures[1]],
     }).success,
   );
-  const db = { $transaction: () => assert.fail("Invalid roles reached selection") };
+  const database = { transaction: () => assert.fail("Invalid roles reached selection") };
   for (const wrong of ["entry", "other"]) {
     await assert.rejects(
-      changeRecipeActivation(db, {
+      changeRecipeActivation(database, {
         sourceId: "source",
         actorId: "admin",
         expectedGeneration: 0,

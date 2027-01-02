@@ -5,7 +5,7 @@ import test from "node:test";
 
 test("source monitor has no file fallback or raw source error output", async () => {
   const script = await readFile("scripts/check-festival-sources.mjs", "utf8");
-  assert.match(script, /listConfiguredSources\(db\)/);
+  assert.match(script, /listConfiguredSources\(databaseOf\(db\)\)/);
   assert.doesNotMatch(script, /data\/festivals|data\/festival-sources|officialUrl/);
   assert.doesNotMatch(script, /error\.message|source\.url\}/);
   const result = spawnSync(process.execPath, ["scripts/check-festival-sources.mjs"], {

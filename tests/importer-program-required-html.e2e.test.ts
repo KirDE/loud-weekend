@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { clientPools } from "../lib/prisma-client.mjs";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
@@ -44,7 +43,7 @@ import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-author
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf, type Database } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -418,7 +417,7 @@ async function exerciseRequiredHtml(
   }
   const rejected = async (sha256: string, ticketRole: string) => {
     await assert.rejects(
-      changeRecipeActivation(db, {
+      changeRecipeActivation(databaseOf(db), {
         ...select,
         target: {
           ...select.target,
@@ -451,7 +450,7 @@ async function exerciseRequiredHtml(
     }));
     const other = prepareProgramCaptureSet(binding, recipe, ancillary, expiresAt, acquisition);
     await assert.rejects(
-      changeRecipeActivation(db, {
+      changeRecipeActivation(databaseOf(db), {
         ...select,
         target: {
           ...select.target,
@@ -465,10 +464,10 @@ async function exerciseRequiredHtml(
     assert.deepEqual(await baseline(), before);
   }
 
-  await changeRecipeActivation(db, select);
+  await changeRecipeActivation(databaseOf(db), select);
   const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
-  const receipt = await findRecipeActivationReceipt(db, select);
+  const receipt = await findRecipeActivationReceipt(databaseOf(db), select);
   assert.equal(receipt?.sourceId, active.sourceId);
   assert.equal(receipt?.revision, active.revision);
   assert.equal(receipt?.generation, active.generation);
@@ -541,7 +540,7 @@ async function exerciseRequiredHtml(
       (await prepareRecipeImportEvent(databaseOf(db), pending)).event,
     );
     const repair = { event, actorId: OPERATOR_ID };
-    const inspection = await reviewProgramRepairEvent(db, {
+    const inspection = await reviewProgramRepairEvent(databaseOf(db), {
       ...repair,
       operation: "inspectProgramRepairEvent",
     });
@@ -675,7 +674,7 @@ async function exerciseRequiredHtml(
         ]);
       const failedState = await state();
       assert.equal(failedState[2], 0);
-      const refused = await reviewProgramRepairEvent(db, {
+      const refused = await reviewProgramRepairEvent(databaseOf(db), {
         ...repair,
         operation: "applyProgramRepairEvent",
         caseId: inspection.caseId,
@@ -735,17 +734,12 @@ async function exerciseRequiredHtml(
       };
       // The selection opens the first repeatable-read transaction after the repair is prepared.
       const applyAfter = (change: () => Promise<unknown>) => {
-        const client = new Proxy(db, {
-          get(target, key) {
-            if (key !== "$transaction") return Reflect.get(target, key);
-            return async (...args: Parameters<typeof db.$transaction>) => {
-              if (args[1]?.isolationLevel === "RepeatableRead") await change();
-              return target.$transaction(...args);
-            };
-          },
-        });
-        clientPools.set(client, clientPools.get(db)!);
-        return reviewProgramRepairEvent(client, apply);
+        const database = databaseOf(db);
+        const transaction = async (...args: Parameters<typeof database.transaction>) => {
+          if (args[1]?.isolationLevel === "RepeatableRead") await change();
+          return database.transaction(...args);
+        };
+        return reviewProgramRepairEvent({ ...database, transaction } as Database, apply);
       };
       const setEndDate = (value: string) =>
         db.festivalEdition.update({
@@ -769,7 +763,7 @@ async function exerciseRequiredHtml(
         reason: "caseNotCurrent",
       });
       await setGeneration(generation);
-      const applied = await reviewProgramRepairEvent(db, apply);
+      const applied = await reviewProgramRepairEvent(databaseOf(db), apply);
       assert(applied.status === "applied", JSON.stringify(applied));
       assert.deepEqual((await run(false, true)).result, { status: "unchanged" });
     }

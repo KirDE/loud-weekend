@@ -235,7 +235,7 @@ export async function registerRecipeDraft(
       const { id: auditId } = await AdminAuditEntry.select("id").create({
         actorId,
         actorLabel: "importer-recipe-operator",
-        action: "importer.recipe.draft.registered",
+        action: recipeRegistrationAction,
         resourceKey: sourceId,
         afterValue: { revision, editionId, programSha256 },
         // The selection reads `afterValue` with a strict schema. The origin of a draft never changes a run.
@@ -247,6 +247,7 @@ export async function registerRecipeDraft(
   );
 }
 
+export const recipeRegistrationAction = "importer.recipe.draft.registered";
 type DraftKey = { sourceId: string; revision: number };
 
 // Historical reads use the immutable authorization captured at registration.
@@ -347,4 +348,22 @@ export function recordRecipeSourceAuthority(
     if (!isPrismaSerializationConflict(error)) throw error;
     return record();
   });
+}
+
+/** The audit entry of a registered revision, which a selection names as its evidence. */
+export async function readRegistrationAuditId(
+  { orm, raw }: DatabaseReader,
+  sourceId: string,
+  revision: number,
+) {
+  const { id } = await orm.public.AdminAuditEntry.where({
+    action: recipeRegistrationAction,
+    resourceKey: sourceId,
+  })
+    .where(({ afterValue }) =>
+      raw.sql`${afterValue}->'revision' = to_jsonb(${revision}::int)`.returns("pg/bool@1"),
+    )
+    .select("id")
+    .firstOrThrow();
+  return id;
 }

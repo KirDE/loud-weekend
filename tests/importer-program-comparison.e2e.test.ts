@@ -207,7 +207,7 @@ async function sourceFixture(t: TestContext) {
     const sealed = prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, acquisition);
     const output = await runRecipeProgram(recipe.source, programCaptureInput(binding, [capture]));
     assert(output.status === "parsed", JSON.stringify(output));
-    await changeRecipeActivation(db, {
+    await changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration: 0,
       reason: "Select the original parser",

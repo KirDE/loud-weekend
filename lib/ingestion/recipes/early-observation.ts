@@ -1,9 +1,10 @@
 import { PROGRAM_LEASE_MS } from "../program-budgets.ts";
 import { randomUUID } from "node:crypto";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { databaseTime, timestamp, type Database, type DatabaseReader } from "../../database.ts";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { claimEarlyRecipeLease } from "../lease.ts";
+import { isDuplicate } from "../../database-errors.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
 import { readActiveStoredRecipe } from "./active-recipe.ts";
@@ -17,8 +18,6 @@ import {
   type EarlyObservationReceipt,
 } from "./early-observation-receipt.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
-import { within } from "../../transaction-bridge.ts";
-import { databaseOf } from "../../database.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const ordinal = z.int().min(1).max(2147483647);
@@ -50,18 +49,13 @@ const recheckAction = "ingestion.recipe.recheck-scheduled";
 const recheckPauseMinutes = 10;
 
 /** A healthy source that nobody claims and that waits for its next regular check. */
-const lockWaitingSource = (
-  tx: Prisma.TransactionClient,
-  {
-    sourceId,
-    editionId,
-    now,
-    also,
-  }: Record<"sourceId" | "editionId", string> & {
-    now: Date;
-    also: Prisma.Sql;
-  },
-) => tx.$queryRaw<{ nextRunAt: Date; lastAttemptAt: Date }[]>`
+const lockWaitingSource = async (
+  tx: DatabaseReader,
+  { sourceId, editionId }: Record<"sourceId" | "editionId", string>,
+  now: ReturnType<typeof timestamp>,
+  also: ConditionSql,
+) => {
+  const waiting = tx.raw.sql`
   SELECT "nextRunAt", "lastAttemptAt" FROM "FestivalSource" s
   WHERE s.id = ${sourceId} AND "editionId" = ${editionId}
     AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
@@ -73,19 +67,27 @@ const lockWaitingSource = (
     AND ${also}
   FOR UPDATE
 `;
-const healthy = (now: Date) => Prisma.sql`("lastSuccessAt" IS NOT DISTINCT FROM "lastAttemptAt"
+  const [source] = await tx.query(
+    waiting
+      .returnsRow({
+        nextRunAt: "pg/timestamp-date@1",
+        lastAttemptAt: { codecId: "pg/timestamp-date@1", nullable: true },
+      })
+      .build(),
+  );
+  return source;
+};
+const healthy = ({ raw }: DatabaseReader, now: ReturnType<typeof timestamp>) =>
+  raw.sql`("lastSuccessAt" IS NOT DISTINCT FROM "lastAttemptAt"
   AND "nextRunAt" <= coalesce("lastSuccessAt", ${now}) + make_interval(secs => "cadenceSeconds")
-  AND "lastError" IS NULL AND "failureStartedAt" IS NULL)`;
+  AND "lastError" IS NULL AND "failureStartedAt" IS NULL)`.returns("pg/bool@1");
+type ConditionSql = ReturnType<typeof healthy>;
 
 function reconcileReservation<T>(reserve: () => Promise<T>) {
   return reserve().catch((error: unknown) => {
     // The competing claim or receipt may have committed after our snapshot.
     // Reconcile from a fresh snapshot once, before any network observation.
-    if (
-      isPrismaSerializationConflict(error) ||
-      (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
-    )
-      return reserve();
+    if (isPrismaSerializationConflict(error) || isDuplicate(error)) return reserve();
     throw error;
   });
 }
@@ -96,7 +98,7 @@ function reconcileReservation<T>(reserve: () => Promise<T>) {
  * A source without a recorded attempt never ran, unless an old claim was deferred to a retry deadline.
  */
 export async function scheduleFirstCheck(
-  db: PrismaClient,
+  database: Database,
   value: z.input<typeof scheduleFirstCheckInput>,
   actorId: string,
 ) {
@@ -104,17 +106,17 @@ export async function scheduleFirstCheck(
     scheduleFirstCheckInput.parse(value);
   const conflict = new RecipeSelectionConflictError("Recipe is not eligible for a first check");
   const reserve = () =>
-    db.$transaction(
+    database.transaction(
       async (tx) => {
-        await lockRecipeReviewAdministrator(await within(tx), actorId);
-        const active = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
+        await lockRecipeReviewAdministrator(tx, actorId);
+        const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
         if (
           active?.generation !== generation ||
           active.revision !== revision ||
           active.editionId !== editionId
         )
           throw conflict;
-        const previous = await readFirstCheck(await within(tx), sourceId, generation);
+        const previous = await readFirstCheck(tx, sourceId, generation);
         if (previous) {
           const { actorId: actor, reason: priorReason, ...receipt } = previous;
           if (
@@ -127,18 +129,13 @@ export async function scheduleFirstCheck(
           return receipt;
         }
 
-        const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
-        SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
-      `;
-        if (await readEarlyObservationPause(await within(tx), sourceId, now)) throw conflict;
-        const [source] = await lockWaitingSource(tx, {
-          sourceId,
-          editionId,
-          now,
-          also: Prisma.sql`("consecutiveFailures" > 0 OR ${healthy(now)})
-            AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id
-              AND (generation = ${generation} OR s."lastAttemptAt" IS NULL))`,
-        });
+        const now = await databaseTime(tx);
+        if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
+        const time = timestamp(tx, now);
+        const unclaimed = tx.raw.sql`("consecutiveFailures" > 0 OR ${healthy(tx, time)})
+          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id
+            AND (generation = ${generation} OR s."lastAttemptAt" IS NULL))`.returns("pg/bool@1");
+        const source = await lockWaitingSource(tx, { sourceId, editionId }, time, unclaimed);
         if (!source) throw conflict;
         const receipt = {
           sourceId,
@@ -148,19 +145,17 @@ export async function scheduleFirstCheck(
           originalNextRunAt: source.nextRunAt.toISOString(),
           scheduledAt: now.toISOString(),
         };
-        await tx.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: now } });
-        const audit = await tx.adminAuditEntry.create({
-          data: {
-            actorId,
-            actorLabel: "administrator",
-            action: firstCheckAction,
-            resourceKey: sourceId,
-            metadata: { ...receipt, reason },
-          },
+        await tx.orm.public.FestivalSource.where({ id: sourceId }).updateFirst({ nextRunAt: now });
+        const audit = await tx.orm.public.AdminAuditEntry.create({
+          actorId,
+          actorLabel: "administrator",
+          action: firstCheckAction,
+          resourceKey: sourceId,
+          metadata: { ...receipt, reason },
         });
         return { ...receipt, auditId: audit.id };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: "Serializable" },
     );
   return reconcileReservation(reserve);
 }
@@ -170,31 +165,26 @@ export async function scheduleFirstCheck(
  * A failed source keeps its retry time, because the site may have asked for it.
  */
 export async function recheckRecipeSource(
-  db: PrismaClient,
+  database: Database,
   value: z.input<typeof recheckSourceInput>,
   actorId: string,
 ) {
   const { sourceId, reason } = recheckSourceInput.parse(value);
   const conflict = new RecipeSelectionConflictError("Source is not eligible for another check");
   const reserve = () =>
-    db.$transaction(
+    database.transaction(
       async (tx) => {
-        await lockRecipeReviewAdministrator(await within(tx), actorId);
-        const active = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
+        await lockRecipeReviewAdministrator(tx, actorId);
+        const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
         if (!active) throw conflict;
         const { editionId, revision, generation } = active;
-        const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
-          SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
-        `;
-        if (await readEarlyObservationPause(await within(tx), sourceId, now)) throw conflict;
-        const [source] = await lockWaitingSource(tx, {
-          sourceId,
-          editionId,
-          now,
-          also: Prisma.sql`"consecutiveFailures" = 0 AND ${healthy(now)}
-            AND "lastAttemptAt" IS NOT NULL`,
-        });
-        if (!source) throw conflict;
+        const now = await databaseTime(tx);
+        if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
+        const time = timestamp(tx, now);
+        const checked = tx.raw.sql`"consecutiveFailures" = 0 AND ${healthy(tx, time)}
+          AND "lastAttemptAt" IS NOT NULL`.returns("pg/bool@1");
+        const source = await lockWaitingSource(tx, { sourceId, editionId }, time, checked);
+        if (!source?.lastAttemptAt) throw conflict;
         // The request often follows the review of the last check. The site gets its pause all the same.
         const pauseEnd = source.lastAttemptAt.getTime() + recheckPauseMinutes * 60_000;
         const nextRunAt = new Date(
@@ -208,19 +198,17 @@ export async function recheckRecipeSource(
           originalNextRunAt: source.nextRunAt.toISOString(),
           scheduledAt: nextRunAt.toISOString(),
         };
-        await tx.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt } });
-        const audit = await tx.adminAuditEntry.create({
-          data: {
-            actorId,
-            actorLabel: "administrator",
-            action: recheckAction,
-            resourceKey: sourceId,
-            metadata: { ...receipt, reason },
-          },
+        await tx.orm.public.FestivalSource.where({ id: sourceId }).updateFirst({ nextRunAt });
+        const audit = await tx.orm.public.AdminAuditEntry.create({
+          actorId,
+          actorLabel: "administrator",
+          action: recheckAction,
+          resourceKey: sourceId,
+          metadata: { ...receipt, reason },
         });
         return { ...receipt, auditId: audit.id };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: "Serializable" },
     );
   return reconcileReservation(reserve);
 }
@@ -231,7 +219,7 @@ function publicReceipt({ intentSha256: _digest, ...receipt }: EarlyObservationRe
 
 /** Repeated requests reconcile the original lease and receipt without collecting twice. */
 export async function observeRecipeEarly(
-  db: PrismaClient,
+  database: Database,
   value: z.input<typeof earlyObservationInput>,
   actorId: string,
   requestForBinding?: Parameters<typeof executeDueRecipe>[3],
@@ -240,37 +228,34 @@ export async function observeRecipeEarly(
   const { requestId, sourceId, editionId, revision, generation, reason } = command;
   const intentSha256 = fingerprint({ command, actorId });
   const reserve = () =>
-    db.$transaction(
+    database.transaction(
       async (tx) => {
-        await lockRecipeReviewAdministrator(await within(tx), actorId);
-        const previous = await readEarlyObservationReceipt(await within(tx), requestId);
-        const [clock] = await tx.$queryRaw<
-          [{ now: Date }]
-        >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-        const { now } = clock;
+        await lockRecipeReviewAdministrator(tx, actorId);
+        const { AdminAuditEntry, FestivalSource, OperationalState } = tx.orm.public;
+        const previous = await readEarlyObservationReceipt(tx, requestId);
+        const now = await databaseTime(tx);
         if (previous) {
           if (previous.intentSha256 !== intentSha256)
             throw new RecipeSelectionConflictError("Early observation request was already used");
           const live =
             previous.status !== "running" ||
-            (await tx.festivalSource.findFirst({
-              where: {
-                id: sourceId,
-                editionId,
-                edition: { recordState: "CURRENT" },
-                enabled: true,
-                configurationBackfilledAt: { not: null },
-                updatedAt: new Date(previous.claimedAt),
-                nextRunAt: new Date(previous.originalNextRunAt),
-                leaseOwner: { not: null },
-                leaseExpiresAt: { gt: now },
-                leaseRecipeAttemptId: previous.attemptId,
-                leaseRecipeRevision: revision,
-                leaseRecipeGeneration: generation,
-                recipeActivation: { is: { revision, generation } },
-              },
-              select: { id: true },
-            }));
+            (await FestivalSource.where({
+              id: sourceId,
+              editionId,
+              enabled: true,
+              updatedAt: new Date(previous.claimedAt),
+              nextRunAt: new Date(previous.originalNextRunAt),
+              leaseRecipeAttemptId: previous.attemptId,
+              leaseRecipeRevision: revision,
+              leaseRecipeGeneration: generation,
+            })
+              .where((source) => source.configurationBackfilledAt.isNotNull())
+              .where((source) => source.leaseOwner.isNotNull())
+              .where((source) => source.leaseExpiresAt.gt(now))
+              .where((source) => source.edition.some({ recordState: "CURRENT" }))
+              .where((source) => source.recipeActivation.some({ revision, generation }))
+              .select("id")
+              .first());
           return {
             kind: "receipt" as const,
             receipt: live
@@ -281,13 +266,13 @@ export async function observeRecipeEarly(
                 },
           };
         }
-        const retryAt = await readEarlyObservationPause(await within(tx), sourceId, now);
+        const retryAt = await readEarlyObservationPause(tx, sourceId, now);
         if (retryAt)
           return {
             kind: "receipt" as const,
             receipt: { status: "blocked" as const, reason: "deferred", retryAt },
           };
-        const claim = await claimEarlyRecipeLease(await within(tx), {
+        const claim = await claimEarlyRecipeLease(tx, {
           sourceId,
           editionId,
           revision,
@@ -313,31 +298,27 @@ export async function observeRecipeEarly(
           originalNextRunAt: claim.nextRunAt.toISOString(),
           status: "running",
         };
-        await tx.operationalState.create({
-          data: { key: earlyObservationKey(requestId), payload: receipt },
-        });
-        await tx.adminAuditEntry.create({
-          data: {
-            action: "ingestion.recipe.observe-early",
-            actorId,
-            actorLabel: "administrator",
-            target: sourceId,
-            metadata: { ...receipt, reason },
-          },
+        await OperationalState.create({ key: earlyObservationKey(requestId), payload: receipt });
+        await AdminAuditEntry.create({
+          action: "ingestion.recipe.observe-early",
+          actorId,
+          actorLabel: "administrator",
+          target: sourceId,
+          metadata: { ...receipt, reason },
         });
         return { kind: "claimed" as const, claim };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: "Serializable" },
     );
   const reservation = await reconcileReservation(reserve);
   if (reservation.kind === "receipt") return reservation.receipt;
   await executeDueRecipe(
-    databaseOf(db),
+    database,
     { ...reservation.claim, earlyRequestId: requestId },
     { trigger: "MANUAL", sourceCommit: process.env.DEPLOYED_COMMIT ?? "local" },
     requestForBinding,
   );
-  const receipt = await readEarlyObservationReceipt(databaseOf(db), requestId);
+  const receipt = await readEarlyObservationReceipt(database, requestId);
   if (!receipt || receipt.status === "running")
     throw new Error("Early observation result was not recorded");
   return publicReceipt(receipt);

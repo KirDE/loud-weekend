@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import postgres, { type PostgresClient } from "@prisma/orm-postgres/runtime";
+import postgres, { param, type PostgresClient } from "@prisma/orm-postgres/runtime";
 import type { Scalars } from "@prisma/orm-postgres/components/runtime";
 import type { ModelAccessor } from "@prisma/orm-postgres/orm-client";
 import { contractFromJson } from "@prisma/orm-postgres/static";
@@ -61,6 +61,12 @@ export async function lockInTransaction(transaction: DatabaseReader, key: string
   const lock = transaction.raw.sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
   await transaction.execute(lock.affectedCount().build());
 }
+
+/** A time for a raw query. PostgreSQL needs its type in calculations and comparisons. */
+export const timestamp = ({ raw }: DatabaseReader, time: Date | null) =>
+  raw.sql`${param(time, { codecId: "pg/timestamp-date@1" })}::timestamp`.returns(
+    "pg/timestamp-date@1",
+  );
 
 /** The time of the database, which decides about every lease. */
 export async function databaseTime(reader: DatabaseReader) {

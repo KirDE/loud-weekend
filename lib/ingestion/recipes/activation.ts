@@ -1,14 +1,15 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import { databaseTime, type Database, type DatabaseReader } from "../../database.ts";
 import {
   checkPreparedProgramRepair,
   readReviewedPageRepair,
   replayReviewedPageRepair,
 } from "../recipe-program/repair-proposal.ts";
 import { checkPreparedProgramRevision } from "../recipe-program/revision-case.ts";
-import { importedEditionSql } from "../../catalog/new-edition.ts";
+import { isImportedEdition } from "../../catalog/new-edition.ts";
 import { jsonDigest } from "./json-digest.ts";
 import { storeApprovedProgramControl } from "./capture-store.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
@@ -46,7 +47,6 @@ import {
 } from "./program-stock-refresh.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import { recipeRevision } from "./schema.ts";
-import { within } from "../../transaction-bridge.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -170,15 +170,10 @@ function prepareActivationIntent(input: ActivationChange) {
   };
 }
 
-async function selectionClock(tx: Prisma.TransactionClient) {
-  const [clock] = await tx.$queryRaw<[{ now: Date }]>`
-    SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
-  `;
-  return clock.now.toISOString();
-}
+const selectionClock = async (tx: DatabaseReader) => (await databaseTime(tx)).toISOString();
 
 async function readProgramSelectionReview(
-  db: Pick<PrismaClient, "$transaction">,
+  database: Database,
   intent: ReturnType<typeof prepareActivationIntent>,
 ) {
   const {
@@ -190,26 +185,27 @@ async function readProgramSelectionReview(
     reviewedPageRepairCaseId,
   } = intent;
   if (revision === null || !programEvidence) return;
-  const context = await db.$transaction(
+  const context = await database.transaction(
     async (tx) => {
-      if (!reviewedPageRepairCaseId) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(await within(tx), actorId);
-      const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+      if (!reviewedPageRepairCaseId)
+        await tx.execute(tx.raw.sql`SET TRANSACTION READ ONLY`.affectedCount().build());
+      await requireRecipeAdministrator(tx, actorId);
+      const active = await tx.orm.public.ImporterRecipeActivation.where({ sourceId }).first();
       if ((active?.generation ?? 0) !== expectedGeneration || active?.revision === revision)
         throw new RecipeSelectionConflictError("Recipe activation has changed or is unchanged");
-      const draft = await loadApplicableStoredRecipeDraft(await within(tx), { sourceId, revision });
-      const source = await readProgramSelectionSource(await within(tx), sourceId, draft);
+      const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+      const source = await readProgramSelectionSource(tx, sourceId, draft);
       if (
         !source ||
         !(await matchesProgramRegistration(
-          await within(tx),
+          tx,
           sourceId,
           draft,
           programEvidence.registrationAuditId,
         )) ||
         ("authorityAuditId" in programEvidence &&
           !(await matchesProgramSourceAuthority(
-            await within(tx),
+            tx,
             source,
             programEvidence.authorityAuditId,
             programEvidence,
@@ -219,18 +215,13 @@ async function readProgramSelectionReview(
           "Executable recipe registration or source did not match",
         );
       const baseline = await readRecipeCatalogueContext(
-        await within(tx),
+        tx,
         draft.editionId,
         programCatalogueVersion(programEvidence),
       );
       const cardPair =
         "cardWitness" in programEvidence
-          ? await readProgramCardWitness(
-              await within(tx),
-              sourceId,
-              draft,
-              programEvidence.cardWitness,
-            )
+          ? await readProgramCardWitness(tx, sourceId, draft, programEvidence.cardWitness)
           : undefined;
       const reviewedPageRepair = reviewedPageRepairCaseId
         ? await readReviewedPageRepair(
@@ -257,19 +248,19 @@ async function readProgramSelectionReview(
           authorityAuditId,
         };
         if (programStockStylesheet(proposed)) {
-          const previous = await loadApplicableStoredRecipeDraft(await within(tx), {
+          const previous = await loadApplicableStoredRecipeDraft(tx, {
             sourceId,
             revision: active.revision,
           });
           const approved = await readProgramSelectionProof(
-            await within(tx),
+            tx,
             sourceId,
             previous,
             active.generation,
           );
           if (approved)
             stockStylesheetRefresh = await readProgramStockStylesheetRefresh(
-              await within(tx),
+              tx,
               sourceId,
               active.generation,
               previous,
@@ -290,7 +281,7 @@ async function readProgramSelectionReview(
       };
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      isolationLevel: "RepeatableRead",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );
@@ -331,7 +322,7 @@ async function readProgramSelectionReview(
 }
 
 async function requireEquivalentProgramPredecessor(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   intent: NonNullable<ReturnType<typeof prepareActivationIntent>>,
   current: { revision: number | null; generation: number } | null,
   proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
@@ -350,19 +341,19 @@ async function requireEquivalentProgramPredecessor(
     if (replacesSelectionAuditId || !wholeSource) throw new RecipeSelectionConflictError(conflict);
     if (
       "profile" in proof.authority &&
-      !(await preservesInactiveStockAuthority(await within(tx), intent.sourceId, replacement, {
+      !(await preservesInactiveStockAuthority(tx, intent.sourceId, replacement, {
         authority: proof.authority,
       }))
     )
       throw new RecipeSelectionConflictError(conflict);
     return;
   }
-  const previous = await loadApplicableStoredRecipeDraft(await within(tx), {
+  const previous = await loadApplicableStoredRecipeDraft(tx, {
     sourceId: intent.sourceId,
     revision: current.revision,
   });
   const approved = await readProgramSelectionProof(
-    await within(tx),
+    tx,
     intent.sourceId,
     previous,
     current.generation,
@@ -371,7 +362,7 @@ async function requireEquivalentProgramPredecessor(
   const before = programAuthorityReceipt(approved.authority);
   const after = proof.authority;
   if (replacesSelectionAuditId) {
-    const source = await readProgramSelectionSource(await within(tx), sourceId, previous);
+    const source = await readProgramSelectionSource(tx, sourceId, previous);
     if (
       approved.selectionAuditId !== replacesSelectionAuditId ||
       previous.editionId !== replacement.editionId ||
@@ -380,7 +371,7 @@ async function requireEquivalentProgramPredecessor(
       source.identity.festivalSlug !== before.festivalSlug ||
       !("authorityAuditId" in approved) ||
       !(await matchesProgramSourceAuthority(
-        await within(tx),
+        tx,
         source,
         approved.authorityAuditId,
         approved.authority,
@@ -393,7 +384,7 @@ async function requireEquivalentProgramPredecessor(
     if (hasVerifiedFestivalProgram(from) && hasVerifiedPageRoster(to)) {
       // A rollback must restore the exact selection displaced by this expansion.
       const prior = await readProgramSelectionProof(
-        await within(tx),
+        tx,
         sourceId,
         replacement,
         current.generation - 1,
@@ -401,13 +392,15 @@ async function requireEquivalentProgramPredecessor(
       if (
         prior &&
         isDeepStrictEqual(prior.authority, after) &&
-        (await tx.adminAuditEntry.findUnique({
-          where: {
-            id: replacesSelectionAuditId,
-            metadata: { path: ["replacesSelectionAuditId"], equals: prior.selectionAuditId },
-          },
-          select: { id: true },
-        }))
+        (await tx.orm.public.AdminAuditEntry.where({ id: replacesSelectionAuditId })
+          .where(({ metadata }) =>
+            tx.raw
+              .sql`${metadata}->>'replacesSelectionAuditId' = ${prior.selectionAuditId}`.returns(
+              "pg/bool@1",
+            ),
+          )
+          .select("id")
+          .first())
       )
         return;
     }
@@ -422,7 +415,7 @@ async function requireEquivalentProgramPredecessor(
     isDeepStrictEqual(
       stockStylesheetRefresh,
       await readProgramStockStylesheetRefresh(
-        await within(tx),
+        tx,
         intent.sourceId,
         current.generation,
         previous,
@@ -453,12 +446,9 @@ async function requireEquivalentProgramPredecessor(
 }
 
 /** Internal control plane only; selecting a revision does not schedule an import. */
-export async function changeRecipeActivation(
-  db: Pick<PrismaClient, "$transaction">,
-  input: ActivationChange,
-) {
+export async function changeRecipeActivation(database: Database, input: ActivationChange) {
   const intent = prepareActivationIntent(input);
-  const expectedProgram = await readProgramSelectionReview(db, intent);
+  const expectedProgram = await readProgramSelectionReview(database, intent);
   const stockStylesheetRefresh =
     expectedProgram && "stockStylesheetRefresh" in expectedProgram
       ? expectedProgram.stockStylesheetRefresh
@@ -467,10 +457,10 @@ export async function changeRecipeActivation(
     expectedProgram && "reviewedPageRepair" in expectedProgram
       ? expectedProgram.reviewedPageRepair
       : undefined;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      if (expectedProgram) await lockRecipeReviewAdministrator(await within(tx), intent.actorId);
-      else await requireRecipeAdministrator(await within(tx), intent.actorId);
+      if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
+      else await requireRecipeAdministrator(tx, intent.actorId);
       if (intent.programRepair) {
         const repair = await checkPreparedProgramRepair(tx, {
           ...intent,
@@ -494,7 +484,8 @@ export async function changeRecipeActivation(
       )
         throw new RecipeSelectionConflictError("Program revision case changed");
       const where = { sourceId: intent.sourceId };
-      const current = await tx.importerRecipeActivation.findUnique({ where });
+      const { AdminAuditEntry, ImporterRecipeActivation } = tx.orm.public;
+      const current = await ImporterRecipeActivation.where(where).first();
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
         throw new RecipeSelectionConflictError("Recipe activation has changed");
       const { revision } = intent;
@@ -502,10 +493,10 @@ export async function changeRecipeActivation(
       if ((current?.revision ?? null) === revision)
         throw new RecipeSelectionConflictError("Recipe activation is unchanged");
       let editionId: string | null = null;
-      let documents: Prisma.InputJsonValue = [];
+      let documents: JsonValue = [];
       let programDraft: StoredProgramDraft | undefined;
       if (revision !== null) {
-        const pair = await loadApplicableStoredRecipeDraft(await within(tx), {
+        const pair = await loadApplicableStoredRecipeDraft(tx, {
           ...where,
           revision,
         });
@@ -543,11 +534,12 @@ export async function changeRecipeActivation(
 
       const generation = intent.expectedGeneration + 1;
       const next = current
-        ? await tx.importerRecipeActivation.update({
-            where: { ...where, generation: current.generation },
-            data: { revision, generation },
-          })
-        : await tx.importerRecipeActivation.create({ data: { ...where, revision, generation } });
+        ? await ImporterRecipeActivation.where({
+            ...where,
+            generation: current.generation,
+          }).updateFirst({ revision, generation })
+        : await ImporterRecipeActivation.create({ ...where, revision, generation });
+      if (!next) throw new RecipeSelectionConflictError("Recipe activation has changed");
 
       // Write the same row that every native claim locks. This creates a version
       // barrier for repeatable-read claims, including the first selection (there
@@ -555,22 +547,23 @@ export async function changeRecipeActivation(
       const replacesUnleased = Boolean(
         stockStylesheetRefresh || reviewedPageRepair || programRevision || recipeReplacement,
       );
-      const fenced = await tx.$executeRaw`
+      const fence = tx.raw.sql`
         UPDATE "FestivalSource"
         SET "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
         WHERE id = ${intent.sourceId}
-          AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
+          AND (${revision === null}::bool OR "leaseRecipeRevision" IS NOT NULL
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
-          AND (NOT ${replacesUnleased} OR "leaseExpiresAt" IS NULL
+          AND (NOT ${replacesUnleased}::bool OR "leaseExpiresAt" IS NULL
             OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
-          AND (NOT ${Boolean(reviewedPageRepair)} OR "deprecatedAt" IS NULL)
-          AND (NOT ${Boolean(replacesSelectionAuditId)} OR (
+          AND (NOT ${Boolean(reviewedPageRepair)}::bool OR "deprecatedAt" IS NULL)
+          AND (NOT ${Boolean(replacesSelectionAuditId)}::bool OR (
             "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL AND "leaseRecipeAttemptId" IS NULL
             AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL AND "reviewPinId" IS NULL
             AND "deprecatedAt" IS NULL AND "lastError" IS NULL AND "failureStartedAt" IS NULL
             AND "consecutiveFailures" = 0 AND "lastAttemptAt" = "lastSuccessAt"
             AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")))
       `;
+      const { affectedRows: fenced } = await tx.execute(fence.affectedCount().build());
       if (replacesSelectionAuditId && fenced !== 1)
         throw new RecipeSelectionConflictError("Scope replacement requires an idle healthy source");
       if (fenced !== 1) {
@@ -586,45 +579,43 @@ export async function changeRecipeActivation(
       const restoredFirstCheck =
         !reviewedPageRepair &&
         current !== null &&
-        (await restoreFirstCheck(await within(tx), intent.sourceId, current.generation));
-      let programProof: Prisma.InputJsonValue | undefined;
+        (await restoreFirstCheck(tx, intent.sourceId, current.generation));
+      let programProof: JsonValue | undefined;
       if (programDraft && expectedProgram && intent.programEvidence) {
         // Confirm the current edition after locking selection and source in the native claim order.
         // A failure here rolls back the pointer and the source version barrier.
-        const [edition] = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "FestivalEdition" edition
-          WHERE id = ${programDraft.editionId} AND ${importedEditionSql("edition")}
-            AND year = ${programDraft.binding.editionYear}
-          FOR SHARE
-        `;
+        const edition = await tx.orm.public.FestivalEdition.where({
+          id: programDraft.editionId,
+          year: programDraft.binding.editionYear,
+        })
+          .where(isImportedEdition)
+          .select("id")
+          .forShare()
+          .first();
         if (!edition) throw new RecipeSelectionConflictError("Recipe edition is not current");
         const proof = expectedProgram.programProof;
-        const source = await readProgramSelectionSource(
-          await within(tx),
-          intent.sourceId,
-          programDraft,
-        );
+        const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
         const { sourceUrl, festivalSlug, editionYear } = proof.authority;
         const version = programCatalogueVersion(proof.authority);
-        const baseline = await readRecipeCatalogueContext(await within(tx), edition.id, version);
+        const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
         const now = await selectionClock(tx);
         if (
           (replacesSelectionAuditId &&
-            (await readEarlyObservationPause(await within(tx), intent.sourceId, new Date(now)))) ||
+            (await readEarlyObservationPause(tx, intent.sourceId, new Date(now)))) ||
           !source ||
           !isDeepStrictEqual(source.identity, { sourceUrl, festivalSlug, editionYear }) ||
           ("authorityAuditId" in proof &&
             !(
               proof.authorityAuditId &&
               (await matchesProgramSourceAuthority(
-                await within(tx),
+                tx,
                 source,
                 proof.authorityAuditId,
                 proof.authority,
               ))
             )) ||
           !(await matchesProgramRegistration(
-            await within(tx),
+            tx,
             intent.sourceId,
             programDraft,
             proof.registrationAuditId,
@@ -641,7 +632,7 @@ export async function changeRecipeActivation(
           programProof = proof;
         } else {
           const control = await storeApprovedProgramControl(
-            await within(tx),
+            tx,
             { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
             intent.captures,
             intent.programEvidence.acquisition,
@@ -655,61 +646,62 @@ export async function changeRecipeActivation(
         }
       }
 
-      await tx.adminAuditEntry.create({
-        data: {
-          actorId: intent.actorId,
-          actorLabel: "importer-recipe-operator",
-          action: recipeSelectionAction,
-          resourceKey: intent.sourceId,
-          beforeValue: {
-            revision: current?.revision ?? null,
-            generation: current?.generation ?? 0,
-          },
-          afterValue: {
-            revision,
-            generation,
-            editionId,
-            documents,
-            ...(programProof && { programProof }),
-          },
-          metadata: {
-            reason: intent.reason,
-            [intent.receiptKey]: intent.digest,
-            ...(restoredFirstCheck && { restoredFirstCheck }),
-            ...(replacesSelectionAuditId && { replacesSelectionAuditId }),
-            ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
-            ...(reviewedPageRepair && { reviewedPageRepair }),
-            ...(intent.programRepair && { programRepair: intent.programRepair }),
-            ...(programRevision && { programRevision }),
-            ...(recipeReplacement && { recipeReplacement }),
-          },
+      await AdminAuditEntry.create({
+        actorId: intent.actorId,
+        actorLabel: "importer-recipe-operator",
+        action: recipeSelectionAction,
+        resourceKey: intent.sourceId,
+        beforeValue: {
+          revision: current?.revision ?? null,
+          generation: current?.generation ?? 0,
+        },
+        afterValue: {
+          revision,
+          generation,
+          editionId,
+          documents,
+          ...(programProof && { programProof }),
+        },
+        metadata: {
+          reason: intent.reason,
+          [intent.receiptKey]: intent.digest,
+          ...(restoredFirstCheck && { restoredFirstCheck }),
+          ...(replacesSelectionAuditId && { replacesSelectionAuditId }),
+          ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
+          ...(reviewedPageRepair && { reviewedPageRepair }),
+          ...(intent.programRepair && { programRepair: intent.programRepair }),
+          ...(programRevision && { programRevision }),
+          ...(recipeReplacement && { recipeReplacement }),
         },
       });
       return next;
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      isolationLevel: "Serializable",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );
 }
 
 /** Reconcile a lost response against the original audit, never the active pointer. */
-export async function findRecipeActivationReceipt(db: PrismaClient, input: ActivationChange) {
+export async function findRecipeActivationReceipt(database: Database, input: ActivationChange) {
   const intent = prepareActivationIntent(input);
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      await requireRecipeAdministrator(await within(tx), intent.actorId);
-      const matches = await tx.adminAuditEntry.findMany({
-        where: {
-          actorId: intent.actorId,
-          action: recipeSelectionAction,
-          resourceKey: intent.sourceId,
-          metadata: { path: [intent.receiptKey], equals: intent.digest },
-        },
-        select: { id: true, createdAt: true },
-        take: 2,
-      });
+      await requireRecipeAdministrator(tx, intent.actorId);
+      const matches = await tx.orm.public.AdminAuditEntry.where({
+        actorId: intent.actorId,
+        action: recipeSelectionAction,
+        resourceKey: intent.sourceId,
+      })
+        .where(({ metadata }) =>
+          tx.raw.sql`${metadata}->>(${intent.receiptKey}::text) = ${intent.digest}`.returns(
+            "pg/bool@1",
+          ),
+        )
+        .select("id", "createdAt")
+        .limit(2)
+        .all();
       if (matches.length > 1) throw new Error("Ambiguous recipe activation receipt");
       const receipt = matches[0];
       return receipt
@@ -722,7 +714,7 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
         : null;
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      isolationLevel: "RepeatableRead",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );

@@ -111,9 +111,13 @@ test("an administrator moves an idle source to its new address without touching 
     reason: "The organizer moved the article",
   };
   const where = { id: sourceId };
-  const move = (change = {}) => moveRecipeSource(db, { ...command, ...change }, admin.id);
+  const move = (change = {}) =>
+    moveRecipeSource(databaseOf(db), { ...command, ...change }, admin.id);
 
-  await assert.rejects(moveRecipeSource(db, command, "no-admin"), RecipeAdministratorRequiredError);
+  await assert.rejects(
+    moveRecipeSource(databaseOf(db), command, "no-admin"),
+    RecipeAdministratorRequiredError,
+  );
   for (const change of [{ expectedUrl: after + "x/" }, { editionId: "other" }])
     await assert.rejects(move(change), /No source has this ID, edition and address/);
   for (const url of [
@@ -242,7 +246,7 @@ test("an administrator registers a page of the current edition once, without a f
     reason: "The organizer opened a news page",
   };
   const register = (change = {}, actorId = admin.id) =>
-    registerRecipeSource(db, { ...command, ...change }, actorId);
+    registerRecipeSource(databaseOf(db), { ...command, ...change }, actorId);
 
   await assert.rejects(register({}, "no-admin"), RecipeAdministratorRequiredError);
   for (const change of [{ editionId: archivedId }, { festivalSlug: "other-festival" }])
@@ -300,7 +304,7 @@ test("an administrator retires a replaced source, but the last one only with a c
   );
   const register = async (path: string) => {
     const { sourceId, url } = await registerRecipeSource(
-      db,
+      databaseOf(db),
       {
         operation: "registerSource",
         festivalSlug: key,
@@ -318,7 +322,7 @@ test("an administrator retires a replaced source, but the last one only with a c
   const reason = "The organizer opened a new page";
   const retire = (change = {}, actorId = admin.id) =>
     retireRecipeSource(
-      db,
+      databaseOf(db),
       { operation: "retireSource", editionId, reason, ...old, ...change },
       actorId,
     );
@@ -494,10 +498,10 @@ test("an administrator switches a disabled source on again with a new cadence", 
     reason: "The home page shows the dates",
   };
   const enable = (change = {}, actorId = admin.id) =>
-    enableRecipeSource(db, { ...command, ...change }, actorId);
+    enableRecipeSource(databaseOf(db), { ...command, ...change }, actorId);
   const register = () =>
     registerRecipeSource(
-      db,
+      databaseOf(db),
       {
         operation: "registerSource",
         festivalSlug: key,
@@ -603,7 +607,7 @@ test("an administrator changes the cadence of a selected source without losing r
   const [{ id: editionId }, { id: archivedId }] = editions;
   const reason = "Renew day ticket evidence before it expires";
   const { sourceId, url } = await registerRecipeSource(
-    db,
+    databaseOf(db),
     {
       operation: "registerSource",
       festivalSlug: key,

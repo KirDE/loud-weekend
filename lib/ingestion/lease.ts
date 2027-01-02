@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { param } from "@prisma/orm-postgres/runtime";
-import type { Database, DatabaseReader } from "../database.ts";
+import { timestamp, type Database, type DatabaseReader } from "../database.ts";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
 import { readActiveStoredRecipe } from "./recipes/active-recipe.ts";
 import { RECIPE_WORKER_LABEL } from "./recipes/capture-store.ts";
@@ -50,11 +50,6 @@ function validateNow(now: Date) {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()))
     throw new Error("Invalid ingestion lease time");
 }
-
-const timestamp = ({ raw }: DatabaseReader, time: Date | null) =>
-  raw.sql`${param(time, { codecId: "pg/timestamp-date@1" })}::timestamp`.returns(
-    "pg/timestamp-date@1",
-  );
 
 /** Deprecate at the deadline even while a weekly retry is not yet due.
  * Keep weekly probes enabled: a successful check restores the source.

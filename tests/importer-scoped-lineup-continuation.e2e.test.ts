@@ -374,7 +374,7 @@ test("a native partial announcement appends new canonical names once and keeps o
   assert(noOp.status === "approved" && noOp.publicationId === null);
   assert.notEqual(noOp.auditId, receipt.auditId);
   assert.deepEqual(await dropCaptureBodies(db, plan.proof.captureId), { count: 2 });
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...fixture.scope,
     expectedGeneration: selection.generation,
     reason: "Exercise the terminal recipe event across rollback",

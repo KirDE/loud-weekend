@@ -1,10 +1,10 @@
-import type { ImporterRecipeDraft, Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
 import { ZodError } from "zod";
 import { AdminRequestError } from "../../admin-request-error.ts";
+import type { Database, DatabaseReader, Row } from "../../database.ts";
 import { changeRecipeActivation } from "./activation.ts";
 import { registerRecipeDraft, RecipeNotApplicableError } from "./drafts.ts";
 import { RecipeTargetError } from "./schema.ts";
-import { within } from "../../transaction-bridge.ts";
 
 export const sourceEditionAction = "importer.source.edition.changed";
 
@@ -18,30 +18,33 @@ type EditionChange = {
 };
 
 /** Let an operation that opens its own transaction run inside the caller's one. */
-const nested = (tx: Prisma.TransactionClient) =>
+const nested = (tx: DatabaseReader) =>
   ({
-    $transaction: (run: (client: Prisma.TransactionClient) => unknown) => run(tx),
-  }) as unknown as PrismaClient;
+    transaction: (run: (client: DatabaseReader) => unknown) => run(tx),
+  }) as unknown as Database;
 
 /**
  * Register the recipe of the finished edition again for the next year. Nothing runs it before the usual
  * selection. A recipe that cannot apply to another year, for example a link pattern with the old year, has no copy.
  */
 async function copyRecipe(
-  tx: Prisma.TransactionClient,
-  { sourceId, binding, recipe }: ImporterRecipeDraft,
+  tx: DatabaseReader,
+  { sourceId, binding, recipe }: Row<"ImporterRecipeDraft">,
   { nextId: editionId, year, actorId }: EditionChange,
 ) {
-  const [last] = await tx.$queryRaw<[{ revision: number; binding: number }]>`
+  const revisions = tx.raw.sql`
     SELECT max(revision) AS revision, max((binding->>'revision')::int) AS binding
     FROM "ImporterRecipeDraft" WHERE "sourceId" = ${sourceId}
   `;
+  const [last] = await tx.query(
+    revisions.returnsRow({ revision: "pg/int4@1", binding: "pg/int4@1" }).build(),
+  );
   const revision = last.revision + 1;
   try {
     await registerRecipeDraft(
-      await within(tx),
+      nested(tx),
       { sourceId, editionId, actorId, draftRevision: revision },
-      { ...(binding as Prisma.JsonObject), editionYear: year, revision: last.binding + 1 },
+      { ...(binding as Record<string, JsonValue>), editionYear: year, revision: last.binding + 1 },
       recipe,
     );
     return revision;
@@ -60,20 +63,25 @@ async function copyRecipe(
  * Archive the finished edition, make the next one current and move the enabled sources to it. The finished edition
  * keeps its facts, line-up and playlists. The caller holds the lock on the festival.
  */
-export async function openNextEdition(tx: Prisma.TransactionClient, change: EditionChange) {
+export async function openNextEdition(tx: DatabaseReader, change: EditionChange) {
   const { slug, finishedId, nextId, year, actorId, now } = change;
   // Every playlist claim takes this lock first.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
+  const playlists = tx.raw.sql`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
+  await tx.execute(playlists.affectedCount().build());
   // Same lock order as a native claim: selection, then source. The lock on a source also stops new drafts for it.
-  await tx.$queryRaw`
-    SELECT "sourceId" FROM "ImporterRecipeActivation"
-    WHERE "sourceId" IN (SELECT id FROM "FestivalSource" WHERE "editionId" = ${finishedId})
-    ORDER BY "sourceId" FOR UPDATE
-  `;
-  const locked = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "FestivalSource" WHERE "editionId" = ${finishedId} AND enabled ORDER BY id FOR UPDATE
-  `;
-  const [{ busy }] = await tx.$queryRaw<[{ busy: boolean }]>`
+  const { AdminAuditEntry, FestivalEdition, FestivalSource } = tx.orm.public;
+  const { ImporterRecipeActivation, ImporterRecipeDraft } = tx.orm.public;
+  await ImporterRecipeActivation.where((row) => row.source.some({ editionId: finishedId }))
+    .orderBy((row) => row.sourceId.asc())
+    .select("sourceId")
+    .forUpdate()
+    .all();
+  const locked = await FestivalSource.where({ editionId: finishedId, enabled: true })
+    .orderBy((source) => source.id.asc())
+    .select("id")
+    .forUpdate()
+    .all();
+  const running = tx.raw.sql`
     SELECT EXISTS (
       SELECT 1 FROM "FestivalSource" WHERE "editionId" = ${finishedId}
         AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'
@@ -87,6 +95,7 @@ export async function openNextEdition(tx: Prisma.TransactionClient, change: Edit
         AND (covers.payload #>> ARRAY['playlists', playlist.url, 'sendingUntil'])::timestamptz > clock_timestamp()
     ) AS busy
   `;
+  const [{ busy }] = await tx.query(running.returnsRow({ busy: "pg/bool@1" }).build());
   if (busy)
     throw new AdminRequestError(
       "concurrent_change",
@@ -95,11 +104,13 @@ export async function openNextEdition(tx: Prisma.TransactionClient, change: Edit
 
   const sources = [];
   for (const { id: sourceId } of locked) {
-    const selection = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
-    const recipe = await tx.importerRecipeDraft.findFirst({
-      where: { sourceId, editionId: finishedId, revision: selection?.revision ?? undefined },
-      orderBy: { revision: "desc" },
-    });
+    const selection = await ImporterRecipeActivation.where({ sourceId }).first();
+    const drafts = ImporterRecipeDraft.where({ sourceId, editionId: finishedId });
+    const recipe = await (
+      selection?.revision ? drafts.where({ revision: selection.revision }) : drafts
+    )
+      .orderBy((draft) => draft.revision.desc())
+      .first();
     if (selection?.revision)
       await changeRecipeActivation(nested(tx), {
         sourceId,
@@ -112,38 +123,33 @@ export async function openNextEdition(tx: Prisma.TransactionClient, change: Edit
   }
 
   // The database accepts only one current edition of a festival.
-  await tx.festivalEdition.update({
-    where: { id: finishedId },
-    data: { recordState: "ARCHIVED", snapshotAt: now },
+  await FestivalEdition.where({ id: finishedId }).updateFirst({
+    recordState: "ARCHIVED",
+    snapshotAt: now,
   });
-  await tx.festivalEdition.update({ where: { id: nextId }, data: { recordState: "CURRENT" } });
+  await FestivalEdition.where({ id: nextId }).updateFirst({ recordState: "CURRENT" });
 
   const moved = [];
   for (const { sourceId, recipe } of sources) {
     // Only a claim clears an old review pin or expired lease, and nothing claims a source without a recipe.
-    await tx.festivalSource.update({
-      where: { id: sourceId },
-      data: {
-        editionId: nextId,
-        editionYear: year,
-        reviewPinId: null,
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        leaseRecipeRevision: null,
-        leaseRecipeGeneration: null,
-        leaseRecipeAttemptId: null,
-      },
+    await FestivalSource.where({ id: sourceId }).updateFirst({
+      editionId: nextId,
+      editionYear: year,
+      reviewPinId: null,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      leaseRecipeRevision: null,
+      leaseRecipeGeneration: null,
+      leaseRecipeAttemptId: null,
     });
     const revision = recipe && (await copyRecipe(tx, recipe, change));
-    await tx.adminAuditEntry.create({
-      data: {
-        actorId,
-        actorLabel: "administrator",
-        action: sourceEditionAction,
-        resourceKey: sourceId,
-        beforeValue: { editionId: finishedId, revision: recipe?.revision ?? null },
-        afterValue: { editionId: nextId, editionYear: year, revision },
-      },
+    await AdminAuditEntry.create({
+      actorId,
+      actorLabel: "administrator",
+      action: sourceEditionAction,
+      resourceKey: sourceId,
+      beforeValue: { editionId: finishedId, revision: recipe?.revision ?? null },
+      afterValue: { editionId: nextId, editionYear: year, revision },
     });
     moved.push({ sourceId, revision });
   }
