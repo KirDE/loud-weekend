@@ -2821,17 +2821,21 @@ test("a separately reviewed pass correction does not publish the held observatio
       revision: 2,
       review: { ...review, ...changes },
     });
-  await record(actorId);
-  assert.deepEqual(await apply(), blocked);
   await record(reviewer.id, { effects: ["manualReview"] });
+  assert.deepEqual(await apply(), blocked);
+  const own = await record(actorId);
+  assert.deepEqual(await record(actorId), own);
   assert.deepEqual(await apply(), blocked);
   assert.deepEqual(await baseline(), before);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
-  await record(reviewer.id);
+  const independent = await record(reviewer.id);
+  assert.notDeepEqual(independent, own);
   const applied = await apply();
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.equal(applied.revision, 2);
   assert.equal(applied.generation, 2);
+  // The active selection keeps the review that it is bound to.
+  assert.deepEqual(await record(actorId), independent);
   assert.deepEqual(await apply(), applied);
   assert.deepEqual(await baseline(), before);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
