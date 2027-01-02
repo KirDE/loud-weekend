@@ -1,3 +1,4 @@
+import "./support/in-process-recipe-sandbox.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";

@@ -1,3 +1,4 @@
+import "./support/in-process-recipe-sandbox.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MAX_RECIPE_PROGRAM_BYTES } from "../lib/ingestion/recipe-program/protocol.ts";
