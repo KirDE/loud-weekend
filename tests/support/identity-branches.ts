@@ -67,11 +67,14 @@ export async function identityBranches(entries: string[], allowed: readonly stri
     const parameters = new Set<number>();
     const findings = new Set<string>();
 
-    const symbolOf = (node: Loose): Symbol | undefined => {
-      const symbol = checker.getSymbolAtLocation(node);
-      if (!symbol?.declarations.some(({ kind }) => importKinds.has(kind))) return symbol;
-      return checker.getAliasedSymbol(symbol);
-    };
+    const types = new Map<Loose, unknown>();
+    const symbols = new Map<Loose, Symbol | undefined>();
+    const symbolOf = (node: Loose) =>
+      symbols.getOrInsertComputed(node, () => {
+        const symbol = checker.getSymbolAtLocation(node);
+        if (!symbol?.declarations.some(({ kind }) => importKinds.has(kind))) return symbol;
+        return checker.getAliasedSymbol(symbol);
+      });
     const declarationOf = (node: Loose) =>
       symbolOf(node)?.declarations[0]?.resolve(project) as Loose | undefined;
     const named = (name = ""): Identity =>
@@ -114,12 +117,13 @@ export async function identityBranches(entries: string[], allowed: readonly stri
 
     /** The literal values an expression can have, also through constants and their types. */
     function literals(node: Loose | undefined): string[] {
-      if (!node) return [];
+      if (!node || otherValues.has(node.kind) || node.text === "undefined") return [];
       if (wrappers.has(node.kind)) return literals(node.expression);
       if (typeof node.text === "string" && isText(node)) return [node.text];
       if (node.kind === SyntaxKind.TemplateExpression)
         return [node.head.text, ...node.templateSpans.map((span: Loose) => span.literal.text)];
-      const type = checker.getTypeAtLocation(node) as unknown as Loose | undefined;
+      const type = types.getOrInsertComputed(node, () => checker.getTypeAtLocation(node)) as
+        Loose | undefined;
       const values = type?.getTypes?.() ?? [type];
       return values.flatMap((item: Loose | undefined) =>
         typeof item?.value === "string" ? [item.value] : [],
@@ -163,28 +167,34 @@ export async function identityBranches(entries: string[], allowed: readonly stri
       findings.add(`${file}:${line} ${value}`);
     };
 
-    const visit = (check: (node: Loose, file: string, source: Loose) => void) => {
-      for (const file of files) {
-        const source = program.getSourceFile(file) as unknown as Loose;
-        const walk = (node: Loose) => {
-          check(node, path.posix.relative(slashes(root), file), source);
-          node.forEachChild((child: Node) => walk(child as Loose));
-        };
-        walk(source);
-      }
-    };
+    const selections: { node: Loose; file: string; source: Loose }[] = [];
+    for (const name of files) {
+      const source = program.getSourceFile(name) as unknown as Loose;
+      const file = path.posix.relative(slashes(root), name);
+      const walk = (node: Loose) => {
+        if (selecting.has(node.kind)) selections.push({ node, file, source });
+        node.forEachChild((child: Node) => walk(child as Loose));
+      };
+      walk(source);
+    }
+    // One question about all compared values is much faster than one for each of them.
+    const compared = selections.flatMap(({ node: { left, right, operatorToken } }) =>
+      equality.has(operatorToken?.kind) ? [left, right] : [],
+    );
+    checker.getTypeAtLocation(compared).forEach((type, index) => types.set(compared[index], type));
+    const helperCalls = selections
+      .map(({ node }) => node)
+      .filter(
+        ({ kind, expression }) =>
+          kind === SyntaxKind.CallExpression && expression.kind === SyntaxKind.Identifier,
+      );
 
     // A helper that receives an identity compares the same identity under another name.
     for (let size = -1; size < parameters.size;) {
       size = parameters.size;
-      visit((node) => {
-        if (
-          node.kind !== SyntaxKind.CallExpression ||
-          node.expression.kind !== SyntaxKind.Identifier
-        )
-          return;
+      for (const node of helperCalls) {
         const kinds = node.arguments.map((item: Loose) => identity(item));
-        if (!kinds.includes("record")) return;
+        if (!kinds.includes("record")) continue;
         const declaration = declarationOf(node.expression);
         const target = declaration?.initializer ?? declaration;
         kinds.forEach((kind: Identity, index: number) => {
@@ -193,24 +203,26 @@ export async function identityBranches(entries: string[], allowed: readonly stri
             kind === "record" && name?.kind === SyntaxKind.Identifier && symbolOf(name);
           if (symbol) parameters.add(symbol.id);
         });
-      });
+      }
     }
 
-    visit((node, file, source) => {
-      const found = (kind: Identity, values: string[]) =>
-        report(file, source, node, naming(kind, values));
+    for (const { node, file, source } of selections) {
+      // The name of the subject can take a question to the compiler, so only values that matter need it.
+      const found = (subject: Loose | undefined, values: string[]) => {
+        if (values.some((value) => /[a-z]/i.test(value)))
+          report(file, source, node, naming(identity(subject), values));
+      };
       if (node.kind === SyntaxKind.BinaryExpression) {
         const { left, right, operatorToken } = node;
         if (equality.has(operatorToken.kind)) {
-          found(identity(left), literals(right));
-          found(identity(right), literals(left));
-        } else if (operatorToken.kind === SyntaxKind.InKeyword)
-          found(identity(left), members(right));
+          found(left, literals(right));
+          found(right, literals(left));
+        } else if (operatorToken.kind === SyntaxKind.InKeyword) found(left, members(right));
       } else if (node.kind === SyntaxKind.SwitchStatement) {
         const clauses = node.caseBlock.clauses.map(({ expression }: Loose) => expression);
-        found(identity(node.expression), clauses.flatMap(literals));
+        found(node.expression, clauses.flatMap(literals));
       } else if (node.kind === SyntaxKind.ElementAccessExpression)
-        found(identity(node.argumentExpression), members(node.expression));
+        found(node.argumentExpression, members(node.expression));
       else if (
         node.kind === SyntaxKind.CallExpression &&
         node.expression.kind === SyntaxKind.PropertyAccessExpression
@@ -218,11 +230,11 @@ export async function identityBranches(entries: string[], allowed: readonly stri
         const { expression: receiver, name } = node.expression;
         const [first, second] = node.arguments;
         if (lookups.has(name.text)) {
-          found(identity(first), members(receiver));
-          if (name.text === "hasOwn") found(identity(second), members(first));
+          found(first, members(receiver));
+          if (name.text === "hasOwn") found(second, members(first));
         }
         if (textTests.has(name.text)) {
-          found(identity(receiver), literals(first));
+          found(receiver, literals(first));
           for (const [pattern, subject] of [
             [receiver, first],
             [first, receiver],
@@ -239,7 +251,7 @@ export async function identityBranches(entries: string[], allowed: readonly stri
           }
         }
       }
-    });
+    }
     return {
       files: files.map((file) => path.posix.relative(slashes(root), file)).sort(),
       findings: [...findings].sort(),
@@ -250,6 +262,22 @@ export async function identityBranches(entries: string[], allowed: readonly stri
   }
 }
 
+const otherValues = new Set([
+  SyntaxKind.NumericLiteral,
+  SyntaxKind.NullKeyword,
+  SyntaxKind.TrueKeyword,
+  SyntaxKind.FalseKeyword,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.RegularExpressionLiteral,
+  SyntaxKind.ObjectLiteralExpression,
+]);
+/** The only nodes that can select behaviour. */
+const selecting = new Set([
+  SyntaxKind.BinaryExpression,
+  SyntaxKind.CallExpression,
+  SyntaxKind.ElementAccessExpression,
+  SyntaxKind.SwitchStatement,
+]);
 const importKinds = new Set([
   SyntaxKind.ImportSpecifier,
   SyntaxKind.ImportClause,

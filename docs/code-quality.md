@@ -52,7 +52,7 @@ is fast enough, and add none.
   same time. Prepare it with `npm run db:migrate` and `npm run test:seed`.
 - `tests/support/in-process-recipe-sandbox.mjs` runs stored programs in the test process instead of a new QuickJS
   process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
-  program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
+  program and failure. `tests/recipe-program.test.mjs` holds the tests of the real sandbox.
 - `tests/support/site-client.ts` calls every route below `app/api/` in the test process, as a browser with cookies.
   Do not start the site for a test of its API. `tests/support/operator-route.ts` does the same for the importer
   commands of the automation administrator.

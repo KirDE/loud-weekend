@@ -85,7 +85,7 @@ test("the short check requests a few pages of each type and the pages that faile
 });
 
 test("names each problem and whether the application, the server or the client causes it", async (t) => {
-  const limits = { ...quick, slow: 800, timeout: 1_600 };
+  const limits = { ...quick, slow: 300, timeout: 600 };
   let attempts = 0;
   const { origin } = await site(t, {
     "en /artists/artist-10/": respond(500),
@@ -110,10 +110,10 @@ test("names each problem and whether the application, the server or the client c
     "en /artists/artist-11/": "application fault: HTTP 307",
     "en /artists/artist-12/": "application fault: page language is not en",
     "en /artists/artist-13/": "application fault: no title, no canonical link",
-    "en /artists/artist-14/": "application fault: slower than 0.8 s",
+    "en /artists/artist-14/": "application fault: slower than 0.3 s",
     "en /artists/artist-15/": "unavailable server: HTTP 502",
     "en /artists/artist-16/": "blocked client: HTTP 403",
-    "en /artists/artist-18/": "unavailable server: no complete answer within 1.6 s",
+    "en /artists/artist-18/": "unavailable server: no complete answer within 0.6 s",
     "de /browse/": "application fault: HTTP 404",
   });
   assert.equal(attempts, 2, "one failed answer is not enough");

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
-  runRecipeProgram,
-} from "../lib/ingestion/recipe-program/runner.ts";
+import { MAX_RECIPE_PROGRAM_OUTPUT_BYTES } from "../lib/ingestion/recipe-program/runner.ts";
+import { runPrograms } from "./support/run-programs.mjs";
 
 const document = (stepId, format, body) => ({
   stepId,
@@ -38,18 +36,23 @@ const programs = {
   undefinedField: "globalThis.parse = () => ({ city: undefined });",
   tooLarge: `globalThis.parse = () => ({ text: "x".repeat(${MAX_RECIPE_PROGRAM_OUTPUT_BYTES}) })`,
 };
-const runAll = async () => {
-  const results = {};
-  for (const [name, source] of Object.entries(programs))
-    results[name] = await runRecipeProgram(source, { editionYear: 2027, documents: [page, feed] });
-  return results;
-};
+const input = { editionYear: 2027, documents: [page, feed] };
+const runAll = () => runPrograms(Object.values(programs), input);
 
 test("database tests get the results of the real sandbox without its process", async () => {
   const real = await runAll();
   assert.deepEqual(
-    Object.values(real).map(({ status }) => status),
-    ["parsed", "parsed", "parsed", "failed", "failed", "failed", "failed", "failed"],
+    real.map(({ status, reason }) => reason ?? status),
+    [
+      "parsed",
+      "parsed",
+      "parsed",
+      "executionFailed",
+      "invalidProgram",
+      "invalidProgram",
+      "invalidOutput",
+      "outputTooLarge",
+    ],
   );
   await import("./support/in-process-recipe-sandbox.mjs");
   assert.deepEqual(await runAll(), real);
