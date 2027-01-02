@@ -120,6 +120,22 @@ remove the opt-in, executable allowlist entry and dedicated reverse key and
 sudoers grant. The existing protected lineup review remains available to
 the operator.
 
+### Update the installed files
+
+The import agent updates these files itself and needs no approval for it. An error about an unknown or unsupported
+case, or `outdated` from `GET /api/health/import-receiver/`, means that the installed files are too old.
+
+1. Take `commit` from `https://loudweekend.eu/api/health/deployment/`. Do not install from a commit that is not live:
+   the files on both hosts must belong to the same release.
+2. Fetch that commit from `https://github.com/KirDE/loud-weekend` and check that it is an ancestor of `main`.
+3. Keep a copy of the installed files. Replace the files of the list above, the receiver and its transport together,
+   with the same owner and modes.
+4. Compare the hashes with `git show COMMIT:PATH | sha256sum` and run the inbound probe.
+   Put the copy back if the probe fails.
+5. Run the command of the case again.
+
+The update never changes keys, known hosts, the private configuration or the Gateway approvals.
+
 <a id="camping-guidance"></a>
 
 ## Camping and arrival guidance
