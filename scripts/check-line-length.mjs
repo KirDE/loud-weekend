@@ -22,11 +22,11 @@ const sourceExtensions = new Set([
 ]);
 
 export function isSourceFile(filename) {
-  // Payload formats are not source; executable fixtures remain covered. Applied SQL migrations are immutable.
+  // Payload formats are not source; executable fixtures remain covered. Migrations are generated.
   return (
     (sourceExtensions.has(path.extname(filename)) ||
       (filename.startsWith("scripts/") && path.extname(filename) === "")) &&
-    !/^(?:public\/vendor|node_modules|\.next|out)\//.test(filename)
+    !/^(?:public\/vendor|migrations|node_modules|\.next|out)\//.test(filename)
   );
 }
 

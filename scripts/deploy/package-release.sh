@@ -14,7 +14,8 @@ cp -a .next/standalone/. "$stage/app/"
 cp -a .next/static "$stage/app/.next/static"
 cp -a public "$stage/app/public"
 cp prisma7.config.ts package.json package-lock.json "$stage/app/"
-cp -a prisma "$stage/app/prisma"
+cp -a prisma migrations "$stage/app/"
+cp scripts/migrate-database.ts "$stage/app/scripts/"
 cp -a lib "$stage/app/"
 cp scripts/add-artist-aliases.mjs scripts/near-artist-names.mjs scripts/join-artists.mjs\
  scripts/withhold-artist-media.mjs\

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "prisma:generate": "prisma7 generate && prisma contract emit",
+    "db:migrate": "node scripts/migrate-database.ts",
     "postinstall": "npm run prisma:generate",
     "pretypecheck": "npm run prisma:generate",
     "build": "next build",

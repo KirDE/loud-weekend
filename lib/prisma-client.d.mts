@@ -5,6 +5,7 @@ export const openConnections: Map<
   number | undefined,
   { client: PoolClient; endedTransactions: number }
 >;
+export function connectionUrl(address: string | URL): URL;
 export function createPrismaClient(options?: {
   url?: string;
   log?: Prisma.PrismaClientOptions["log"];

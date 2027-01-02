@@ -49,7 +49,7 @@ tests, and fails the job only if it is still over three seconds.
 is fast enough, and add none.
 
 - `tests/support/file-database.ts` gives each file its own copy of the prepared database, so the files run at the
-  same time. Prepare it with `npx prisma7 migrate deploy` and `npm run test:seed`.
+  same time. Prepare it with `npm run db:migrate` and `npm run test:seed`.
 - `tests/support/in-process-recipe-sandbox.mjs` runs stored programs in the test process instead of a new QuickJS
   process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
   program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
@@ -93,28 +93,26 @@ without bypassing current-head checks.
 - `npm run format`: Prettier with a 100-column target leaves room for the strict 120-character limit. Python was
   formatted with Ruff at 100 columns; ordinary formatter targets are not substitutes for the hard lint check.
 
-Immutable applied SQL migration history is not rewritten: doing so would invalidate deployment checksums.
+Applied migrations are not rewritten: each one has a digest, and a database that has it never runs it again.
+`migrations/` is generated and therefore neither formatted nor checked.
 Lockfiles, external/vendor payloads and isolated source-data formats are not maintained application source.
 Executable fixtures (including Python provider mocks) are maintained source and are checked.
 New schema migrations must remain structural and new source must satisfy the same quality rules.
-`prisma/schema.prisma` must describe the migrated database, otherwise the next generated migration also contains
-unrelated statements. `integration-tests` compares the two; run the same check on a migrated disposable database:
+The migrations must lead to `prisma/schema.prisma`. `integration-tests` checks that on a new database; run the same
+check on a migrated disposable database:
 
 ```bash
-npx prisma7 migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
-  diff -B -I '^--' prisma/pending-drops.sql -
+npx prisma migration check
+npx prisma db verify
 ```
 
-`npx prisma db verify --schema-only` compares the database with the contract of Prisma 8. It also finds an index that
-should be a constraint, a column that is required in only one of the two and another order of enum values. It accepts
-the columns that wait for their removal.
+The first command finds a migration that was edited by hand or lacks a file. The second one lists the differences
+between the database and the schema. Correct the schema when the database is right, and add a migration when it is
+not. It does not compare checks of a row, partial indexes, triggers, deferrable keys and index operator classes.
+Only the migrations define them.
 
-Exit code 1 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
-`prisma/pending-drops.sql` is the only exception: the exact statements for the table and columns that the code no
-longer uses and a later release drops. Leave them out of any other generated migration. The migration that drops
-them deletes the file and replaces `--script` and the `diff` with `--exit-code`.
-Prisma does not compare partial indexes, check constraints, triggers, deferrable keys and index operator
-classes. Only the migrations define them.
+`prisma/pending-drops.sql` holds the statements for the table and columns that production still has and the code no
+longer uses. The migration that drops them deletes the file.
 
 `npm run typecheck` checks the TypeScript files first and then the plain JavaScript in `scripts/` and `lib/` with
 `tsconfig.scripts.json`. These modules run with plain Node, so write their types as JSDoc comments. A new file is

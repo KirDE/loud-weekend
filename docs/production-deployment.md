@@ -312,9 +312,10 @@ prove that its commit went live.
 The host can run two PostgreSQL versions on different ports. The variable `DATABASE_PORT` of the `production`
 environment replaces the port in the secret `DATABASE_URL`. Without it, the port of the secret applies.
 
-Use Prisma's existing migration ledger. A short-lived container from the same
-image as the web service runs `prisma7 migrate deploy` before activation; it
-receives only the database URL. Failure prevents the new web release from
+Use the existing migration records of Prisma in the schema `prisma`. A short-lived container from the same
+image as the web service runs `scripts/migrate-database.ts` before activation; it
+receives only the database URL. A statement that waits longer than ten seconds
+for a lock stops it. Failure prevents the new web release from
 starting. Do not initialize a second migration ledger or automatically reverse
 database changes on application rollback. Keep schema changes compatible
 with the prior release, which can be restored by existing runtime rollback.

@@ -14,7 +14,7 @@ test("120 characters pass; 121 fail, including non-ASCII and CRLF", () => {
   assert.equal(lineViolations("a.css", "\t" + "x".repeat(117))[0].length, 121);
 });
 
-test("all maintained source is covered; data and immutable migration history are not reformatted", () => {
+test("all maintained source is covered; data and generated migrations are not reformatted", () => {
   for (const name of [
     "app/a.tsx",
     "app/a.jsx",
@@ -34,7 +34,7 @@ test("all maintained source is covered; data and immutable migration history are
     "tests/fixtures/page.html",
     "public/vendor/a.js",
     "package-lock.json",
-    "prisma/migrations/a.sql",
+    "migrations/app/a/migration.ts",
   ]) {
     assert.equal(isSourceFile(name), false, name);
   }
