@@ -87,7 +87,7 @@ async function queue(t: TestContext) {
     });
     assert(claim?.kind === "recipe");
     const outcome = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "1".repeat(40) },
       request,
@@ -158,7 +158,12 @@ test("a failed admin refresh keeps its step and queues no import event", async (
   assert(claim);
   const input = { trigger: "MANUAL" as const, sourceCommit: "1".repeat(40) };
   assert.deepEqual(
-    await executeDueRecipe(db, claim, input, () => async () => new Response("", { status: 404 })),
+    await executeDueRecipe(
+      databaseOf(db),
+      claim,
+      input,
+      () => async () => new Response("", { status: 404 }),
+    ),
     { status: "failed", reason: "fetch_error" },
   );
   assert.deepEqual(await failureCauses(sourceId), [

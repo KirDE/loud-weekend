@@ -1349,7 +1349,7 @@ async function fixture(
     assert.equal(lease.catalogueContext?.version, version);
     const requests: string[] = [];
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "adminRefresh" in lease ? "MANUAL" : "SCHEDULE", sourceCommit },
       () => async (target, options) => {
@@ -1535,7 +1535,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     (await prepareRecipeImportEvent(databaseOf(db), first.event)).event,
   );
   const input = { actorId: OPERATOR_ID, event };
-  const ready = await reviewProgramFactsEvent(db, input);
+  const ready = await reviewProgramFactsEvent(databaseOf(db), input);
   assert(ready.status === "ready", JSON.stringify(ready));
   const queueKey = "import-candidate-review-v2-recipe-" + event.attemptId;
   assert(await db.operationalState.findUnique({ where: { key: queueKey } }));
@@ -1560,7 +1560,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const { decisionSha256 } = ready.intent;
   assert.equal(
     (
-      await inspectProgramCandidateReview(db, {
+      await inspectProgramCandidateReview(databaseOf(db), {
         actorId: f.admin.id,
         candidateId: event.candidateId,
         ...ready.intent,
@@ -1574,7 +1574,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     { ...input, event: { ...event, decision: camping ? "editionFacts" : "camping" } as const },
     { ...input, decisionSha256: "0".repeat(64) },
   ])
-    assert.equal((await reviewProgramFactsEvent(db, forged)).status, "blocked");
+    assert.equal((await reviewProgramFactsEvent(databaseOf(db), forged)).status, "blocked");
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
   const config = {
     target: "festival-radar-lineup@example.test",
@@ -1720,7 +1720,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
       (await prepareRecipeImportEvent(databaseOf(db), next.event)).event,
     ),
   };
-  const same = await reviewProgramFactsEvent(db, replay);
+  const same = await reviewProgramFactsEvent(databaseOf(db), replay);
   assert(same.status === "ready", JSON.stringify(same));
   const confirm = { ...replay, decisionSha256: same.intent.decisionSha256 };
   for (const [guidance, reason] of [
@@ -1731,15 +1731,18 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     ],
   ] as const) {
     await store(guidance);
-    assert.deepEqual(await reviewProgramFactsEvent(db, confirm), { status: "blocked", reason });
+    assert.deepEqual(await reviewProgramFactsEvent(databaseOf(db), confirm), {
+      status: "blocked",
+      reason,
+    });
   }
   await store({ day: 5, checkedOn });
-  const corrected = await reviewProgramFactsEvent(db, confirm);
+  const corrected = await reviewProgramFactsEvent(databaseOf(db), confirm);
   assert(corrected.status === "approved");
   assert(corrected.publicationId);
   const nextEnd = next.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), nextEnd);
-  assert.deepEqual(await reviewProgramFactsEvent(db, confirm), corrected);
+  assert.deepEqual(await reviewProgramFactsEvent(databaseOf(db), confirm), corrected);
   assert.equal(
     (
       await inspectStagedRecipeReview(databaseOf(db), {
@@ -1762,10 +1765,10 @@ async function repairsEditionFacts(t: TestContext, kind: EditionFactKind) {
     (await prepareRecipeImportEvent(databaseOf(db), first.event)).event,
   );
   const input = { actorId: OPERATOR_ID, event };
-  const ready = await reviewProgramFactsEvent(db, input);
+  const ready = await reviewProgramFactsEvent(databaseOf(db), input);
   assert(ready.status === "ready", JSON.stringify(ready));
   const { decisionSha256 } = ready.intent;
-  const approved = await reviewProgramFactsEvent(db, { ...input, decisionSha256 });
+  const approved = await reviewProgramFactsEvent(databaseOf(db), { ...input, decisionSha256 });
   assert.equal(approved.status, "approved");
   const failed = await f.observe({ movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
@@ -1810,7 +1813,10 @@ async function repairsEditionFacts(t: TestContext, kind: EditionFactKind) {
   assert.equal(restored.lease.pin.revision, 1);
   assert.equal(restored.lease.pin.generation, 3);
   assert.deepEqual(restored.result, { status: "unchanged" });
-  assert.deepEqual(await reviewProgramFactsEvent(db, { ...input, decisionSha256 }), approved);
+  assert.deepEqual(
+    await reviewProgramFactsEvent(databaseOf(db), { ...input, decisionSha256 }),
+    approved,
+  );
   await assertOnlyFactPublications(f, kind, 1);
   assert.deepEqual(await f.lineup(), before);
 }
@@ -2274,11 +2280,11 @@ test("native visible locality replays, repairs, and preserves the V5 city public
     captureId: movedDates.capture.id,
     manifestSha256: movedDates.capture.manifestSha256,
   };
-  const dateReview = await inspectProgramCandidateReview(db, dateKey);
+  const dateReview = await inspectProgramCandidateReview(databaseOf(db), dateKey);
   assert(dateReview.status === "ready", JSON.stringify(dateReview));
   assert.equal(dateReview.requiresDateCorrection, true);
   assert.deepEqual(await f.publications(), []);
-  const dates = await approveProgramCandidateReview(db, {
+  const dates = await approveProgramCandidateReview(databaseOf(db), {
     ...dateKey,
     intent: dateReview.intent,
     confirmDateCorrection: true,
@@ -2300,7 +2306,7 @@ test("native visible locality replays, repairs, and preserves the V5 city public
   assert(pending.diffs.some(({ field, reviewRequired }) => field === "city" && reviewRequired));
   assert.equal(compound.event, null);
   assert.deepEqual(
-    await inspectProgramCandidateReview(db, {
+    await inspectProgramCandidateReview(databaseOf(db), {
       ...dateKey,
       candidateId: pending.id,
       captureId: compound.capture.id,
@@ -2387,13 +2393,13 @@ test("the direct stock statement holds changed evidence and records one stock-on
     const event = programCandidateReviewEvent.parse(
       (await prepareRecipeImportEvent(databaseOf(db), held.event)).event,
     );
-    const inspection = await reviewProgramCandidateHold(db, {
+    const inspection = await reviewProgramCandidateHold(databaseOf(db), {
       operation: "inspectProgramCandidateEvent",
       actorId: OPERATOR_ID,
       event,
     });
     assert(inspection.status === "ready", JSON.stringify(inspection));
-    const receipt = await reviewProgramCandidateHold(db, {
+    const receipt = await reviewProgramCandidateHold(databaseOf(db), {
       operation: "holdProgramCandidateEvent",
       actorId: OPERATOR_ID,
       event,
@@ -2774,7 +2780,7 @@ for (const scenario of [
     assert.equal(inspected.manifestSha256, review.capture.manifestSha256);
     if (scenario.observation.replacement) {
       assert.deepEqual(
-        await inspectProgramCandidateReview(db, {
+        await inspectProgramCandidateReview(databaseOf(db), {
           candidateId: attempt.candidate.id,
           actorId: f.admin.id,
           captureId: review.capture.id,
@@ -3147,7 +3153,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     assert(lease);
     const fixture = fixtureTransport(revised);
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "SCHEDULE", sourceCommit },
       () => fixture.request,
@@ -3214,7 +3220,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     await db.artist.update({ where: { id: added.id }, data: { aliases: [] } });
     await assert.rejects(
       withRefusedInserts(db, "CatalogPublication", () =>
-        reviewProgramRosterEvent(db, { ...approve, actorId: OPERATOR_ID }),
+        reviewProgramRosterEvent(databaseOf(db), { ...approve, actorId: OPERATOR_ID }),
       ),
       /injected insert failure/,
     );
@@ -3466,7 +3472,7 @@ test("complete candidate hold retains a review-only date and expires on rollback
     actorId: OPERATOR_ID,
     event,
   };
-  const proof = await reviewProgramCandidateHold(db, inspect);
+  const proof = await reviewProgramCandidateHold(databaseOf(db), inspect);
   assert(proof.status === "ready");
   await changeRecipeActivation(db, {
     sourceId: f.source.id,
@@ -3479,7 +3485,7 @@ test("complete candidate hold retains a review-only date and expires on rollback
     ready: false,
     obsolete: true,
   });
-  const result = await reviewProgramCandidateHold(db, {
+  const result = await reviewProgramCandidateHold(databaseOf(db), {
     actorId: OPERATOR_ID,
     event,
     operation: "holdProgramCandidateEvent",
@@ -3776,10 +3782,13 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   const pendingCapture = pending.capture.stagedAttempt?.candidate;
   assert(pendingCapture);
   const inspect = { operation: "inspectProgramCandidateEvent" as const, event };
-  assert.deepEqual(await reviewProgramCandidateHold(db, { ...inspect, actorId: f.admin.id }), {
-    status: "blocked",
-    reason: "eventMismatch",
-  });
+  assert.deepEqual(
+    await reviewProgramCandidateHold(databaseOf(db), { ...inspect, actorId: f.admin.id }),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
   assert.deepEqual(
     await verifyDispatchEvent(databaseOf(db), { ...event, generation: event.generation + 1 }),
     {
@@ -3902,7 +3911,7 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
     captureId: observed.capture.id,
     manifestSha256: observed.capture.manifestSha256,
   };
-  const inspect = await inspectProgramCandidateReview(db, key);
+  const inspect = await inspectProgramCandidateReview(databaseOf(db), key);
   assert(inspect.status === "ready", JSON.stringify(inspect));
   assert.equal(inspect.requiresDateCorrection, true);
   assert.equal(inspect.intent.captureId, key.captureId);
@@ -3946,7 +3955,10 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
     confirmDateCorrection: true,
   };
   assert.deepEqual(
-    await approveProgramCandidateReview(db, { ...command, confirmDateCorrection: false }),
+    await approveProgramCandidateReview(databaseOf(db), {
+      ...command,
+      confirmDateCorrection: false,
+    }),
     {
       status: "blocked",
       reason: "dateCorrectionConfirmationRequired",
@@ -3962,7 +3974,7 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
     },
   });
   try {
-    assert.deepEqual(await approveProgramCandidateReview(db, command), {
+    assert.deepEqual(await approveProgramCandidateReview(databaseOf(db), command), {
       status: "blocked",
       reason: "dateFreshnessStale",
     });
@@ -3972,7 +3984,7 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
   assert.deepEqual(await f.publications(), []);
 
-  const receipt = await approveProgramCandidateReview(db, command);
+  const receipt = await approveProgramCandidateReview(databaseOf(db), command);
   assert(receipt.status === "approved" && receipt.publicationId, JSON.stringify(receipt));
   const [publication] = await f.publications();
   assert.equal(publication.id, receipt.publicationId);
@@ -4024,8 +4036,8 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
   assert(decided.reviewedAt);
   const reviewedAt = decided.reviewedAt.toISOString();
   assert.deepEqual(await dropCaptureBodies(db, observed.capture.id), { count: 2 });
-  assert.deepEqual(await approveProgramCandidateReview(db, command), receipt);
-  assert.deepEqual(await inspectProgramCandidateReview(db, key), {
+  assert.deepEqual(await approveProgramCandidateReview(databaseOf(db), command), receipt);
+  assert.deepEqual(await inspectProgramCandidateReview(databaseOf(db), key), {
     ...receipt,
     intent: command.intent,
     reviewedAt,
@@ -4103,17 +4115,17 @@ test("the versioned candidate wake carries one exact protected date-review decis
     manifestSha256: event.manifestSha256,
   };
   assert.deepEqual(
-    await inspectProgramCandidateReview(db, { ...key, actorId: f.admin.id }, event),
+    await inspectProgramCandidateReview(databaseOf(db), { ...key, actorId: f.admin.id }, event),
     {
       status: "blocked",
       reason: "eventMismatch",
     },
   );
-  assert.deepEqual(await inspectProgramCandidateReview(db, key, forged), {
+  assert.deepEqual(await inspectProgramCandidateReview(databaseOf(db), key, forged), {
     status: "blocked",
     reason: "eventMismatch",
   });
-  const review = await inspectProgramCandidateReview(db, key, event);
+  const review = await inspectProgramCandidateReview(databaseOf(db), key, event);
   assert(review.status === "ready", JSON.stringify(review));
   assert.deepEqual(review.binding, {
     editionId: f.edition.id,
@@ -4138,16 +4150,25 @@ test("the versioned candidate wake carries one exact protected date-review decis
     confirmDateCorrection: true,
     event,
   };
-  assert.deepEqual(await approveProgramCandidateReview(db, { ...command, actorId: f.admin.id }), {
-    status: "blocked",
-    reason: "eventMismatch",
-  });
-  assert.deepEqual(await approveProgramCandidateReview(db, { ...command, event: forged }), {
-    status: "blocked",
-    reason: "eventMismatch",
-  });
   assert.deepEqual(
-    await approveProgramCandidateReview(db, { ...command, confirmDateCorrection: false }),
+    await approveProgramCandidateReview(databaseOf(db), { ...command, actorId: f.admin.id }),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
+  assert.deepEqual(
+    await approveProgramCandidateReview(databaseOf(db), { ...command, event: forged }),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
+  assert.deepEqual(
+    await approveProgramCandidateReview(databaseOf(db), {
+      ...command,
+      confirmDateCorrection: false,
+    }),
     {
       status: "blocked",
       reason: "dateCorrectionConfirmationRequired",
@@ -4172,14 +4193,14 @@ test("the versioned candidate wake carries one exact protected date-review decis
     },
   );
   assert.deepEqual(sent, [event]);
-  const receipt = await approveProgramCandidateReview(db, command);
+  const receipt = await approveProgramCandidateReview(databaseOf(db), command);
   assert(receipt.status === "approved" && receipt.publicationId);
   assert.equal(receipt.decisionSource, "candidateEvent");
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.auditId } });
   assert.equal(audit.actorId, OPERATOR_ID);
   assert.equal((audit.metadata as { eventId: string }).eventId, event.eventId);
-  assert.deepEqual(await approveProgramCandidateReview(db, command), receipt);
-  const terminal = await inspectProgramCandidateReview(db, key, event);
+  assert.deepEqual(await approveProgramCandidateReview(databaseOf(db), command), receipt);
+  const terminal = await inspectProgramCandidateReview(databaseOf(db), key, event);
   assert(terminal.status === "approved" && terminal.decisionSource === "candidateEvent");
   assert.equal(terminal.auditId, receipt.auditId);
   assert.equal(terminal.publicationId, receipt.publicationId);
@@ -4247,9 +4268,9 @@ test("the protected repair replays both sealed whole candidates and preserves th
     captureId: healthy.capture.id,
     manifestSha256: healthy.capture.manifestSha256,
   };
-  const correction = await inspectProgramCandidateReview(db, correctionKey);
+  const correction = await inspectProgramCandidateReview(databaseOf(db), correctionKey);
   assert(correction.status === "ready");
-  const correctionReceipt = await approveProgramCandidateReview(db, {
+  const correctionReceipt = await approveProgramCandidateReview(databaseOf(db), {
     ...correctionKey,
     intent: correction.intent,
     confirmDateCorrection: true,
@@ -4706,7 +4727,7 @@ for (const mode of ["siblings", "selected", "localized"]) {
         });
         assert(lease);
         const result = await executeDueRecipe(
-          db,
+          databaseOf(db),
           lease,
           { trigger: "SCHEDULE", sourceCommit },
           () => request,
@@ -4945,7 +4966,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
     });
     assert(lease);
     const scheduled = await executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "SCHEDULE", sourceCommit },
       () => request,
@@ -4982,7 +5003,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       });
       assert(retry);
       const fault = await executeDueRecipe(
-        db,
+        databaseOf(db),
         retry,
         { trigger: "SCHEDULE", sourceCommit },
         () => request,
@@ -5162,13 +5183,13 @@ test("stored verification binds publication and survives a parser-only repair", 
   const hold = programCandidateReviewEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), contradictory.event)).event,
   );
-  const inspection = await reviewProgramCandidateHold(db, {
+  const inspection = await reviewProgramCandidateHold(databaseOf(db), {
     operation: "inspectProgramCandidateEvent",
     actorId: OPERATOR_ID,
     event: hold,
   });
   assert(inspection.status === "ready", JSON.stringify(inspection));
-  const held = await reviewProgramCandidateHold(db, {
+  const held = await reviewProgramCandidateHold(databaseOf(db), {
     operation: "holdProgramCandidateEvent",
     actorId: OPERATOR_ID,
     event: hold,
@@ -5547,12 +5568,18 @@ test("the stored reviewed roster capability adds only exact artists and replays 
     (await prepareRecipeImportEvent(databaseOf(db), reviewed.event)).event,
   );
   const input = { actorId: OPERATOR_ID, event };
-  assert.deepEqual(await reviewProgramRosterEvent(db, { ...input, actorId: f.admin.id }), {
-    status: "blocked",
-    reason: "eventMismatch",
-  });
   assert.deepEqual(
-    await reviewProgramRosterEvent(db, { ...input, event: { ...event, generation: 2 } }),
+    await reviewProgramRosterEvent(databaseOf(db), { ...input, actorId: f.admin.id }),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
+  assert.deepEqual(
+    await reviewProgramRosterEvent(databaseOf(db), {
+      ...input,
+      event: { ...event, generation: 2 },
+    }),
     {
       status: "blocked",
       reason: "eventMismatch",
@@ -5561,7 +5588,7 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
   const inspection = { operation: "inspectProgramCandidateEvent", event };
   assert.equal((await postRecipeCommand(inspection, { origin: process.env.APP_URL! })).status, 401);
-  const ready = await reviewProgramRosterEvent(db, input);
+  const ready = await reviewProgramRosterEvent(databaseOf(db), input);
   assert.deepEqual(await operatorRequest(inspection), ready);
   assert(ready.status === "ready", JSON.stringify(ready));
   const reverseConfig = {
@@ -5599,7 +5626,7 @@ test("the stored reviewed roster capability adds only exact artists and replays 
     ),
   );
   assert.deepEqual(
-    await reviewProgramRosterEvent(db, { ...input, decisionSha256: "f".repeat(64) }),
+    await reviewProgramRosterEvent(databaseOf(db), { ...input, decisionSha256: "f".repeat(64) }),
     {
       status: "blocked",
       reason: "intentMismatch",
@@ -5614,7 +5641,7 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   assert.equal(applied.status, "approved");
   assert.deepEqual(await readiness(event), { ready: false, obsolete: true });
   assert.equal(applied.decisionSource, "candidateEvent");
-  assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
+  assert.deepEqual(await reviewProgramRosterEvent(databaseOf(db), selection), applied);
 
   const roster = await f.lineup();
   assert.deepEqual(
@@ -5654,8 +5681,8 @@ test("the stored reviewed roster capability adds only exact artists and replays 
     target: null,
   });
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: reviewed.capture.id } });
-  assert.deepEqual(await reviewProgramRosterEvent(db, input), applied);
-  assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
+  assert.deepEqual(await reviewProgramRosterEvent(databaseOf(db), input), applied);
+  assert.deepEqual(await reviewProgramRosterEvent(databaseOf(db), selection), applied);
   assert.deepEqual(
     await throughOperator((transport) => runDateReviewClient(approval, reverseConfig, transport)),
     applied,
@@ -5719,7 +5746,7 @@ test("stored verification keeps reviewed sources pending without publication or 
   assert.deepEqual(inspection.programCandidate.reviewReasons, [
     "The approved source scope requires review of changes",
   ]);
-  assert.deepEqual(await inspectProgramCandidateReview(db, key), {
+  assert.deepEqual(await inspectProgramCandidateReview(databaseOf(db), key), {
     status: "blocked",
     reason: "candidateDecisionUnproven",
   });

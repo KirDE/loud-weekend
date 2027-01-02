@@ -180,7 +180,7 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
     });
     assert(claim);
     const outcome = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => async (target, options) => {
@@ -205,9 +205,9 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
     return ready;
   };
   const inspect = (event: LineupReviewEvent, actorId = OPERATOR_ID) =>
-    reviewRecipeLineupEvent(db, { operation: "inspectLineupEvent", actorId, event });
+    reviewRecipeLineupEvent(databaseOf(db), { operation: "inspectLineupEvent", actorId, event });
   const approve = (event: LineupReviewEvent, proofSha256: string) =>
-    reviewRecipeLineupEvent(db, {
+    reviewRecipeLineupEvent(databaseOf(db), {
       operation: "approveLineupEvent",
       actorId: OPERATOR_ID,
       event,

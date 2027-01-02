@@ -12,8 +12,6 @@ import {
 import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/protocol.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { databases } from "../lib/database.ts";
-import { bridges } from "../lib/transaction-bridge.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 
@@ -99,9 +97,6 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     followLinkPattern: null,
     requestHeaders: null,
   };
-  const db = {
-    $transaction: async (run) => run(db),
-  };
   const draft = { binding, recipe, revision: 1, editionId: "edition" };
   const stored = {
     ImporterRecipeDraft: [draft],
@@ -127,11 +122,9 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     return [usage];
   };
   const database = storedRows(stored, raw);
-  databases.set(db, database);
-  bridges.set(db, Promise.resolve(database));
   const run = () =>
     executeDueRecipe(
-      db,
+      database,
       claim,
       { trigger: "SCHEDULE", sourceCommit: "fixture" },
       () => async () => new Response("<main></main>", { headers: { "content-type": "text/html" } }),

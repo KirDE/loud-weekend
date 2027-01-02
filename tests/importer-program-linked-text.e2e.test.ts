@@ -254,7 +254,7 @@ async function setup(t: TestContext, entryPath = "/") {
     assert.equal(claim.catalogueContext?.version, 5);
     const requested: string[] = [];
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
       () => async (target, options) => {
@@ -474,7 +474,7 @@ async function publishChangedDate(t: TestContext, entryPath?: string) {
     captureId: captured.id,
     manifestSha256: captured.manifestSha256,
   };
-  const reviewed = await inspectProgramCandidateReview(db, key, event);
+  const reviewed = await inspectProgramCandidateReview(databaseOf(db), key, event);
   assert(reviewed.status === "ready", JSON.stringify(reviewed));
   assert.deepEqual(reviewed.before, { startDate, endDate });
   assert.deepEqual(reviewed.after, { startDate: "2027-07-08", endDate: "2027-07-11" });
@@ -491,16 +491,19 @@ async function publishChangedDate(t: TestContext, entryPath?: string) {
     event,
   };
   assert.deepEqual(
-    await approveProgramCandidateReview(db, { ...command, confirmDateCorrection: false }),
+    await approveProgramCandidateReview(databaseOf(db), {
+      ...command,
+      confirmDateCorrection: false,
+    }),
     {
       status: "blocked",
       reason: "dateCorrectionConfirmationRequired",
     },
   );
-  const applied = await approveProgramCandidateReview(db, command);
+  const applied = await approveProgramCandidateReview(databaseOf(db), command);
   assert(applied.status === "approved" && applied.publicationId, JSON.stringify(applied));
   assert.equal(applied.decisionSource, "candidateEvent");
-  assert.deepEqual(await approveProgramCandidateReview(db, command), applied);
+  assert.deepEqual(await approveProgramCandidateReview(databaseOf(db), command), applied);
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
     ready: false,
     obsolete: true,
@@ -531,7 +534,7 @@ test("a protected changed date publishes once and links its registered page, not
   const candidate = captured?.stagedAttempt?.candidate;
   assert(captured && candidate);
   const inspect = () =>
-    inspectProgramCandidateReview(db, {
+    inspectProgramCandidateReview(databaseOf(db), {
       actorId: OPERATOR_ID,
       candidateId: candidate.id,
       captureId: captured.id,

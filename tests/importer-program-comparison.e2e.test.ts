@@ -248,7 +248,9 @@ async function sourceFixture(t: TestContext) {
     const run = { trigger: "SCHEDULE" as const, sourceCommit: "a".repeat(40) };
     const request = () => async () =>
       new Response(body, { headers: { "content-type": "text/html" } });
-    assert.deepEqual(await executeDueRecipe(db, lease, run, request), { status: "unchanged" });
+    assert.deepEqual(await executeDueRecipe(databaseOf(db), lease, run, request), {
+      status: "unchanged",
+    });
     return db.importerRecipeCaptureRun.findUniqueOrThrow({
       where: { pinId: lease.pin.attemptId },
     });

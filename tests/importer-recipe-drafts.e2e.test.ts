@@ -1796,7 +1796,7 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
   const budget = await createPostgresRecipeOriginBudget(databaseOf(db))(origin);
   assert("finish" in budget);
   try {
-    assert.deepEqual(await runClaimedRecipe(db, claim, run, request), {
+    assert.deepEqual(await runClaimedRecipe(databaseOf(db), claim, run, request), {
       status: "deferred",
       denial: { reason: "originBusy", stepId: "entry" },
       failures: [{ reason: "originBusy", stepId: "entry" }],
@@ -1805,11 +1805,14 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
     await budget.finish();
   }
   const stolen = { ...claim, lease: { ...claim.lease, owner: randomUUID() } };
-  await assert.rejects(runClaimedRecipe(db, stolen, run, request), /attempt is no longer active/);
+  await assert.rejects(
+    runClaimedRecipe(databaseOf(db), stolen, run, request),
+    /attempt is no longer active/,
+  );
   assert.equal(await db.importerRecipeCaptureRun.findUnique({ where: { pinId } }), null);
   assert.deepEqual(requests, [], "a stale owner does not acquire or consume origin budget");
 
-  const staged = await runClaimedRecipe(db, claim, run, request);
+  const staged = await runClaimedRecipe(databaseOf(db), claim, run, request);
   assert(staged.status === "staged");
   assert.deepEqual(requests, [url]);
   const { captureId, candidateId } = staged;
@@ -1840,7 +1843,7 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
   });
   const worker = { id: pinId, owner: claim.lease.owner, updatedAt: claim.lease.updatedAt };
   const stage = (identity = worker) =>
-    stageWorkerRecipeReview(db, { ...run, worker: identity, captureId });
+    stageWorkerRecipeReview(databaseOf(db), { ...run, worker: identity, captureId });
   assert.equal((await stage({ ...worker, owner: randomUUID() })).status, "blocked");
   assert.equal((await stage({ ...worker, id: randomUUID() })).status, "blocked");
   assert.deepEqual(await stage(), { status: "staged", candidateId });
@@ -2146,7 +2149,7 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   assert(oldest?.kind === "recipe" && oldest.lease.id === first.source.id);
   await storeOldRuns(other, 4, MiB / 2, new Date("2026-12-02"));
   assert.deepEqual(
-    await executeDueRecipe(db, oldest, run, () => async () => htmlResponse(first.page)),
+    await executeDueRecipe(databaseOf(db), oldest, run, () => async () => htmlResponse(first.page)),
     { status: "deferred", reason: "captureQuota" },
   );
   const waiting = await db.festivalSource.findUniqueOrThrow({ where: { id: first.source.id } });
@@ -2208,7 +2211,12 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   const stage = async () => {
     const claim = await takeClaim();
     assert(claim);
-    const staged = await runClaimedRecipe(db, claim, run, () => async () => htmlResponse(page));
+    const staged = await runClaimedRecipe(
+      databaseOf(db),
+      claim,
+      run,
+      () => async () => htmlResponse(page),
+    );
     assert(staged.status === "staged");
     const { captureId, candidateId } = staged;
     const { manifestSha256 } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
@@ -2331,7 +2339,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   const { lease, pin } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   assert.deepEqual(
-    await stageWorkerRecipeReview(db, { ...run, worker, captureId: input.captureId }),
+    await stageWorkerRecipeReview(databaseOf(db), { ...run, worker, captureId: input.captureId }),
     { status: "blocked", reason: "candidateNotPending" },
   );
   const candidate = await db.ingestionCandidate.findUniqueOrThrow({ where });
@@ -2604,12 +2612,12 @@ test("a program line-up review appends only the exact approved existing artist I
   const stage = async () => {
     const claim = await fixture.claim();
     assert(claim);
-    const result = await runClaimedRecipe(db, claim, run, () => async (url) => {
+    const result = await runClaimedRecipe(databaseOf(db), claim, run, () => async (url) => {
       assert.equal(url, source.url);
       return htmlResponse(body);
     });
     assert(result.status === "staged");
-    await executeDueRecipe(db, claim, run, () => {
+    await executeDueRecipe(databaseOf(db), claim, run, () => {
       assert.fail("sealed lineup does not reacquire on completion");
     });
     const pending = await inspectStagedRecipeReview(databaseOf(db), {
@@ -2630,7 +2638,7 @@ test("a program line-up review appends only the exact approved existing artist I
     };
   };
   const identity = async (id: string, billingText: string) => {
-    const [found] = await inspectRecipeLineupIdentities(db, scope.actorId, [id]);
+    const [found] = await inspectRecipeLineupIdentities(databaseOf(db), scope.actorId, [id]);
     assert(found);
     return { artistId: id, billingText, identitySha256: found.identitySha256 };
   };
@@ -2664,7 +2672,7 @@ test("a program line-up review appends only the exact approved existing artist I
   });
   const mixedIntent = { ...input, ticketStatus: "available", ticketsUrl: source.url };
   await assert.rejects(
-    async () => approveRecipeLineup(db, mixedIntent),
+    async () => approveRecipeLineup(databaseOf(db), mixedIntent),
     /Unrecognized keys?.*ticketStatus/,
   );
   assert.equal((await inspectStagedRecipeReview(databaseOf(db), input)).status, "pendingMatch");
@@ -2674,15 +2682,24 @@ test("a program line-up review appends only the exact approved existing artist I
     Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
   const [playlistJobs, alerts] = await jobs();
   const blocked = (reason: string) => ({ status: "blocked", reason });
-  await assert.rejects(inspectRecipeLineupIdentities(db, user.id, [added.id]), /administrator/);
-  await assert.rejects(approveRecipeLineup(db, { ...input, actorId: user.id }), /administrator/);
+  await assert.rejects(
+    inspectRecipeLineupIdentities(databaseOf(db), user.id, [added.id]),
+    /administrator/,
+  );
+  await assert.rejects(
+    approveRecipeLineup(databaseOf(db), { ...input, actorId: user.id }),
+    /administrator/,
+  );
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...input, artists: [artists[0]] }),
+    await approveRecipeLineup(databaseOf(db), { ...input, artists: [artists[0]] }),
     blocked("intentMismatch"),
   );
   const wrongArtist = await identity(regular.id, added.name);
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...input, artists: [artists[0], artists[1], wrongArtist] }),
+    await approveRecipeLineup(databaseOf(db), {
+      ...input,
+      artists: [artists[0], artists[1], wrongArtist],
+    }),
     blocked("rosterIdentityNotEstablished"),
   );
   const identityKey = { artistId_provider: { artistId: added.id, provider: "spotify" } };
@@ -2691,13 +2708,19 @@ test("a program line-up review appends only the exact approved existing artist I
     where: identityKey,
     data: { externalId: "changed-identity" },
   });
-  assert.deepEqual(await approveRecipeLineup(db, input), blocked("artistIdentityChanged"));
+  assert.deepEqual(
+    await approveRecipeLineup(databaseOf(db), input),
+    blocked("artistIdentityChanged"),
+  );
   await db.artistIdentity.update({ where: identityKey, data: { externalId } });
   await db.festivalEdition.update({
     where: { id: edition.id },
     data: { finalLineupFingerprint: "locked" },
   });
-  assert.deepEqual(await approveRecipeLineup(db, input), blocked("finalLineupRequiresReview"));
+  assert.deepEqual(
+    await approveRecipeLineup(databaseOf(db), input),
+    blocked("finalLineupRequiresReview"),
+  );
   await db.festivalEdition.update({
     where: { id: edition.id },
     data: { finalLineupFingerprint: null },
@@ -2714,7 +2737,10 @@ test("a program line-up review appends only the exact approved existing artist I
       FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.approve-lineup')
       EXECUTE FUNCTION fail_fixture_lineup_approval()
     `;
-    await assert.rejects(approveRecipeLineup(db, input), /fixture lineup approval failure/);
+    await assert.rejects(
+      approveRecipeLineup(databaseOf(db), input),
+      /fixture lineup approval failure/,
+    );
   } finally {
     await db.$executeRaw`DROP TRIGGER IF EXISTS fail_fixture_lineup_approval ON "AdminAuditEntry"`;
     await db.$executeRaw`DROP FUNCTION fail_fixture_lineup_approval()`;
@@ -2730,7 +2756,7 @@ test("a program line-up review appends only the exact approved existing artist I
   );
 
   await assert.rejects(async () => {
-    await approveRecipeLineup(db, input);
+    await approveRecipeLineup(databaseOf(db), input);
     throw new Error("Fixture transport lost the committed approval response");
   }, /Fixture transport lost the committed approval response/);
   const committed = await inspectStagedRecipeReview(databaseOf(db), input);
@@ -2791,11 +2817,14 @@ test("a program line-up review appends only the exact approved existing artist I
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), health);
 
   const repeated = { ...input, ...(await stage()).keys };
-  const noop = await approveRecipeLineup(db, repeated);
+  const noop = await approveRecipeLineup(databaseOf(db), repeated);
   assert(noop.status === "approved" && noop.publicationId === null);
-  assert.deepEqual(await approveRecipeLineup(db, repeated), noop);
+  assert.deepEqual(await approveRecipeLineup(databaseOf(db), repeated), noop);
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...repeated, artists: [artists[0], artists[2], artists[1]] }),
+    await approveRecipeLineup(databaseOf(db), {
+      ...repeated,
+      artists: [artists[0], artists[2], artists[1]],
+    }),
     blocked("decisionConflict"),
   );
   assert.deepEqual(await roster(), after);
@@ -2810,15 +2839,15 @@ test("a program line-up review appends only the exact approved existing artist I
   const stale = { ...input, ...(await stage()).keys };
   const featuredRow = { editionId_artistId: { editionId: edition.id, artistId: featured.id } };
   await db.lineupEntry.update({ where: featuredRow, data: { position: 2 } });
-  assert.deepEqual(await approveRecipeLineup(db, stale), blocked("catalogueChanged"));
+  assert.deepEqual(await approveRecipeLineup(databaseOf(db), stale), blocked("catalogueChanged"));
   await db.lineupEntry.update({ where: featuredRow, data: { position: 0 } });
   await db.lineupEntry.update({
     where: { editionId_artistId: { editionId: edition.id, artistId: added.id } },
     data: { status: "CANCELLED" },
   });
-  assert.deepEqual(await approveRecipeLineup(db, stale), blocked("catalogueChanged"));
+  assert.deepEqual(await approveRecipeLineup(databaseOf(db), stale), blocked("catalogueChanged"));
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...input, ...(await stage()).keys }),
+    await approveRecipeLineup(databaseOf(db), { ...input, ...(await stage()).keys }),
     blocked("cancelledArtist"),
   );
 
@@ -2828,7 +2857,7 @@ test("a program line-up review appends only the exact approved existing artist I
   assert.equal((await dropCaptureBodies(db, input.captureId)).count, 2);
   const afterRollback = await roster();
   assert.equal(afterRollback.find(({ artistId }) => artistId === added.id)?.status, "CANCELLED");
-  assert.deepEqual(await approveRecipeLineup(db, input), applied);
+  assert.deepEqual(await approveRecipeLineup(databaseOf(db), input), applied);
   assert.equal((await inspectStagedRecipeReview(databaseOf(db), input)).status, "approved");
   assert.deepEqual(await roster(), afterRollback);
   assert.deepEqual(await events(), recorded);
@@ -2858,14 +2887,23 @@ test("a program continues the source order that a declarative predecessor publis
   const review = async () => {
     const claim = await fixture.claim();
     assert(claim);
-    const staged = await runClaimedRecipe(db, claim, run, () => async () => htmlResponse(body));
+    const staged = await runClaimedRecipe(
+      databaseOf(db),
+      claim,
+      run,
+      () => async () => htmlResponse(body),
+    );
     assert(staged.status === "staged");
-    await executeDueRecipe(db, claim, run, () => assert.fail("a sealed run is not fetched again"));
+    await executeDueRecipe(databaseOf(db), claim, run, () =>
+      assert.fail("a sealed run is not fetched again"),
+    );
     const { candidateId, captureId } = staged;
     const { manifestSha256 } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
       where: { id: captureId },
     });
-    const [identity] = await inspectRecipeLineupIdentities(db, scope.actorId, [added.id]);
+    const [identity] = await inspectRecipeLineupIdentities(databaseOf(db), scope.actorId, [
+      added.id,
+    ]);
     const artists = [
       { artistId: added.id, billingText: added.name, identitySha256: identity.identitySha256 },
       { artistId: first.id, billingText: first.name, identitySha256: null },
@@ -2873,7 +2911,7 @@ test("a program continues the source order that a declarative predecessor publis
     const intent = { candidateId, captureId, manifestSha256, artists };
     return {
       intent,
-      decision: await approveRecipeLineup(db, { ...intent, actorId: scope.actorId }),
+      decision: await approveRecipeLineup(databaseOf(db), { ...intent, actorId: scope.actorId }),
     };
   };
   const published = await review();
@@ -2985,11 +3023,16 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
     const claim = await claimNextDueSource(databaseOf(db), options());
     assert(claim?.kind === "recipe");
     assert.deepEqual(
-      await executeDueRecipe(db, claim, { trigger: "SCHEDULE", sourceCommit: "fixture" }, () => {
-        return async () => {
-          assert.fail("busy origin cannot acquire a document");
-        };
-      }),
+      await executeDueRecipe(
+        databaseOf(db),
+        claim,
+        { trigger: "SCHEDULE", sourceCommit: "fixture" },
+        () => {
+          return async () => {
+            assert.fail("busy origin cannot acquire a document");
+          };
+        },
+      ),
       { status: "deferred", reason: "originBusy" },
     );
     assert((await dbClock()).nextRunAt! > new Date());
@@ -3055,7 +3098,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   const seen: string[] = [];
   assert.deepEqual(
     await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "fixture" },
       () => async (url) => {
@@ -3106,7 +3149,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
     assert(retry?.kind === "recipe");
     assert.deepEqual(
       await executeDueRecipe(
-        db,
+        databaseOf(db),
         retry,
         { trigger: "SCHEDULE", sourceCommit: "fixture" },
         () => async () => response(),

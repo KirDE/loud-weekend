@@ -258,15 +258,20 @@ async function fixture(
     physicalUrl = fetchUrl,
   ) {
     lease ??= await claim();
-    const result = await executeDueRecipe(db, lease, trigger, () => async (target, options) => {
-      assert.equal(target, physicalUrl);
-      assert.equal(options?.redirect, "manual");
-      return Object.defineProperty(
-        new Response(body, { status, headers: { "content-type": "text/html" } }),
-        "url",
-        { value: physicalUrl },
-      );
-    });
+    const result = await executeDueRecipe(
+      databaseOf(db),
+      lease,
+      trigger,
+      () => async (target, options) => {
+        assert.equal(target, physicalUrl);
+        assert.equal(options?.redirect, "manual");
+        return Object.defineProperty(
+          new Response(body, { status, headers: { "content-type": "text/html" } }),
+          "url",
+          { value: physicalUrl },
+        );
+      },
+    );
     const capture = await db.importerRecipeCaptureRun.findUnique({
       where: { pinId: lease.pin.attemptId },
       include: {
@@ -349,13 +354,13 @@ test("early archive observation preserves the normal slot and replays its exact 
   const event = programCandidateReviewEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), warning)).event,
   );
-  const ready = await reviewProgramCandidateHold(db, {
+  const ready = await reviewProgramCandidateHold(databaseOf(db), {
     operation: "inspectProgramCandidateEvent",
     actorId: OPERATOR_ID,
     event,
   });
   assert(ready.status === "ready");
-  const held = await reviewProgramCandidateHold(db, {
+  const held = await reviewProgramCandidateHold(databaseOf(db), {
     operation: "holdProgramCandidateEvent",
     actorId: OPERATOR_ID,
     event,
@@ -447,7 +452,7 @@ test("archive-only scope requires exact manual authority and unchanged source id
   assert.equal((await f.active())?.revision, 1);
   let fetched = false;
   await assert.rejects(() =>
-    executeDueRecipe(db, stale, trigger, () => async () => {
+    executeDueRecipe(databaseOf(db), stale, trigger, () => async () => {
       fetched = true;
       throw new Error("A stale worker must be fenced before acquiring a capture");
     }),
@@ -501,7 +506,7 @@ test("quiet archive and ambiguous warning reuse native cadence, exact holds and 
     event,
     operation: "inspectProgramCandidateEvent",
   } as const;
-  const receipt = await reviewProgramCandidateHold(db, inspect);
+  const receipt = await reviewProgramCandidateHold(databaseOf(db), inspect);
   assert.equal(receipt.status, "ready");
   assert(receipt.status === "ready");
   const hold = {
@@ -510,16 +515,16 @@ test("quiet archive and ambiguous warning reuse native cadence, exact holds and 
     decisionSha256: receipt.decisionSha256,
   } as const;
   assert.deepEqual(
-    await reviewProgramCandidateHold(db, { ...hold, decisionSha256: "f".repeat(64) }),
+    await reviewProgramCandidateHold(databaseOf(db), { ...hold, decisionSha256: "f".repeat(64) }),
     {
       status: "blocked",
       reason: "intentMismatch",
     },
   );
-  const terminal = await reviewProgramCandidateHold(db, hold);
+  const terminal = await reviewProgramCandidateHold(databaseOf(db), hold);
   assert.equal(terminal.status, "held");
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: event.captureId } });
-  assert.deepEqual(await reviewProgramCandidateHold(db, hold), terminal);
+  assert.deepEqual(await reviewProgramCandidateHold(databaseOf(db), hold), terminal);
   assert.equal((await f.observe(uncertain)).event, null);
   assert.deepEqual((await f.observe(quiet)).result, { status: "unchanged" });
   const reopened = await f.observe(uncertain);
@@ -559,11 +564,11 @@ test("a hold retries PostgreSQL aborts within a bound and stores one audit recei
     event,
     operation: "inspectProgramCandidateEvent",
   } as const;
-  const proof = await reviewProgramCandidateHold(db, inspect);
+  const proof = await reviewProgramCandidateHold(databaseOf(db), inspect);
   assert(proof.status === "ready");
   const { decisionSha256 } = proof;
   const hold = () =>
-    reviewProgramCandidateHold(db, {
+    reviewProgramCandidateHold(databaseOf(db), {
       ...inspect,
       operation: "holdProgramCandidateEvent",
       decisionSha256,
@@ -614,7 +619,7 @@ test("a hold retries PostgreSQL aborts within a bound and stores one audit recei
   await assert.rejects(hold(), /fixture hold audit failure/);
   assert.equal(await attempts(), 1);
   await inject(8, "40001");
-  await assert.rejects(hold(), /write conflict or a deadlock/);
+  await assert.rejects(hold(), { sqlState: "40001" });
   assert.equal(await attempts(), 3);
   assert.equal(await audits(), 0);
   await inject(2, "40P01");

@@ -262,7 +262,7 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
     assert(lease);
     const requests: string[] = [];
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => async (target, options) => {
@@ -301,7 +301,7 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
       manifestSha256: probe.run.manifestSha256,
       actorId: admin.id,
     };
-    const plan = await inspectDateIntervalReview(db, key);
+    const plan = await inspectDateIntervalReview(databaseOf(db), key);
     assert(plan.status === "ready", JSON.stringify(plan));
     const command = {
       candidateId: candidate.id,
@@ -381,15 +381,18 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
     "pendingMatch",
   );
   assert.deepEqual(
-    await approveDateIntervalReview(db, { ...staged.command, confirmDateCorrection: false }),
+    await approveDateIntervalReview(databaseOf(db), {
+      ...staged.command,
+      confirmDateCorrection: false,
+    }),
     { status: "blocked", reason: "dateCorrectionConfirmationRequired" },
   );
   await assert.rejects(
-    approveDateIntervalReview(db, { ...staged.command, actorId: f.editor.id }),
+    approveDateIntervalReview(databaseOf(db), { ...staged.command, actorId: f.editor.id }),
     /administrator/,
   );
   assert.deepEqual(
-    await approveDateIntervalReview(db, {
+    await approveDateIntervalReview(databaseOf(db), {
       ...staged.command,
       intent: { ...staged.command.intent, decisionSha256: "0".repeat(64) },
     }),
@@ -405,13 +408,13 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
       note: "A newer official observation",
     },
   });
-  assert.deepEqual(await approveDateIntervalReview(db, staged.command), {
+  assert.deepEqual(await approveDateIntervalReview(databaseOf(db), staged.command), {
     status: "blocked",
     reason: "dateFreshnessStale",
   });
   await db.editionProvenance.delete({ where: { id: newer.id } });
 
-  const terminal = await approveDateIntervalReview(db, staged.command);
+  const terminal = await approveDateIntervalReview(databaseOf(db), staged.command);
   assert(terminal.status === "approved" && terminal.publicationId, JSON.stringify(terminal));
   assert.deepEqual(
     await sourceCheckedAt(db, f.edition.id),
@@ -447,8 +450,8 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
 
   assert.deepEqual(await dropCaptureBodies(db, staged.run.id), { count: 2 });
   await f.approveScope(["startDate", "endDate", "lineup"]);
-  assert.deepEqual(await approveDateIntervalReview(db, staged.command), terminal);
-  assert.equal((await inspectDateIntervalReview(db, staged.key)).status, "approved");
+  assert.deepEqual(await approveDateIntervalReview(databaseOf(db), staged.command), terminal);
+  assert.equal((await inspectDateIntervalReview(databaseOf(db), staged.key)).status, "approved");
   assert.equal((await inspectStagedRecipeReview(databaseOf(db), staged.key)).status, "approved");
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 1);
 });
@@ -517,7 +520,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     obsolete: false,
   });
   const key = { ...staged.key, actorId: OPERATOR_ID };
-  assert.deepEqual(await inspectDateIntervalReview(db, staged.key, event), {
+  assert.deepEqual(await inspectDateIntervalReview(databaseOf(db), staged.key, event), {
     status: "blocked",
     reason: "eventMismatch",
   });
@@ -526,7 +529,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     ready: false,
     obsolete: true,
   });
-  assert.deepEqual(await inspectDateIntervalReview(db, key, foreign), {
+  assert.deepEqual(await inspectDateIntervalReview(databaseOf(db), key, foreign), {
     status: "blocked",
     reason: "eventMismatch",
   });
@@ -540,9 +543,12 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
       ready: false,
       obsolete: true,
     });
-    assert.equal((await inspectDateIntervalReview(db, key, tampered)).status, "blocked");
+    assert.equal(
+      (await inspectDateIntervalReview(databaseOf(db), key, tampered)).status,
+      "blocked",
+    );
   }
-  const plan = await inspectDateIntervalReview(db, key, event);
+  const plan = await inspectDateIntervalReview(databaseOf(db), key, event);
   assert(plan.status === "ready" && "witnesses" in plan && plan.witnesses);
   assert.deepEqual(
     plan.witnesses.map(({ scope, statement }) => [scope?.selector, statement]),
@@ -556,14 +562,14 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   assert.deepEqual(await f.baseline(), baseline);
   const command = { ...key, event, intent: plan.intent, confirmDateCorrection: true };
   assert.deepEqual(
-    await approveDateIntervalReview(db, { ...command, confirmDateCorrection: false }),
+    await approveDateIntervalReview(databaseOf(db), { ...command, confirmDateCorrection: false }),
     {
       status: "blocked",
       reason: "dateCorrectionConfirmationRequired",
     },
   );
   assert.deepEqual(
-    await approveDateIntervalReview(db, {
+    await approveDateIntervalReview(databaseOf(db), {
       ...command,
       intent: { ...command.intent, decisionSha256: "0".repeat(64) },
     }),
@@ -627,7 +633,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     await db.operationalState.count({ where: { key: "import-dispatch-" + event.eventId } }),
     1,
   );
-  const approved = await approveDateIntervalReview(db, command);
+  const approved = await approveDateIntervalReview(databaseOf(db), command);
   assert(approved.status === "approved" && approved.publicationId);
   assert("decisionSource" in approved && approved.decisionSource === "dateEvent");
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
@@ -649,16 +655,19 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     target: null,
     reason: "Exercise the exact date receipt after rollback",
   });
-  const retained = await inspectDateIntervalReview(db, key, event);
+  const retained = await inspectDateIntervalReview(databaseOf(db), key, event);
   assert(retained.status === "approved" && "decisionSource" in retained);
   assert.equal(retained.decisionSource, "dateEvent");
   assert.equal(retained.auditId, approved.auditId);
   assert.equal(retained.publicationId, approved.publicationId);
-  assert.deepEqual(await approveDateIntervalReview(db, command), approved);
-  assert.deepEqual(await approveDateIntervalReview(db, { ...command, event: foreign }), {
-    status: "blocked",
-    reason: "eventMismatch",
-  });
+  assert.deepEqual(await approveDateIntervalReview(databaseOf(db), command), approved);
+  assert.deepEqual(
+    await approveDateIntervalReview(databaseOf(db), { ...command, event: foreign }),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 1);
 });
 
@@ -672,7 +681,10 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
     const f = await fixture(t);
     const corrected = control === "corrected" ? await f.stage() : null;
     if (corrected)
-      assert.equal((await approveDateIntervalReview(db, corrected.command)).status, "approved");
+      assert.equal(
+        (await approveDateIntervalReview(databaseOf(db), corrected.command)).status,
+        "approved",
+      );
     const healthy = corrected ?? (control === "unchanged" ? await f.observe(f.html(dates)) : null);
     const before = await f.baseline();
     const interval = corrected ? changed : dates;
@@ -688,7 +700,7 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
       event,
     };
     if (corrected) {
-      const approval = await inspectDateIntervalReview(db, corrected.key);
+      const approval = await inspectDateIntervalReview(databaseOf(db), corrected.key);
       assert(approval.status === "approved");
       const where = { id: f.source.id };
       const wrongTime = new Date(Date.parse(approval.completedAt) + 1).toISOString();
@@ -712,7 +724,7 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
     assert.equal(inspected.healthy.text, f.html(interval));
     if (corrected) {
       const completedAt = corrected.state.lastSuccessAt?.toISOString();
-      const terminal = await inspectDateIntervalReview(db, corrected.key);
+      const terminal = await inspectDateIntervalReview(databaseOf(db), corrected.key);
       assert(terminal.status === "approved" && completedAt);
       assert.equal(terminal.completedAt, completedAt);
       assert(terminal.reviewedAt >= completedAt);
@@ -810,11 +822,11 @@ test("a completed date candidate loses authority after a new wider source scope 
     ready: false,
     obsolete: true,
   });
-  assert.deepEqual(await inspectDateIntervalReview(db, staged.key), {
+  assert.deepEqual(await inspectDateIntervalReview(databaseOf(db), staged.key), {
     status: "blocked",
     reason: "dateSourceScopeIncomplete",
   });
-  assert.deepEqual(await approveDateIntervalReview(db, staged.command), {
+  assert.deepEqual(await approveDateIntervalReview(databaseOf(db), staged.command), {
     status: "blocked",
     reason: "dateSourceScopeIncomplete",
   });

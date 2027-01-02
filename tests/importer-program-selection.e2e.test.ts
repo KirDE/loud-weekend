@@ -482,7 +482,7 @@ test("the ordinary program attempt can publish and replay its exact lineup event
   assert(claim?.kind === "recipe" && claim.lease.id === f.source.id && claim.pin.program);
   const requests: string[] = [];
   const result = await executeDueRecipe(
-    db,
+    databaseOf(db),
     claim,
     { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
     () => async (url, options) => {
@@ -499,7 +499,7 @@ test("the ordinary program attempt can publish and replay its exact lineup event
   const event = lineupReviewEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), outbox)).event,
   );
-  const inspected = await reviewRecipeLineupEvent(db, {
+  const inspected = await reviewRecipeLineupEvent(databaseOf(db), {
     actorId: OPERATOR_ID,
     operation: "inspectLineupEvent",
     event,
@@ -512,9 +512,9 @@ test("the ordinary program attempt can publish and replay its exact lineup event
     event,
     proofSha256: inspected.proof.proofSha256,
   };
-  const approved = await reviewRecipeLineupEvent(db, command);
+  const approved = await reviewRecipeLineupEvent(databaseOf(db), command);
   assert(approved.status === "approved" && approved.publicationId);
-  assert.deepEqual(await reviewRecipeLineupEvent(db, command), approved);
+  assert.deepEqual(await reviewRecipeLineupEvent(databaseOf(db), command), approved);
   const lineup = await db.lineupEntry.findMany({
     where: { editionId: f.edition.id },
     orderBy: { position: "asc" },
@@ -560,7 +560,7 @@ test("only a current sealed native parser failure emits its exact repair event",
         : new Response(body, { headers: { "content-type": "text/html" } });
     assert.deepEqual(
       await executeDueRecipe(
-        db,
+        databaseOf(db),
         claim,
         { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
         () => async (url) => Object.defineProperty(response, "url", { value: url }),
@@ -862,7 +862,7 @@ async function observeProgram(f: Awaited<ReturnType<typeof fixture>>, body: stri
   });
   assert(claim);
   return executeDueRecipe(
-    db,
+    databaseOf(db),
     claim,
     { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
     () => async (url, options) => {
@@ -1300,7 +1300,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     });
     assert(claim);
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => async (target, options) => {
@@ -1327,7 +1327,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     const event = lineupReviewEvent.parse(
       (await prepareRecipeImportEvent(databaseOf(db), attempt.event)).event,
     );
-    const approval = await reviewRecipeLineupEvent(db, {
+    const approval = await reviewRecipeLineupEvent(databaseOf(db), {
       actorId: OPERATOR_ID,
       operation: "inspectLineupEvent",
       event,
@@ -1345,7 +1345,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
       event,
       proofSha256: approval.proof.proofSha256,
     };
-    const receipt = await reviewRecipeLineupEvent(db, command);
+    const receipt = await reviewRecipeLineupEvent(databaseOf(db), command);
     assert.equal(receipt.status, "approved");
     return { command, receipt };
   };
@@ -1372,7 +1372,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   });
   assert.deepEqual(publication.fields, ["lineup"]);
   assert(publication.playlistRefresh && publication.notificationOutbox.length > 0);
-  assert.deepEqual(await reviewRecipeLineupEvent(db, applied.command), applied.receipt);
+  assert.deepEqual(await reviewRecipeLineupEvent(databaseOf(db), applied.command), applied.receipt);
 
   const failed = await run(newerMarkup);
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
@@ -1416,7 +1416,10 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   assert.deepEqual(await baseline(), preserved);
 
   assert.deepEqual(await dropCaptureBodies(db, recovered.captured.id), { count: 2 });
-  assert.deepEqual(await reviewRecipeLineupEvent(db, quietRetry.command), quietRetry.receipt);
+  assert.deepEqual(
+    await reviewRecipeLineupEvent(databaseOf(db), quietRetry.command),
+    quietRetry.receipt,
+  );
   const competingDates = announced
     .replaceAll("20 ● 21 ● 22 August", "21 ● 22 ● 23 August")
     .replaceAll("</h5>", "</h5><h6><span>20 ● 21 ● 22 August</span></h6>");

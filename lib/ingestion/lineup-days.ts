@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { artistAliasIndex } from "../catalog/artist-aliases.ts";
 import { artistOrthographyKey } from "../catalog/artist-orthography.ts";
@@ -22,8 +21,7 @@ import {
 import { programCaptureInput } from "./recipes/program-captures.ts";
 import { lockRecipeReviewAdministrator } from "./recipes/review-preflight.ts";
 import type { RecipeBinding } from "./recipes/schema.ts";
-import { databaseOf } from "../database.ts";
-import { within } from "../transaction-bridge.ts";
+import type { Database, DatabaseReader } from "../database.ts";
 
 /** What both programs return. The page is one of the captured documents. */
 const programResult = z.strictObject({
@@ -180,12 +178,12 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
  * compares them.
  */
 async function checkDays(
-  db: PrismaClient,
+  database: Database,
   key: { sourceId: string; captureId: string },
   code: Code,
   revision: number | null,
 ) {
-  const captured = await databaseOf(db).transaction(
+  const captured = await database.transaction(
     (tx) =>
       readProgramCaptureEvidence(
         tx,
@@ -196,28 +194,28 @@ async function checkDays(
   );
   if (captured.status !== "verified")
     return { status: "failed" as const, reason: "the captured pages are not available" };
-  const { binding } = await loadStoredRecipeDraft(databaseOf(db), {
+  const { binding } = await loadStoredRecipeDraft(database, {
     sourceId: key.sourceId,
     revision: captured.attempt.revision,
   });
   const input = programCaptureInput(binding, captured.captures, captured.chainProof);
   const reading = await readDays(code, binding, input);
   if ("status" in reading) return reading;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
       if (revision !== null) {
         // It has to be the first statement: only LOCK TABLE waits before the transaction gets its view of the data.
-        await tx.$executeRaw`LOCK TABLE "LineupDayRecipe" IN SHARE MODE`;
+        const lock = tx.raw.sql`LOCK TABLE "LineupDayRecipe" IN SHARE MODE`;
+        await tx.execute(lock.affectedCount().build());
         if ((await newest(tx, key.sourceId))?.revision !== revision)
           return { status: "held" as const, reason: "another revision is stored now" };
       }
-      const reader = await within(tx);
-      const edition = await lockLineupDayEdition(reader, captured.attempt.editionId);
+      const edition = await lockLineupDayEdition(tx, captured.attempt.editionId);
       const plan = planDays(edition, reading, binding.origin + binding.entryPath);
       if (plan.status !== "ready") return plan;
       const { page, startDate, endDate, entries, unknown, withoutDay } = plan;
       const changed = await writeLineupDays(
-        reader,
+        tx,
         {
           edition,
           startDate,
@@ -255,37 +253,43 @@ async function checkDays(
 type Check = Awaited<ReturnType<typeof checkDays>>;
 
 const recordCheck = (
-  db: Pick<Prisma.TransactionClient, "lineupDayRecipe">,
+  { orm }: DatabaseReader,
   key: { sourceId: string; revision: number },
   captureId: string,
   check: Check | Unread,
 ) => {
   const { status: outcome, ...detail } = check;
   if ("entries" in detail) delete (detail as { entries?: unknown }).entries;
-  return db.lineupDayRecipe.update({
-    where: { sourceId_revision: key },
-    data: { checkedAt: new Date(), captureId, outcome, detail },
+  return orm.public.LineupDayRecipe.where(key).updateFirst({
+    checkedAt: new Date(),
+    captureId,
+    outcome,
+    detail,
   });
 };
 
-const newest = (db: Pick<Prisma.TransactionClient, "lineupDayRecipe">, id: string) =>
-  db.lineupDayRecipe.findFirst({ where: { sourceId: id }, orderBy: { revision: "desc" } });
+const newest = ({ orm }: DatabaseReader, id: string) =>
+  orm.public.LineupDayRecipe.where({ sourceId: id })
+    .orderBy((row) => row.revision.desc())
+    .first();
 
 /** After a source check: read the days from the pages of that check. It never fails the check itself. */
 export async function refreshLineupDays(
-  db: PrismaClient,
+  database: Database,
   { sourceId, attemptId }: { sourceId: string; attemptId: string },
 ) {
-  const recipe = await newest(db, sourceId);
+  const recipe = await newest(database, sourceId);
   if (!recipe?.program || !recipe.verification) return;
   const { program, verification, revision } = recipe;
-  const capture = await db.importerRecipeCaptureRun.findUnique({
-    where: { pinId: attemptId, sourceId },
-    select: { id: true },
-  });
+  const capture = await database.orm.public.ImporterRecipeCaptureRun.where({
+    pinId: attemptId,
+    sourceId,
+  })
+    .select("id")
+    .first();
   if (!capture) return;
   const check = await checkDays(
-    db,
+    database,
     { sourceId, captureId: capture.id },
     { program, verification },
     revision,
@@ -293,97 +297,96 @@ export async function refreshLineupDays(
     console.error("lineup_days_failed", error instanceof Error ? error.name : "unknown");
     return { status: "failed", reason: "the check ended with an error" };
   });
-  await recordCheck(db, { sourceId, revision }, capture.id, check);
+  await recordCheck(database, { sourceId, revision }, capture.id, check);
 }
 
-async function newestCapture(db: PrismaClient, id: string) {
-  const capture = await db.importerRecipeCaptureRun.findFirst({
-    where: {
-      sourceId: id,
-      recordedBy: RECIPE_WORKER_LABEL,
-      expiresAt: { gt: new Date() },
-      bodies: { some: {} },
-    },
-    orderBy: { recordedAt: "desc" },
-    select: { id: true },
-  });
+async function newestCapture(database: Database, id: string) {
+  const capture = await database.orm.public.ImporterRecipeCaptureRun.where({
+    sourceId: id,
+    recordedBy: RECIPE_WORKER_LABEL,
+  })
+    .where((run) => run.expiresAt.gt(new Date()))
+    .where((run) => run.bodies.some())
+    .orderBy((run) => run.recordedAt.desc())
+    .select("id")
+    .first();
   if (!capture) throw new RecipeNotApplicableError("The source has no captured pages. Recheck it");
   return capture.id;
 }
 
 /** The state of one source with its code, or a list of all sources without it. */
 export async function inspectLineupDays(
-  db: PrismaClient,
+  database: Database,
   { sourceId }: z.infer<typeof inspectLineupDaysInput>,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(databaseOf(db), actorId);
-  if (sourceId) return { recipe: await newest(db, sourceId) };
-  const recipes = await db.lineupDayRecipe.findMany({
-    distinct: ["sourceId"],
-    orderBy: [{ sourceId: "asc" }, { revision: "desc" }],
-    omit: { verification: true, captureId: true },
-    include: { source: { select: { festivalSlug: true, editionYear: true } } },
-  });
+  await requireRecipeAdministrator(database, actorId);
+  if (sourceId) return { recipe: await newest(database, sourceId) };
+  const recipes = await database.orm.public.LineupDayRecipe.orderBy([
+    (row) => row.sourceId.asc(),
+    (row) => row.revision.desc(),
+  ])
+    .distinctOn("sourceId")
+    .include("source", (source) => source.select("festivalSlug", "editionYear"))
+    .all();
   return {
-    recipes: recipes.map(({ program, ...recipe }) => ({ ...recipe, enabled: program !== null })),
+    recipes: recipes.map(({ program, verification: _code, captureId: _capture, ...recipe }) => ({
+      ...recipe,
+      enabled: program !== null,
+    })),
   };
 }
 
 /** Runs new code on the newest captured pages. It changes nothing. */
 export async function previewLineupDays(
-  db: PrismaClient,
+  database: Database,
   { sourceId, program, verification }: z.infer<typeof previewLineupDaysInput>,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(databaseOf(db), actorId);
-  const captureId = await newestCapture(db, sourceId);
-  return checkDays(db, { sourceId, captureId }, { program, verification }, null);
+  await requireRecipeAdministrator(database, actorId);
+  const captureId = await newestCapture(database, sourceId);
+  return checkDays(database, { sourceId, captureId }, { program, verification }, null);
 }
 
 /** Stores new code after it has read the newest captured pages, and publishes what it found. */
 export async function storeLineupDays(
-  db: PrismaClient,
+  database: Database,
   { sourceId, expectedRevision, code, reason }: z.infer<typeof storeLineupDaysInput>,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(databaseOf(db), actorId);
-  const captureId = code && (await newestCapture(db, sourceId));
+  await requireRecipeAdministrator(database, actorId);
+  const captureId = code && (await newestCapture(database, sourceId));
   const key = captureId ? { sourceId, captureId } : null;
   if (code && key) {
-    const preview = await checkDays(db, key, code, null);
+    const preview = await checkDays(database, key, code, null);
     if (preview.status === "failed" || preview.status === "held") return preview;
   }
   const revision = expectedRevision + 1;
-  await db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(await within(tx), actorId);
-    await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id = ${sourceId} FOR UPDATE`;
-    if (!(await tx.festivalSource.count({ where: { id: sourceId } })))
+  await database.transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    const { AdminAuditEntry, FestivalSource, LineupDayRecipe } = tx.orm.public;
+    if (!(await FestivalSource.where({ id: sourceId }).select("id").forUpdate().first()))
       throw new RecipeNotApplicableError("No source has this ID");
     if (((await newest(tx, sourceId))?.revision ?? 0) !== expectedRevision)
       throw new RecipeSelectionConflictError("Another revision is stored now");
-    await tx.lineupDayRecipe.create({
-      data: { sourceId, revision, ...code, reason, createdById: actorId },
-    });
-    await tx.adminAuditEntry.create({
-      data: {
-        actorId,
-        actorLabel: "administrator",
-        action: "importer.lineup-days.stored",
-        resourceKey: sourceId,
-        metadata: {
-          revision,
-          reason,
-          ...(code && {
-            programSha256: sha256Text(code.program),
-            verificationSha256: sha256Text(code.verification),
-          }),
-        },
+    await LineupDayRecipe.create({ sourceId, revision, ...code, reason, createdById: actorId });
+    await AdminAuditEntry.create({
+      actorId,
+      actorLabel: "administrator",
+      action: "importer.lineup-days.stored",
+      resourceKey: sourceId,
+      metadata: {
+        revision,
+        reason,
+        ...(code && {
+          programSha256: sha256Text(code.program),
+          verificationSha256: sha256Text(code.verification),
+        }),
       },
     });
   });
   if (!code || !key) return { status: "off" as const, revision };
-  const check = await checkDays(db, key, code, revision);
-  await recordCheck(db, { sourceId, revision }, key.captureId, check);
+  const check = await checkDays(database, key, code, revision);
+  await recordCheck(database, { sourceId, revision }, key.captureId, check);
   return { ...check, revision };
 }

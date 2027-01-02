@@ -1,4 +1,3 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
 import {
   completeRecipeSourceLease,
   releaseOwnedSourceLease,
@@ -19,8 +18,8 @@ import { createNativeRecipeRequest } from "./native-transport.ts";
 import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
-import { databaseOf } from "../../database.ts";
-import { within } from "../../transaction-bridge.ts";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { Database, DatabaseReader } from "../../database.ts";
 
 // Storage pressure can last until expiry. Avoid reacquiring large inputs on every scheduler tick.
 const CAPTURE_QUOTA_RETRY_MS = 60 * 60_000;
@@ -35,19 +34,17 @@ type RunInput = Parameters<typeof runClaimedRecipe>[2];
 
 /** Keep why a run failed, in the transaction that completes its lease. */
 const recordCollectionFailure = (
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { sourceId, attemptId, generation, revision }: Claim["pin"],
   createdAt: Date,
-  cause: Prisma.InputJsonObject,
+  cause: Record<string, JsonValue>,
 ) =>
-  tx.adminAuditEntry.create({
-    data: {
-      actorLabel: RECIPE_WORKER_LABEL,
-      action: collectionFailureAction,
-      resourceKey: sourceId,
-      createdAt,
-      metadata: { attemptPinId: attemptId, generation, revision, ...cause },
-    },
+  tx.orm.public.AdminAuditEntry.create({
+    actorLabel: RECIPE_WORKER_LABEL,
+    action: collectionFailureAction,
+    resourceKey: sourceId,
+    createdAt,
+    metadata: { attemptPinId: attemptId, generation, revision, ...cause },
   });
 
 /** Only the type and code: a message can quote an address or page text. */
@@ -59,35 +56,37 @@ function errorCause(error: unknown) {
 
 /** Run one already-claimed recipe and record what the live run used. */
 export async function executeDueRecipe(
-  db: PrismaClient,
+  database: Database,
   claim: Claim,
   input: RunInput,
   requestForBinding: RecipeTransport = createNativeRecipeRequest,
 ) {
   const meter = meterAttempt(requestForBinding);
   try {
-    const result = await dispatchDueRecipe(db, claim, input, meter);
+    const result = await dispatchDueRecipe(database, claim, input, meter);
     meter.outcome = result.status;
     if ("reason" in result) meter.reason ??= result.reason;
     if (result.status !== "failed" && result.status !== "deferred")
       // The check is complete by now. A problem with the days must not turn it into a failed one.
-      await refreshLineupDays(db, claim.pin).catch(() => console.error("lineup_days_not_recorded"));
+      await refreshLineupDays(database, claim.pin).catch(() =>
+        console.error("lineup_days_not_recorded"),
+      );
     return result;
   } finally {
-    await recordAttemptCost(databaseOf(db), claim.pin.attemptId, meter);
+    await recordAttemptCost(database, claim.pin.attemptId, meter);
   }
 }
 
 /** Acknowledge only the original fenced lease of the claim. */
 async function dispatchDueRecipe(
-  db: PrismaClient,
+  database: Database,
   claim: Claim,
   input: RunInput,
   meter: AttemptMeter,
 ) {
   const { lease, pin, earlyRequestId, adminRefresh } = claim;
   try {
-    const result = await runClaimedRecipe(db, claim, input, meter.requestForBinding).catch(
+    const result = await runClaimedRecipe(database, claim, input, meter.requestForBinding).catch(
       (error: unknown) => {
         // The host parser cannot process this page. The engine reports its limits as RangeError.
         if (error instanceof RangeError)
@@ -108,7 +107,7 @@ async function dispatchDueRecipe(
         ? { status: "published" as const, publicationId: result.publicationId }
         : { status: "unchanged" as const };
     if (result.status === "staged") {
-      const completed = await completeStagedRecipeReview(db, {
+      const completed = await completeStagedRecipeReview(database, {
         captureId: result.captureId,
         candidateId: result.candidateId,
         worker: { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt },
@@ -135,18 +134,18 @@ async function dispatchDueRecipe(
       );
       const completion = { ...lease, now, outcome: "deferred" as const, retryAt };
       const acknowledged = earlyRequestId
-        ? await databaseOf(db).transaction((tx) =>
+        ? await database.transaction((tx) =>
             completeEarlyObservation(tx, earlyRequestId, completion, pin, {
               reason: denial.reason,
             }),
           )
         : adminRefresh || denial.reason === "captureQuota"
-          ? await databaseOf(db).transaction(async (tx) => {
+          ? await database.transaction(async (tx) => {
               if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
               await recordEarlyObservationPause(tx, pin.sourceId, retryAt.toISOString());
               return true;
             })
-          : await completeRecipeSourceLease(databaseOf(db), completion, pin);
+          : await completeRecipeSourceLease(database, completion, pin);
       if (!acknowledged) throw new Error("Recipe deferral lost its lease");
       return { status: "deferred" as const, reason: denial.reason };
     }
@@ -165,28 +164,28 @@ async function dispatchDueRecipe(
     const dateMismatch =
       result.status === "blocked" && result.reason === "recipeEditionDatesMismatch";
     const reason = dateMismatch ? result.reason : outcome;
-    const acknowledgeFailure = async (tx: Prisma.TransactionClient) => {
+    const acknowledgeFailure = async (tx: DatabaseReader) => {
       const completion: SourceLeaseCompletion = { ...lease, now, outcome };
       const acknowledged = earlyRequestId
-        ? await completeEarlyObservation(await within(tx), earlyRequestId, completion, pin, {
+        ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, {
             reason,
           })
-        : await completeRecipeSourceLease(await within(tx), completion, pin);
+        : await completeRecipeSourceLease(tx, completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
-    const acknowledgeWithCause = async (tx: Prisma.TransactionClient) => {
+    const acknowledgeWithCause = async (tx: DatabaseReader) => {
       await acknowledgeFailure(tx);
       await recordCollectionFailure(tx, pin, now, {
         outcome,
         ...(result.status === "blocked" && { reason: result.reason }),
-        failures: "failures" in result ? result.failures : [],
+        failures: ("failures" in result && result.failures) || [],
       });
     };
-    if (adminRefresh) await db.$transaction(acknowledgeWithCause);
+    if (adminRefresh) await database.transaction(acknowledgeWithCause);
     else if (result.status === "noCapture" && "archiveWatchFailure" in result) {
-      await db.$transaction(async (tx) => {
+      await database.transaction(async (tx) => {
         await acknowledgeFailure(tx);
-        await recordFailedArchiveCheck(await within(tx), {
+        await recordFailedArchiveCheck(tx, {
           ...input,
           sourceId: pin.sourceId,
           attemptPinId: pin.attemptId,
@@ -199,25 +198,22 @@ async function dispatchDueRecipe(
       });
     } else if ("programFailure" in result && result.programFailure) {
       const failure = result.programFailure;
-      await db.$transaction(async (tx) => {
+      await database.transaction(async (tx) => {
         await acknowledgeFailure(tx);
-        const audit = await tx.adminAuditEntry.create({
-          data: {
-            actorLabel: RECIPE_WORKER_LABEL,
-            action: nativeProgramFailureAction,
-            resourceKey: pin.sourceId,
-            createdAt: now,
-            metadata: {
-              attemptPinId: pin.attemptId,
-              generation: pin.generation,
-              revision: pin.revision,
-              ...failure,
-            },
+        const audit = await tx.orm.public.AdminAuditEntry.select("id").create({
+          actorLabel: RECIPE_WORKER_LABEL,
+          action: nativeProgramFailureAction,
+          resourceKey: pin.sourceId,
+          createdAt: now,
+          metadata: {
+            attemptPinId: pin.attemptId,
+            generation: pin.generation,
+            revision: pin.revision,
+            ...failure,
           },
-          select: { id: true },
         });
         await queueRecipeImportEvent(
-          await within(tx),
+          tx,
           {
             profile: "program-repair",
             notice: "parser_error",
@@ -229,10 +225,10 @@ async function dispatchDueRecipe(
         );
       });
     } else if (dateMismatch) {
-      await db.$transaction(async (tx) => {
+      await database.transaction(async (tx) => {
         await acknowledgeFailure(tx);
         await queueRecipeImportEvent(
-          await within(tx),
+          tx,
           {
             sourceId: pin.sourceId,
             attemptId: pin.attemptId,
@@ -245,15 +241,16 @@ async function dispatchDueRecipe(
     } else {
       // Moved, blocked and relinked pages leave no capture to repair. Keep the typed cause,
       // and report a failure that outlives the short retries.
-      await db.$transaction(async (tx) => {
+      await database.transaction(async (tx) => {
         await acknowledgeWithCause(tx);
-        const { consecutiveFailures } = await tx.festivalSource.findUniqueOrThrow({
-          where: { id: pin.sourceId },
-          select: { consecutiveFailures: true },
-        });
+        const { consecutiveFailures } = await tx.orm.public.FestivalSource.where({
+          id: pin.sourceId,
+        })
+          .select("consecutiveFailures")
+          .firstOrThrow();
         if (consecutiveFailures < FAILURE_NOTICE_AFTER) return;
         await queueRecipeImportEvent(
-          await within(tx),
+          tx,
           { sourceId: pin.sourceId, attemptId: pin.attemptId, notice: outcome },
           now,
         );
@@ -272,9 +269,9 @@ async function dispatchDueRecipe(
     const acknowledged =
       !earlyRequestId &&
       !adminRefresh &&
-      (await db
-        .$transaction(async (tx) => {
-          if (!(await completeRecipeSourceLease(await within(tx), completion, pin))) return false;
+      (await database
+        .transaction(async (tx) => {
+          if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
           if (outcome === "post_attempt_error")
             await recordCollectionFailure(tx, pin, now, { outcome, error: errorCause(error) });
           return true;
@@ -282,7 +279,7 @@ async function dispatchDueRecipe(
         .catch(() => false));
     // Otherwise release this owner only, without clearing a replacement or recording success.
     try {
-      if (!acknowledged) await releaseOwnedSourceLease(databaseOf(db), lease);
+      if (!acknowledged) await releaseOwnedSourceLease(database, lease);
     } catch {
       /* retain the dispatch error */
     }

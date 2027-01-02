@@ -141,7 +141,7 @@ async function fixture({ selected = false } = {}) {
     });
     assert(claim);
     const input = { trigger: "SCHEDULE" as const, sourceCommit: "1".repeat(40) };
-    const result = await executeDueRecipe(db, claim, input, () => request);
+    const result = await executeDueRecipe(databaseOf(db), claim, input, () => request);
     const cost = await db.recipeAttemptCost.findUnique({
       where: { attemptPinId: claim.pin.attemptId },
       select: { outcome: true, reason: true, requests: true, responseBytes: true },

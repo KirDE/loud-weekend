@@ -1,6 +1,6 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database } from "../../database.ts";
 import { publishAgentEditionFacts } from "../../catalog/publication.ts";
 import { jsonDigest } from "./json-digest.ts";
 import { fingerprint } from "../agent-contract.ts";
@@ -12,7 +12,6 @@ import {
   storedEditionFacts,
 } from "../edition-facts.ts";
 import type { FestivalCandidate } from "../types.ts";
-import { within } from "../../transaction-bridge.ts";
 import type { ProgramCandidateReviewEvent } from "./import-event.ts";
 import { approvalSource, lockProgramReviewEvent } from "./program-candidate-event.ts";
 import {
@@ -25,7 +24,7 @@ const unproven = { status: "blocked", reason: "candidateDecisionUnproven" } as c
 
 /** Recheck the sealed observation, staged projection and current guidance together before approval. */
 export async function reviewProgramFactsEvent(
-  db: PrismaClient,
+  database: Database,
   {
     actorId,
     event,
@@ -35,7 +34,7 @@ export async function reviewProgramFactsEvent(
   if (!isEditionFactDecision(event.decision))
     return { status: "blocked", reason: "eventMismatch" } as const;
   const { candidateId, captureId, manifestSha256 } = event;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
       const locked = await lockProgramReviewEvent(tx, actorId, event, decisionSha256);
       if (locked.status !== "locked") return locked;
@@ -55,36 +54,32 @@ export async function reviewProgramFactsEvent(
       )
         return unproven;
       const { kind, value: observation } = facts;
-      const pending = await tx.ingestionCandidate.findUniqueOrThrow({
-        where: { id: candidateId },
-        select: {
-          normalized: true,
-          warnings: true,
-          _count: { select: { diffs: true } },
-          evidence: {
-            select: {
-              field: true,
-              sourceUrl: true,
-              observedAt: true,
-              adapter: true,
-              excerpt: true,
-              contentHash: true,
-              observedValue: true,
-            },
-          },
-        },
-      });
+      const pending = await tx.orm.public.IngestionCandidate.where({ id: candidateId })
+        .select("normalized", "warnings")
+        .include("diffs", (diff) => diff.count())
+        .include("evidence", (row) =>
+          row.select(
+            "field",
+            "sourceUrl",
+            "observedAt",
+            "adapter",
+            "excerpt",
+            "contentHash",
+            "observedValue",
+          ),
+        )
+        .firstOrThrow();
       const [evidence] = candidate.evidence;
       if (
         !isDeepStrictEqual(pending.normalized, candidate) ||
-        pending._count.diffs ||
+        pending.diffs ||
         !isDeepStrictEqual(pending.warnings, []) ||
         !isDeepStrictEqual(pending.evidence, [
           { ...evidence, observedAt: new Date(candidate.fetchedAt), observedValue: observation },
         ])
       )
         return unproven;
-      const rows = await storedEditionFacts(await within(tx), candidate);
+      const rows = await storedEditionFacts(tx, candidate);
       if (rows.some((row) => row.checkedOn > observation.checkedOn)) return unproven;
       const documents = [
         {
@@ -128,14 +123,14 @@ export async function reviewProgramFactsEvent(
         };
       if (intent.decisionSha256 !== decisionSha256)
         return { status: "blocked", reason: "intentMismatch" } as const;
-      const publication = await publishAgentEditionFacts(await within(tx), {
+      const publication = await publishAgentEditionFacts(tx, {
         sourceId: recipeReviewPublicationKey(candidateId),
         ...facts,
         observedAt: candidate.fetchedAt,
         actorId,
         evidence: { intent, event, fingerprint: factsFingerprint, documents },
       });
-      const approval = await recordRecipeApproval(await within(tx), {
+      const approval = await recordRecipeApproval(tx, {
         actorId,
         candidateId,
         checkedAt,
@@ -152,7 +147,7 @@ export async function reviewProgramFactsEvent(
       return { ...approval, ...approvalSource };
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      isolationLevel: "Serializable",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );

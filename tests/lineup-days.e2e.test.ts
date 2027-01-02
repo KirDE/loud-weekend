@@ -163,7 +163,7 @@ async function fixture(t: TestContext) {
     });
     assert(claim);
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
       () => async () => new Response(page(days), { headers: { "content-type": "text/html" } }),
@@ -185,7 +185,7 @@ async function fixture(t: TestContext) {
     db.catalogPublication.count({ where: { festivalSlug: slug, fields: { has: "lineupDays" } } });
   const state = async () => {
     const { recipe: row } = await inspectLineupDays(
-      db,
+      databaseOf(db),
       { operation: "inspectLineupDays", sourceId },
       admin.id,
     );
@@ -197,7 +197,7 @@ async function fixture(t: TestContext) {
     actorId = admin.id,
   ) =>
     storeLineupDays(
-      db,
+      databaseOf(db),
       {
         operation: "storeLineupDays",
         sourceId,
@@ -261,7 +261,7 @@ test("a source check publishes the days that two programs read from its pages", 
   await assert.rejects(store(0, undefined, "no-admin"), RecipeAdministratorRequiredError);
 
   const preview = await previewLineupDays(
-    db,
+    databaseOf(db),
     { operation: "previewLineupDays", sourceId, program, verification },
     admin.id,
   );
@@ -312,7 +312,11 @@ test("a source check publishes the days that two programs read from its pages", 
   const before = await published();
   await check({ [thursday]: names });
   assert.deepEqual(await published(), before);
-  const { recipes } = await inspectLineupDays(db, { operation: "inspectLineupDays" }, admin.id);
+  const { recipes } = await inspectLineupDays(
+    databaseOf(db),
+    { operation: "inspectLineupDays" },
+    admin.id,
+  );
   assert.partialDeepStrictEqual(
     recipes!.filter((row) => row.sourceId === sourceId),
     [{ revision: 2, enabled: false }],
@@ -326,7 +330,7 @@ test("a reviewed day from another official page stays until the read page names 
   const withoutDay = async () => {
     const operation = "previewLineupDays" as const;
     const input = { operation, sourceId, program, verification };
-    const preview = await previewLineupDays(db, input, admin.id);
+    const preview = await previewLineupDays(databaseOf(db), input, admin.id);
     return "withoutDay" in preview && preview.withoutDay;
   };
   await check(firstDays);
@@ -422,7 +426,7 @@ test("a check does not publish with a reading that is switched off meanwhile", a
   await db.$transaction(
     async (tx) => {
       await tx.lineupDayRecipe.create(add(4));
-      running = refreshLineupDays(db, { sourceId, attemptId: pinId! });
+      running = refreshLineupDays(databaseOf(db), { sourceId, attemptId: pinId! });
       const end = Date.now() + 20_000;
       while (!(await waiting())) {
         assert(Date.now() < end, "the check did not wait for the new revision");

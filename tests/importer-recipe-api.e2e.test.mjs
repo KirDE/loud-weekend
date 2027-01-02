@@ -355,7 +355,7 @@ async function observe({ scope, url, body }) {
   const claim = await claimRecipeSourceLease(databaseOf(db), lease);
   assert.ok(claim);
   const run = { trigger: "MANUAL", sourceCommit: "a".repeat(40) };
-  const result = await executeDueRecipe(db, claim, run, () => async (address) => {
+  const result = await executeDueRecipe(databaseOf(db), claim, run, () => async (address) => {
     assert.equal(address, url);
     return new Response(body, { headers: { "Content-Type": "text/html; charset=UTF-8" } });
   });

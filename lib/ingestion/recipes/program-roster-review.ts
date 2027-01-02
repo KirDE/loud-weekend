@@ -1,7 +1,7 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../../database.ts";
 import {
   createReviewedLineupArtists,
   publishReviewedRosterAdditions,
@@ -34,7 +34,6 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 
@@ -44,7 +43,7 @@ type Match = Extract<
 >["match"];
 
 async function lockRosterPlan(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   match: Match,
   completedAt: string,
   pageSequence: boolean,
@@ -60,7 +59,7 @@ async function lockRosterPlan(
   )
     return blocked("candidateDecisionUnproven");
   const plan = await planProgramCandidate(
-    await within(tx),
+    tx,
     baseline,
     programCandidate,
     match.programCandidatePolicy ?? true,
@@ -69,14 +68,11 @@ async function lockRosterPlan(
   );
   if (plan.status !== "planned") return plan;
 
-  const pending = await tx.ingestionCandidate.findUniqueOrThrow({
-    where: { id: candidateId },
-    select: {
-      normalized: true,
-      warnings: true,
-      diffs: { select: { field: true, beforeValue: true, afterValue: true, reviewRequired: true } },
-    },
-  });
+  const { IngestionCandidate, IngestionEvidence } = tx.orm.public;
+  const pending = await IngestionCandidate.where({ id: candidateId })
+    .select("normalized", "warnings")
+    .include("diffs", (diff) => diff.select("field", "beforeValue", "afterValue", "reviewRequired"))
+    .firstOrThrow();
   const expectedDiffs = plan.result.changes.map(({ field, before, after, reviewRequired }) =>
     JSON.stringify([field, before ?? null, after ?? null, reviewRequired]),
   );
@@ -92,23 +88,22 @@ async function lockRosterPlan(
   )
     // The pages are sealed, so another plan means another catalogue.
     return blocked("catalogueChanged");
-  const roster = await planProgramRosterAdditions(await within(tx), baseline, plan, pageSequence);
+  const roster = await planProgramRosterAdditions(tx, baseline, plan, pageSequence);
   if (roster.status !== "planned") return roster;
 
   const pageEvidence = pageSequence ? candidate.evidence : undefined;
   if (pageEvidence) {
-    const rows = await tx.ingestionEvidence.findMany({
-      where: { candidateId },
-      select: {
-        field: true,
-        sourceUrl: true,
-        observedAt: true,
-        adapter: true,
-        contentHash: true,
-        excerpt: true,
-        observedValue: true,
-      },
-    });
+    const rows = await IngestionEvidence.where({ candidateId })
+      .select(
+        "field",
+        "sourceUrl",
+        "observedAt",
+        "adapter",
+        "contentHash",
+        "excerpt",
+        "observedValue",
+      )
+      .all();
     const expected = pageEvidence.map((item) =>
       fingerprint({
         ...item,
@@ -129,7 +124,7 @@ async function lockRosterPlan(
 }
 
 export async function reviewProgramRosterEvent(
-  db: PrismaClient,
+  database: Database,
   {
     actorId,
     event,
@@ -143,7 +138,7 @@ export async function reviewProgramRosterEvent(
   const pageSequence = event.decision === "pageRosterAdditions";
   if (!pageSequence && event.decision !== "rosterAdditions") return blocked("eventMismatch");
   const { candidateId, captureId, manifestSha256 } = event;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
       const locked = await lockProgramReviewEvent(tx, actorId, event, decisionSha256);
       if (locked.status !== "locked") return locked;
@@ -193,11 +188,7 @@ export async function reviewProgramRosterEvent(
         if (!names.length) continue;
         if (!pageSequence && (field !== "lineup" || additions.length !== 1 || !creationEvidence))
           return blocked("candidateDecisionUnproven");
-        const created = await createReviewedLineupArtists(
-          await within(tx),
-          names,
-          evidence.observedAt,
-        );
+        const created = await createReviewedLineupArtists(tx, names, evidence.observedAt);
         createdArtists.push(...created.artists.map(({ id, name }) => ({ id, name })));
       }
       const ids = new Map(createdArtists.map(({ name, id }) => [name, id]));
@@ -213,7 +204,7 @@ export async function reviewProgramRosterEvent(
       if (createdArtists.length) {
         // Any disagreement after creation must abort the serializable transaction.
         const current = await planProgramCandidate(
-          await within(tx),
+          tx,
           baseline,
           programCandidate,
           pageSequence ? true : match.programCandidatePolicy,
@@ -224,7 +215,7 @@ export async function reviewProgramRosterEvent(
           current.status !== "planned" ||
           !isDeepStrictEqual(current.result, plan.result) ||
           !isDeepStrictEqual(
-            await planProgramRosterAdditions(await within(tx), baseline, current, pageSequence),
+            await planProgramRosterAdditions(tx, baseline, current, pageSequence),
             { status: "planned", additions: applied },
           )
         )
@@ -248,7 +239,7 @@ export async function reviewProgramRosterEvent(
         );
       };
       const publication = await publishReviewedRosterAdditions(
-        await within(tx),
+        tx,
         {
           sourceId: recipeReviewPublicationKey(candidateId),
           editionId: attempt.editionId,
@@ -267,7 +258,7 @@ export async function reviewProgramRosterEvent(
         { advanceSourceClock: true },
       );
       if (!publication) throw new Error("Missing reviewed roster publication");
-      const approval = await recordRecipeApproval(await within(tx), {
+      const approval = await recordRecipeApproval(tx, {
         actorId,
         candidateId,
         checkedAt: match.checkedAt,
@@ -286,7 +277,7 @@ export async function reviewProgramRosterEvent(
       return { ...approval, ...approvalSource };
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      isolationLevel: "Serializable",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );
@@ -296,7 +287,7 @@ const rosterRecoveryAction = "ingestion.recipe.requeue-page-roster";
 
 /** Queue a new decision against a still-current hold without changing its original receipt. */
 export async function requeuePageSequenceRoster(
-  db: PrismaClient,
+  database: Database,
   {
     actorId,
     event,
@@ -309,12 +300,12 @@ export async function requeuePageSequenceRoster(
 ) {
   if (actorId !== OPERATOR_ID || event.decision !== "completeCandidateHold")
     return blocked("eventMismatch");
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      await lockRecipeReviewAdministrator(await within(tx), actorId);
-      const completedAt = await readProgramCandidateEvent(await within(tx), event);
+      await lockRecipeReviewAdministrator(tx, actorId);
+      const completedAt = await readProgramCandidateEvent(tx, event);
       if (!completedAt) return blocked("eventMismatch");
-      const hold = await readWarningHold(await within(tx), { target: event.candidateId });
+      const hold = await readWarningHold(tx, { target: event.candidateId });
       if (
         hold.status !== "recorded" ||
         hold.reason !== "unresolvedCandidate" ||
@@ -324,16 +315,15 @@ export async function requeuePageSequenceRoster(
       )
         return blocked("decisionConflict");
 
-      const [previous, duplicate] = await tx.adminAuditEntry.findMany({
-        where: {
-          action: rosterRecoveryAction,
-          target: event.candidateId,
-          resourceKey: holdAuditId,
-          actorId,
-        },
-        select: { id: true, metadata: true },
-        take: 2,
-      });
+      const [previous, duplicate] = await tx.orm.public.AdminAuditEntry.where({
+        action: rosterRecoveryAction,
+        target: event.candidateId,
+        resourceKey: holdAuditId,
+        actorId,
+      })
+        .select("id", "metadata")
+        .limit(2)
+        .all();
       const metadata = { event, completedAt, planSha256: hold.planSha256 };
       if (previous)
         return !duplicate && fingerprint(previous.metadata) === fingerprint(metadata)
@@ -345,7 +335,7 @@ export async function requeuePageSequenceRoster(
       const decision = await lockRosterPlan(tx, locked.match, completedAt, true);
       if (decision.status !== "planned") return decision;
       const diagnostic = await readProgramDiagnosticAcknowledgement(
-        await within(tx),
+        tx,
         event,
         decision.baseline.year,
         completedAt,
@@ -360,22 +350,19 @@ export async function requeuePageSequenceRoster(
 
       const { eventId: _eventId, kind: _kind, ...inputs } = event;
       const dispatch = { ...inputs, decision: "pageRosterAdditions" } as const;
-      await queueRecipeImportEvent(await within(tx), dispatch, new Date(completedAt));
-      const audit = await tx.adminAuditEntry.create({
-        data: {
-          actorId,
-          actorLabel: "administrator",
-          action: rosterRecoveryAction,
-          target: event.candidateId,
-          resourceKey: holdAuditId,
-          metadata,
-        },
-        select: { id: true },
+      await queueRecipeImportEvent(tx, dispatch, new Date(completedAt));
+      const audit = await tx.orm.public.AdminAuditEntry.select("id").create({
+        actorId,
+        actorLabel: "administrator",
+        action: rosterRecoveryAction,
+        target: event.candidateId,
+        resourceKey: holdAuditId,
+        metadata,
       });
       return { status: "queued" as const, auditId: audit.id };
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      isolationLevel: "Serializable",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );

@@ -1,6 +1,6 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../../database.ts";
 import type { z } from "zod";
 import { publishReviewedDateInterval } from "../../catalog/publication.ts";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
@@ -13,12 +13,11 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
-import { within } from "../../transaction-bridge.ts";
 
 type Intent = z.infer<typeof dateReviewIntent>;
 type ReviewKey = z.infer<typeof dateReviewKey> & { candidateId: string; actorId: string };
 const transaction = {
-  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  isolationLevel: "Serializable" as const,
   timeout: PROGRAM_TRANSACTION_MS,
 };
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
@@ -48,8 +47,8 @@ function matchesDateEvent(
   );
 }
 
-async function lockDateReview(tx: Prisma.TransactionClient, key: ReviewKey) {
-  const match = await lockCompletedRecipeCandidate(await within(tx), { ...key, profile: "dates" });
+async function lockDateReview(tx: DatabaseReader, key: ReviewKey) {
+  const match = await lockCompletedRecipeCandidate(tx, { ...key, profile: "dates" });
   if (match.status !== "applicationMatch") return match;
   const plan = match.datePlan;
   if (match.baseline.version !== 4 || !plan || plan.changes.length === 0)
@@ -72,17 +71,17 @@ async function lockDateReview(tx: Prisma.TransactionClient, key: ReviewKey) {
 }
 
 export async function inspectDateIntervalReview(
-  db: PrismaClient,
+  database: Database,
   key: ReviewKey,
   event?: DateReviewEvent,
 ) {
   if (event && (key.actorId !== OPERATOR_ID || !matchesDateEventKey(key, event)))
     return blocked("eventMismatch");
-  return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(await within(tx), key.actorId);
-    const eventCompletedAt = event && (await readDateReviewEvent(await within(tx), event));
+  return database.transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, key.actorId);
+    const eventCompletedAt = event && (await readDateReviewEvent(tx, event));
     if (event && !eventCompletedAt) return blocked("eventMismatch");
-    const previous = await readDateReviewApproval(await within(tx), key.candidateId);
+    const previous = await readDateReviewApproval(tx, key.candidateId);
     if (previous.status !== "missing") {
       if (
         previous.status !== "approved" ||
@@ -139,7 +138,7 @@ export async function inspectDateIntervalReview(
 }
 
 export async function approveDateIntervalReview(
-  db: PrismaClient,
+  database: Database,
   input: {
     actorId: string;
     candidateId: string;
@@ -158,11 +157,11 @@ export async function approveDateIntervalReview(
   };
   if (event && (actorId !== OPERATOR_ID || !matchesDateEventKey(key, event)))
     return blocked("eventMismatch");
-  return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(await within(tx), actorId);
-    const eventCompletedAt = event && (await readDateReviewEvent(await within(tx), event));
+  return database.transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    const eventCompletedAt = event && (await readDateReviewEvent(tx, event));
     if (event && !eventCompletedAt) return blocked("eventMismatch");
-    const previous = await readDateReviewApproval(await within(tx), candidateId);
+    const previous = await readDateReviewApproval(tx, candidateId);
     if (previous.status !== "missing") {
       if (
         previous.status !== "approved" ||
@@ -194,7 +193,7 @@ export async function approveDateIntervalReview(
       );
 
     const { changes, observation } = plan;
-    const applied = await publishReviewedDateInterval(await within(tx), {
+    const applied = await publishReviewedDateInterval(tx, {
       sourceId: recipeReviewPublicationKey(candidateId),
       editionId: match.attempt.editionId,
       festivalSlug: match.festivalSlug,
@@ -206,7 +205,7 @@ export async function approveDateIntervalReview(
     });
     if (applied.status === "blocked") return applied;
     if (applied.status !== "published") throw new Error("Missing reviewed date publication");
-    const receipt = await recordRecipeApproval(await within(tx), {
+    const receipt = await recordRecipeApproval(tx, {
       actorId,
       candidateId,
       checkedAt: match.checkedAt,

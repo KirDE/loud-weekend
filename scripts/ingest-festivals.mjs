@@ -71,7 +71,7 @@ async function runDueSource() {
   }
   const result =
     claim.kind === "recipe"
-      ? await executeDueRecipe(db, claim, {
+      ? await executeDueRecipe(databaseOf(db), claim, {
           trigger,
           sourceCommit: process.env.GITHUB_SHA || "local",
         })
