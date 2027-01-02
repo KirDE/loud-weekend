@@ -192,10 +192,12 @@ test("a redirect is followed only on the same site and with HTTPS", async () => 
   assert.deepEqual(await moveTo(`${www}en/`), { editionYear: 2027, edition: { url: `${www}en/` } });
   // Without its query the address can show another edition, and the evidence cannot have one.
   assert.equal(await moveTo(`${www}edition?year=2027`), "unreadable");
-  for (const location of ["https://casino.example/", "http://fest.example/", site]) {
+  // The review refuses evidence from a subdomain, so a suggestion does not offer it.
+  const subdomain = "https://en.fest.example/";
+  for (const location of ["https://casino.example/", "http://fest.example/", subdomain, site]) {
     const { result, read } = await check({ [robots]: allowed, [site]: redirect(location) });
     assert.equal(result, "unreadable", location);
-    assert(!read.some((url) => url.includes("casino") || url.startsWith("http:")));
+    assert(!read.some((url) => /casino|en\.fest/.test(url) || url.startsWith("http:")));
     assert(read.length <= 8);
   }
   for (const answer of [{ status: 403 }, { ...home, contentType: "application/pdf" }])

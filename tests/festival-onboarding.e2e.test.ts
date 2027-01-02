@@ -5,10 +5,16 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { decideSubmission } from "../lib/admin-store.ts";
+import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { publicEditionWhere } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
 import { db } from "../lib/db.ts";
+import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";
+import {
+  festivalSuggestion,
+  readFestivalSuggestion,
+} from "../lib/festival-suggestions/suggestion.ts";
 import {
   onboardFestival,
   onboardFestivalInput,
@@ -587,6 +593,45 @@ test("the submission review adds the first festival of a country once", async ()
   assert.equal(await db.festivalSubmissionAudit.count({ where: { submissionId: id } }), 2);
   const { country } = await db.festival.findUniqueOrThrow({ where: { slug } });
   assert.equal(country, "Nauru");
+});
+
+test("an approved suggestion becomes the onboarding request without retyping", async (t) => {
+  const lease = await claimOperationalState(db, `suggestion-${run}`);
+  t.after(async () => {
+    await lease.release();
+    await db.operationalState.delete({ where: { key: lease.key } });
+  });
+  const f = festival("suggested");
+  const { evidenceUrl, excerpt, city, ...identity } = f.command.festival;
+  const stored = await storeFestivalSuggestion(
+    db,
+    lease,
+    festivalSuggestion.parse({
+      festival: identity,
+      countryCodes: [identity.countryCode],
+      editionYear: year,
+      edition: { url: evidenceUrl, excerpt },
+      genres: ["metal"],
+      size: null,
+      sourceUrl: "https://www.wikidata.org/wiki/Q1",
+    }),
+  );
+  const { match: reference } = stored;
+  assert.deepEqual(stored, { state: "new", match: reference });
+  assert.deepEqual(await refusal(f.onboard()), { reason: "submissionPending", detail: reference });
+  await decideSubmission(reference, "approve", "", admin);
+
+  const [{ audit }] = await submissions(f);
+  const suggestion = readFestivalSuggestion(audit)!;
+  const { festival: found, edition, editionYear } = suggestion;
+  const evidence = { evidenceUrl: edition.url, excerpt: edition.excerpt! };
+  // A suggestion has no city. The reviewer adds it for a recipe that reads it.
+  const request = { ...found, countryCode: found.countryCode!, ...evidence, city };
+  const first = await f.onboard({ festival: request, editionYear });
+  assert.equal(first.status, "completed", JSON.stringify(first));
+  const [submission, ...others] = await db.festivalSubmission.findMany({ where: { name: f.name } });
+  assert.equal(others.length, 0);
+  assert.equal(submission.publicReference, reference);
 });
 
 test("a rejected form entry does not stop the operation, but a rejected request does", async () => {

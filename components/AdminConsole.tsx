@@ -33,10 +33,14 @@ import {
   AdminFestivalPlace,
   AdminRemovedActs,
 } from "./AdminFestivalFields";
+import { AdminFestivalSearch } from "./AdminFestivalSearch";
 import { AdminQueuePager } from "./AdminQueuePager";
+import { FestivalSuggestion } from "./FestivalSuggestion";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
 import { SubmissionEditionLink } from "./SubmissionEditionLink";
+import type { LastFestivalSearch } from "@/lib/festival-suggestions/last-search";
+import type { FestivalSuggestion as Suggestion } from "@/lib/festival-suggestions/suggestion";
 import type { SubmissionEditionLink as LinkedEdition } from "@/lib/submission-edition-link";
 import { LanguagePicker } from "./LanguagePicker";
 import { useLanguage, type AdminTranslationKey } from "./LanguageProvider";
@@ -58,6 +62,7 @@ type Submission = {
   editionLink?: LinkedEdition | null;
   followOnDraft?: FollowOnDraft;
   newFestivalDraft?: NewFestivalDraft;
+  suggestion?: Suggestion | null;
   audit: { action: string; at: string }[];
 };
 type Notice = { key: AdminTranslationKey; values?: Record<string, string | number> };
@@ -95,6 +100,7 @@ export function AdminConsole({
   playlistGaps = [],
   missingFacts = [],
   missingActs = [],
+  festivalSearch,
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
@@ -119,6 +125,7 @@ export function AdminConsole({
   playlistGaps?: PlaylistGap[];
   missingFacts?: MissingFactDiagnostics;
   missingActs?: MissingActDiagnostics;
+  festivalSearch?: LastFestivalSearch | null;
 }) {
   const [section, setSection] = useState<Section>(initialSection);
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
@@ -499,6 +506,7 @@ export function AdminConsole({
               decided={decidedSubmissions}
               href={(start) => adminQueueHref({ ...queueQuery, submissions: start })}
             />
+            {festivalSearch && <AdminFestivalSearch search={festivalSearch} />}
             {!submissions.length && <p>{ta("noSubmissions")}</p>}
             {submissions.map((item) => (
               <article
@@ -523,7 +531,14 @@ export function AdminConsole({
                     {item.officialUrl}
                   </a>
                 </p>
-                <p>{item.notes || ta("noNotes")}</p>
+                {item.suggestion ? (
+                  <FestivalSuggestion
+                    suggestion={item.suggestion}
+                    pending={item.status === "pending"}
+                  />
+                ) : (
+                  <p>{item.notes || ta("noNotes")}</p>
+                )}
                 {item.audit.length > 0 && (
                   <p>
                     {ta("submissionHistory")}:{" "}
@@ -556,6 +571,7 @@ export function AdminConsole({
                     draft={item.followOnDraft}
                     onDraft={(followOnDraft) => editSubmission(item.reference, { followOnDraft })}
                     link={item.editionLink}
+                    suggestion={item.suggestion}
                     newFestivalDraft={item.newFestivalDraft}
                     onNewFestivalDraft={(newFestivalDraft) =>
                       editSubmission(item.reference, { newFestivalDraft })
