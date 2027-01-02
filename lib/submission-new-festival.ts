@@ -1,15 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { hiddenEditionField } from "./catalog/new-edition";
-import { countryList, ownCountryNames, shortCountryNames } from "./country-names";
-import { isOnOfficialSite } from "./official-site";
-import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition";
+import { hiddenEditionField } from "./catalog/new-edition.ts";
+import { countryList, ownCountryNames, shortCountryNames } from "./country-names.ts";
+import { isOnOfficialSite } from "./official-site.ts";
+import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition.ts";
 import {
   readSubmissionEditionLink,
   sameOfficialSite,
   submissionEditionLinked,
-} from "./submission-edition-link";
+} from "./submission-edition-link.ts";
 
 const stagedAction = "NEW_FESTIVAL_STAGED";
 const festivalName = z
@@ -79,6 +79,34 @@ const nameKey = (value: string) => {
   );
 };
 
+/** Another entry with one of these names or on this site is the same festival. */
+export function sameFestival(names: string[], officialUrl: string, { wholeDomain = true } = {}) {
+  const keys = new Set(names.map(nameKey));
+  const sameAddress = wholeDomain ? domainsOverlap : sitesOverlap;
+  return (known: { names: string[]; officialUrl: string }) =>
+    sameAddress(officialUrl, known.officialUrl) ||
+    known.names.some((name) => keys.has(nameKey(name)));
+}
+
+/**
+ * Serialize duplicate detection and creation across independent submissions,
+ * including different proposed slugs for the same name or website.
+ */
+export const lockNewFestivals = (tx: Prisma.TransactionClient) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(428, 427)`;
+
+/** The festivals of the catalogue with all their names, also those under which they were submitted. */
+export async function readCatalogueFestivals(tx: Prisma.TransactionClient) {
+  const catalogue = await tx.festival.findMany({
+    select: { id: true, slug: true, name: true, countryCode: true, officialUrl: true },
+  });
+  const submitted = await submittedNames(tx);
+  return catalogue.map((festival) => ({
+    ...festival,
+    names: [festival.slug, festival.name, ...(submitted.get(festival.slug) ?? [])],
+  }));
+}
+
 /** Names under which festivals of the catalogue were submitted, by slug. */
 async function submittedNames(tx: Prisma.TransactionClient) {
   const names = new Map<string, string[]>();
@@ -120,12 +148,8 @@ export async function checkNewFestival(
     return { refused: "evidenceEdition" as const };
   if (city && !includesWords(excerpt, city)) return { refused: "evidenceCity" as const };
 
-  // Serialize duplicate detection and creation across independent submissions,
-  // including different proposed slugs for the same name or website.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(428, 427)`;
-  const catalogue = await tx.festival.findMany({
-    select: { id: true, slug: true, name: true, countryCode: true, officialUrl: true },
-  });
+  await lockNewFestivals(tx);
+  const catalogue = await readCatalogueFestivals(tx);
   const country = regionLabels[0].of(countryCode);
   const known =
     catalogue.some((festival) => festival.countryCode === countryCode) ||
@@ -141,17 +165,8 @@ export async function checkNewFestival(
   )
     return { refused: "evidenceCountry" as const };
 
-  const submitted = await submittedNames(tx);
-  const keys = new Set([slug, name, ...aliases].map(nameKey));
-  const sameAddress = hidden ? domainsOverlap : sitesOverlap;
-  const candidates = catalogue.filter(
-    (festival) =>
-      sameAddress(officialUrl, festival.officialUrl) ||
-      [festival.slug, festival.name, ...(submitted.get(festival.slug) ?? [])].some((known) =>
-        keys.has(nameKey(known)),
-      ),
-  );
-  return { country, candidates };
+  const isSame = sameFestival([slug, name, ...aliases], officialUrl, { wholeDomain: hidden });
+  return { country, candidates: catalogue.filter(isSame) };
 }
 
 export async function reviewNewFestival(
