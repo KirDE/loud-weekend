@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { CorrectionQueue } from "@/components/CorrectionQueue";
 import { currentAdmin } from "@/lib/admin-access";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Correction reports", robots: { index: false } };
@@ -18,29 +18,30 @@ export default async function CorrectionsPage({
     typeof params.page === "string" && /^[1-9][0-9]{0,8}$/.test(params.page)
       ? Number(params.page)
       : 1;
-  const where = reviewed ? { status: { not: "PENDING" as const } } : { status: "PENDING" as const };
+  const listed = database.orm.public.CorrectionReport.where(({ status }) =>
+    reviewed ? status.neq("PENDING") : status.eq("PENDING"),
+  );
   const pageSize = 25;
-  const count = await db.correctionReport.count({ where });
+  const { count } = await listed.aggregate((reports) => ({ count: reports.count() }));
   const lastPage = Math.max(1, Math.ceil(count / pageSize));
   const page = Math.min(requestedPage, lastPage);
-  const reports = await db.correctionReport.findMany({
-    where,
-    orderBy: [{ submittedAt: "desc" }, { id: "asc" }],
-    skip: (page - 1) * pageSize,
-    take: pageSize,
-    select: {
-      id: true,
-      targetName: true,
-      editionYear: true,
-      kind: true,
-      sourceUrl: true,
-      notes: true,
-      status: true,
-      submittedAt: true,
-      reviewedAt: true,
-      reviewerId: true,
-    },
-  });
+  const reports = await listed
+    .orderBy([(report) => report.submittedAt.desc(), (report) => report.id.asc()])
+    .offset((page - 1) * pageSize)
+    .limit(pageSize)
+    .select(
+      "id",
+      "targetName",
+      "editionYear",
+      "kind",
+      "sourceUrl",
+      "notes",
+      "status",
+      "submittedAt",
+      "reviewedAt",
+      "reviewerId",
+    )
+    .all();
   return (
     <CorrectionQueue
       reviewed={reviewed}

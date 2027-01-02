@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +11,9 @@ export async function GET(request: Request, { params }: Context) {
   const missing = () =>
     new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
   if (!sha256) return missing();
-  const where = { sha256, artistPictures: { some: { artist: { mediaWithheldReason: null } } } };
+  const shown = database.orm.public.AssetBlob.where({ sha256 }).where((asset) =>
+    asset.artistPictures.some((picture) => picture.artist.some({ mediaWithheldReason: null })),
+  );
   const etag = `"${sha256}"`;
   const headers = new Headers({
     "X-Content-Type-Options": "nosniff",
@@ -20,10 +22,10 @@ export async function GET(request: Request, { params }: Context) {
     "Cache-Control": "public, max-age=86400",
   });
   if (request.headers.get("if-none-match")?.includes(etag))
-    return (await db.assetBlob.count({ where }))
+    return (await shown.select("sha256").first())
       ? new Response(null, { status: 304, headers })
       : missing();
-  const asset = await db.assetBlob.findFirst({ where });
+  const asset = await shown.first();
   if (!asset) return missing();
   headers.set("Content-Type", asset.mimeType);
   headers.set("Content-Length", String(asset.sizeBytes));

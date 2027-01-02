@@ -1,13 +1,14 @@
-import { Prisma } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
 import { readBoundedJson } from "@/lib/bounded-json";
 import { requireUser } from "@/lib/api";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
+import { listValues } from "@/lib/database-values";
+import { isDuplicate } from "@/lib/database-errors";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { maxPerformanceSelections, performanceSelectionId } from "@/lib/timetable-plan";
 
 type Context = { params: Promise<{ slug: string; year: string }> };
-const selectedFields = { performanceIds: true, revision: true } as const;
 // The longest valid selection stays below this size.
 const maxBodyBytes = 256 * 1024;
 const input = z
@@ -28,10 +29,10 @@ function json(value: unknown, status = 200) {
 async function findEdition({ params }: Context) {
   const { slug, year } = await params;
   if (!/^[a-z0-9][a-z0-9-]{0,179}$/.test(slug) || !/^\d{4}$/.test(year)) return null;
-  return db.festivalEdition.findFirst({
-    where: { festival: { slug }, year: Number(year) },
-    select: { id: true },
-  });
+  return database.orm.public.FestivalEdition.where({ year: Number(year) })
+    .where((edition) => edition.festival.some({ slug }))
+    .select("id")
+    .first();
 }
 
 export async function GET(_: Request, context: Context) {
@@ -39,13 +40,14 @@ export async function GET(_: Request, context: Context) {
   if (!user) return json({ error: "Authentication required." }, 401);
   const edition = await findEdition(context);
   if (!edition) return json({ error: "Edition not found." }, 404);
-  const copy = await db.runningOrder.findUnique({
-    where: { userId_editionId: { userId: user.id, editionId: edition.id } },
-    select: selectedFields,
-  });
+  const key = { userId: user.id, editionId: edition.id };
+  const copy = await database.orm.public.RunningOrder.where(key).first();
   return json({
     account: { id: user.id, email: user.email },
-    copy: copy ?? { performanceIds: [], revision: 0 },
+    copy: {
+      performanceIds: listValues(copy?.performanceIds ?? null),
+      revision: copy?.revision ?? 0,
+    },
   });
 }
 
@@ -64,39 +66,34 @@ export async function PUT(request: Request, context: Context) {
   if (!edition) return json({ error: "Edition not found." }, 404);
   const key = { userId: user.id, editionId: edition.id };
   try {
-    const result = await db.$transaction(async (tx) => {
-      const verifiedCount = performanceIds.length
-        ? await tx.timetablePerformance.count({
-            where: {
-              editionId: edition.id,
-              sourcePerformanceId: { in: performanceIds },
-              observedAt: { not: null },
-              sourceUrl: { not: null },
-            },
-          })
-        : 0;
+    const result = await database.transaction(async ({ orm }) => {
+      const { RunningOrder, TimetablePerformance } = orm.public;
+      const { verifiedCount } = await TimetablePerformance.where({ editionId: edition.id })
+        .where((act) =>
+          and(
+            act.sourcePerformanceId.in(performanceIds),
+            act.observedAt.isNotNull(),
+            act.sourceUrl.isNotNull(),
+          ),
+        )
+        .aggregate((acts) => ({ verifiedCount: acts.count() }));
       if (verifiedCount !== performanceIds.length) return { invalid: true } as const;
       if (revision === 0) {
-        return {
-          copy: await tx.runningOrder.create({
-            data: { ...key, performanceIds },
-            select: selectedFields,
-          }),
-        };
+        await RunningOrder.create({ ...key, performanceIds });
+        return { copy: { performanceIds, revision: 1 } };
       }
-      const updated = await tx.runningOrder.updateMany({
-        where: { ...key, revision },
-        data: { performanceIds, revision: { increment: 1 } },
+      const updated = await RunningOrder.where({ ...key, revision }).updateAndCount({
+        performanceIds,
+        revision: revision + 1,
       });
-      if (!updated.count) return null;
+      if (!updated) return null;
       return { copy: { performanceIds, revision: revision + 1 } };
     });
     if (!result) return conflict();
     if ("invalid" in result) return json({ error: "Unknown performance for this edition." }, 400);
     return json(result);
   } catch (cause) {
-    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002")
-      return conflict();
+    if (isDuplicate(cause)) return conflict();
     throw cause;
   }
 }

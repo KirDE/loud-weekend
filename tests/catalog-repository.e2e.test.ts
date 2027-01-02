@@ -225,7 +225,7 @@ test("an act of finished editions keeps its page, but not its place in search an
   };
   const correct = (artist: string) =>
     submitCorrection(
-      db,
+      databaseOf(db),
       {
         target: "artist",
         slug: artist,

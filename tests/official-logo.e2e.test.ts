@@ -12,6 +12,7 @@ import {
   prepareOfficialLogo,
   publishOfficialLogo,
 } from "../lib/catalog/official-logo.ts";
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
@@ -99,7 +100,7 @@ test("a logo that one theme would swallow gets the ground of the other theme", a
 test("a logo is published with its source and replaced only on purpose", async () => {
   const first = await publishOfficialLogo(db, request(await logo("#e03020")), actor);
   assert.equal(first.status, "published");
-  assert.equal((await readFestivalLogo(db, slug))?.sha256, first.sha256);
+  assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, first.sha256);
   assert.partialDeepStrictEqual(
     await db.adminAuditEntry.findFirstOrThrow({ where: { resourceKey: slug } }),
     {
@@ -121,10 +122,10 @@ test("a logo is published with its source and replaced only on purpose", async (
     publishOfficialLogo(db, request(next), actor),
     refused("catalogue_conflict"),
   );
-  assert.equal((await readFestivalLogo(db, slug))?.sha256, first.sha256);
+  assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, first.sha256);
   const replaced = await publishOfficialLogo(db, request(next, { replaces: first.sha256 }), actor);
   assert.equal(replaced.status, "published");
-  assert.equal((await readFestivalLogo(db, slug))?.sha256, replaced.sha256);
+  assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, replaced.sha256);
   assert.equal(await db.adminAuditEntry.count({ where: { resourceKey: slug } }), 2);
 });
 
@@ -146,7 +147,7 @@ test("a replacement does not overwrite a draft that is approved at the same time
   const { id: festivalId } = await db.festival.findUniqueOrThrow({ where: { slug } });
   const hashes = [];
   for (const colour of ["#aa2222", "#22aa22"]) {
-    const current = (await readFestivalLogo(db, slug))?.sha256;
+    const current = (await readFestivalLogo(databaseOf(db), slug))?.sha256;
     const image = await logo(colour, { ground: "#ffffff" });
     hashes.push(
       (await publishOfficialLogo(db, request(image, { replaces: current }), actor)).sha256,
@@ -172,5 +173,5 @@ test("a replacement does not overwrite a draft that is approved at the same time
     await setTimeout(500);
   });
   await replacement;
-  assert.equal((await readFestivalLogo(db, slug))?.sha256, draft);
+  assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, draft);
 });

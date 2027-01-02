@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { DatabaseReader } from "../database.ts";
 import {
   readFestivalLogo,
   readFestivalLogoHash,
@@ -7,8 +7,10 @@ import {
 } from "./logo-assets.ts";
 
 type LogoReader = {
-  hash: (slug: string) => ReturnType<typeof readFestivalLogoHash>;
-  logo: (slug: string) => ReturnType<typeof readFestivalLogo>;
+  hash: (slug: string) => Promise<string | null>;
+  logo: (
+    slug: string,
+  ) => Promise<{ bytes: Uint8Array; mimeType: string; sha256: string; etag: string } | null>;
 };
 
 function unavailable(status: number) {
@@ -59,9 +61,9 @@ export async function serveFestivalLogo(request: Request, filename: string, read
   }
 }
 
-export function databaseLogoReader(db: PrismaClient): LogoReader {
+export function databaseLogoReader(database: DatabaseReader): LogoReader {
   return {
-    hash: (slug) => readFestivalLogoHash(db, slug),
-    logo: (slug) => readFestivalLogo(db, slug),
+    hash: (slug) => readFestivalLogoHash(database, slug),
+    logo: (slug) => readFestivalLogo(database, slug),
   };
 }

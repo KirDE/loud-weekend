@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { databaseOf } from "../lib/database";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   acceptGroupTripInvite,
@@ -21,6 +22,7 @@ import { storeEditionLifecycle } from "./support/stored-proposals";
 test("group trip grants scope reads and votes, serialize claims and revoke access atomically", async () => {
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
   const db = createPrismaClient();
+  const database = databaseOf(db);
   const key = randomUUID();
   const emails = ["owner", "voter", "viewer", "stranger"].map(
     (person) => `${person}-${key}@example.test`,
@@ -68,30 +70,36 @@ test("group trip grants scope reads and votes, serialize claims and revoke acces
     const edition = festival.editions.find(({ year }) => year === 2027)!.id;
     const unverified = festival.editions.find(({ year }) => year === 2028)!.id;
     await assert.rejects(
-      createGroupTrip(db, owner, "Fixture trip", [unverified]),
+      createGroupTrip(database, owner, "Fixture trip", [unverified]),
       denied("invalid"),
     );
-    const { id } = await createGroupTrip(db, owner, "Fixture trip", [edition]);
-    await assert.rejects(readGroupTrip(db, stranger, id), denied("missing"));
-    await assert.rejects(inviteToGroupTrip(db, stranger, id, "VOTER"), denied("missing"));
+    const { id } = await createGroupTrip(database, owner, "Fixture trip", [edition]);
+    await assert.rejects(readGroupTrip(database, stranger, id), denied("missing"));
+    await assert.rejects(inviteToGroupTrip(database, stranger, id, "VOTER"), denied("missing"));
 
-    const voteGrant = await inviteToGroupTrip(db, owner, id, "VOTER");
+    const voteGrant = await inviteToGroupTrip(database, owner, id, "VOTER");
     const claim = await Promise.allSettled([
-      acceptGroupTripInvite(db, voter, voteGrant.secret, "Voter"),
-      acceptGroupTripInvite(db, voter, voteGrant.secret, "Voter"),
+      acceptGroupTripInvite(database, voter, voteGrant.secret, "Voter"),
+      acceptGroupTripInvite(database, voter, voteGrant.secret, "Voter"),
     ]);
     assert.equal(claim.filter(({ status }) => status === "fulfilled").length, 1);
     assert.equal(await db.groupTripInvite.count({ where: { tokenHash: voteGrant.secret } }), 0);
-    const viewGrant = await inviteToGroupTrip(db, owner, id, "VIEWER");
-    await acceptGroupTripInvite(db, viewer, viewGrant.secret, "Viewer");
-    await assert.rejects(setGroupTripVote(db, viewer, id, edition, "NOT_GOING"), denied("missing"));
-    await assert.rejects(setGroupTripVote(db, voter, id, unverified, "GOING"), denied("missing"));
+    const viewGrant = await inviteToGroupTrip(database, owner, id, "VIEWER");
+    await acceptGroupTripInvite(database, viewer, viewGrant.secret, "Viewer");
+    await assert.rejects(
+      setGroupTripVote(database, viewer, id, edition, "NOT_GOING"),
+      denied("missing"),
+    );
+    await assert.rejects(
+      setGroupTripVote(database, voter, id, unverified, "GOING"),
+      denied("missing"),
+    );
 
     await Promise.all([
-      setGroupTripVote(db, voter, id, edition, "GOING"),
-      setGroupTripVote(db, owner, id, edition, "MAYBE"),
+      setGroupTripVote(database, voter, id, edition, "GOING"),
+      setGroupTripVote(database, owner, id, edition, "MAYBE"),
     ]);
-    const visible = await readGroupTrip(db, viewer, id);
+    const visible = await readGroupTrip(database, viewer, id);
     assert.deepEqual(visible, {
       id,
       title: "Fixture trip",
@@ -117,15 +125,15 @@ test("group trip grants scope reads and votes, serialize claims and revoke acces
       ],
     });
     await assert.rejects(
-      addGroupTripComment(db, viewer, id, edition, "Read-only"),
+      addGroupTripComment(database, viewer, id, edition, "Read-only"),
       denied("missing"),
     );
     await assert.rejects(
-      addGroupTripComment(db, voter, id, unverified, "Wrong edition"),
+      addGroupTripComment(database, voter, id, unverified, "Wrong edition"),
       denied("missing"),
     );
-    await addGroupTripComment(db, voter, id, edition, "Meet at the entrance");
-    const [comment] = (await readGroupTrip(db, viewer, id)).options[0].comments;
+    await addGroupTripComment(database, voter, id, edition, "Meet at the entrance");
+    const [comment] = (await readGroupTrip(database, viewer, id)).options[0].comments;
     assert.deepEqual(Object.keys(comment).sort(), [
       "body",
       "canRemove",
@@ -136,32 +144,44 @@ test("group trip grants scope reads and votes, serialize claims and revoke acces
     ]);
     assert.equal(comment.body, "Meet at the entrance");
     assert.equal(comment.canRemove, false);
-    await assert.rejects(removeGroupTripComment(db, viewer, id, comment.id), denied("missing"));
-    await removeGroupTripComment(db, owner, id, comment.id);
-    await addGroupTripComment(db, voter, id, edition, "Remove on revocation");
+    await assert.rejects(
+      removeGroupTripComment(database, viewer, id, comment.id),
+      denied("missing"),
+    );
+    await removeGroupTripComment(database, owner, id, comment.id);
+    await addGroupTripComment(database, voter, id, edition, "Remove on revocation");
 
-    await assert.rejects(revokeGroupTripInvite(db, voter, id, voteGrant.id), denied("missing"));
+    await assert.rejects(
+      revokeGroupTripInvite(database, voter, id, voteGrant.id),
+      denied("missing"),
+    );
     // The owner's page can still show this invitation as pending.
-    await assert.rejects(revokeGroupTripInvite(db, owner, id, voteGrant.id), denied("unconfirmed"));
-    const kept = (await readGroupTrip(db, voter, id)).options[0];
+    await assert.rejects(
+      revokeGroupTripInvite(database, owner, id, voteGrant.id),
+      denied("unconfirmed"),
+    );
+    const kept = (await readGroupTrip(database, voter, id)).options[0];
     assert.deepEqual([kept.ownVote, kept.comments.length], ["GOING", 1]);
-    await revokeGroupTripInvite(db, owner, id, voteGrant.id, true);
-    await assert.rejects(readGroupTrip(db, voter, id), denied("missing"));
-    await assert.rejects(setGroupTripVote(db, voter, id, edition, "GOING"), denied("missing"));
-    const afterRevoke = (await readGroupTrip(db, viewer, id)).options[0];
+    await revokeGroupTripInvite(database, owner, id, voteGrant.id, true);
+    await assert.rejects(readGroupTrip(database, voter, id), denied("missing"));
+    await assert.rejects(
+      setGroupTripVote(database, voter, id, edition, "GOING"),
+      denied("missing"),
+    );
+    const afterRevoke = (await readGroupTrip(database, viewer, id)).options[0];
     assert.deepEqual(afterRevoke.tally, { MAYBE: 1 });
     assert.deepEqual(afterRevoke.comments, []);
 
-    const expired = await inviteToGroupTrip(db, owner, id, "VIEWER");
+    const expired = await inviteToGroupTrip(database, owner, id, "VIEWER");
     await db.groupTripInvite.update({
       where: { id: expired.id },
       data: { expiresAt: new Date(0) },
     });
     await assert.rejects(
-      acceptGroupTripInvite(db, stranger, expired.secret, "Viewer"),
+      acceptGroupTripInvite(database, stranger, expired.secret, "Viewer"),
       denied("missing"),
     );
-    await revokeGroupTripInvite(db, owner, id, expired.id);
+    await revokeGroupTripInvite(database, owner, id, expired.id);
     assert.equal(await db.groupTripAudit.count({ where: { tripId: id, action: "REVOKED" } }), 2);
   } finally {
     await db.user.deleteMany({ where: { email: { in: emails } } });
@@ -173,6 +193,7 @@ test("group trip grants scope reads and votes, serialize claims and revoke acces
 test("a trip-only name tells members apart and is deleted when the member goes", async (t) => {
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
   const db = createPrismaClient();
+  const database = databaseOf(db);
   const key = randomUUID();
   t.after(async () => {
     await db.user.deleteMany({ where: { email: { endsWith: `${key}@example.test` } } });
@@ -208,12 +229,12 @@ test("a trip-only name tells members apart and is deleted when the member goes",
     select: { editions: { select: { id: true } } },
   });
   const edition = festival.editions[0].id;
-  const { id } = await createGroupTrip(db, owner, "Named friends", [edition]);
-  const invite = () => inviteToGroupTrip(db, owner, id, "VOTER");
+  const { id } = await createGroupTrip(database, owner, "Named friends", [edition]);
+  const invite = () => inviteToGroupTrip(database, owner, id, "VOTER");
   const code = (expected: GroupTripError["code"]) => (error: unknown) =>
     error instanceof GroupTripError && error.code === expected;
   const members = async () => {
-    const { invites = [] } = await readGroupTrip(db, owner, id);
+    const { invites = [] } = await readGroupTrip(database, owner, id);
     return Object.fromEntries(invites.map((entry) => [entry.id, entry.member]));
   };
   const names = async () =>
@@ -226,20 +247,20 @@ test("a trip-only name tells members apart and is deleted when the member goes",
 
   // The second invitation stands for a member who joined before names existed.
   const grants = [await invite(), await invite(), await invite()];
-  await acceptGroupTripInvite(db, leaver, grants[0].secret, "  Zoe\u0301 ");
-  await acceptGroupTripInvite(db, earlier, grants[1].secret, "Earlier");
+  await acceptGroupTripInvite(database, leaver, grants[0].secret, "  Zoe\u0301 ");
+  await acceptGroupTripInvite(database, earlier, grants[1].secret, "Earlier");
   await db.groupTripInvite.update({ where: { id: grants[1].id }, data: { memberName: null } });
-  await acceptGroupTripInvite(db, deleter, grants[2].secret, "Kim");
+  await acceptGroupTripInvite(database, deleter, grants[2].secret, "Kim");
 
   const open = await invite();
   for (const name of [" ", "\u200b", "x".repeat(41)])
     await assert.rejects(async () => {
-      await acceptGroupTripInvite(db, stranger, open.secret, name);
+      await acceptGroupTripInvite(database, stranger, open.secret, name);
     }, code("invalid"));
-  await assert.rejects(acceptGroupTripInvite(db, stranger, open.secret, "zoé"), code("name"));
+  await assert.rejects(acceptGroupTripInvite(database, stranger, open.secret, "zoé"), code("name"));
   // A used code must not reveal which names are taken.
   await assert.rejects(
-    acceptGroupTripInvite(db, stranger, grants[0].secret, "zoé"),
+    acceptGroupTripInvite(database, stranger, grants[0].secret, "zoé"),
     code("missing"),
   );
   assert.deepEqual(await members(), {
@@ -250,8 +271,8 @@ test("a trip-only name tells members apart and is deleted when the member goes",
   });
 
   for (const author of [owner, leaver, earlier, deleter])
-    await addGroupTripComment(db, author, id, edition, "Hello");
-  const seen = await readGroupTrip(db, earlier, id);
+    await addGroupTripComment(database, author, id, edition, "Hello");
+  const seen = await readGroupTrip(database, earlier, id);
   assert.deepEqual(
     seen.options[0].comments.map(({ member, own }) => [member, own]),
     [
@@ -263,21 +284,22 @@ test("a trip-only name tells members apart and is deleted when the member goes",
   );
   for (const hidden of [...users, "@"]) assert.ok(!JSON.stringify(seen).includes(hidden));
 
-  await leaveGroupTrip(db, leaver, id);
+  await leaveGroupTrip(database, leaver, id);
   assert.deepEqual(await names(), ["Kim"]);
   // Numbers must not move, or the owner could remove the wrong person.
   assert.equal((await members())[grants[1].id], 2);
   await db.user.delete({ where: { id: deleter } });
   assert.deepEqual(await names(), []);
-  await acceptGroupTripInvite(db, stranger, open.secret, "zoé");
+  await acceptGroupTripInvite(database, stranger, open.secret, "zoé");
   assert.deepEqual(await names(), ["zoé"]);
-  await revokeGroupTripInvite(db, owner, id, open.id, true);
+  await revokeGroupTripInvite(database, owner, id, open.id, true);
   assert.deepEqual(await names(), []);
 });
 
 test("trip options carry the catalogue facts of their edition, earliest dates first", async (t) => {
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
   const db = createPrismaClient();
+  const database = databaseOf(db);
   const key = randomUUID();
   const email = `owner-${key}@example.test`;
   const reviewer = `reviewer-${key}@example.test`;
@@ -339,8 +361,8 @@ test("trip options carry the catalogue facts of their edition, earliest dates fi
     decision: "approve",
     actorId,
   });
-  const { id } = await createGroupTrip(db, owner, "Four friends", ids);
-  const read = async () => (await readGroupTrip(db, owner, id)).options;
+  const { id } = await createGroupTrip(database, owner, "Four friends", ids);
+  const read = async () => (await readGroupTrip(database, owner, id)).options;
 
   const options = await read();
   assert.deepEqual(

@@ -1,5 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
 import { parseSeasonYear } from "./catalog/seasons";
+import type { DatabaseReader } from "./database";
 import { isGuideTopic } from "./festival-guides";
 
 export const plainPages = [
@@ -29,30 +29,36 @@ export const plainPages = [
   "submit",
 ];
 
-async function isPage(database: PrismaClient, page: string[]) {
+async function isPage(database: DatabaseReader, page: string[]) {
   if (plainPages.includes(page.join("/"))) return true;
   const [section, key, edition] = page;
+  const { Artist, Festival, FestivalEdition, FestivalSource } = database.orm.public;
+  const exists = async (rows: { first(): PromiseLike<unknown> }) => (await rows.first()) !== null;
   if (!key || page.length > 3) return false;
   if (edition) {
     if (section === "admin" && key === "sources")
-      return (await database.festivalSource.count({ where: { id: edition } })) > 0;
+      return exists(FestivalSource.where({ id: edition }).select("id"));
     const year = parseSeasonYear(edition);
     if (section !== "festivals" || !year) return false;
-    return (await database.festivalEdition.count({ where: { festival: { slug: key }, year } })) > 0;
+    return exists(
+      FestivalEdition.where({ year })
+        .where((row) => row.festival.some({ slug: key }))
+        .select("id"),
+    );
   }
   switch (section) {
     case "festivals":
-      return (await database.festival.count({ where: { slug: key } })) > 0;
+      return exists(Festival.where({ slug: key }).select("id"));
     case "artists":
-      return (await database.artist.count({ where: { slug: key } })) > 0;
+      return exists(Artist.where({ slug: key }).select("id"));
     case "editions": {
       const year = parseSeasonYear(key);
-      return Boolean(year) && (await database.festivalEdition.count({ where: { year } })) > 0;
+      return year !== undefined && exists(FestivalEdition.where({ year }).select("id"));
     }
     case "countries":
       return (
         /^[a-z]{2}$/.test(key) &&
-        (await database.festival.count({ where: { countryCode: key.toUpperCase() } })) > 0
+        exists(Festival.where({ countryCode: key.toUpperCase() }).select("id"))
       );
     case "months":
       return /^(?:0[1-9]|1[0-2])$/.test(key);
@@ -64,7 +70,7 @@ async function isPage(database: PrismaClient, page: string[]) {
 }
 
 /** Anyone can report any path. Paths that are not a page share one row, so the table stays bounded. */
-export async function countedPath(database: PrismaClient, path: string) {
+export async function countedPath(database: DatabaseReader, path: string) {
   const segments = path.split("/").filter(Boolean);
   const known = /^[a-z0-9/-]+$/.test(path) && (await isPage(database, segments));
   return known ? ["", ...segments, ""].join("/") : "/other/";

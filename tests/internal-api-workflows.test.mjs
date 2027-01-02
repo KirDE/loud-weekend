@@ -64,7 +64,7 @@ test("analytics retention route fails closed behind its dedicated secret", async
     route,
     /!token \|\| request\.headers\.get\("authorization"\) !== `Bearer \$\{token\}`/,
   );
-  assert.match(route, /pruneAnalytics\(db, process\.env\.ANALYTICS_RETENTION_DAYS\)/);
+  assert.match(route, /pruneAnalytics\(database, process\.env\.ANALYTICS_RETENTION_DAYS\)/);
 });
 
 test("the internal dispatch route fails closed for unauthorized requests", async () => {

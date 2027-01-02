@@ -1,5 +1,5 @@
 import { readBoundedJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { correctionReportInput } from "@/lib/correction-report-input";
 import { correctionReporterHash, submitCorrection } from "@/lib/correction-reports";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   if (!input.success) return reply(422);
   try {
     const result = await submitCorrection(
-      db,
+      database,
       input.data,
       correctionReporterHash(request.headers, secret),
     );

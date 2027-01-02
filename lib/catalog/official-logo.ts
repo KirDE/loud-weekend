@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import sharp from "sharp";
 import { z } from "zod";
 import { AdminRequestError, catalogueConflict, invalidValues } from "../admin-request-error.ts";
+import { within } from "../transaction-bridge.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import {
   MAX_LOGO_BYTES,
@@ -135,7 +136,7 @@ export async function publishOfficialLogo(
   const result = { sha256, ground: prepared.ground };
   return db.$transaction(async (tx) => {
     await lockFestivalLogo(tx, festivalSlug);
-    const current = await readFestivalLogoHash(tx, festivalSlug);
+    const current = await readFestivalLogoHash(await within(tx), festivalSlug);
     if (current === sha256) return { status: "unchanged" as const, ...result };
     if (current !== replaces)
       throw catalogueConflict(

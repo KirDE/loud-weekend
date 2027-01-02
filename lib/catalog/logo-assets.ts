@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../database.ts";
 
 export const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 export type LogoMimeType = "image/png" | "image/jpeg" | "image/webp";
@@ -79,24 +80,22 @@ export async function saveFestivalLogo(
   return { sha256, etag: '"' + sha256 + '"', mimeType, sizeBytes };
 }
 
-/** The hash of the current logo, without its image bytes. */
 /** Every publisher takes this lock before it compares the current logo and replaces it. */
 export const lockFestivalLogo = (tx: Prisma.TransactionClient, slug: string) =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`festival-logo:${slug}`}, 0))`;
 
-export async function readFestivalLogoHash(db: Prisma.TransactionClient, slug: string) {
-  const logo = await db.festivalLogo.findFirst({
-    where: { festival: { slug } },
-    select: { assetHash: true },
-  });
+/** The hash of the current logo, without its image bytes. */
+export async function readFestivalLogoHash({ orm }: DatabaseReader, slug: string) {
+  const logo = await orm.public.FestivalLogo.where((row) => row.festival.some({ slug }))
+    .select("assetHash")
+    .first();
   return logo?.assetHash ?? null;
 }
 
-export async function readFestivalLogo(db: PrismaClient, slug: string) {
-  const logo = await db.festivalLogo.findFirst({
-    where: { festival: { slug } },
-    include: { asset: true },
-  });
+export async function readFestivalLogo({ orm }: DatabaseReader, slug: string) {
+  const logo = await orm.public.FestivalLogo.where((row) => row.festival.some({ slug }))
+    .include("asset")
+    .first();
   if (!logo) return null;
   return {
     bytes: logo.asset.bytes,

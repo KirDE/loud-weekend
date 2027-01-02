@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { databaseLogoReader, serveFestivalLogo } from "@/lib/catalog/logo-serving";
 
 export const runtime = "nodejs";
@@ -8,7 +8,7 @@ type Context = { params: Promise<{ filename: string }> };
 
 export async function GET(request: Request, context: Context) {
   const { filename } = await context.params;
-  return serveFestivalLogo(request, filename, databaseLogoReader(db));
+  return serveFestivalLogo(request, filename, databaseLogoReader(database));
 }
 
 export const HEAD = GET;

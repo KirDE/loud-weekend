@@ -1,9 +1,4 @@
-type AnalyticsDb = {
-  productEventDaily?: AnalyticsDb["analyticsDaily"];
-  analyticsDaily: {
-    deleteMany(args: { where: { day: { lt: Date } } }): Promise<{ count: number }>;
-  };
-};
+import type { DatabaseReader } from "./database.ts";
 
 export function retentionDaysFrom(value?: string) {
   const raw = value ?? "90";
@@ -26,15 +21,23 @@ export function analyticsCutoff(retentionDays: number, now = new Date()) {
   return cutoff;
 }
 
-export async function pruneAnalytics(db: AnalyticsDb, retentionValue?: string, now = new Date()) {
+export async function pruneAnalytics(
+  { orm }: Pick<DatabaseReader, "orm">,
+  retentionValue?: string,
+  now = new Date(),
+) {
+  const { AnalyticsDaily, ProductEventDaily } = orm.public;
   const retentionDays = retentionDaysFrom(retentionValue);
-  const cutoff = analyticsCutoff(retentionDays, now);
-  const result = await db.analyticsDaily.deleteMany({ where: { day: { lt: cutoff } } });
-  const events = await db.productEventDaily?.deleteMany({ where: { day: { lt: cutoff } } });
+  const cutoff = analyticsCutoff(retentionDays, now).toISOString();
+  const firstKeptDay = cutoff.slice(0, 10);
   return {
-    deletedAggregateRows: result.count,
-    ...(events ? { deletedProductEventRows: events.count } : {}),
-    cutoff: cutoff.toISOString(),
+    deletedAggregateRows: await AnalyticsDaily.where((row) =>
+      row.day.lt(firstKeptDay),
+    ).deleteAndCount(),
+    deletedProductEventRows: await ProductEventDaily.where((row) =>
+      row.day.lt(firstKeptDay),
+    ).deleteAndCount(),
+    cutoff,
     retentionDays,
   };
 }

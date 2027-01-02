@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
 import { ANALYTICS_CONSENT_HEADER } from "@/lib/privacy-analytics.mjs";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { countedPath } from "@/lib/page-view-path";
 import { PRODUCT_EVENT_TYPE } from "@/lib/product-events";
 import { createProductEventLimiter, parseProductEvent } from "@/lib/product-event-ingestion";
@@ -19,12 +19,12 @@ const pageView = z
   .strict();
 const responseHeaders = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
 
+const { sql } = database.raw;
+const { AnalyticsDaily, ProductEventDaily } = database.orm.public;
 const allowProductEvent = createProductEventLimiter();
 
 function utcDay() {
-  const day = new Date();
-  day.setUTCHours(0, 0, 0, 0);
-  return day;
+  return new Date().toISOString().slice(0, 10);
 }
 
 async function ingestProductEvent(request: Request) {
@@ -39,11 +39,12 @@ async function ingestProductEvent(request: Request) {
   const payload = await parseProductEvent(request);
   if (!payload) return new Response(null, { status: 400, headers: responseHeaders });
   const day = utcDay();
-  await db.productEventDaily.upsert({
-    where: { day_event_locale: { day, ...payload } },
-    create: { day, ...payload, count: 1 },
-    update: { count: { increment: 1 } },
-  });
+  const counted = sql`
+    INSERT INTO "ProductEventDaily" (day, event, locale, count)
+    VALUES (${day}::date, ${payload.event}::"ProductEvent", ${payload.locale}, 1)
+    ON CONFLICT (day, event, locale) DO UPDATE SET count = "ProductEventDaily".count + 1
+  `;
+  await database.execute(counted.affectedCount().build());
   return new Response(null, { status: 204, headers: responseHeaders });
 }
 
@@ -78,12 +79,14 @@ export async function POST(request: Request) {
     );
   const day = utcDay();
   const { locale } = parsed.data;
-  const path = await countedPath(db, parsed.data.path);
-  await db.analyticsDaily.upsert({
-    where: { day_path_locale: { day, path, locale } },
-    create: { day, path, locale, views: 1 },
-    update: { views: { increment: 1 } },
-  });
+  const path = await countedPath(database, parsed.data.path);
+  const counted = sql`
+    INSERT INTO "AnalyticsDaily" (id, day, path, locale, views, "updatedAt")
+    VALUES (gen_random_uuid(), ${day}::date, ${path}, ${locale}, 1, now() AT TIME ZONE 'UTC')
+    ON CONFLICT (day, path, locale)
+      DO UPDATE SET views = "AnalyticsDaily".views + 1, "updatedAt" = EXCLUDED."updatedAt"
+  `;
+  await database.execute(counted.affectedCount().build());
   return new Response(null, { status: 204, headers: responseHeaders });
 }
 
@@ -99,20 +102,19 @@ export async function GET(request: Request) {
   const since = new Date();
   since.setUTCHours(0, 0, 0, 0);
   since.setUTCDate(since.getUTCDate() - days + 1);
+  const firstDay = since.toISOString().slice(0, 10);
   if (url.searchParams.get("kind") === "product-events") {
-    const counts = await db.productEventDaily.findMany({
-      where: { day: { gte: since } },
-      orderBy: [{ day: "asc" }, { event: "asc" }, { locale: "asc" }],
-    });
+    const counts = await ProductEventDaily.where((row) => row.day.gte(firstDay))
+      .orderBy([(row) => row.day.asc(), (row) => row.event.asc(), (row) => row.locale.asc()])
+      .all();
     return Response.json(
       { since: since.toISOString(), days, counts },
       { headers: responseHeaders },
     );
   }
-  const rows = await db.analyticsDaily.findMany({
-    where: { day: { gte: since } },
-    orderBy: [{ day: "asc" }, { path: "asc" }],
-  });
+  const rows = await AnalyticsDaily.where((row) => row.day.gte(firstDay))
+    .orderBy([(row) => row.day.asc(), (row) => row.path.asc()])
+    .all();
   return Response.json(
     {
       since: since.toISOString(),
