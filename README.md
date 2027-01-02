@@ -290,6 +290,7 @@ Queries move to Prisma 8 step by step ([#1524](https://github.com/KirDE/loud-wee
 `prisma.config.ts` describes its contract, which `npm run prisma:generate` derives from
 `prisma/schema.prisma` into the untracked `lib/contract`; the release archive ships it with `lib`.
 `lib/database.ts` opens version 8 on the pool of a version 7 client, so both share its limits.
+It refuses a database URL with another `schema` than `public`.
 Version 8 returns `@db.Date` columns as `YYYY-MM-DD` text. Version 7 keeps the migrations until
 no query is left. A transaction belongs to one version: never use the other client inside it.
 

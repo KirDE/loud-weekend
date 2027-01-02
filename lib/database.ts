@@ -13,14 +13,16 @@ export type Database = PostgresClient<Contract>;
 
 const databases = new WeakMap<object, Database>();
 
-/** Prisma 8 on the connections of a version 7 client, which also closes them. */
+/** Prisma 8 on the connections of a version 7 client. Its $disconnect() ends both for good. */
 export function databaseOf(client: PrismaClient): Database {
   const known = databases.get(client);
   if (known) return known;
-  const pg = clientPools.get(client);
-  if (!pg) throw new Error("This client was not made by createPrismaClient");
+  const connection = clientPools.get(client);
+  if (!connection) throw new Error("This client was not made by createPrismaClient");
+  // The contract names the schema of every table.
+  if (connection.schema !== "public") throw new Error("Prisma 8 reads only the schema public");
   // The database gets its signature together with the move of the migrations.
-  const database = postgres({ contract, pg, verifyContractSignature: false });
+  const database = postgres({ contract, pg: connection.pool, verifyContractSignature: false });
   databases.set(client, database);
   return database;
 }
