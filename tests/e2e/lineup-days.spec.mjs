@@ -94,6 +94,10 @@ for (const [language, labels] of Object.entries({
   }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await chooseLanguage(page, language);
+    await page.addInitScript(() => {
+      const planner = { favoriteArtists: ["artist:sample-artist"] };
+      localStorage.setItem("festival-radar-planner-v1", JSON.stringify(planner));
+    });
     const panel = page.getByRole("region", { name: labels[0] });
     const filter = page.getByRole("combobox", { name: labels[1] });
     const dayOf = (date) =>
@@ -107,6 +111,7 @@ for (const [language, labels] of Object.entries({
       // The whole bill comes first, and the page has no timetable.
       await expect(page.locator(".headlinerGrid a")).toHaveText(`Sample Artist — ${labels[3]}`);
       await expect(page.locator(".lineupGrid a")).toHaveText(["Second Artist"]);
+      await expect(page.locator(".savedActs a")).toHaveText(`Sample Artist — ${labels[3]}`);
       await expect(page.locator(".lineupHeading > span")).toContainText(/(^|\D)1(\D|$)/);
       await expect(panel).toHaveCount(0);
       await expect(page.locator("#timetable")).toHaveCount(0);
