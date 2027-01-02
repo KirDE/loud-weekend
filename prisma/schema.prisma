@@ -11,8 +11,8 @@ enum SyncKind {
   COLLECTIONS
   SAVED_FILTERS
   FESTIVAL_PLANS
-  SEASON_ATTENDANCE
   TRIP_BUDGETS
+  SEASON_ATTENDANCE
 }
 
 enum NotificationChannel {
@@ -39,10 +39,10 @@ enum NotificationEventType {
 
 enum NotificationStatus {
   PENDING
-  CLAIMED
   SENT
   FAILED
   SKIPPED
+  CLAIMED
 }
 
 enum AdminResourceKind {
@@ -126,13 +126,13 @@ enum FestivalStatus {
 enum TicketStatus {
   AVAILABLE
   LOW
-  NOT_ON_SALE
-  SOLD_OUT
-  DAY_TICKETS_ONLY
-  SALES_ENDED
-  FREE
   UNAVAILABLE
   UNKNOWN
+  NOT_ON_SALE
+  SOLD_OUT
+  SALES_ENDED
+  FREE
+  DAY_TICKETS_ONLY
 }
 
 enum EditionRecordState {

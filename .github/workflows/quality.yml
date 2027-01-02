@@ -107,6 +107,8 @@ jobs:
         run: >-
           npx prisma7 migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
           diff -B -I '^--' prisma/pending-drops.sql -
+      # Prisma 8 also compares the kind of an index, required columns and the order of enum values.
+      - run: npx prisma db verify --schema-only
       - run: npm run test:seed
       - run: python3 -m pip install -r requirements.txt
       - run: npm run test:database -- --shard=${{ matrix.part }}/3
