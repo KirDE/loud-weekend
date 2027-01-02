@@ -24,8 +24,8 @@ function listed(condition) {
 /**
  * A Prisma 8 client without a database. Every query of a model finds the given rows, whatever its conditions:
  * the tests with a database check those. A model can also be a function that receives the plain conditions, and
- * for `in` and `gt` the list or bound of a field, and returns its rows at each read, or an object of `rows` and of the methods
- * that the test checks itself, such as `create`.
+ * for `in` and `gt` the list or bound of a field, and returns its rows at each read, or an object of `rows` and of the
+ * methods that the test checks itself, such as `create`.
  * `raw` answers the raw queries and receives the bound values.
  */
 export function storedRows(models = {}, raw = () => []) {

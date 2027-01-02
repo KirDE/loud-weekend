@@ -316,7 +316,8 @@ async function checkCaptureQuota(tx: DatabaseReader, run: CaptureRunInput, charg
       SELECT "runId", position, GREATEST(octet_length(body), ${MIN_DOCUMENT_CHARGE_BYTES}::integer) AS bytes
       FROM "ImporterRecipeCaptureBody"
     ), retained AS (
-      SELECT "runId", SUM(bytes) AS physical, SUM(bytes) FILTER (WHERE position = ${SEQUENCE_RESULT_POSITION}::integer) AS result
+      SELECT "runId", SUM(bytes) AS physical,
+        SUM(bytes) FILTER (WHERE position = ${SEQUENCE_RESULT_POSITION}::integer) AS result
       FROM bodies GROUP BY "runId"
     ), charges AS (
       SELECT run."sourceId", CASE WHEN manifest -> 'pageSequence' = 'true'::jsonb AND physical > COALESCE(result, 0)
