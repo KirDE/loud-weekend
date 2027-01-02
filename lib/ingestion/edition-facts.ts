@@ -1,13 +1,27 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import type { ArrivalObservation } from "../catalog/arrival-import.ts";
-import type { CampingObservation } from "../catalog/camping-import.ts";
-import type { OverviewObservation } from "../catalog/overview-import.ts";
-import type { VenueObservation } from "../catalog/venue-import.ts";
+import { arrivalRows, type ArrivalObservation } from "../catalog/arrival-import.ts";
+import { campingRows, type CampingObservation } from "../catalog/camping-import.ts";
+import { overviewRow, type OverviewObservation } from "../catalog/overview-import.ts";
+import { saleStartRow, type SaleStartObservation } from "../catalog/sale-start-import.ts";
+import {
+  storedTicketCategories,
+  ticketCategoriesRow,
+  type TicketCategoriesObservation,
+} from "../catalog/ticket-categories-import.ts";
+import { venueRow, type VenueObservation } from "../catalog/venue-import.ts";
+import { holdsGuidance } from "../catalog/reviewed-edition.ts";
 import { INGESTION_SCHEMA_VERSION, type FestivalCandidate, type IngestionResult } from "./types.ts";
 
 /** Facts of one edition that a recipe may supply for review. Each kind has its own authority. */
-export const editionFactKinds = ["camping", "arrival", "venue", "overview"] as const;
+export const editionFactKinds = [
+  "camping",
+  "arrival",
+  "venue",
+  "overview",
+  "saleStart",
+  "ticketCategories",
+] as const;
 export type EditionFactKind = (typeof editionFactKinds)[number];
 type FactHolder = Partial<Record<EditionFactKind, unknown>>;
 type FactsIn<Holder extends FactHolder> = {
@@ -55,6 +69,8 @@ export function editionFactsCandidate(
       | ArrivalObservation["facts"]
       | CampingObservation["facts"]
       | OverviewObservation["facts"]
+      | SaleStartObservation["facts"]
+      | TicketCategoriesObservation["facts"]
       | VenueObservation["facts"];
   },
   html: string,
@@ -85,6 +101,7 @@ export function editionFactsCandidate(
 export function editionFactsReview(
   candidate: FestivalCandidate,
   kind: EditionFactKind,
+  renewal = false,
 ): IngestionResult {
   const { schemaVersion, festivalSlug, sourceUrl, fetchedAt } = candidate;
   return {
@@ -95,14 +112,21 @@ export function editionFactsReview(
     candidate,
     changes: [],
     publishable: false,
-    reviewReasons: [`Festival ${kind} requires protected importer review`],
+    reviewReasons: renewal ? [] : [`Festival ${kind} requires protected importer review`],
   };
 }
 
 /** The published rows that an approval of this candidate would replace. */
 export async function storedEditionFacts(
   tx: Prisma.TransactionClient,
-  { camping, arrival, venue, overview }: Pick<FestivalCandidate, EditionFactKind>,
+  {
+    camping,
+    arrival,
+    venue,
+    overview,
+    saleStart,
+    ticketCategories,
+  }: Pick<FestivalCandidate, EditionFactKind>,
 ) {
   if (camping)
     return tx.editionCampingFact.findMany({
@@ -119,5 +143,30 @@ export async function storedEditionFacts(
     });
   if (venue) return tx.editionVenue.findMany({ where: { editionId: venue.editionId } });
   if (overview) return tx.editionOverview.findMany({ where: { editionId: overview.editionId } });
+  if (saleStart) return tx.editionSaleStart.findMany({ where: { editionId: saleStart.editionId } });
+  if (ticketCategories) return storedTicketCategories(tx, ticketCategories.editionId);
   return [];
+}
+
+/** Whether a check repeats approved facts exactly. Only then does it need no new decision. */
+export async function renewsEditionFacts(
+  tx: Prisma.TransactionClient,
+  candidate: FestivalCandidate,
+) {
+  const { camping, arrival, venue, overview, saleStart, ticketCategories } = candidate;
+  const rows: { checkedOn: Date }[] = [
+    ...(camping ? campingRows(camping) : []),
+    ...(arrival ? arrivalRows(arrival) : []),
+    ...(venue ? [venueRow(venue)] : []),
+    ...(overview ? [overviewRow(overview)] : []),
+    ...(saleStart ? [saleStartRow(saleStart)] : []),
+    ...(ticketCategories ? [ticketCategoriesRow(ticketCategories)] : []),
+  ];
+  const stored: { checkedOn: Date }[] = await storedEditionFacts(tx, candidate);
+  return (
+    rows.length > 0 &&
+    rows.every((row) =>
+      stored.some((prior) => prior.checkedOn <= row.checkedOn && holdsGuidance(prior, row)),
+    )
+  );
 }

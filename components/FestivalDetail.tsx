@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
+import type { PublicSaleStart } from "@/lib/catalog/sale-start";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type {
   Festival,
@@ -22,6 +23,7 @@ import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner } from "./LocalPlanner";
 import { OfflineTripDownload } from "./OfflineTrip";
 import { RelatedFestivals } from "./PlanningTools";
+import { TicketSaleStart } from "./TicketSaleStart";
 
 const editionLinkLabel = {
   en: (year: number) => `All facts and sources for ${year}`,
@@ -38,6 +40,7 @@ export function FestivalDetail({
   playlist,
   playlistRefreshFailures,
   overview,
+  saleStart,
   artistPopularity = {},
   arrivalFacts = [],
   campingFacts = [],
@@ -53,6 +56,7 @@ export function FestivalDetail({
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
   overview?: PublicFestivalOverview;
+  saleStart?: PublicSaleStart;
   arrivalFacts?: readonly PublicArrivalFact[];
   campingFacts?: readonly PublicCampingFact[];
   artistPopularity?: Readonly<Record<string, number | null>>;
@@ -78,7 +82,9 @@ export function FestivalDetail({
         playlist={playlist}
         ticketsChecked={ticketsChecked}
         alertsAvailable={alertsAvailable}
-      />
+      >
+        {!editionOnHiatus(item) && <TicketSaleStart value={saleStart} />}
+      </FestivalHeader>
       <EditionLifecycleNotice item={item} />
       <FestivalSections
         item={item}

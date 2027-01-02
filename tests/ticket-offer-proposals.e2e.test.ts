@@ -6,6 +6,7 @@ import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { storeTicketOffers } from "./support/stored-proposals.ts";
+import { TICKET_OFFER_MAX_AGE_MS } from "../lib/domain/ticket-offer-proposal.ts";
 import {
   listTicketOfferReviewEditions,
   readApprovedTicketOffers,
@@ -319,7 +320,7 @@ test("explicit review validates revision and authorization, audits and supports 
     });
     const realNow = Date.now;
     try {
-      Date.now = () => realNow() + 86_400_001;
+      Date.now = () => realNow() + TICKET_OFFER_MAX_AGE_MS + 1;
       assert.equal(await readApproved(), null, "expired approval is not current inventory");
       assert.equal((await publicItem()).ticketOffers, undefined);
     } finally {
@@ -493,7 +494,7 @@ test("verified resale stays pending until exact approval and expires with its ti
     assert.deepEqual(published.ticketOffers?.offers[2], publicCamping);
     assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: editionId } }), before);
     assert.equal(await db.catalogPlaylistRefresh.count(), providerJobs);
-    Date.now = () => Date.parse(pending!.proposal.observedAt) + 86_400_001;
+    Date.now = () => Date.parse(pending!.proposal.observedAt) + TICKET_OFFER_MAX_AGE_MS + 1;
     assert.equal((await publicItem()).ticketOffers, undefined);
   } finally {
     Date.now = clock;
