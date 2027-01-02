@@ -384,7 +384,7 @@ export function hasVerifiedPageRoster({ binding, programAuthority: authority }: 
   );
 }
 
-/** Additive edition announcements with independently witnessed ordinary admission. */
+/** All base facts with independently witnessed ordinary admission, as an announcement or as the whole bill. */
 export function hasVerifiedFestivalProgram({
   binding,
   programAuthority: authority,

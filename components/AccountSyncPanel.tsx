@@ -291,12 +291,15 @@ export function AccountSyncPanel({
   onSpotifyConnect?: () => void;
 } = {}) {
   const planner = useLocalPlanner();
-  const { language, locale } = useLanguage();
+  const { language, locale, t: translate } = useLanguage();
   const t = labels[language];
   const [user, setUser] = useState<{ id: string; email: string; signal: AbortSignal } | null>(null);
   const [docs, setDocs] = useState<Partial<Record<Kind, Document>>>({});
   const [busy, setBusyState] = useState(false);
-  const [status, setStatus] = useState("");
+  const [message, setStatus] = useState("");
+  let status = message;
+  // A later successful write also stores this plan, so the warning must not outlive it.
+  if (message === "unsaved") status = planner.unsaved ? translate("planUnsaved") : "";
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [activeShare, setActiveShare] = useState<
     { slug: string; expiresAt: string } | null | undefined
@@ -309,6 +312,13 @@ export function AccountSyncPanel({
   function setBusy(value: boolean) {
     setBusyState(value);
     onBusyChange?.(value);
+  }
+  /** Ends an action after the browser has finished its writes. A sign-out has already ended it. */
+  async function finish(signal: AbortSignal, success = "") {
+    const stored = await planner.settled();
+    if (signal.aborted) return;
+    if (success) setStatus(stored ? success : "unsaved");
+    setBusy(false);
   }
   const syncHeaders = (accountId: string) => ({ "X-Sync-Account": accountId });
   async function parseDocument(kind: Kind, response: Response, accountId: string) {
@@ -491,6 +501,7 @@ export function AccountSyncPanel({
     setStatus("");
     setConflict(null);
     const merged: Partial<PlannerState>[] = [];
+    let success = "";
     try {
       if (mode === "remote") {
         const latest = await readDocuments(accountId, signal);
@@ -504,7 +515,7 @@ export function AccountSyncPanel({
           const document = latest[kind];
           if (document) planner.replaceFields(accountDocumentFields(kind, document), planner);
         }
-        setStatus(t.current);
+        success = t.current;
         return;
       }
       const local = payloads(planner);
@@ -534,22 +545,21 @@ export function AccountSyncPanel({
         signal.throwIfAborted();
         if (mode === "merge") merged.push(accountDocumentFields(kind, saved));
       }
-      setStatus(t.current);
+      success = t.current;
     } catch (reason) {
       if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
         setStatus(reason instanceof Error ? reason.message : t.failed);
     } finally {
-      if (!signal.aborted) {
-        // Keep acknowledged changes only while the same account is active.
-        for (const fields of merged) planner.merge(fields, planner);
-        setBusy(false);
-      }
+      // Keep acknowledged changes only while the same account is active.
+      if (!signal.aborted) for (const fields of merged) planner.merge(fields, planner);
+      await finish(signal, success);
     }
   }
 
   async function resolve(useLocal: boolean) {
     if (!user || user.signal.aborted || !conflict) return;
     const { id: accountId, signal } = user;
+    let success = "";
     setBusy(true);
     try {
       const { kind, remote, mode } = conflict;
@@ -569,12 +579,12 @@ export function AccountSyncPanel({
         setDocs((current) => ({ ...current, [kind]: latest }));
       }
       setConflict(null);
-      setStatus(t.resolved);
+      success = t.resolved;
     } catch (reason) {
       if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
         setStatus(t.failed);
     } finally {
-      if (!signal.aborted) setBusy(false);
+      await finish(signal, success);
     }
   }
 
@@ -634,12 +644,13 @@ export function AccountSyncPanel({
       if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
         setStatus(t.failed);
     } finally {
-      if (!signal.aborted) setBusy(false);
+      await finish(signal);
     }
   }
   async function spotifySync() {
     if (!user || user.signal.aborted) return;
     const { id: accountId, signal } = user;
+    let success = "";
     setBusy(true);
     setStatus("");
     setConflict(null);
@@ -674,12 +685,12 @@ export function AccountSyncPanel({
       const document = await readWriteAcknowledgement("collections", response, accountId, saved);
       signal.throwIfAborted();
       setDocs((value) => ({ ...value, collections: document }));
-      setStatus(t.current);
+      success = t.current;
     } catch (reason) {
       if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
         setStatus(t.importFailed);
     } finally {
-      if (!signal.aborted) setBusy(false);
+      await finish(signal, success);
     }
   }
   const imported = readCollections(docs.collections?.payload).spotify;

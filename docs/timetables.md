@@ -134,10 +134,13 @@ The outcome is one of these:
   have. They get their day with the first check after their publication. `withoutDay` lists the published acts
   without a day.
 - `held`: the published days stay, because a day is outside the edition, the edition has no dates, the page is not on
-  the official site, or fewer than half of the acts with a day still have one.
+  the official site, or fewer than half of the acts with a day from this page still have one.
 - `failed`: the published days stay, because a program failed or the two disagree. `reason` names the cause.
 
-An act whose day disappears from the page loses it. An act that a person has recorded as cancelled stays cancelled.
+An act whose day disappears from the page loses it. A reading withdraws only days that came from the same address: a
+reviewed day from another official page stays until the read page names a day for that act or a person withdraws it.
+After the organizer moves the page to a new address, an act that the new page omits therefore keeps its old day. An
+act that a person has recorded as cancelled stays cancelled.
 
 ### From a reviewed document
 

@@ -241,3 +241,33 @@ test("a refused address change stays pending and names the pause proposal", asyn
   await notice.waitFor(serverWait);
   await expect(notice).toContainText("The official URL cannot change");
 });
+
+test("a date that has to wait stays pending and names the other date", async ({
+  page,
+  baseURL,
+}) => {
+  const values = { startDate: "2027-06-17", endDate: "2027-06-19" };
+  const { revision: baseRevision = 0 } =
+    (await db.adminResourceState.findFirst({ where: { resourceKey: slug } })) ?? {};
+  const saved = await page.request.post("/api/admin/", {
+    headers: { origin: baseURL },
+    data: { resourceKind: "festival", resourceKey: slug, baseRevision, values },
+  });
+  expect(saved.status()).toBe(201);
+  await openAdmin(page);
+  const approve = page
+    .getByRole("article", { name: `${slug} · startDate` })
+    .getByRole("button", { name: "Approve" });
+  await approve.click();
+  const notice = page.locator(".adminNotice");
+  await notice.waitFor(serverWait);
+  for (const [language, text] of [
+    ["de", "Zuerst das andere Datum dieses Entwurfs freigeben"],
+    ["ru", "Сначала подтвердите другую дату этого черновика"],
+    ["en", "Approve the other date of this draft first"],
+  ]) {
+    await page.locator(".adminLanguage select").selectOption(language);
+    await expect(notice).toContainText(text);
+  }
+  await expect(approve).toBeEnabled();
+});

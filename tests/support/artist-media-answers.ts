@@ -32,18 +32,34 @@ export const commonsAnswer = (
   },
 });
 
-/** An article with its newest revisions, in the shape of the `revisions|pageprops` query. */
+/** An article with its newest revisions, in the shape of the `revisions|pageprops|flagged` query. */
 export const articleAnswer = (
   item: string,
   revisions: readonly (readonly [id: number, timestamp: string, tags?: readonly string[]])[],
   pageprops: Record<string, string> = {},
+  /** The reviewed revisions, newest first. Not every article has a review state. */
+  reviewed: readonly number[] = [],
 ) => ({
   query: {
     pages: [
       {
         title: "Band",
         pageprops: { wikibase_item: item, ...pageprops },
-        revisions: revisions.map(([revid, timestamp, tags = []]) => ({ revid, timestamp, tags })),
+        revisions: revisions.map(([revid, timestamp, tags = []]) => ({
+          revid,
+          timestamp,
+          tags,
+          ...(reviewed.includes(revid) ? { flagged: { level: 0 } } : {}),
+        })),
+        ...(reviewed.length
+          ? {
+              flagged: {
+                stable_revid: reviewed[0],
+                // The first edit after the last reviewed revision.
+                pending_since: revisions.filter(([revid]) => revid > reviewed[0]).at(-1)?.[1],
+              },
+            }
+          : {}),
       },
     ],
   },

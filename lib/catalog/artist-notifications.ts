@@ -13,7 +13,9 @@ export async function recordArtistLineupAdditions(
     where: { id: editionId },
     include: { festival: true },
   });
-  if (edition.recordState !== "CURRENT" || edition.status === "TBA") return;
+  // A signed decision adds the first line-up to a dated TBA edition. The status follows in a later publication.
+  const placeholder = edition.status === "TBA" && !edition.startDate;
+  if (edition.recordState !== "CURRENT" || placeholder) return;
   if (await readApprovedEditionLifecycleInSnapshot(db, editionId)) return;
   const additions = await db.lineupEntry.findMany({
     where: {

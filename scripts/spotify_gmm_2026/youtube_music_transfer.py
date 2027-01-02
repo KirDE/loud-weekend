@@ -7,6 +7,7 @@ import unicodedata
 from pathlib import Path
 
 from festival_playlists import (
+    accepted_credit_key,
     canonical_track_key,
     is_feat_track,
     should_skip_track_for_artist,
@@ -41,7 +42,7 @@ def parse_report_tracks(report: dict) -> list[dict]:
             if " - " not in label:
                 continue
             artist, title = label.split(" - ", 1)
-            key = (simplify_name(artist), canonical_track_key(title))
+            key = (accepted_credit_key(artist), canonical_track_key(title))
             if key in seen:
                 continue
             seen.add(key)

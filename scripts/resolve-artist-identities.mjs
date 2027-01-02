@@ -2,17 +2,17 @@ import { readFile, writeFile, rename } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
+import { artistWords } from "../lib/catalog/artist-slug.ts";
 import { isProviderPaused, pauseProvider } from "../lib/catalog/provider-pause.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { retryAfterMs } from "../lib/notification-retry.ts";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const normalize = (value) =>
-  value
-    .normalize("NFKD")
-    .replace(/[’']/g, "")
-    .replace(/[^a-z0-9]/gi, "")
-    .toLowerCase();
+// Case, accents, spaces and punctuation do not count, except in a name without a letter or digit.
+const nameKey = (name) => {
+  const text = name.normalize("NFKC").trim();
+  return artistWords(text).replaceAll("-", "") || text;
+};
 const execFileAsync = promisify(execFile);
 const retryableStatus = (status) => status === 429 || status >= 500;
 // Providers add links later, so a lookup that found no single link is repeated after this time.
@@ -185,7 +185,7 @@ async function resolveBase(name, token) {
     name: artist.name,
     url: artist.external_urls.spotify,
     popularity: artist.popularity,
-    exactName: normalize(artist.name) === normalize(name),
+    exactName: nameKey(artist.name) === nameKey(name),
   }));
   await sleep(1100);
   const headers = { "User-Agent": "FestivalRadar/1.0 (https://github.com/KirDE/loud-weekend)" };
@@ -194,7 +194,7 @@ async function resolveBase(name, token) {
     { headers },
   );
   const musicBrainz = (payload.artists || [])
-    .filter((artist) => normalize(artist.name) === normalize(name))
+    .filter((artist) => nameKey(artist.name) === nameKey(name))
     .map((artist) => ({
       id: artist.id,
       name: artist.name,

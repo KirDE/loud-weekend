@@ -66,6 +66,9 @@ def simplify_name(name: str) -> str:
 def token_overlap(a: str, b: str) -> float:
     sa = set(simplify_name(a).split())
     sb = set(simplify_name(b).split())
+    if not sa and not sb:
+        # simplify_name leaves nothing of "Кино" or "The The", so only the same credit counts.
+        return float(accepted_credit_key(a) == accepted_credit_key(b) != "")
     if not sa or not sb:
         return 0.0
     return len(sa & sb) / max(len(sa), len(sb))
