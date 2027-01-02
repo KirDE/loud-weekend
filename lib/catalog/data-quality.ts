@@ -5,7 +5,7 @@ import { hasAnnouncedLineup } from "../festival-lineup";
 import { isCalendarDate } from "../domain/edition-dates";
 import { editionOnHiatus } from "../edition-lifecycle";
 import { isOnOfficialSite } from "../official-site";
-import { isOfficialTimetableSource, timetableEntrySchema } from "../timetables";
+import { festivalDay, isOfficialTimetableSource, timetableEntrySchema } from "../timetables";
 
 export function summarizeDataQuality(
   catalog: Pick<CatalogSnapshot, "festivals" | "editions">,
@@ -79,9 +79,9 @@ export function summarizeDataQuality(
       (entry) =>
         entry.status === "scheduled" &&
         verifiedTime(entry.observedAt) &&
-        (!festival.startDate || entry.date >= festival.startDate) &&
-        (!festival.endDate || entry.date <= festival.endDate) &&
         timetableEntrySchema.safeParse(entry).success &&
+        (!festival.startDate || festivalDay(entry) >= festival.startDate) &&
+        (!festival.endDate || festivalDay(entry) <= festival.endDate) &&
         isOfficialTimetableSource(entry.sourceUrl, festival.officialUrl) &&
         (scheduleYear === undefined || Number(entry.date.slice(0, 4)) === scheduleYear),
     );

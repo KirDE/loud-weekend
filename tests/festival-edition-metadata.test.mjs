@@ -18,7 +18,7 @@ async function readMetadata(editions, params, language = "en") {
   return route.generateMetadata({ params: Promise.resolve(params) });
 }
 
-test("an edition has one address, and its description and preview follow the language", async () => {
+test("an edition has one address, and only a tracked one names no preview image", async () => {
   for (const recordState of ["current", "archived", "tracking"]) {
     const item = {
       ...festival,
@@ -34,9 +34,10 @@ test("an edition has one address, and its description and preview follow the lan
       assert.equal(meta.title, "Fixture Festival 2026");
       assert.equal(meta.description, festivalDescription(item, language));
       assert.deepEqual(meta.alternates, { canonical: "/festivals/fixture/2026/" });
-      assert.ok(
-        meta.openGraph.images[0].url.includes(`/api/social/${language}/festivals/fixture/2026/`),
-      );
+      assert.equal(meta.openGraph.url, "https://loudweekend.eu/festivals/fixture/2026/");
+      const image = `https://loudweekend.eu/api/social/${language}/festivals/fixture/2026/`;
+      for (const preview of [meta.openGraph, meta.twitter])
+        assert.equal(preview?.images?.[0].url, recordState === "tracking" ? undefined : image);
     }
   }
 });

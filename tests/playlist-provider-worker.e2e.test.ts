@@ -885,6 +885,36 @@ test("bounded insert readback remains retryable rather than held", () =>
     assert.ok((row.payload as any).retryAt);
   }));
 
+test("a run that used up its time is no failure and continues after a minute", () =>
+  stagedFixture(async ({ id, slug }) => {
+    const provider = "youtube_music";
+    const key = `playlist-provider:v1:${provider}:${id}`;
+    const failed = {
+      version: 1,
+      provider,
+      jobId: id,
+      status: "FAILED",
+      attempts: 11,
+      retryAt: null,
+    };
+    await db.operationalState.create({ data: { key, payload: failed } });
+    const result = await runProviderWorker(
+      db,
+      provider,
+      async () => {
+        throw Object.assign(new Error("time"), { code: 1, stderr: "youtube_time_bound_reached\n" });
+      },
+      () => "youtube_apply",
+    );
+    const diagnostic =
+      "playlist_worker_failed stage=youtube_apply reason=youtube_time_bound_reached";
+    assert.deepEqual(result, { status: "UNFINISHED", provider, jobId: id, diagnostic });
+    const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key } });
+    assert.equal((payload as any).attempts, 11);
+    assert.ok(new Date((payload as any).retryAt).getTime() - Date.now() <= 60_000);
+    assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), {});
+  }));
+
 test("malformed owned discovery backs off then retries; invalid created ID stays held with durable intent", () =>
   fixture(
     async ({ id }) => {
@@ -1010,33 +1040,39 @@ test("a run that a newer plan overtook reports no failure and keeps its stored s
   }));
 
 // Checkpoints preserve prior real-failure history but do not inflate the next failure delay.
-test("discovery chunks do not count toward ordinary failure backoff", () =>
-  fixture(async ({ id }) => {
-    const key = `playlist-provider:v1:spotify:${id}`;
-    for (let i = 0; i < 4; i++) {
-      await runProviderWorker(db, "spotify", async () => {
-        throw Object.assign(Error("progress"), { code: "SPOTIFY_DISCOVERY_CHECKPOINT" });
+for (const [provider, code] of [
+  ["spotify", "SPOTIFY_DISCOVERY_CHECKPOINT"],
+  ["youtube_music", "YOUTUBE_DISCOVERY_CHECKPOINT"],
+] as const)
+  test(`${provider} discovery chunks do not count toward ordinary failure backoff`, () =>
+    stagedFixture(async ({ id, slug }) => {
+      const key = `playlist-provider:v1:${provider}:${id}`;
+      const saveProgress = async () => {
+        throw Object.assign(Error("progress"), { code });
+      };
+      for (let i = 0; i < 4; i++) {
+        const result = await runProviderWorker(db, provider, saveProgress);
+        assert.equal(result.status, "UNFINISHED");
+        const row = await db.operationalState.findUniqueOrThrow({ where: { key } });
+        assert.equal((row.payload as any).attempts, 0);
+        assert.ok(new Date((row.payload as any).retryAt).getTime() - Date.now() <= 60000);
+        await db.operationalState.update({
+          where: { key },
+          data: { payload: { ...(row.payload as any), retryAt: null } },
+        });
+      }
+      assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), {});
+      await runProviderWorker(db, provider, async () => {
+        throw Error("first real failure");
       });
-      const row = await db.operationalState.findUniqueOrThrow({ where: { key } });
-      assert.equal((row.payload as any).attempts, 0);
+      let row = await db.operationalState.findUniqueOrThrow({ where: { key } });
+      assert.equal((row.payload as any).attempts, 1);
+      assert.ok(new Date((row.payload as any).retryAt).getTime() - Date.now() <= 60000);
       await db.operationalState.update({
         where: { key },
         data: { payload: { ...(row.payload as any), retryAt: null } },
       });
-    }
-    await runProviderWorker(db, "spotify", async () => {
-      throw Error("first real failure");
-    });
-    let row = await db.operationalState.findUniqueOrThrow({ where: { key } });
-    assert.equal((row.payload as any).attempts, 1);
-    assert.ok(new Date((row.payload as any).retryAt).getTime() - Date.now() <= 60000);
-    await db.operationalState.update({
-      where: { key },
-      data: { payload: { ...(row.payload as any), retryAt: null } },
-    });
-    await runProviderWorker(db, "spotify", async () => {
-      throw Object.assign(Error("progress"), { code: "SPOTIFY_DISCOVERY_CHECKPOINT" });
-    });
-    row = await db.operationalState.findUniqueOrThrow({ where: { key } });
-    assert.equal((row.payload as any).attempts, 1);
-  }));
+      await runProviderWorker(db, provider, saveProgress);
+      row = await db.operationalState.findUniqueOrThrow({ where: { key } });
+      assert.equal((row.payload as any).attempts, 1);
+    }));

@@ -8,6 +8,8 @@ import path from "node:path";
 import test from "node:test";
 import sharp from "sharp";
 import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
+import { requestPlaylistRefresh } from "../lib/catalog/playlist-refresh-request.ts";
+import { TRACK_POLICY_MIGRATION_KEY, trackPolicyKey } from "../lib/catalog/spotify-repertoire.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -30,7 +32,7 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     const artist = await db.artist.create({
       data: {
         slug,
-        name: "Example Artist",
+        name: "Первая группа",
         aliases: [],
         genres: [],
         identityState: "UNRESOLVED",
@@ -99,7 +101,7 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
       track_uris: ["spotify:track:" + "b".repeat(22)],
       track_count: 1,
       artists_count: 1,
-      report: [{ artist: "Example Artist" }],
+      report: [{ artist: "Первая группа" }],
     };
     const youtubePlan = {
       slug,
@@ -176,6 +178,16 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     const youtubeJob = await db.catalogPlaylistRefresh.create({
       data: { publicationId: youtubePublication.id, festivalSlug: slug, youtubePlan },
     });
+    // The song report lacks this act. Only the letters of its own script show that.
+    await db.artist.update({ where: { id: artist.id }, data: { name: "Вторая группа" } });
+    await assert.rejects(runWorker("youtube_music"), (error: { stdout?: string }) => {
+      const { status, jobId } = JSON.parse(error.stdout!);
+      assert.deepEqual({ status, jobId }, { status: "FAILED", jobId: youtubeJob.id });
+      return true;
+    });
+    await db.artist.update({ where: { id: artist.id }, data: { name: artist.name } });
+    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+      WHERE key = ${"playlist-provider:v1:youtube_music:" + youtubeJob.id}`;
     assert.equal((await runWorker("youtube_music")).status, "SUCCEEDED");
     assert.equal(
       (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: youtubeJob.id } }))
@@ -202,20 +214,6 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
       create: policies,
       update: {},
     });
-    const search = await db.catalogPublication.create({
-      data: {
-        source: "ADMIN",
-        sourceId: slug + "-search",
-        festivalSlug: slug,
-        editionYear: 2027,
-        actorLabel: "test",
-        fields: ["lineup"],
-        lineupChanged: true,
-        evidence: { providers: ["spotify"] },
-        playlistRefresh: { create: { festivalSlug: slug } },
-      },
-      include: { playlistRefresh: true },
-    });
     await writeFile(
       launcher,
       `#!/usr/bin/env python3
@@ -225,28 +223,198 @@ if "discoveryCheckpoint" in json.load(sys.stdin):
 print(json.dumps({"discoveryCheckpoint": {"report": []}}))
 `,
     );
-    const searchRun = {
-      provider: "spotify",
-      jobId: search.playlistRefresh!.id,
-      diagnostic: "playlist_worker_failed stage=spotify_discovery reason=",
-    };
-    assert.deepEqual(await runWorker("spotify"), {
-      ...searchRun,
-      status: "UNFINISHED",
-      diagnostic: searchRun.diagnostic + "spotify_discovery_checkpoint",
-    });
-    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
-      WHERE key = ${"playlist-provider:v1:spotify:" + searchRun.jobId}`;
-    await assert.rejects(runWorker("spotify"), (error: { code?: number; stdout?: string }) => {
-      assert.equal(error.code, 1);
-      assert.deepEqual(JSON.parse(error.stdout!), {
-        ...searchRun,
-        status: "FAILED",
-        diagnostic: searchRun.diagnostic + "playlist_rpc_failed",
+    for (const [provider, name] of [
+      ["youtube_music", "youtube"],
+      ["spotify", "spotify"],
+    ]) {
+      const search = await db.catalogPublication.create({
+        data: {
+          source: "ADMIN",
+          sourceId: `${slug}-${name}-search`,
+          festivalSlug: slug,
+          editionYear: 2027,
+          actorLabel: "test",
+          fields: ["lineup"],
+          lineupChanged: true,
+          evidence: { providers: [provider] },
+          playlistRefresh: { create: { festivalSlug: slug } },
+        },
+        include: { playlistRefresh: true },
       });
-      return true;
-    });
+      const searchRun = {
+        provider,
+        jobId: search.playlistRefresh!.id,
+        diagnostic: `playlist_worker_failed stage=${name}_discovery reason=`,
+      };
+      assert.deepEqual(await runWorker(provider), {
+        ...searchRun,
+        status: "UNFINISHED",
+        diagnostic: `${searchRun.diagnostic}${name}_discovery_checkpoint`,
+      });
+      await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+        WHERE key = ${`playlist-provider:v1:${provider}:${searchRun.jobId}`}`;
+      await assert.rejects(runWorker(provider), (error: { code?: number; stdout?: string }) => {
+        assert.equal(error.code, 1);
+        assert.deepEqual(JSON.parse(error.stdout!), {
+          ...searchRun,
+          status: "FAILED",
+          diagnostic: searchRun.diagnostic + "playlist_rpc_failed",
+        });
+        return true;
+      });
+    }
     assert.deepEqual((await readdir(directory)).sort(), ["python", "shared"]);
+  } finally {
+    await removeFixtures();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a YouTube-only request accepts a song report without the acts that the planner leaves out", async () => {
+  const slugPrefix = "youtube-only-";
+  const slug = slugPrefix + randomUUID();
+  const [played, dj, excluded, later] = [
+    "Example Artist",
+    "DJ Example",
+    "Excluded Act",
+    "Later Act",
+  ];
+  const slugOf = (name: string) => `${slug}-${name.toLowerCase().replaceAll(" ", "-")}`;
+  const url = "https://music.youtube.com/playlist?list=PLsynthetic001";
+  const edition = { festivalSlug: slug, editionYear: 2027 };
+  const directory = await mkdtemp("/tmp/youtube-only-test-");
+  const launcher = path.join(directory, "python");
+  const removeFixtures = async () => {
+    await removePlaylistFixtures(db, slugPrefix);
+    await db.operationalState.deleteMany({
+      where: { key: { startsWith: trackPolicyKey(slugPrefix) } },
+    });
+    await db.artist.deleteMany({ where: { slug: { startsWith: slugPrefix } } });
+  };
+  try {
+    await removeFixtures();
+    await writeFile(launcher, await readFile("tests/fixtures/fileless-provider.py"), {
+      mode: 0o700,
+    });
+    const rules = { schemaVersion: 1, ready: true };
+    await db.operationalState.upsert({
+      where: { key: TRACK_POLICY_MIGRATION_KEY },
+      create: { key: TRACK_POLICY_MIGRATION_KEY, payload: rules },
+      update: {},
+    });
+    await db.operationalState.create({
+      data: {
+        key: trackPolicyKey(slugOf(excluded)),
+        payload: {
+          schemaVersion: 1,
+          excluded: true,
+          reviewedOriginal: false,
+          blockedPrimaryNames: [],
+          blockedVersionHints: [],
+        },
+      },
+    });
+    const act = (name: string, position: number) => ({
+      billing: "LINEUP" as const,
+      position,
+      artist: {
+        create: {
+          slug: slugOf(name),
+          name: `${name} ${slug}`,
+          aliases: [],
+          genres: [],
+          identityState: "UNRESOLVED" as const,
+          topTracks: [],
+          recentSetlists: [],
+          freshness: {},
+        },
+      },
+    });
+    await db.festival.create({
+      data: {
+        slug,
+        name: "Synthetic",
+        country: "Test",
+        countryCode: "DE",
+        genres: [],
+        officialUrl: "https://example.test/",
+        editions: {
+          create: {
+            year: 2027,
+            status: "PARTIAL",
+            ticketStatus: "UNKNOWN",
+            recordState: "CURRENT",
+            completeness: "PARTIAL",
+            sourceUpdatedAt: new Date(),
+            playlists: { create: { provider: "youtube_music", url } },
+            lineup: { create: [played, dj, excluded, later].map(act) },
+          },
+        },
+      },
+    });
+    await db.catalogPublication.create({
+      data: {
+        ...edition,
+        source: "ADMIN",
+        sourceId: slug,
+        actorLabel: "test",
+        fields: ["lineup"],
+        lineupChanged: true,
+        evidence: { providers: ["spotify"] },
+        playlistRefresh: {
+          create: {
+            festivalSlug: slug,
+            status: "SUCCEEDED",
+            desiredPlan: { edition_year: 2027, report: [{ artist: `${played} ${slug}` }] },
+          },
+        },
+      },
+    });
+    const actor = await db.user.create({ data: { email: `${slug}@example.test`, role: "ADMIN" } });
+    const { status, jobId } = await requestPlaylistRefresh(db, { ...edition, actor });
+    assert.equal(status, "queued");
+    await db.catalogPlaylistRefresh.update({
+      where: { id: jobId },
+      data: {
+        requestedAt: new Date("1900-01-01"),
+        youtubePlan: {
+          slug,
+          editionYear: 2027,
+          expectedUrl: url,
+          title: "Synthetic 2027",
+          description: "Synthetic description",
+          videoIds: ["00000000001"],
+          artists: 1,
+          sourceTracks: 1,
+        },
+      },
+    });
+    const runWorker = () =>
+      promisify(execFile)(
+        process.execPath,
+        ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", "youtube_music"],
+        {
+          env: {
+            ...process.env,
+            APP_ROOT: directory,
+            PLAYLIST_PYTHON: launcher,
+            YOUTUBE_MUSIC_CREDENTIALS_FILE: "must-not-read",
+            YOUTUBE_MUSIC_OAUTH_FILE: "must-not-read",
+          },
+          timeout: 120_000,
+        },
+      ).catch((error: { stdout: string }) => error);
+    const run = { provider: "youtube_music", jobId };
+    // The song report was finished before this act joined the line-up.
+    assert.deepEqual(JSON.parse((await runWorker()).stdout), {
+      ...run,
+      status: "FAILED",
+      diagnostic: "playlist_worker_failed stage=setup reason=youtube_song_report_incomplete",
+    });
+    await db.lineupEntry.deleteMany({ where: { artist: { slug: slugOf(later) } } });
+    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+      WHERE key = ${"playlist-provider:v1:youtube_music:" + jobId}`;
+    assert.deepEqual(JSON.parse((await runWorker()).stdout), { ...run, status: "SUCCEEDED" });
   } finally {
     await removeFixtures();
     await rm(directory, { recursive: true, force: true });

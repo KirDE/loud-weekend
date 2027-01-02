@@ -37,6 +37,10 @@ const input = (delta = 0) => ({
   editionId,
   observedAt: new Date(time + delta).toISOString(),
 });
+const sourceCheckedAt = async () => {
+  const { festivals } = await new DatabaseCatalogRepository(db).read({ includeFreshness: true });
+  return festivals.find((f) => f.slug === slug)!.freshness!.checkedAt;
+};
 test.before(async () => {
   await removeFixtures();
   const f = await db.festival.create({
@@ -139,6 +143,7 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
       .editionLifecycle,
     undefined,
   );
+  assert.equal(await sourceCheckedAt(), undefined, "Pending is not a source check");
   assert.equal(await db.editionLifecycleProposalSnapshot.count(), 1);
   assert.deepEqual(await db.festivalEdition.findMany(), before); // also no 2028 auto-creation
   assert.deepEqual(await counts(), priorCounts);
@@ -1129,6 +1134,9 @@ test(
         undefined,
       );
       assert.doesNotMatch(JSON.stringify(f), /contentHash|actorId|auditId|eligibleForReview/);
+      // The page shows the time of the approved notice, so an older check would contradict it.
+      assert.ok(f.editionLifecycle!.observedAt > new Date(time).toISOString());
+      assert.equal(await sourceCheckedAt(), f.editionLifecycle!.observedAt);
       const latest = await db.editionLifecycleProposalSnapshot.findFirstOrThrow({
         where: { editionId },
         orderBy: { observedAt: "desc" },
@@ -1137,6 +1145,7 @@ test(
         where: { id: latest.id },
         data: { httpStatus: 403 },
       });
+      assert.ok(latest.observedAt.toISOString() > f.editionLifecycle!.observedAt, "still pending");
       try {
         await assert.rejects(new DatabaseCatalogRepository(db).read());
       } finally {

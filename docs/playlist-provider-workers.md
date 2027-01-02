@@ -55,14 +55,31 @@ each of up to 1,000 eligible artists. An empty or oversized report stops before 
 one match record per parsed song in order, including misses and duplicate videos. Only the first match
 for each video enters the playlist. The worker stages the complete plan on the original job before writing.
 
+One run searches for about two minutes. If songs are left, it stores the searched ones in the `OperationalState` key
+`playlist-discovery:youtube_music:v1:<job>` and ends as `youtube_discovery_checkpoint`. This counts no attempt, and
+the next regular run continues. A failed search ends the run in the same way and is repeated first. The stored songs
+apply only to the same job and the same song report. They are deleted when the plan is staged, or after seven days if
+the job does not continue. The artist search for a Spotify playlist stores its progress under its own key.
+
 An insertion checkpoint carries both ordered ID lists, before and after the insert. The lease guard allows
 both full lists for reservation, confirmation and explicit rejection. After an interrupted write the next
 attempt reads the existing playlist and verifies the pending insert before it can continue the same plan.
+
+A video can disappear between the search and its insert, which YouTube answers with `404 videoNotFound`. The step that
+releases this insert also stores the video under `refusedVideos` in the `youtubeState` of the job, and the run goes on
+with the next song. The staged plan stays unchanged. Progress, published counts, coverage and the songs on the artist
+pages leave the video out. A newer line-up starts a new search and tries its videos again. Every other refusal ends
+the run.
 
 The 5,000-unit local attempt bound is not 5,000 writes: reads cost 1, modifications
 cost 50. One hundred modifications is therefore an upper bound before reads and
 metadata operations. Per-attempt `quotaUsed` does not measure remaining account
 quota, and published playlist counts omit verified-but-unfinished generations.
+
+A run starts no further change after eight minutes, because the worker stops it after ten and the last change needs
+its read-back. It then ends as `youtube_time_bound_reached`. This is not counted as an attempt, and the next regular
+run continues. As after the 5,000-unit bound, the job keeps its place in the queue, so younger YouTube jobs wait until
+the playlist is complete.
 
 YouTube reconciliation retains a longest ordered subsequence of desired videos,
 then removes only incompatible items and inserts only missing items at explicit
@@ -171,10 +188,15 @@ Not every rejection ends a run: see
 
 They are logged and stored in the same way, and they do not change the retry delay either.
 
+- `youtube_song_report_incomplete`: the request is only for YouTube Music, and the newest Spotify song report lacks an
+  act of the current line-up. Acts that the planner leaves out do not count. The next published lineup change creates
+  a new report.
 - `youtube_credentials_missing`: one of the two [login files](spotify-playlist-operations.md#credentials-and-rotation)
   is not set, or it is missing, empty or unreadable.
+- `youtube_provider_rejected_404_videoNotFound`: the last song that was left in the plan no longer exists on YouTube.
 - `youtube_unauthorized`: Google refused the refresh token, the OAuth client or the access token.
-- `youtube_search_unavailable`: the song search, which uses no login, failed or was refused.
+- `youtube_search_unavailable`: the song search, which uses no login, failed or was refused, and the run has not
+  searched a single new song. Songs of earlier runs stay stored.
 
 ## Release acceptance
 

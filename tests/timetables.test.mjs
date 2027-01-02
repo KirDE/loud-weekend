@@ -62,6 +62,34 @@ test("rows are grouped by date and stage and sorted by local start time", () => 
   );
 });
 
+test("a set after midnight belongs to the festival day of its night", () => {
+  // The edition ends on 2027-06-12.
+  const night = { ...base, date: "2027-06-13", start: "00:30", artist: "Night act" };
+  for (const start of ["00:00", "00:30", "05:59"])
+    assert.doesNotThrow(() => validateFestivalTimetable(festival, [{ ...night, start }]));
+  assert.throws(
+    () => validateFestivalTimetable(festival, [{ ...night, start: "06:00" }]),
+    /festival day 2027-06-13 follows festival end/,
+  );
+  assert.throws(
+    () => validateFestivalTimetable(festival, [{ ...night, date: "2027-06-10" }]),
+    /festival day 2027-06-09 precedes festival start/,
+  );
+
+  const evening = { ...base, date: "2027-06-12", start: "23:00", artist: "Evening act" };
+  const previous = { ...night, date: "2027-06-12", artist: "Previous night" };
+  assert.deepEqual(
+    groupTimetable([night, previous, evening]).map(({ date, stages }) => [
+      date,
+      stages[0].entries.map(({ artist }) => artist),
+    ]),
+    [
+      ["2027-06-11", ["Previous night"]],
+      ["2027-06-12", ["Evening act", "Night act"]],
+    ],
+  );
+});
+
 test("conflicting scheduled rows are rejected while cancellations remain visible", () => {
   assert.equal(findTimetableConflicts([base, { ...base, artist: "Other artist" }]).length, 1);
   assert.throws(

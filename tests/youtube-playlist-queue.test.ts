@@ -53,7 +53,12 @@ function fixture() {
         async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
           const sql = strings.join("?");
           if (sql.includes('SELECT "youtubePlan"'))
-            return [{ youtubePlan: nextPlans.get(values[0] as string) ?? null }];
+            return [
+              {
+                youtubePlan: nextPlans.get(values[0] as string) ?? null,
+                youtubeState: nextStates.get(values[0] as string) ?? null,
+              },
+            ];
           if (sql.includes('job."youtubeState"')) {
             const row = nextStates.entries().next().value;
             return row ? [{ id: row[0], youtubeState: structuredClone(row[1]) }] : [];
@@ -384,6 +389,53 @@ test("only structured explicit rejection releases the matching pending intent un
     youtubeProviderState(state.db, lease, "", "create-rejected", { intent: metadata, rejection }),
     /creation cannot be reopened/,
   );
+});
+
+test("only a video that no longer exists leaves the plan of this job, and one song must remain", async () => {
+  const state = fixture();
+  const [first, gone, third] = ["00000000001", "00000000002", "00000000003"];
+  const three = { ...plan, expectedUrl: url, videoIds: [first, gone, third], sourceTracks: 3 };
+  state.binding(url);
+  await stageYoutubePlan(state.db, lease, three);
+  const change = (
+    action: "insert" | "confirm" | "insert-rejected",
+    payload: unknown,
+    job = lease,
+  ) => youtubeProviderState(state.db, job, url, action, payload);
+  const insert = (beforeIds: string[], video: string) => ({
+    playlistId,
+    beforeIds,
+    expectedIds: [...beforeIds, video],
+    position: beforeIds.length,
+  });
+  const refuse = async (intent: ReturnType<typeof insert>, reason: string, job = lease) => {
+    await change("insert", intent, job);
+    return change("insert-rejected", { intent, rejection: { status: 404, reason } }, job);
+  };
+  await change("insert", insert([], first));
+  await change("confirm", insert([], first));
+  const kept = await refuse(insert([first], gone), "playlistNotFound");
+  assert.equal(kept.refusedVideos, undefined);
+  await assert.rejects(change("insert", insert([first], third)), /Invalid retained/);
+  const reduced = await refuse(insert([first], gone), "videoNotFound");
+  assert.deepEqual(reduced.refusedVideos, { jobId: lease.id, videoIds: [gone] });
+  assert.equal(reduced.pendingInsert, null);
+  await assert.rejects(change("insert", insert([first], gone)), /Invalid retained/);
+  await change("insert", insert([first], third));
+  await change("confirm", insert([first], third));
+  const progress = { verifiedTracks: 2, totalTracks: 2, quotaUsed: 200, complete: true };
+  await saveYoutubeProgress(state.db, lease, url, progress);
+  await assert.rejects(
+    saveYoutubeProgress(state.db, lease, url, { ...progress, totalTracks: 3, complete: false }),
+    /progress plan mismatch/,
+  );
+  assert.deepEqual(state.plans().get(lease.id), three);
+
+  // The plan of a newer job comes from a new search.
+  const next = { ...lease, id: "newer-job", publicationId: "newer-publication" };
+  await stageYoutubePlan(state.db, next, { ...three, videoIds: [gone], sourceTracks: 1 });
+  const last = await refuse(insert([], gone), "videoNotFound", next);
+  assert.equal(last.refusedVideos, undefined);
 });
 
 test("durable YouTube discovery is immutable, edition-bound and rolls back on lease expiry", async () => {

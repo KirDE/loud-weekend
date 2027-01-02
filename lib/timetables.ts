@@ -47,6 +47,15 @@ export function isRepeatedTimetableTime(
   });
 }
 
+/** A set that starts before this local time belongs to the night of the previous festival day. */
+const nightEnds = "06:00";
+
+/** The festival day of a set. Its `date` is the calendar date of the start. */
+export function festivalDay({ date, start }: Pick<TimetableEntry, "date" | "start">) {
+  if (start >= nightEnds) return date;
+  return new Date(Date.parse(date) - 24 * 60 * 60_000).toISOString().slice(0, 10);
+}
+
 const timetableInstant = z.iso
   .datetime({ offset: true })
   .refine(
@@ -149,11 +158,12 @@ export function findTimetableConflicts(entries: readonly TimetableEntry[]): Time
 export function groupTimetable(entries: TimetableEntry[]): TimetableDay[] {
   const days = new Map<string, Map<string, TimetableEntry[]>>();
   for (const entry of entries) {
-    const stages = days.get(entry.date) ?? new Map<string, TimetableEntry[]>();
+    const day = festivalDay(entry);
+    const stages = days.get(day) ?? new Map<string, TimetableEntry[]>();
     const stageEntries = stages.get(entry.stage) ?? [];
     stageEntries.push(entry);
     stages.set(entry.stage, stageEntries);
-    days.set(entry.date, stages);
+    days.set(day, stages);
   }
   return [...days.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
@@ -165,7 +175,9 @@ export function groupTimetable(entries: TimetableEntry[]): TimetableDay[] {
           stage,
           entries: stageEntries.sort(
             (left, right) =>
-              left.start.localeCompare(right.start) || collator.compare(left.artist, right.artist),
+              left.date.localeCompare(right.date) ||
+              left.start.localeCompare(right.start) ||
+              collator.compare(left.artist, right.artist),
           ),
         })),
     }));
@@ -181,10 +193,11 @@ export function validateFestivalTimetable(festival: Festival, entries: Timetable
   const identities = new Set<string>();
   const publishedIds = new Set<string>();
   for (const entry of parsed) {
-    if (festival.startDate && entry.date < festival.startDate)
-      errors.push(`${entry.artist}: ${entry.date} precedes festival start`);
-    if (festival.endDate && entry.date > festival.endDate)
-      errors.push(`${entry.artist}: ${entry.date} follows festival end`);
+    const day = festivalDay(entry);
+    if (festival.startDate && day < festival.startDate)
+      errors.push(`${entry.artist}: festival day ${day} precedes festival start`);
+    if (festival.endDate && day > festival.endDate)
+      errors.push(`${entry.artist}: festival day ${day} follows festival end`);
     if (!isOfficialTimetableSource(entry.sourceUrl, festival.officialUrl)) {
       errors.push(`${entry.artist}: source is not under the festival official URL`);
     }

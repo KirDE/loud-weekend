@@ -71,6 +71,19 @@ class FilelessWorkerTests(unittest.TestCase):
         self.assertIn("Example Artist", result.stderr)
         self.assertEqual(reply["playlist_url"], "")
 
+    def test_planner_names_the_acts_that_a_song_report_may_lack(self):
+        policy = {"schemaVersion": 1, "excluded": True, "reviewedOriginal": False}
+        policy.update(blockedPrimaryNames=[], blockedVersionHints=[])
+        for artists, skipped in [
+            (["DJ Example", "Heart Attack", "Iron Tribute", "Excluded Artist"], True),
+            (["DJ Example", "Example Artist"], False),
+        ]:
+            festival = {"slug": "synthetic", "name": "Synthetic", "editionYear": 2027, "artists": artists}
+            if "Excluded Artist" in artists:
+                festival["spotifyTrackPolicies"] = {"Excluded Artist": policy}
+            value = {"season": 2027, "festivals": [festival]}
+            self.assertIs(rpc.execute("skips-acts", value), skipped)
+
     def test_spotify_apply_returns_verified_plan_and_keeps_existing_guards(self):
         value = {
             "playlist_id": "a" * 22,

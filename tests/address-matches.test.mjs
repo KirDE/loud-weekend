@@ -27,6 +27,7 @@ const catalogue = {
       aliases: [],
     })),
   ],
+  pastArtists: [{ slug: "past-act", name: "Päst Act", aliases: [] }],
 };
 const festivals = (slug) => addressMatches("festivals", slug, catalogue);
 const artists = (slug) => addressMatches("artists", slug, catalogue);
@@ -46,6 +47,12 @@ test("a festival without a current edition leads to its latest public one", () =
 test("artist addresses match the slug, the spelled name and the aliases", () => {
   const match = [{ name: "Mötörtest", href: "/artists/mot-rtest/" }];
   for (const slug of ["mot-rtst", "motortest", "mötörtest", "the-testers"])
+    assert.deepEqual(artists(slug), match, slug);
+});
+
+test("artist addresses also match acts of past editions, because they keep a page", () => {
+  const match = [{ name: "Päst Act", href: "/artists/past-act/" }];
+  for (const slug of ["past-atc", "pastact", "päst-act"])
     assert.deepEqual(artists(slug), match, slug);
 });
 
