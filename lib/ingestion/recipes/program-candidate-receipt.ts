@@ -15,6 +15,7 @@ import {
   recipeReviewPublicationKey,
 } from "./review-receipt.ts";
 import { MAX_FIELD_VALUES } from "./schema.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const receipt = z.strictObject({
   version: z.literal(1),
@@ -64,7 +65,7 @@ export async function readProgramCandidateApproval(
   });
   if (!audit) return { status: "missing" as const };
   const parsed = receipt.safeParse(audit.metadata);
-  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+  const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
     !parsed.success ||
@@ -84,7 +85,7 @@ export async function readProgramCandidateApproval(
     lineage.captureId !== parsed.data.intent.captureId ||
     lineage.manifestSha256 !== parsed.data.intent.manifestSha256 ||
     lineage.attemptPinId !== parsed.data.attemptPinId ||
-    !(await matchesRecipeStagingAudit(tx, candidateId, lineage))
+    !(await matchesRecipeStagingAudit(await within(tx), candidateId, lineage))
   )
     return { status: "invalid" as const };
   const publication = await tx.catalogPublication.findUnique({

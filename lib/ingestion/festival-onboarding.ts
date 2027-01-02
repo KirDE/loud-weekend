@@ -353,7 +353,7 @@ async function selectRecipe(
     evidenceAuthority: { storedVerification },
   };
   const baseline = await readRecipeCatalogueContext(
-    db,
+    databaseOf(db),
     editionId,
     programCatalogueVersion(authority),
   );

@@ -78,7 +78,7 @@ export function stageWorkerRecipeReview(
       const startedAt = new Date(attempt.claimedAt);
       const unchangedDates =
         match.datePlan?.changes.length === 0 ? match.datePlan.observation : undefined;
-      const run = await createIngestionRun(tx, {
+      const run = await createIngestionRun(await within(tx), {
         trigger,
         totalSources: 1,
         sourceCommit,
@@ -120,8 +120,13 @@ export function stageWorkerRecipeReview(
         if (!acknowledged) throw new Error("Recipe observation lost its lease");
         const { url, observedAt } = unchangedDates;
         const evidence = { observedAt, urls: [url] };
-        await recordConfirmedDates(tx, match.baseline, unchangedDates, () => evidence);
-        await finishIngestionRun(tx, run.id, endedAt);
+        await recordConfirmedDates(
+          await within(tx),
+          match.baseline,
+          unchangedDates,
+          () => evidence,
+        );
+        await finishIngestionRun(await within(tx), run.id, endedAt);
         await tx.adminAuditEntry.create({
           data: {
             actorLabel: RECIPE_WORKER_LABEL,
@@ -152,7 +157,7 @@ export function stageWorkerRecipeReview(
         },
         select: { id: true },
       });
-      await finishIngestionRun(tx, run.id, endedAt);
+      await finishIngestionRun(await within(tx), run.id, endedAt);
       await tx.adminAuditEntry.create({
         data: {
           actorLabel: RECIPE_WORKER_LABEL,
@@ -216,7 +221,7 @@ export function completeStagedRecipeReview(
       const candidatePlan =
         match.programCandidate && (match.baseline.version === 4 || match.baseline.version === 5)
           ? await planProgramCandidate(
-              tx,
+              await within(tx),
               match.baseline,
               match.programCandidate,
               match.programCandidatePolicy ?? match.programReviewOnly,
@@ -245,8 +250,14 @@ export function completeStagedRecipeReview(
         (!match.programCandidatePolicy ||
           candidatePlan.announcementDecision === "rosterAdditions") &&
         (match.baseline.version === 4 || match.baseline.version === 5) &&
-        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan, pageRoster)).status ===
-          "planned";
+        (
+          await planProgramRosterAdditions(
+            await within(tx),
+            match.baseline,
+            candidatePlan,
+            pageRoster,
+          )
+        ).status === "planned";
       const completePlanSha256 =
         !rosterAdditions &&
         match.programCompleteCandidate &&
@@ -270,7 +281,7 @@ export function completeStagedRecipeReview(
           completePlanSha256 ||
           admissionWarning ||
           (match.programDiagnostic && !candidatePlan.result.candidate.evidence.length)
-            ? await nextProgramDiagnostic(tx, attempt, {
+            ? await nextProgramDiagnostic(await within(tx), attempt, {
                 candidateId,
                 attemptPinId: attempt.id,
                 expectedYear: preview.editionYear,
@@ -285,7 +296,7 @@ export function completeStagedRecipeReview(
           where: { id: candidateId },
           select: { attemptId: true },
         });
-        await recordProgramCandidateAcknowledgement(tx, {
+        await recordProgramCandidateAcknowledgement(await within(tx), {
           attemptId,
           checkedAt: now,
           captureId,

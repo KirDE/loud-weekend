@@ -1014,7 +1014,7 @@ test("public freshness separates edition-bound checks, publication and source fa
         startDate: festival.startDate,
       },
     };
-    const { id: runId } = await createIngestionRun(db, {
+    const { id: runId } = await createIngestionRun(databaseOf(db), {
       trigger: "TEST",
       sourceCommit: "test",
       totalSources: 1,
@@ -1032,7 +1032,7 @@ test("public freshness separates edition-bound checks, publication and source fa
         status: overrides.review ? "REVIEW" : "UNCHANGED",
       },
     });
-    await db.$transaction((tx) =>
+    await databaseOf(db).transaction((tx) =>
       recordIngestionCandidate(tx, {
         runId,
         attemptId,

@@ -1,8 +1,8 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { DatabaseReader } from "../database.ts";
 import { isEditionFactDecision } from "./edition-facts.ts";
 import type { RecipeImportEvent } from "./recipes/import-event.ts";
 
-type Database = PrismaClient | Prisma.TransactionClient;
 export const DATE_REVIEW_IMPORT_EVENT_PREFIX = "import-date-review-v1-";
 export const PROGRAM_CANDIDATE_EVENT_PREFIX = "import-candidate-review-v1-";
 export const PROGRAM_CANDIDATE_V2_EVENT_PREFIX = "import-candidate-review-v2-";
@@ -55,7 +55,7 @@ export function recipeEventPrefix({ profile, decision }: RecipeEventRoute = {}) 
   return "import-event-";
 }
 export async function queueImportEvent(
-  db: Database,
+  { orm }: DatabaseReader,
   identity: string,
   event: RecipeImportEvent,
   notBefore = new Date(),
@@ -63,12 +63,8 @@ export async function queueImportEvent(
   const key = recipeEventPrefix(event) + identity;
   // Called inside the transaction that persists the failed or reviewed attempt.
   // A replay cannot reset an already delivered event.
-  await db.operationalState.upsert({
-    where: { key },
-    create: {
-      key,
-      payload: { ...event, status: "pending", notBefore: notBefore.toISOString() },
-    },
-    update: {},
+  const payload = { ...event, status: "pending", notBefore: notBefore.toISOString() };
+  await orm.public.OperationalState.createAndCount([{ key, payload: payload as JsonValue }], {
+    onConflict: "skip",
   });
 }

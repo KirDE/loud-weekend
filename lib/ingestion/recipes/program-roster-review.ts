@@ -60,7 +60,7 @@ async function lockRosterPlan(
   )
     return blocked("candidateDecisionUnproven");
   const plan = await planProgramCandidate(
-    tx,
+    await within(tx),
     baseline,
     programCandidate,
     match.programCandidatePolicy ?? true,
@@ -92,7 +92,7 @@ async function lockRosterPlan(
   )
     // The pages are sealed, so another plan means another catalogue.
     return blocked("catalogueChanged");
-  const roster = await planProgramRosterAdditions(tx, baseline, plan, pageSequence);
+  const roster = await planProgramRosterAdditions(await within(tx), baseline, plan, pageSequence);
   if (roster.status !== "planned") return roster;
 
   const pageEvidence = pageSequence ? candidate.evidence : undefined;
@@ -213,7 +213,7 @@ export async function reviewProgramRosterEvent(
       if (createdArtists.length) {
         // Any disagreement after creation must abort the serializable transaction.
         const current = await planProgramCandidate(
-          tx,
+          await within(tx),
           baseline,
           programCandidate,
           pageSequence ? true : match.programCandidatePolicy,
@@ -224,7 +224,7 @@ export async function reviewProgramRosterEvent(
           current.status !== "planned" ||
           !isDeepStrictEqual(current.result, plan.result) ||
           !isDeepStrictEqual(
-            await planProgramRosterAdditions(tx, baseline, current, pageSequence),
+            await planProgramRosterAdditions(await within(tx), baseline, current, pageSequence),
             { status: "planned", additions: applied },
           )
         )
@@ -267,7 +267,7 @@ export async function reviewProgramRosterEvent(
         { advanceSourceClock: true },
       );
       if (!publication) throw new Error("Missing reviewed roster publication");
-      const approval = await recordRecipeApproval(tx, {
+      const approval = await recordRecipeApproval(await within(tx), {
         actorId,
         candidateId,
         checkedAt: match.checkedAt,
@@ -345,7 +345,7 @@ export async function requeuePageSequenceRoster(
       const decision = await lockRosterPlan(tx, locked.match, completedAt, true);
       if (decision.status !== "planned") return decision;
       const diagnostic = await readProgramDiagnosticAcknowledgement(
-        tx,
+        await within(tx),
         event,
         decision.baseline.year,
         completedAt,

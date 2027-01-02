@@ -207,7 +207,7 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
     <div class="only-first"><a href="/artists/first">${acts[0]}</a></div>
     <a href="/artists/second">${acts[1]}</a></div></main>
     </body>`;
-  const baseline = await readRecipeCatalogueContext(db, edition.id, 3);
+  const baseline = await readRecipeCatalogueContext(databaseOf(db), edition.id, 3);
   const target = async (archive = body, revision = 2) => {
     const registrationAuditId = registrations.get(revision);
     assert(registrationAuditId);
@@ -961,7 +961,7 @@ test("repair reproduces the failure and healthy control, yielding an exact selec
     await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } }),
     sourceBefore,
   );
-  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 3), f.baseline);
   const audits = await db.adminAuditEntry.findMany({
     where: { resourceKey: f.source.id, action: { startsWith: "ingestion.recipe.program-repair." } },
   });
@@ -1009,7 +1009,7 @@ test("the prepared target works through protected selection and a removed body c
     await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   const { legacyReviewAfter: _old, ...scheduleBefore } = sourceBefore;
   assert.deepEqual(scheduleAfter, scheduleBefore);
-  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 3), f.baseline);
   assert.deepEqual(await prepareProgramRepair(db, input), {
     status: "blocked",
     reason: "selectionChanged",
@@ -1036,7 +1036,7 @@ test("the restricted event can repair the first native failure while preserving 
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: {},
   });
-  const failure = await db.$transaction((tx) => readProgramFailureAudit(tx, f.key));
+  const failure = await databaseOf(db).transaction((tx) => readProgramFailureAudit(tx, f.key));
   assert(failure);
   const outbox = await readRecipeImportEvent(db, failure.attemptPinId);
   assert(outbox);
@@ -1077,7 +1077,7 @@ test("the restricted event can repair the first native failure while preserving 
   });
   const after = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.deepEqual({ ...after, legacyReviewAfter: before.legacyReviewAfter }, before);
-  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 3), f.baseline);
   assert.deepEqual(await observeProgram(f, f.failedBody), { status: "reviewPending" });
 });
 
@@ -1264,7 +1264,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
       "}",
     ].join("\n"),
   };
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, 3);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), edition.id, 3);
   const before = await baseline();
   const select = (reference: typeof cardWitness) =>
     selectProgram(db, scope, { binding, recipe }, historical, { cardWitness: reference });

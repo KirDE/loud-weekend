@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
 import { z } from "zod";
+import type { DatabaseReader } from "../../database.ts";
+import { listValues } from "../../database-values.ts";
 import { captureTimestamp } from "./capture.ts";
 import { MAX_FIELD_VALUES } from "./schema.ts";
 
@@ -22,14 +24,13 @@ const rejectionMetadata = z.object({
   }),
 });
 
-export async function readRecipeRejectionReceipt(
-  tx: Prisma.TransactionClient,
-  candidateId: string,
-) {
-  const receipt = await tx.adminAuditEntry.findFirst({
-    where: { action: rejectionAction, target: candidateId },
-    select: { id: true, actorId: true, metadata: true },
-  });
+export async function readRecipeRejectionReceipt(tx: DatabaseReader, candidateId: string) {
+  const receipt = await tx.orm.public.AdminAuditEntry.where({
+    action: rejectionAction,
+    target: candidateId,
+  })
+    .select("id", "actorId", "metadata")
+    .first();
   if (!receipt) return { status: "missing" as const };
   const decoded = rejectionMetadata.safeParse(receipt.metadata);
   if (!decoded.success || !receipt.actorId) return { status: "invalid" as const };
@@ -42,39 +43,36 @@ export async function readRecipeRejectionReceipt(
   };
 }
 
-export function readStagedRecipeDecisionCandidate(
-  tx: Prisma.TransactionClient,
-  candidateId: string,
-) {
-  return tx.ingestionCandidate.findUnique({
-    where: { id: candidateId, attempt: { recipeCaptureId: { not: null }, status: "REVIEW" } },
-    select: {
-      reviewState: true,
-      publishable: true,
-      publishedAt: true,
-      reviewActor: true,
-      reviewedAt: true,
-      sourceYear: true,
-      festivalSlug: true,
-      attempt: {
-        select: {
-          run: { select: { trigger: true } },
-          endedAt: true,
-          requestedUrl: true,
-          recipeCapture: {
-            select: {
-              id: true,
-              pinId: true,
-              manifestSha256: true,
-              sourceId: true,
-              draft: { select: { editionId: true } },
-              pin: { select: { revision: true, generation: true } },
-            },
-          },
-        },
-      },
-    },
-  });
+export async function readStagedRecipeDecisionCandidate(tx: DatabaseReader, candidateId: string) {
+  const { ImporterRecipeCaptureRun, IngestionCandidate } = tx.orm.public;
+  const candidate = await IngestionCandidate.where({ id: candidateId })
+    .where((row) => row.attempt.some({ status: "REVIEW" }))
+    .select(
+      "reviewState",
+      "publishable",
+      "publishedAt",
+      "reviewActor",
+      "reviewedAt",
+      "sourceYear",
+      "festivalSlug",
+    )
+    .include("attempt", (attempt) =>
+      attempt
+        .select("endedAt", "requestedUrl", "recipeCaptureId")
+        .include("run", (run) => run.select("trigger")),
+    )
+    .first();
+  if (!candidate?.attempt?.recipeCaptureId) return null;
+  const { recipeCaptureId, run, ...attempt } = candidate.attempt;
+  const capture = await ImporterRecipeCaptureRun.where({ id: recipeCaptureId })
+    .select("id", "pinId", "manifestSha256", "sourceId")
+    .include("draft", (draft) => draft.select("editionId"))
+    .include("pin", (pin) => pin.select("revision", "generation"))
+    .firstOrThrow();
+  return {
+    ...candidate,
+    attempt: { ...attempt, run: run!, recipeCapture: { ...capture, draft: capture.draft! } },
+  };
 }
 
 type StagedCandidate = Awaited<ReturnType<typeof readStagedRecipeDecisionCandidate>>;
@@ -94,7 +92,7 @@ export function recipeCandidateLineage(candidate: StagedCandidate) {
 }
 
 export async function matchesRecipeStagingAudit(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   candidateId: string,
   {
     captureId,
@@ -107,11 +105,13 @@ export async function matchesRecipeStagingAudit(
   },
   workerLabel?: string,
 ) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: "ingestion.recipe.stage", target: candidateId },
-    select: { metadata: true, actorId: true, actorLabel: true },
-    take: 2,
-  });
+  const [audit, duplicate] = await tx.orm.public.AdminAuditEntry.where({
+    action: "ingestion.recipe.stage",
+    target: candidateId,
+  })
+    .select("metadata", "actorId", "actorLabel")
+    .limit(2)
+    .all();
   return (
     !duplicate &&
     (!workerLabel || (audit?.actorId === null && audit.actorLabel === workerLabel)) &&
@@ -182,15 +182,17 @@ const supersessionMetadata = z.strictObject({
 });
 
 export async function readRecipeSupersession(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   candidateId: string,
   candidate: StagedCandidate,
 ) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: supersessionAction, target: candidateId },
-    select: { id: true, actorId: true, metadata: true },
-    take: 2,
-  });
+  const [audit, duplicate] = await tx.orm.public.AdminAuditEntry.where({
+    action: supersessionAction,
+    target: candidateId,
+  })
+    .select("id", "actorId", "metadata")
+    .limit(2)
+    .all();
   if (!audit) return { status: "missing" as const };
   const metadata = supersessionMetadata.safeParse(audit.metadata);
   const lineage = recipeCandidateLineage(candidate);
@@ -286,17 +288,19 @@ export function matchesRosterFields(published: string[], roster: string[]) {
   );
 }
 
-export async function readRecipeApproval(tx: Prisma.TransactionClient, candidateId: string) {
-  const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
-    where: {
-      action: {
-        in: [organizerApprovalAction, lineupApprovalAction, linkedAdmissionApprovalAction],
-      },
-      target: candidateId,
-    },
-    select: { id: true, action: true, actorId: true, metadata: true },
-    take: 2,
-  });
+export async function readRecipeApproval(tx: DatabaseReader, candidateId: string) {
+  const { AdminAuditEntry, CatalogPublication } = tx.orm.public;
+  const [receipt, duplicate] = await AdminAuditEntry.where({ target: candidateId })
+    .where((audit) =>
+      audit.action.in([
+        organizerApprovalAction,
+        lineupApprovalAction,
+        linkedAdmissionApprovalAction,
+      ]),
+    )
+    .select("id", "action", "actorId", "metadata")
+    .limit(2)
+    .all();
   if (!receipt) return { status: "missing" as const };
   const decoded = approvalMetadata.safeParse(receipt.metadata);
   if (!decoded.success || duplicate || !receipt.actorId) return { status: "invalid" as const };
@@ -321,15 +325,17 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
     return { status: "invalid" as const };
   }
 
-  const publication = await tx.catalogPublication.findUnique({
-    where: { sourceId: recipeReviewPublicationKey(candidateId) },
-    select: { id: true, source: true, fields: true },
-  });
+  const publication = await CatalogPublication.where({
+    sourceId: recipeReviewPublicationKey(candidateId),
+  })
+    .select("id", "source", "fields")
+    .first();
   const matchesFields = action === lineupApprovalAction ? matchesRosterFields : isDeepStrictEqual;
   if (
     (publication?.id ?? null) !== publicationId ||
     (publication &&
-      (publication.source !== "INGESTION" || !matchesFields(publication.fields, fields)))
+      (publication.source !== "INGESTION" ||
+        !matchesFields(listValues(publication.fields), fields)))
   ) {
     return { status: "invalid" as const };
   }
@@ -347,7 +353,7 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
 
 /** Terminal decision and its receipt must share the publication transaction. */
 export async function recordRecipeApproval(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     candidateId: string;
     actorId: string;
@@ -357,32 +363,27 @@ export async function recordRecipeApproval(
       | typeof lineupApprovalAction
       | typeof dateApprovalAction
       | typeof programCandidateApprovalAction;
-    metadata: Prisma.InputJsonObject;
+    metadata: Record<string, unknown>;
   },
 ) {
   const { candidateId, actorId, checkedAt, publicationId, action, metadata } = input;
   const reviewedAt = new Date(checkedAt);
   const reviewState = publicationId ? "PUBLISHED" : "APPROVED";
-  await tx.ingestionCandidate.update({
-    where: { id: candidateId },
-    data: {
-      reviewState,
-      reviewActor: actorId,
-      reviewedAt,
-      publishedAt: publicationId ? reviewedAt : null,
-    },
+  const { AdminAuditEntry, IngestionCandidate } = tx.orm.public;
+  await IngestionCandidate.where({ id: candidateId }).updateAll({
+    reviewState,
+    reviewActor: actorId,
+    reviewedAt,
+    publishedAt: publicationId ? reviewedAt : null,
   });
-  const audit = await tx.adminAuditEntry.create({
-    data: {
-      actorId,
-      actorLabel: "administrator",
-      action,
-      target: candidateId,
-      beforeValue: { reviewState: "PENDING" },
-      afterValue: { reviewState, publicationId },
-      metadata: { ...metadata, version: 1, publicationId, reviewedAt: checkedAt },
-    },
-    select: { id: true },
+  const audit = await AdminAuditEntry.select("id").create({
+    actorId,
+    actorLabel: "administrator",
+    action,
+    target: candidateId,
+    beforeValue: { reviewState: "PENDING" },
+    afterValue: { reviewState, publicationId },
+    metadata: { ...metadata, version: 1, publicationId, reviewedAt: checkedAt } as JsonValue,
   });
   return { status: "approved" as const, auditId: audit.id, publicationId };
 }

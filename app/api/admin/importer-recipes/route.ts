@@ -383,16 +383,16 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "register": {
       const { template, binding, recipe, ...draft } = command;
       const registered = template
-        ? await registerTemplateDraft(db, { ...draft, template }, actorId)
+        ? await registerTemplateDraft(databaseOf(db), { ...draft, template }, actorId)
         : await registerRecipeDraft(databaseOf(db), { ...draft, actorId }, binding, recipe);
       return reply(registered, 201);
     }
     case "registerTemplate":
-      return reply(await registerRecipeTemplate(db, command, actorId), 201);
+      return reply(await registerRecipeTemplate(databaseOf(db), command, actorId), 201);
     case "expandTemplate":
-      return reply(await expandRecipeTemplate(db, command, actorId));
+      return reply(await expandRecipeTemplate(databaseOf(db), command, actorId));
     case "inspectTemplate":
-      return reply(await inspectRecipeTemplate(db, command, actorId));
+      return reply(await inspectRecipeTemplate(databaseOf(db), command, actorId));
     case "recordSourceAuthority":
       return reply(await recordRecipeSourceAuthority(databaseOf(db), { ...command, actorId }), 201);
     case "preview":

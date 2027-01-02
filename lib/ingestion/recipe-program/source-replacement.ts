@@ -180,7 +180,7 @@ export async function replaceSourceRecipe(
   if (observed.status === "refused") return blocked(observed.reason, observed.detail);
   const { input, sealed, chainProof, acquisition, expiresAt, result, verification } = observed;
   const baseline = await readRecipeCatalogueContext(
-    db,
+    databaseOf(db),
     draft.editionId,
     programCatalogueVersion(authority),
   );

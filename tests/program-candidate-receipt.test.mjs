@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { readProgramCandidateApproval } from "../lib/ingestion/recipes/program-candidate-receipt.ts";
 import { programCandidateApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
+import { bridges } from "../lib/transaction-bridge.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const digest = "a".repeat(64);
 const captureId = "0cadee23-2e32-48bd-873b-1951313f5bfc";
@@ -32,7 +34,7 @@ function readApprovedRoster(count) {
       metadata: { captureId, manifestSha256: digest, attemptPinId },
     },
   };
-  const recipeCapture = {
+  const capture = {
     id: captureId,
     pinId: attemptPinId,
     manifestSha256: digest,
@@ -45,7 +47,7 @@ function readApprovedRoster(count) {
     reviewActor: OPERATOR_ID,
     reviewedAt: new Date(reviewedAt),
     publishedAt: new Date(reviewedAt),
-    attempt: { endedAt: new Date(completedAt), recipeCapture },
+    attempt: { endedAt: new Date(completedAt), recipeCaptureId: captureId, run: {} },
   };
   const publication = {
     id: "publication",
@@ -54,14 +56,18 @@ function readApprovedRoster(count) {
     affectedArtistIds: artistIds.toSorted(),
     evidence: {},
   };
-  return readProgramCandidateApproval(
-    {
-      adminAuditEntry: { findMany: async ({ where }) => [audits[where.action]] },
-      ingestionCandidate: { findUnique: async () => candidate },
-      catalogPublication: { findUnique: async () => publication },
-    },
-    "candidate",
-  );
+  const approvals = [audits[programCandidateApprovalAction]];
+  const tx = {
+    adminAuditEntry: { findMany: async () => approvals },
+    catalogPublication: { findUnique: async () => publication },
+  };
+  const stored = {
+    AdminAuditEntry: ({ action }) => [audits[action]],
+    IngestionCandidate: [candidate],
+    ImporterRecipeCaptureRun: [capture],
+  };
+  bridges.set(tx, Promise.resolve(storedRows(stored)));
+  return readProgramCandidateApproval(tx, "candidate");
 }
 
 test("an approved first line-up of up to 500 acts stays readable from its receipt", async () => {

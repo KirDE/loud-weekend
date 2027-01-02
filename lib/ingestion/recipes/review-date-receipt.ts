@@ -56,7 +56,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     eventId,
   } = receipt.data;
   if (eventId && audit.actorId !== OPERATOR_ID) return invalid;
-  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+  const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
     !candidate ||
@@ -71,7 +71,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     lineage.captureId !== intent.captureId ||
     lineage.manifestSha256 !== intent.manifestSha256 ||
     lineage.attemptPinId !== attemptPinId ||
-    !(await matchesRecipeStagingAudit(tx, candidateId, lineage))
+    !(await matchesRecipeStagingAudit(await within(tx), candidateId, lineage))
   )
     return invalid;
   if (

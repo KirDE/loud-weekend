@@ -231,7 +231,9 @@ async function sourceFixture(t: TestContext) {
           expiresAt,
           programSha256: program.programSha256,
           manifestSha256: sealed.sha256,
-          baselineSha256: jsonDigest(await readRecipeCatalogueContext(db, edition.id, 4)),
+          baselineSha256: jsonDigest(
+            await readRecipeCatalogueContext(databaseOf(db), edition.id, 4),
+          ),
           outputSha256: jsonDigest(output.value),
         },
       },

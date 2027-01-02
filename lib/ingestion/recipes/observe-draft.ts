@@ -8,6 +8,7 @@ import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput, proveProgramHtmlChainCaptures } from "./program-captures.ts";
 import { selectedProgramLink } from "./schema.ts";
 import { prepareProgramCaptureSet } from "./sealed-replay.ts";
+import { databaseOf } from "../../database.ts";
 
 type Draft = Pick<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
@@ -29,7 +30,7 @@ export async function observeRecipeDraft(
   const { binding } = draft;
   const acquire = programAcquirerFor(
     binding,
-    createPostgresRecipeOriginBudget(db),
+    createPostgresRecipeOriginBudget(databaseOf(db)),
     requestForBinding,
   );
   const { captures, acquisition, failures } = await acquire(binding);

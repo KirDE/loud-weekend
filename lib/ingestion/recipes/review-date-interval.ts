@@ -206,7 +206,7 @@ export async function approveDateIntervalReview(
     });
     if (applied.status === "blocked") return applied;
     if (applied.status !== "published") throw new Error("Missing reviewed date publication");
-    const receipt = await recordRecipeApproval(tx, {
+    const receipt = await recordRecipeApproval(await within(tx), {
       actorId,
       candidateId,
       checkedAt: match.checkedAt,

@@ -20,6 +20,7 @@ import {
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import { planProgramRosterAdditions } from "./program-roster-plan.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 
@@ -111,7 +112,7 @@ export async function reviewProgramCandidateHold(
             return blocked("candidateDecisionUnproven");
           const policy = complete && (match.programCandidatePolicy ?? match.programReviewOnly);
           const plan = await planProgramCandidate(
-            tx,
+            await within(tx),
             baseline,
             programCandidate,
             policy,
@@ -129,7 +130,7 @@ export async function reviewProgramCandidateHold(
           )
             return blocked("candidateDecisionUnproven");
           const diagnostic = await readProgramDiagnosticAcknowledgement(
-            tx,
+            await within(tx),
             event,
             baseline.year,
             completedAt,
@@ -146,7 +147,7 @@ export async function reviewProgramCandidateHold(
             complete &&
             (match.programReviewRosterAdditions || match.programReviewPageSequenceRoster) &&
             (await planProgramRosterAdditions(
-              tx,
+              await within(tx),
               baseline,
               plan,
               match.programReviewPageSequenceRoster,

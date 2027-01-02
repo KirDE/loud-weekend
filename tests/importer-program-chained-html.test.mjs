@@ -399,15 +399,12 @@ test("dormant captures without edition dates stay readable but cannot authorize 
 test("retained worker and control captures reconstruct chain proof in recorded order", async () => {
   const f = await scopedFixture();
   let inserted;
-  const db = {
-    $queryRaw: async () => [{ charged: 0n, sourceCharged: 0n }],
-    importerRecipeCaptureRun: {
-      async create({ data }) {
-        inserted = data;
-        return data;
-      },
-    },
+  let bodies;
+  const stored = {
+    ImporterRecipeCaptureRun: { create: async (run) => (inserted = run) },
+    ImporterRecipeCaptureBody: { createAll: async (rows) => (bodies = rows) },
   };
+  const db = storedRows(stored, () => [{ charged: 0, sourceCharged: 0 }]);
   const scope = { sourceId: "source", draft: f.draft, actorId: "admin" };
   await assert.rejects(
     storeApprovedProgramControl(db, scope, f.captures, f.acquisition, checkedAt),
@@ -422,24 +419,20 @@ test("retained worker and control captures reconstruct chain proof in recorded o
     claimedAt: new Date(releaseDate),
     catalogueContext: null,
   };
-  const rowsFrom = (bodies) => {
-    const tx = {
-      importerRecipeCaptureRun: {
-        findUnique: async ({ where }) => {
-          assert.equal(where.id, "capture");
-          if (where.recordedBy) assert.equal(where.recordedBy, RECIPE_WORKER_LABEL);
-          return row;
-        },
+  const rowsFrom = (bodies) =>
+    storedRows({
+      User: [{ role: "ADMIN" }],
+      ImporterRecipeCaptureRun: ({ id, recordedBy }) => {
+        assert.equal(id, "capture");
+        if (recordedBy) assert.equal(recordedBy, RECIPE_WORKER_LABEL);
+        return [row];
       },
-      importerRecipeCaptureBody: { findMany: async () => [...bodies].reverse() },
-    };
-    bridges.set(tx, Promise.resolve(storedRows({ User: [{ role: "ADMIN" }] })));
-    return tx;
-  };
+      ImporterRecipeCaptureBody: bodies.toReversed(),
+    });
   let row = { ...inserted, draft: f.draft, pin: null };
   const now = new Date(Date.parse(checkedAt) + 1_000).toISOString();
   const restored = await readApprovedProgramControl(
-    rowsFrom(inserted.bodies.create),
+    rowsFrom(bodies),
     {
       id: "capture",
       sourceId: "source",
@@ -661,14 +654,7 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
     },
     () => audits.selection,
   );
-  // The plan still takes the Prisma 7 transaction.
-  const tx = {
-    festival: { findUnique: async () => festival },
-    artist: { findMany: async () => [artist] },
-    editionProvenance: { findFirst: async () => null },
-  };
-  bridges.set(tx, Promise.resolve(database));
-  const plan = await planProgramCandidate(tx, catalogue, projected.programCandidate, policy);
+  const plan = await planProgramCandidate(database, catalogue, projected.programCandidate, policy);
   assert.equal(plan.announcementDecision, "ordinaryAdmission");
   const payload = serializeCapturedProgramResult(f);
   const sealed = prepareProgramCaptureSet(

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
+import type { DatabaseReader } from "../../database.ts";
 import { candidateDatePayloadFits } from "../import-event-transport.mjs";
 import { jsonDigest, type JsonValue } from "./json-digest.ts";
 import {
@@ -33,14 +34,16 @@ type Acknowledgement = z.infer<typeof acknowledgement>;
 type Identity = Omit<Acknowledgement, "publicationId" | "diagnostic">;
 
 export async function readProgramCandidateAcknowledgement(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { attemptId, ...expected }: Identity & { attemptId: string },
 ) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: programCandidateAcknowledgement, target: attemptId },
-    select: { actorId: true, actorLabel: true, createdAt: true, metadata: true },
-    take: 2,
-  });
+  const [audit, duplicate] = await tx.orm.public.AdminAuditEntry.where({
+    action: programCandidateAcknowledgement,
+    target: attemptId,
+  })
+    .select("actorId", "actorLabel", "createdAt", "metadata")
+    .limit(2)
+    .all();
   const parsed = acknowledgement.safeParse(audit?.metadata);
   if (
     !audit ||
@@ -57,28 +60,26 @@ export async function readProgramCandidateAcknowledgement(
 }
 
 export function recordProgramCandidateAcknowledgement(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { attemptId, checkedAt, ...metadata }: Acknowledgement & { attemptId: string; checkedAt: Date },
 ) {
-  return tx.adminAuditEntry.create({
-    data: {
-      actorLabel: RECIPE_WORKER_LABEL,
-      action: programCandidateAcknowledgement,
-      target: attemptId,
-      createdAt: checkedAt,
-      metadata: acknowledgement.parse(metadata),
-    },
+  return tx.orm.public.AdminAuditEntry.create({
+    actorLabel: RECIPE_WORKER_LABEL,
+    action: programCandidateAcknowledgement,
+    target: attemptId,
+    createdAt: checkedAt,
+    metadata: acknowledgement.parse(metadata),
   });
 }
 
-function programDiagnosticDigest(normalized: Prisma.JsonValue) {
+function programDiagnosticDigest(normalized: unknown) {
   return jsonDigest(normalized as JsonValue);
 }
 
 export function diagnosticObservationMatches(
   ack: Acknowledgement,
-  normalized: Prisma.JsonValue,
-  warnings: Prisma.JsonValue,
+  normalized: unknown,
+  warnings: unknown,
 ) {
   const complete = ack.diagnostic?.kind === "completeCandidate";
   const diagnostic = (complete ? completeSummary : diagnosticSummary).safeParse(normalized);
@@ -153,7 +154,7 @@ export function isOrdinaryAdmissionWarning(candidate: unknown) {
   return heldAdmissionSummary.safeParse(candidate).success;
 }
 
-function diagnosticSignature(normalized: Prisma.JsonValue, kind?: "ordinaryAdmissionUnproven") {
+function diagnosticSignature(normalized: unknown, kind?: "ordinaryAdmissionUnproven") {
   if (kind) {
     const admission = heldAdmissionSummary.safeParse(normalized);
     if (!admission.success) return null;
@@ -181,7 +182,7 @@ function diagnosticSignature(normalized: Prisma.JsonValue, kind?: "ordinaryAdmis
 
 /** Carry the episode only from the immediately preceding, acknowledged diagnostic of this source. */
 export async function nextProgramDiagnostic(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   scope: { sourceId: string; editionId: string; revision: number; generation: number },
   {
     candidateId,
@@ -196,61 +197,58 @@ export async function nextProgramDiagnostic(
     attemptPinId: string;
     expectedYear: number;
     completedAt: Date;
-    normalized: Prisma.JsonValue;
+    normalized: unknown;
     kind?: "ordinaryAdmissionUnproven";
     completePlanSha256?: string;
   },
 ) {
   const signature = completePlanSha256 ?? diagnosticSignature(normalized, kind);
   if (!signature) throw new Error("Missing staged program diagnostic");
-  const current = await tx.ingestionCandidate.findUniqueOrThrow({
-    where: { id: candidateId },
-    select: { supersedesId: true, normalized: true },
-  });
+  const { IngestionCandidate } = tx.orm.public;
+  const current = await IngestionCandidate.where({ id: candidateId })
+    .select("supersedesId", "normalized")
+    .firstOrThrow();
   const observationSha256 = programDiagnosticDigest(normalized);
   if (programDiagnosticDigest(current.normalized) !== observationSha256)
     throw new Error("Staged program diagnostic changed");
   const previous =
     current.supersedesId &&
-    (await tx.ingestionCandidate.findFirst({
-      where: {
-        id: current.supersedesId,
-        sourceYear: expectedYear,
-        publishable: false,
-        publishedAt: null,
-        attempt: {
-          status: "REVIEW",
-          endedAt: { lte: completedAt },
-          recipeCapture: {
-            sourceId: scope.sourceId,
-            revision: scope.revision,
-            recordedBy: RECIPE_WORKER_LABEL,
-            draft: { editionId: scope.editionId },
-            pin: { generation: scope.generation },
-          },
-        },
-      },
-      select: {
-        id: true,
-        normalized: true,
-        warnings: true,
-        attemptId: true,
-        attempt: {
-          select: {
-            endedAt: true,
-            recipeCapture: {
-              select: { id: true, pinId: true, manifestSha256: true },
-            },
-          },
-        },
-      },
-    }));
+    (await IngestionCandidate.where({
+      id: current.supersedesId,
+      sourceYear: expectedYear,
+      publishable: false,
+      publishedAt: null,
+    })
+      .where((candidate) =>
+        candidate.attempt.some((attempt) =>
+          and(
+            attempt.status.eq("REVIEW"),
+            attempt.endedAt.lte(completedAt),
+            attempt.recipeCapture.some((capture) =>
+              and(
+                capture.sourceId.eq(scope.sourceId),
+                capture.revision.eq(scope.revision),
+                capture.recordedBy.eq(RECIPE_WORKER_LABEL),
+                capture.draft.some({ editionId: scope.editionId }),
+                capture.pin.some({ generation: scope.generation }),
+              ),
+            ),
+          ),
+        ),
+      )
+      .select("id", "normalized", "warnings", "attemptId")
+      .include("attempt", (attempt) =>
+        attempt
+          .select("endedAt")
+          .include("recipeCapture", (capture) => capture.select("id", "pinId", "manifestSha256")),
+      )
+      .first());
   let priorEpisode: string | undefined;
   if (
     previous &&
     (completePlanSha256 || diagnosticSignature(previous.normalized, kind) === signature)
   ) {
-    const capture = previous.attempt.recipeCapture;
+    const { endedAt, recipeCapture: capture } = previous.attempt!;
     if (capture?.pinId) {
       const ack = await readProgramCandidateAcknowledgement(tx, {
         attemptId: previous.attemptId,
@@ -265,7 +263,7 @@ export async function nextProgramDiagnostic(
         (completePlanSha256
           ? ack.diagnostic?.kind === "completeCandidate" && ack.diagnostic.planSha256 === signature
           : ack.diagnostic?.kind === kind) &&
-        ack.completedAt >= previous.attempt.endedAt &&
+        ack.completedAt >= endedAt &&
         ack.completedAt <= completedAt &&
         diagnosticObservationMatches(ack, previous.normalized, previous.warnings)
       )
@@ -291,31 +289,29 @@ export async function nextProgramDiagnostic(
 }
 
 export async function readProgramDiagnosticAcknowledgement(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   event: ProgramCandidateReviewEvent,
   expectedYear: number,
   completedAt: string,
 ) {
   const { candidateId, captureId, attemptId, manifestSha256 } = event;
-  const candidate = await tx.ingestionCandidate.findUnique({
-    where: { id: candidateId, sourceYear: expectedYear, publishable: false, publishedAt: null },
-    select: {
-      attemptId: true,
-      normalized: true,
-      warnings: true,
-      _count: { select: { evidence: true, diffs: true } },
-    },
-  });
+  const candidate = await tx.orm.public.IngestionCandidate.where({
+    id: candidateId,
+    sourceYear: expectedYear,
+    publishable: false,
+    publishedAt: null,
+  })
+    .select("attemptId", "normalized", "warnings")
+    .include("evidence", (rows) => rows.count())
+    .include("diffs", (rows) => rows.count())
+    .first();
   const kind =
     event.decision === "completeCandidateHold"
       ? "completeCandidate"
       : event.decision === "admissionWarningHold"
         ? "ordinaryAdmissionUnproven"
         : undefined;
-  if (
-    !candidate ||
-    (kind ? !candidate._count.evidence : candidate._count.evidence || candidate._count.diffs)
-  )
+  if (!candidate || (kind ? !candidate.evidence : candidate.evidence || candidate.diffs))
     return null;
   const ack = await readProgramCandidateAcknowledgement(tx, {
     attemptId: candidate.attemptId,

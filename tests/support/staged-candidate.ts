@@ -62,7 +62,11 @@ export async function stageCandidate(
         manifestSha256: "0".repeat(64),
       },
     });
-    const run = await createIngestionRun(tx, { trigger: "TEST", sourceCommit, totalSources: 1 });
+    const run = await createIngestionRun(await within(tx), {
+      trigger: "TEST",
+      sourceCommit,
+      totalSources: 1,
+    });
     const attempt = await tx.ingestionAttempt.create({
       data: {
         runId: run.id,
@@ -82,7 +86,7 @@ export async function stageCandidate(
             : "UNCHANGED",
       },
     });
-    await recordIngestionCandidate(tx, {
+    await recordIngestionCandidate(await within(tx), {
       runId: run.id,
       attemptId: attempt.id,
       festivalSlug,

@@ -14,6 +14,7 @@ import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { recipeTemplates } from "./support/recipe-templates.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 
@@ -333,7 +334,7 @@ async function select(item: typeof coast, revision: number, expectedGeneration: 
     },
   };
   const baseline = await readRecipeCatalogueContext(
-    db,
+    databaseOf(db),
     editionId,
     programCatalogueVersion(authority),
   );

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { databaseOf } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { claimNextDueSource } from "../lib/ingestion/lease.ts";
 import { purgeDueRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
@@ -56,7 +57,7 @@ function summarize({ status, reason = null }) {
 }
 
 async function runDueSource() {
-  await atStage("capture_cleanup", () => purgeDueRecipeCaptureBodies(db));
+  await atStage("capture_cleanup", () => purgeDueRecipeCaptureBodies(databaseOf(db)));
   const claim = await atStage("claim", () =>
     claimNextDueSource(db, { owner: randomUUID(), now: new Date(), ttlMs: 30 * 60_000 }),
   );

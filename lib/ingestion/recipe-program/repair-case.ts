@@ -129,7 +129,11 @@ export async function readRepairCapture(
   captureId: string,
   now: string,
 ) {
-  const capture = await readProgramCaptureEvidence(tx, { id: captureId, actorId }, now);
+  const capture = await readProgramCaptureEvidence(
+    await within(tx),
+    { id: captureId, actorId },
+    now,
+  );
   if (
     capture.status !== "verified" ||
     !capture.catalogueContext ||
@@ -364,7 +368,7 @@ async function readHealthyCapture(
         candidate.publishedAt ||
         !Array.isArray(candidate.warnings) ||
         !(await matchesRecipeStagingAudit(
-          tx,
+          await within(tx),
           candidate.id,
           { captureId, attemptPinId, manifestSha256 },
           RECIPE_WORKER_LABEL,
@@ -373,7 +377,7 @@ async function readHealthyCapture(
         return null;
       reviewWarnings = candidate.warnings;
     }
-    const acknowledgement = await readProgramCandidateAcknowledgement(tx, {
+    const acknowledgement = await readProgramCandidateAcknowledgement(await within(tx), {
       attemptId: latest.id,
       candidateId: candidate.id,
       captureId,
@@ -507,7 +511,7 @@ async function readHealthyCapture(
     event.sourceId !== sourceId ||
     event.candidateId !== candidate.id ||
     event.completedAt !== lastSuccessAt.toISOString() ||
-    !(await matchesRecipeStagingAudit(tx, candidate.id, {
+    !(await matchesRecipeStagingAudit(await within(tx), candidate.id, {
       captureId,
       attemptPinId,
       manifestSha256,
@@ -553,7 +557,7 @@ export async function readCurrentRepairFailure(tx: Prisma.TransactionClient, key
     source.reviewPinId
   )
     return repairBlocked("failureNotCurrent");
-  const audit = await readProgramFailureAudit(tx, { sourceId, failureAuditId });
+  const audit = await readProgramFailureAudit(await within(tx), { sourceId, failureAuditId });
   if (!audit || audit.createdAt.getTime() !== lastAttemptAt.getTime())
     return repairBlocked("invalidFailureAudit");
   const { revision, generation, attemptPinId, captureId, reason } = audit;
@@ -624,7 +628,7 @@ export async function readCurrentRepairFailure(tx: Prisma.TransactionClient, key
   );
   if (fault.status !== "blocked" || fault.reason !== reason)
     return repairBlocked("failedCaptureMismatch");
-  const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
+  const baseline = await readRecipeCatalogueContext(await within(tx), draft.editionId, version);
   return {
     status: "failure" as const,
     pin,
@@ -662,7 +666,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   const selectedControl =
     nativeControl === undefined && proof.controlCapture
       ? await readApprovedProgramControl(
-          tx,
+          await within(tx),
           { sourceId, draft, ...proof.controlCapture },
           now.toISOString(),
         )

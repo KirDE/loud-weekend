@@ -1037,7 +1037,7 @@ async function fixture(
   ];
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
   const version = currentCity === undefined ? 4 : 5;
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, version);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), edition.id, version);
   const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
   const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
   assert(result.status === "parsed", JSON.stringify(result));
@@ -3040,7 +3040,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
       undefined,
       chainProof,
     );
-    const baseline = await readRecipeCatalogueContext(db, edition.id, 4);
+    const baseline = await readRecipeCatalogueContext(databaseOf(db), edition.id, 4);
     const target = {
       revision: 1,
       captures,
@@ -4174,7 +4174,7 @@ test("failed official evidence uses the native parser failure and leaves the cat
     3_600_000,
   );
   assert(failed.event?.profile === "program-repair");
-  const audit = await readProgramFailureAudit(db, {
+  const audit = await readProgramFailureAudit(databaseOf(db), {
     sourceId: f.source.id,
     failureAuditId: failed.event.failureAuditId,
   });
@@ -4972,7 +4972,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       readActiveStoredRecipe(databaseOf(db), source.id, "preview"),
       /approved current source/,
     );
-    const replay = await db.$transaction((tx) =>
+    const replay = await databaseOf(db).transaction((tx) =>
       readProgramCaptureEvidence(tx, { id: run.id, actorId: f.admin.id }, new Date().toISOString()),
     );
     assert.equal(replay.status, "verified");
@@ -4997,7 +4997,7 @@ test("stored verification binds publication and survives a parser-only repair", 
   assert.equal(good.result.status, "published");
   assert.equal((await f.publications()).length, 1);
   assert((await f.publications())[0].playlistRefresh);
-  const witness = await db.$transaction((tx) =>
+  const witness = await databaseOf(db).transaction((tx) =>
     readProgramCaptureEvidence(
       tx,
       { id: good.capture.id, actorId: f.admin.id },
@@ -5198,13 +5198,13 @@ test("stored verification bounds the paired UTF-8 capture before selection and d
     3_600_000,
   );
   assert(failed.event?.profile === "program-repair");
-  const audit = await readProgramFailureAudit(db, {
+  const audit = await readProgramFailureAudit(databaseOf(db), {
     sourceId: f.source.id,
     failureAuditId: failed.event.failureAuditId,
   });
   assert.equal(audit?.captureId, failed.capture.id);
   assert.equal(audit?.reason, "outputTooLarge");
-  const evidence = await db.$transaction((tx) =>
+  const evidence = await databaseOf(db).transaction((tx) =>
     readProgramCaptureEvidence(
       tx,
       { id: failed.capture.id, actorId: f.admin.id },

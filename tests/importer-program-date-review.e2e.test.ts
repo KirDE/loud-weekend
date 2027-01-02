@@ -146,7 +146,7 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
   });
   const where = { id: source.id };
   const scope = { sourceId: source.id, editionId: edition.id, actorId: admin.id };
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), edition.id, 4);
   const state = () => db.festivalSource.findUniqueOrThrow({ where });
   const html = (primary: string, secondary = primary) =>
     '<head><link rel="canonical" href="' +
@@ -704,7 +704,9 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
       const nextDue = corrected.state.nextRunAt?.toISOString();
       assert(nextDue);
       const key = { id: corrected.run.id, actorId: f.scope.actorId };
-      const retained = await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, nextDue));
+      const retained = await databaseOf(db).transaction((tx) =>
+        readProgramCaptureEvidence(tx, key, nextDue),
+      );
       assert(retained.status === "verified", JSON.stringify(retained));
       assert.equal(retained.captures[0].body, f.html(changed));
       assert.equal(

@@ -199,7 +199,7 @@ async function setup(t: TestContext, entryPath = "/") {
       observedAt: new Date(Date.now() - 2_000).toISOString(),
     },
   ];
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, 5);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), edition.id, 5);
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
   const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
   const output = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
@@ -379,7 +379,7 @@ test("code-only repair receives and replays both sealed linked documents under t
   );
   assert(diagnostic.captured);
   const stored = await readProgramCaptureEvidence(
-    db,
+    databaseOf(db),
     {
       actorId: f.scope.actorId,
       id: diagnostic.captured.id,

@@ -1,4 +1,3 @@
-import type { Prisma } from "@prisma/client";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
 import { nearNameReason } from "../../catalog/artist-near-names.ts";
 import { reviewedLineupNameConflicts } from "../../catalog/publication.ts";
@@ -20,9 +19,10 @@ import {
   type ArtistCreationEvidence,
   type ProgramAnnouncementInterval,
 } from "../recipe-program/stored-verification.ts";
+import type { DatabaseReader } from "../../database.ts";
+import { listValues } from "../../database-values.ts";
 import type { FestivalCandidate, IngestionResult } from "../types.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import { within } from "../../transaction-bridge.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 type CandidatePolicy =
@@ -78,7 +78,7 @@ function resolveAnnouncementCredits(
 }
 
 async function decidePartialAnnouncement(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   baseline: Baseline,
   result: IngestionResult,
   interval: ProgramAnnouncementInterval | null,
@@ -140,14 +140,11 @@ async function decidePartialAnnouncement(
     )
   )
     return "held";
-  const newer = await tx.editionProvenance.findFirst({
-    where: {
-      editionId: baseline.editionId,
-      field: { in: changes.map(({ field }) => field) },
-      checkedAt: { gt: new Date(link.observedAt) },
-    },
-    select: { id: true },
-  });
+  const newer = await tx.orm.public.EditionProvenance.where({ editionId: baseline.editionId })
+    .where((note) => note.field.in(changes.map(({ field }) => field)))
+    .where((note) => note.checkedAt.gt(new Date(link.observedAt)))
+    .select("id")
+    .first();
   return newer ? "held" : "ordinaryAdmission";
 }
 
@@ -219,7 +216,7 @@ function refusedAdditions(result: IngestionResult, baseline: Baseline, artists: 
 
 /** Reconcile the original candidate with the edition and identity projection used by ingestion. */
 export async function planProgramCandidate(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   baseline: Baseline,
   candidate: FestivalCandidate,
   policy: CandidatePolicy = false,
@@ -228,19 +225,12 @@ export async function planProgramCandidate(
 ) {
   if (candidate.city !== undefined && baseline.version !== 5)
     return { status: "blocked" as const, reason: "missingBaseline" as const };
-  const festival = await tx.festival.findUnique({
-    where: { id: baseline.festivalId, slug: candidate.festivalSlug },
-    select: {
-      slug: true,
-      name: true,
-      country: true,
-      countryCode: true,
-      city: baseline.version === 5,
-      officialUrl: true,
-      updatedAt: true,
-      genres: true,
-    },
-  });
+  const festival = await tx.orm.public.Festival.where({
+    id: baseline.festivalId,
+    slug: candidate.festivalSlug,
+  })
+    .select("slug", "name", "country", "countryCode", "city", "officialUrl", "updatedAt", "genres")
+    .first();
   if (!festival || (baseline.version === 5 && festival.city !== baseline.city))
     return { status: "blocked" as const, reason: "catalogueChanged" as const };
   const facts = editionFactsIn(candidate);
@@ -254,21 +244,23 @@ export async function planProgramCandidate(
       return { status: "blocked" as const, reason: "catalogueChanged" as const };
     return {
       status: "planned" as const,
-      result: editionFactsReview(
-        candidate,
-        facts.kind,
-        await renewsEditionFacts(await within(tx), candidate),
-      ),
+      result: editionFactsReview(candidate, facts.kind, await renewsEditionFacts(tx, candidate)),
       artists: [],
       notificationEvents: [],
     };
   }
-  const artists = await tx.artist.findMany({
-    select: { id: true, slug: true, name: true, aliases: true, identityState: true },
-  });
+  const stored = await tx.orm.public.Artist.select(
+    "id",
+    "slug",
+    "name",
+    "aliases",
+    "identityState",
+  ).all();
+  const artists = stored.map((artist) => ({ ...artist, aliases: listValues(artist.aliases) }));
   const announced = baseline.lineup.filter(({ status }) => status === "ANNOUNCED");
   const current: Festival = {
     ...festival,
+    genres: listValues(festival.genres),
     city: baseline.version === 5 ? (baseline.city ?? undefined) : undefined,
     updatedAt: festival.updatedAt.toISOString(),
     editionYear: baseline.year,

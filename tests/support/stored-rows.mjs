@@ -5,12 +5,12 @@ const nativeEnums = Object.fromEntries(
   Object.entries(enums).map(([name, { members }]) => [name, { values: members }]),
 );
 
-/** The values of a condition like `(row) => row.key.in(keys)`. Any other condition counts as met. */
+/** The values of conditions like `row.key.in(keys)` and `row.day.gt(day)`. Any other condition counts as met. */
 function listed(condition) {
   const values = {};
   const field = (name) =>
     new Proxy(
-      { in: (list) => (values[name] = list) },
+      { in: (list) => (values[name] = list), gt: (bound) => (values[name] = bound) },
       { get: (own, key) => own[key] ?? (() => ({})) },
     );
   try {
@@ -24,7 +24,7 @@ function listed(condition) {
 /**
  * A Prisma 8 client without a database. Every query of a model finds the given rows, whatever its conditions:
  * the tests with a database check those. A model can also be a function that receives the plain conditions, and
- * for `in` the list of a field, and returns its rows at each read, or an object of `rows` and of the methods
+ * for `in` and `gt` the list or bound of a field, and returns its rows at each read, or an object of `rows` and of the methods
  * that the test checks itself, such as `create`.
  * `raw` answers the raw queries and receives the bound values.
  */
