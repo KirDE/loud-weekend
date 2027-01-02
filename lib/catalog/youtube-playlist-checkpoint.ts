@@ -6,6 +6,7 @@ import {
   YOUTUBE_URL,
   validateYoutubePlan,
   assertYoutubeScope,
+  availableYoutubePlan,
   type YoutubeState,
   type YoutubeProgress,
 } from "./youtube-playlist-queue.ts";
@@ -30,12 +31,13 @@ export async function publishYoutubeCheckpoint(
     const publication = await assertYoutubeScope(tx, claim, expected);
     const progress = row.youtubeProgress as YoutubeProgress | null,
       state = row.youtubeState as YoutubeState | null;
+    const available = availableYoutubePlan(plan, state, claim.id);
     if (
       plan.slug !== claim.festivalSlug ||
       plan.editionYear !== publication.editionYear ||
       plan.expectedUrl !== expected ||
       !YOUTUBE_URL.test(result.url) ||
-      result.tracks !== plan.videoIds.length ||
+      result.tracks !== available.videoIds.length ||
       result.artists !== plan.artists ||
       !progress?.complete ||
       progress.verifiedTracks !== result.tracks ||
@@ -68,17 +70,17 @@ export async function publishYoutubeCheckpoint(
     const syncedAt = new Date();
     const data = {
       url: result.url,
-      artistCount: result.artists,
+      artistCount: available.artists,
       trackCount: result.tracks,
       syncedAt,
       coverageEvidence:
-        plan.eligibleArtists === undefined
+        available.eligibleArtists === undefined
           ? Prisma.DbNull
           : coverageEvidence(
               {
-                matchedArtists: result.artists,
-                eligibleArtists: plan.eligibleArtists,
-                ...(plan.unmatchedReasons && { unmatchedReasons: plan.unmatchedReasons }),
+                matchedArtists: available.artists,
+                eligibleArtists: available.eligibleArtists,
+                ...(available.unmatchedReasons && { unmatchedReasons: available.unmatchedReasons }),
               },
               syncedAt,
             ),
@@ -96,7 +98,7 @@ export async function publishYoutubeCheckpoint(
     await publishArtistRepertoires(tx, {
       edition: { id: edition.id, year: edition.year, festivalSlug: claim.festivalSlug },
       provider: "youtube_music",
-      choices: youtubeChoices(plan),
+      choices: youtubeChoices(available),
       checkedAt: syncedAt,
     });
   });

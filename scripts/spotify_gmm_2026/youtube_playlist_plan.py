@@ -253,6 +253,12 @@ def publish_plan(
     desired = plan["videoIds"]
     verified = 0
 
+    def refused_videos(durable):
+        return durable.get("refusedVideos", {}).get("videoIds", [])
+
+    current_state = state("read")
+    desired = [video for video in desired if video not in refused_videos(current_state)]
+
     def checkpoint(complete=False):
         progress(
             {
@@ -361,7 +367,6 @@ def publish_plan(
         if len(channels) != 1 or not channels[0].get("id"):
             raise ReconciliationRequired("youtube_owner_ambiguous")
         owner = channels[0]["id"]
-        current_state = state("read")
         archived_ids = current_state.get("archivedPlaylistIds", [])
         if not isinstance(archived_ids, list) or any(
             not isinstance(value, str) or not PLAYLIST_ID.fullmatch(value) for value in archived_ids
@@ -582,9 +587,10 @@ def publish_plan(
             )
         else:
             current = kept
-        for position, video in enumerate(desired):
+        while verified < len(desired):
+            position, video = verified, desired[verified]
             if position < len(current) and current[position] == video:
-                verified = position + 1
+                verified += 1
                 continue
             budget.charge("POST")
             expected = current[:position] + [video] + current[position:]
@@ -595,20 +601,28 @@ def publish_plan(
                 "position": position,
             }
             state("insert", intent)
-            mutate(
-                "POST",
-                "playlistItems",
-                "insert",
-                intent,
-                params={"part": "snippet"},
-                json={
-                    "snippet": {
-                        "playlistId": playlist_id,
-                        "position": position,
-                        "resourceId": {"kind": "youtube#video", "videoId": video},
-                    }
-                },
-            )
+            try:
+                mutate(
+                    "POST",
+                    "playlistItems",
+                    "insert",
+                    intent,
+                    params={"part": "snippet"},
+                    json={
+                        "snippet": {
+                            "playlistId": playlist_id,
+                            "position": position,
+                            "resourceId": {"kind": "youtube#video", "videoId": video},
+                        }
+                    },
+                )
+            except ProviderWriteRejected:
+                # Only the durable state decides which refusal leaves out a single video.
+                if video not in refused_videos(state("read")):
+                    raise
+                desired.remove(video)
+                checkpoint()
+                continue
             _, current = read_until(
                 lambda: content(playlist_id),
                 lambda value: (
@@ -617,7 +631,7 @@ def publish_plan(
                 "youtube_insert_readback_failed",
             )
             state("confirm", intent)
-            verified = position + 1
+            verified += 1
             checkpoint()
         final = metadata(playlist_id, owner)
         _, current = content(playlist_id)

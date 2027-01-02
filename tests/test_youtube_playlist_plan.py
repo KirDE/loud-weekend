@@ -89,6 +89,7 @@ class Provider:
         self.drop_insert = False
         self.wrong_order = False
         self.duplicate_discovery = False
+        self.gone = set()
 
     def guard(self):
         if self.lost:
@@ -137,6 +138,9 @@ class Provider:
             if action == "create-rejected":
                 self.saved["sent"] = False
             self.saved["lastRejectedWrite"] = payload["rejection"]
+            if payload["rejection"] == {"status": 404, "reason": "videoNotFound"}:
+                refused = self.saved.setdefault("refusedVideos", {"jobId": "job", "videoIds": []})
+                refused["videoIds"].append(payload["intent"]["expectedIds"][payload["intent"]["position"]])
         return copy.deepcopy(self.saved)
 
     def request(self, method, url, **kwargs):
@@ -206,6 +210,8 @@ class Provider:
                 snippet = kwargs["json"]["snippet"]
                 if self.saved["pendingInsert"] is None:
                     raise AssertionError("insert intent not durable")
+                if snippet["resourceId"]["videoId"] in self.gone:
+                    raise ProviderWriteRejected(404, "videoNotFound")
                 self.serial += 1
                 item = {"id": f"new-{self.serial}", "video": snippet["resourceId"]["videoId"]}
                 if self.delayed:
@@ -309,6 +315,35 @@ class YoutubePlanTests(unittest.TestCase):
                 self.assertFalse(provider.saved["sent"])
             self.assertEqual(provider.saved["lastRejectedWrite"]["reason"], "quotaExceeded")
             self.assertEqual(provider.writes(), [])
+
+    def test_removed_video_is_left_out_and_the_other_songs_follow(self):
+        provider = Provider(creating=True)
+        provider.plan.update(videoIds=VIDEOS[:5], sourceTracks=5)
+        provider.gone = {VIDEOS[1]}
+        self.assertEqual(provider.run()["tracks"], 4)
+        self.assertEqual([item["video"] for item in provider.items], [VIDEOS[0], *VIDEOS[2:5]])
+        self.assertEqual(provider.progress[-1]["totalTracks"], 4)
+        self.assertTrue(provider.progress[-1]["complete"])
+        self.assertIsNone(provider.saved["pendingInsert"])
+        self.assertEqual(len(provider.writes("playlistItems")), 5)
+        # A later run of the same job, for example after a crash, does not try the video again.
+        del provider.items[-1]
+        self.assertEqual(provider.run()["tracks"], 4)
+        self.assertEqual(len(provider.writes("playlistItems")), 6)
+
+    def test_other_not_found_answers_still_end_the_run(self):
+        provider = Provider()
+
+        def request(method, url, **kwargs):
+            if method == "POST":
+                raise ProviderWriteRejected(404, "playlistNotFound")
+            return provider.request(method, url, **kwargs)
+
+        with self.assertRaises(ProviderWriteRejected):
+            publish_plan(
+                provider.plan, request, provider.guard, provider.state, provider.progress.append
+            )
+        self.assertEqual(provider.progress[-1]["totalTracks"], 3)
 
     def test_acknowledged_insert_eventually_appears_without_resend(self):
         provider = Provider()

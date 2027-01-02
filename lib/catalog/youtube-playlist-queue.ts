@@ -59,6 +59,8 @@ export type YoutubeState = {
   adopted?: boolean;
   lastRejectedWrite?: { operation: string; status: number; reason: string };
   archivedPlaylistIds?: string[];
+  /** Videos of this job's plan that no longer exist on YouTube. */
+  refusedVideos?: { jobId: string; videoIds: string[] };
 };
 export type YoutubeProgress = {
   verifiedTracks: number;
@@ -108,6 +110,30 @@ export function validateYoutubePlan(value: unknown): asserts value is YoutubePla
       plan.unmatchedReasons.lookupIncomplete !== undefined)
   )
     throw new Error("Invalid YouTube coverage reasons");
+}
+
+/** The part of the frozen plan that is left without the refused videos. */
+export function availableYoutubePlan(
+  plan: YoutubePlan,
+  state: YoutubeState | null,
+  jobId: string,
+): YoutubePlan {
+  if (state?.refusedVideos?.jobId !== jobId) return plan;
+  const refused = new Set<string | null>(state.refusedVideos.videoIds);
+  const videoIds = plan.videoIds.filter((id) => !refused.has(id));
+  // Older plans do not say which artist a video belongs to.
+  if (!plan.matches) return { ...plan, videoIds };
+  const matches = plan.matches.map((match) =>
+    refused.has(match.videoId) ? { ...match, videoId: null } : match,
+  );
+  const artists = new Set(matches.flatMap((match) => (match.videoId ? match.artist : []))).size;
+  if (artists === plan.artists) return { ...plan, videoIds, matches };
+  const { noEligibleTrack = 0, ...otherReasons } = plan.unmatchedReasons ?? {};
+  const unmatchedReasons = {
+    ...otherReasons,
+    noEligibleTrack: noEligibleTrack + plan.artists - artists,
+  };
+  return { ...plan, videoIds, matches, artists, unmatchedReasons };
 }
 
 // The earliest same-edition record owns creation identity and outstanding intents.
@@ -277,6 +303,9 @@ export async function youtubeProviderState(
       pendingInsert: null,
       pendingMetadata: null,
     };
+    // A newer plan comes from a new search, so its videos are tried again.
+    if (state.refusedVideos?.jobId !== claim.id) delete state.refusedVideos;
+    const { videoIds } = availableYoutubePlan(plan, state, claim.id);
     const boundId = YOUTUBE_URL.exec(expectedUrl)?.[1] ?? state.playlistId;
     // Provider titles may already have been renamed. An explicit archive by
     // immutable ID must win over both a DB binding and existing adoption.
@@ -360,8 +389,16 @@ export async function youtubeProviderState(
           throw new Error("YouTube creation cannot be reopened");
         state.sent = false;
         state.creationMetadata = null;
-      } else if (operation === "insert") state.pendingInsert = null;
-      else state.pendingMetadata = null;
+      } else if (operation === "insert") {
+        const { expectedIds, position } = state.pendingInsert!;
+        // The other songs go on without a video that no longer exists. One song must remain.
+        if (rejection.status === 404 && rejection.reason === "videoNotFound" && videoIds.length > 1)
+          state.refusedVideos = {
+            jobId: claim.id,
+            videoIds: [...(state.refusedVideos?.videoIds ?? []), expectedIds[position]],
+          };
+        state.pendingInsert = null;
+      } else state.pendingMetadata = null;
       state.lastRejectedWrite = { operation, status: rejection.status!, reason: rejection.reason };
     } else if (action === "adopt") {
       const existing = payload as {
@@ -475,11 +512,11 @@ export async function youtubeProviderState(
             JSON.stringify(before) !==
               JSON.stringify(insert.expectedIds.filter((_, i) => i !== position)) ||
             JSON.stringify(insert.expectedIds.slice(0, position + 1)) !==
-              JSON.stringify(plan.videoIds.slice(0, position + 1))
+              JSON.stringify(videoIds.slice(0, position + 1))
           )
             throw new Error("Invalid retained YouTube insertion");
           let cursor = 0;
-          for (const id of plan.videoIds) if (id === insert.expectedIds[cursor]) cursor++;
+          for (const id of videoIds) if (id === insert.expectedIds[cursor]) cursor++;
           if (cursor !== insert.expectedIds.length)
             throw new Error("YouTube retained order does not match durable plan");
         }
@@ -537,11 +574,11 @@ export async function saveYoutubeProgress(
   return withPlaylistRefreshLease(db, claim, async (tx) => {
     await assertYoutubeScope(tx, claim, expectedUrl);
     const [row] = await tx.$queryRaw<
-      { youtubePlan: unknown }[]
-    >`SELECT "youtubePlan" FROM "CatalogPlaylistRefresh" WHERE id = ${claim.id}`;
+      { youtubePlan: unknown; youtubeState: YoutubeState | null }[]
+    >`SELECT "youtubePlan", "youtubeState" FROM "CatalogPlaylistRefresh" WHERE id = ${claim.id}`;
     validateYoutubePlan(row.youtubePlan);
-    if (row.youtubePlan.videoIds.length !== progress.totalTracks)
-      throw new Error("YouTube progress plan mismatch");
+    const { videoIds } = availableYoutubePlan(row.youtubePlan, row.youtubeState, claim.id);
+    if (videoIds.length !== progress.totalTracks) throw new Error("YouTube progress plan mismatch");
     await tx.$executeRaw`
 UPDATE "CatalogPlaylistRefresh" SET "youtubeProgress" =
 ${JSON.stringify(progress)}
