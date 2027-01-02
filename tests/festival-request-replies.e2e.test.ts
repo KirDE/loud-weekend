@@ -5,7 +5,10 @@ import test from "node:test";
 import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { db } from "../lib/db.ts";
 import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
+import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { replyAddressDays, sendRequestReplies } from "../lib/festival-requests/replies.ts";
+import { festivalSuggested } from "../lib/festival-suggestions/suggestion.ts";
+import { submissionFingerprint } from "../lib/submission-fingerprint.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -262,4 +265,49 @@ test("replies stop when their time is over, and the rest waits untouched", async
   assert.equal((await replies(reference))[0].attempts, 0);
   assert.deepEqual(mails, []);
   assert.equal((await sendRequestReplies(db, at(0), request)).delivered, 1);
+});
+
+test("a request opens again after the announcement, and the requester gets a second answer", async () => {
+  const body = { ...requested(randomUUID().slice(0, 8)), replyEmail: "again@example.test" };
+  const { reference } = await send(body);
+  const decline = (cause: "editionNotAnnounced" | "outOfScope") =>
+    decideFestivalRequest(db, reference, { decision: "decline", cause, ...evidence }, admin.id);
+  const open = async () => (await readOpenRequests(db, { reference })).map(({ step }) => step);
+  await decline("editionNotAnnounced");
+  const { mails, keys, request } = network();
+  assert.equal((await sendRequestReplies(db, at(0), request)).delivered, 1);
+  assert.deepEqual(await open(), []);
+
+  assert.equal((await send(body)).status, 200);
+  assert.deepEqual(await open(), ["decide"]);
+  assert.equal((await sendRequestReplies(db, at(1), request)).delivered, 0);
+  await decline("outOfScope");
+  assert.equal((await sendRequestReplies(db, at(2), request)).delivered, 1);
+  assert.equal(new Set(keys).size, 2, "the relay does not take the second mail for a repetition");
+  assert.notEqual(mails[0].text, mails[1].text);
+
+  assert.equal((await send(body)).status, 200);
+  assert.deepEqual(await open(), [], "the other causes are final");
+});
+
+test("a suggestion that a visitor asks for becomes a request", async () => {
+  const body = requested(randomUUID().slice(0, 8));
+  const { name, officialUrl } = body;
+  const reference = randomUUID();
+  await db.festivalSubmission.create({
+    data: {
+      publicReference: reference,
+      fingerprint: submissionFingerprint(name, year, officialUrl),
+      name,
+      editionYear: year,
+      officialUrl,
+      submitterHash: "festival-suggestions",
+      audit: { create: { action: festivalSuggested, detail: { source: "festival-suggestions" } } },
+    },
+  });
+  assert.deepEqual(await readOpenRequests(db, { reference }), []);
+  for (const status of [200, 200]) assert.equal((await send(body)).status, status);
+  assert.equal((await readOpenRequests(db, { reference }))[0].step, "decide");
+  const entries = { submission: { publicReference: reference } };
+  assert.equal(await db.festivalSubmissionAudit.count({ where: entries }), 2);
 });

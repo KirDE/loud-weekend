@@ -5,11 +5,13 @@ import { readBoundedJson } from "@/lib/bounded-json";
 import { clientAddress } from "@/lib/client-address";
 import { db } from "@/lib/db";
 import {
+  forgetSentReply,
   repliesLimited,
   replyAddress,
   requestReply,
   requestsPerHour,
 } from "@/lib/festival-requests/replies";
+import { publicRequest, repeatRequest } from "@/lib/festival-requests/repeated-request";
 import { notificationProviderState } from "@/lib/notification-providers";
 import { submissionDigest, submissionFingerprint } from "@/lib/submission-fingerprint";
 
@@ -71,6 +73,8 @@ export async function POST(request: Request) {
         if (requester && (await repliesLimited(tx, existing?.id, requester, since)))
           return { limited: true } as const;
         if (existing) {
+          const reopened = await repeatRequest(tx, existing.id);
+          if (requester && reopened) await forgetSentReply(tx, existing.id, requester);
           if (requester) await requestReply(tx, existing.id, requester);
           return { submission: existing, duplicate: true } as const;
         }
@@ -83,7 +87,7 @@ export async function POST(request: Request) {
             officialUrl: url.toString(),
             notes: notes || null,
             submitterHash,
-            audit: { create: { action: "SUBMITTED", detail: { source: "public-form" } } },
+            audit: { create: publicRequest },
           },
         });
         if (requester) await requestReply(tx, submission.id, requester);

@@ -27,7 +27,11 @@ arrive.
 | Accepted, with a public edition | Nothing. The request is done. |
 | Declined | Nothing. |
 
-Suggestions of the [search for missing festivals](festival-suggestions.md) do not take this way.
+Suggestions of the [search for missing festivals](festival-suggestions.md) do not take this way, until a visitor asks
+for the same festival in the form.
+
+The form keeps one submission for a festival and a year. A request that was declined with `editionNotAnnounced` opens
+again when somebody asks once more. The other causes are final.
 
 ## Decide
 

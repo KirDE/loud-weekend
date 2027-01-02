@@ -65,6 +65,16 @@ export async function requestReply(
   });
 }
 
+/** The request is open again, so an address that had its answer can get another one. */
+export const forgetSentReply = (
+  tx: Prisma.TransactionClient,
+  submissionId: string,
+  requester: Requester,
+) =>
+  tx.festivalSubmissionReply.deleteMany({
+    where: { submissionId, addressHash: addressDigest(requester), sentAt: { not: null } },
+  });
+
 const withRequest = {
   submission: { include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } },
 } satisfies Prisma.FestivalSubmissionReplyInclude;
