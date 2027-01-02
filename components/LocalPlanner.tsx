@@ -209,31 +209,36 @@ export function UnsavedPlanNotice() {
   const { t } = useLanguage();
   return <div role="status">{unsaved ? t("planUnsaved") : ""}</div>;
 }
-export function FavoriteButton({ value }: { value: string }) {
+/** `name` tells several of these buttons on one page apart. */
+export function FavoriteButton({ value, name }: { value: string; name?: string }) {
   const p = useLocalPlanner();
   const { language, t } = useLanguage();
   const selected = p.favoriteFestivals.includes(value);
   const stored = p.stored.favoriteFestivals.includes(value);
+  const label = t(selected ? (stored ? "saved" : "savedInTab") : "save");
   return (
     <button
       className={`favoriteButton${selected ? " selected" : ""}`}
       type="button"
       aria-pressed={selected}
+      aria-label={name && `${label}: ${name}`}
       onClick={() => {
         if (!selected) sendProductEvent("SAVE", language);
         p.toggleFestival(value);
       }}
     >
-      {t(selected ? (stored ? "saved" : "savedInTab") : "save")}
+      {label}
     </button>
   );
 }
 
 export function ArtistFavoriteButton({
+  className = "",
   slug,
   name,
   legacySlugs,
 }: {
+  className?: string;
   slug: string;
   name: string;
   legacySlugs: Readonly<Record<string, string>>;
@@ -246,7 +251,7 @@ export function ArtistFavoriteButton({
   const label = t(selected ? (stored ? "saved" : "savedInTab") : "save");
   return (
     <button
-      className={`favoriteButton${selected ? " selected" : ""}`}
+      className={`favoriteButton ${className}`}
       type="button"
       disabled={!p.ready}
       aria-pressed={selected}

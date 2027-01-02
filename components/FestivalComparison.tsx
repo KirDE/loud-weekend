@@ -149,7 +149,7 @@ export function FestivalComparison({
             {festivals.map((item) => (
               <td key={item.slug}>
                 {!editionOnHiatus(item) && item.comparisonTripFacts?.arrival.length ? (
-                  <FestivalArrival facts={item.comparisonTripFacts.arrival} compact />
+                  <FestivalArrival facts={item.comparisonTripFacts.arrival} />
                 ) : (
                   t("comparisonUnknown")
                 )}

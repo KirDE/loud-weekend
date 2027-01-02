@@ -80,11 +80,11 @@ test("select options preserve canonical values while labels are localized", () =
 test("authenticated mobile header constrains long account identities", () => {
   const menu = cssDeclarations(css, ".siteHeader .accountMenu", "(width <= 600px)");
   assert.equal(menu["max-width"], "min(48%, 190px)");
-  assert.equal(menu["min-width"], "0");
-  const button = cssDeclarations(css, ".siteHeader .accountButton", "(width <= 600px)");
+  assert.equal(cssDeclarations(css, ".accountMenu")["min-width"], "0");
+  const button = cssDeclarations(css, ".accountButton");
   assert.equal(button["text-overflow"], "ellipsis");
   assert.equal(button["white-space"], "nowrap");
-  const nav = cssDeclarations(css, ".siteHeader nav", "(width <= 600px)");
+  const nav = cssDeclarations(css, ".siteHeader nav", "(width <= 1100px)");
   assert.equal(nav.order, "3");
   assert.equal(nav.width, "100%");
   assert.equal(nav["flex-wrap"], "wrap");
@@ -94,15 +94,12 @@ test("channel onboarding is permission-aware and endpoints stay redacted", () =>
   assert.match(component, /Notification\.requestPermission/);
   assert.match(component, /pushManager\.subscribe/);
   assert.doesNotMatch(component, /channel: "TELEGRAM",\s*endpoint/);
-  assert.match(status, /browser subscription/);
+  assert.match(status, /subscriptions\.map\(\(\{ endpoint, \.\.\.item \}\) => \(\{\s*\.\.\.item,/);
   assert.match(status, /notificationProviderState\(\)/);
   assert.match(providerState, /TELEGRAM: Boolean\(telegramBot\(\)\)/);
   assert.match(providerState, /WEB_PUSH: Boolean\(webPushKeys\(\)\)/);
   assert.doesNotMatch(status, /TELEGRAM_BOT_TOKEN/);
-  assert.match(
-    component,
-    /disabled=\{busy \|\| !providers\[channel\] \|\| \(channel === "EMAIL" && !emailVerified\)\}/,
-  );
+  assert.match(component, /disabled=\{busy \|\| !usable\(channel\)\}/);
   assert.match(component, /disabled=\{busy \|\| !providers\.TELEGRAM/);
   assert.match(component, /disabled=\{busy \|\| !providers\.WEB_PUSH \|\| !vapid\}/);
 });

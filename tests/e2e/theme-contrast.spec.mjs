@@ -1,91 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { hydrated } from "../support/hydrated.mjs";
+import { focusFrameContrast, textContrast } from "../support/contrast.mjs";
+
 test.use({ serviceWorkers: "block" });
 
-function contrastRatio(...colors) {
-  const [darker, lighter] = colors
-    .map((color) =>
-      color.reduce((sum, channel, index) => {
-        const value = channel / 255;
-        const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-        return sum + linear * [0.2126, 0.7152, 0.0722][index];
-      }, 0),
-    )
-    .sort((a, b) => a - b);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
-async function textContrast(locator) {
-  const colors = await locator.evaluate((element) => {
-    const channels = (color) => color.match(/[\d.]+/g).map(Number);
-    const layers = [];
-    for (let node = element; node; node = node.parentElement) {
-      const [r, g, b, alpha = 1] = channels(getComputedStyle(node).backgroundColor);
-      layers.push({ rgb: [r, g, b], alpha });
-      if (alpha === 1) break;
-    }
-    const background = layers.reduceRight(
-      (base, { rgb, alpha }) =>
-        rgb.map((value, index) => value * alpha + base[index] * (1 - alpha)),
-      [255, 255, 255],
-    );
-    return [channels(getComputedStyle(element).color).slice(0, 3), background];
-  });
-  return contrastRatio(...colors);
-}
-
-// Reads rendered pixels: a neighbouring element can cover a frame that the computed style promises.
-async function focusFrameContrast(page, locator) {
-  await locator.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  const reach = 8;
-  const box = await locator.boundingBox();
-  const clip = {
-    x: Math.round(box.x) - reach,
-    y: Math.round(box.y) - reach,
-    width: Math.round(box.width) + 2 * reach,
-    height: Math.round(box.height) + 2 * reach,
-  };
-  const image = (await page.screenshot({ clip })).toString("base64");
-  const { frame, lines } = await locator.evaluate(
-    async (element, { image, depth }) => {
-      const response = await fetch(`data:image/png;base64,${image}`);
-      const bitmap = await createImageBitmap(await response.blob());
-      const { width, height } = bitmap;
-      const context = new OffscreenCanvas(width, height).getContext("2d");
-      context.drawImage(bitmap, 0, 0);
-      const [x, y] = [Math.floor(width / 2), Math.floor(height / 2)];
-      const acrossEdge = {
-        top: [x, 0, 1, depth],
-        right: [width - depth, y, depth, 1],
-        bottom: [x, height - depth, 1, depth],
-        left: [0, y, depth, 1],
-      };
-      return {
-        frame: getComputedStyle(element).outlineColor.match(/\d+/g).map(Number),
-        lines: Object.entries(acrossEdge).map(([side, area]) => {
-          const { data } = context.getImageData(...area);
-          return [
-            side,
-            Array.from({ length: depth }, (_, i) => Array.from(data.subarray(i * 4, i * 4 + 3))),
-          ];
-        }),
-      };
-    },
-    { image, depth: 2 * reach },
-  );
-  return lines.map(([side, line]) => {
-    const isFrame = (color) => String(color) === String(frame);
-    const start = line.findIndex(isFrame);
-    if (start < 0) return [side, 0];
-    const neighbours = [line[start - 1], line[line.findLastIndex(isFrame) + 1]];
-    return [side, Math.min(...neighbours.map((color) => contrastRatio(frame, color)))];
-  });
-}
-
 for (const language of ["en", "de", "ru"]) {
-  test(`${language} artist chips stay readable on narrow interactive cards`, async ({
-    page,
-  }, testInfo) => {
+  test(`${language} acts stay readable on narrow interactive cards`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const theme of ["light", "dark"]) {
@@ -100,42 +21,38 @@ for (const language of ["en", "de", "ru"]) {
       const card = page.locator(".festivalCard").filter({
         has: page.getByRole("heading", { name: "Synthetic Fest", exact: true }),
       });
-      const chip = card.locator(".artists span").first();
+      const acts = card.locator(".artists");
       const link = card.locator(":scope > a");
-      await expect(chip).toBeVisible();
-      await expect(chip).toHaveText("Sample Artist");
+      await expect(acts).toHaveText(/^Sample Artist (and|und|и) Second Artist$/);
       await card.scrollIntoViewIfNeeded();
-      const inspectChip = async (state) => {
-        const colors = await chip.evaluate((element) => {
-          const { color, backgroundColor } = getComputedStyle(element);
-          return { color, backgroundColor };
-        });
-        const contrast = await textContrast(chip);
-        console.log(language, theme, state, colors, contrast.toFixed(2));
+      const inspectCard = async (state) => {
         await card.screenshot({ path: testInfo.outputPath(`${theme}-${state}.png`) });
-        expect.soft(contrast, `${theme} ${state} chip contrast`).toBeGreaterThanOrEqual(4.5);
+        for (const text of [".artists", ".date", ".date small", "h2", ".location"])
+          expect
+            .soft(await textContrast(card.locator(text)), `${theme} ${state} ${text}`)
+            .toBeGreaterThanOrEqual(4.5);
       };
-      await inspectChip("default");
+      await inspectCard("default");
       await card.hover();
       await expect(card).toHaveCSS("background-color", "rgb(215, 255, 63)");
-      await inspectChip("hover");
+      await inspectCard("hover");
       await page.mouse.move(0, 0);
       await expect(card).not.toHaveCSS("background-color", "rgb(215, 255, 63)");
       await card.locator(".compareButton").focus();
-      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
       await expect(link).toBeFocused();
       expect(await link.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
-      await inspectChip("focus");
+      await inspectCard("focus");
 
       // Keep the actual component and layout; supply a deliberately unbroken test label.
-      await chip.evaluate((element) => {
+      await acts.evaluate((element) => {
         element.textContent = "LongFixtureArtistName".repeat(4);
       });
-      const [chipBox, cardBox] = await Promise.all([chip.boundingBox(), card.boundingBox()]);
-      expect.soft(chipBox.x + chipBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+      const [actsBox, cardBox] = await Promise.all([acts.boundingBox(), card.boundingBox()]);
+      expect.soft(actsBox.x + actsBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
       expect
-        .soft(await chip.evaluate((element) => element.scrollWidth))
-        .toBeLessThanOrEqual(Math.ceil(chipBox.width));
+        .soft(await acts.evaluate((element) => element.scrollWidth))
+        .toBeLessThanOrEqual(Math.ceil(actsBox.width));
     }
   });
 
@@ -166,7 +83,7 @@ for (const language of ["en", "de", "ru"]) {
 
       await page.goto("/festivals/synthetic-south/");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      for (const selector of [".sourceNote > p", ".timetableEmpty > div > span"]) {
+      for (const selector of [".sourceNote > p", ".festivalHeader > p", ".lineupHeading > span"]) {
         const note = page.locator(selector).first();
         await expect(note).toBeVisible();
         expect.soft(await textContrast(note), `${theme} ${selector}`).toBeGreaterThanOrEqual(4.5);
@@ -179,8 +96,8 @@ test("planner calendar cards keep readable text and a complete focus frame", asy
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/planner/");
-  await expect(page.locator(".planList")).toBeAttached(); // Rendered only after hydration.
+  await page.goto("/planner/calendar/");
+  await hydrated(page.locator(".calendarGrid a").first());
   const grid = page.locator(".calendarGrid");
   const cards = grid.getByRole("link");
   // Keep the actual component and layout; repeat its entries until the fifth card is surrounded.
@@ -276,7 +193,7 @@ for (const [language, create] of Object.entries(playlistCopy)) {
           : route.fulfill({ status: 401, json: { error: "Fixture signed out" } }),
       );
       await chooseLanguage(page, language);
-      await page.goto("/planner/");
+      await page.goto("/planner/playlist/");
       if (theme === "dark") await page.locator(".themeToggle").click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const button = page.getByRole("button", { name: create });

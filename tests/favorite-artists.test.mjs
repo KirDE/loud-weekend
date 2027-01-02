@@ -64,7 +64,7 @@ async function pageWithFavorites(name, favoriteArtists, props) {
   return load(renderToStaticMarkup(h(LanguageProvider, { initialLanguage: "en" }, content)));
 }
 
-test("the planner and My artists show the same name for the same favorite", async () => {
+test("My artists lists each favorite once and under one name", async () => {
   const artists = [
     { slug: "one", name: "Artist One", aliases: ["Old Name", "Shared Name"] },
     { slug: "echo-a", name: "Echo", aliases: [] },
@@ -87,13 +87,6 @@ test("the planner and My artists show the same name for the same favorite", asyn
     festivals: [],
     lineups,
   });
-  const planner = await pageWithFavorites("PlannerPage", favorites, {
-    festivals: [],
-    years: [],
-    catalogueArtists: artists,
-    lineups,
-  });
   const texts = ($, selector) => Array.from($(selector), (element) => $(element).text());
   assert.deepEqual(texts(myArtists, "article h3, article strong").sort(), names.toSorted());
-  assert.deepEqual(texts(planner, ".artistChips span"), names);
 });

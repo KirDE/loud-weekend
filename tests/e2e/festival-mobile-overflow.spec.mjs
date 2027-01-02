@@ -84,7 +84,7 @@ test("square festival logos fit inside mobile card tiles without clipping", asyn
     expect(inset, JSON.stringify(fit)).toBeGreaterThanOrEqual(8);
 });
 
-test("a logo that fails before hydration becomes initials with contrast in a dark hero", async ({
+test("a logo that fails before hydration becomes initials with contrast in the header", async ({
   page,
 }) => {
   await page.route("**/api/logos/synthetic-fest.png", (route) => route.fulfill({ status: 404 }));
@@ -95,9 +95,12 @@ test("a logo that fails before hydration becomes initials with contrast in a dar
     await route.continue();
   });
   await page.goto("/festivals/synthetic-fest/", { waitUntil: "commit" });
-  await expect(page.locator(".detailHero .festivalLogo img")).toHaveJSProperty("complete", true);
+  await expect(page.locator(".festivalHeader .festivalLogo img")).toHaveJSProperty(
+    "complete",
+    true,
+  );
   startScripts();
-  const fallback = page.locator(".detailHero .festivalLogo span[role=img]");
+  const fallback = page.locator(".festivalHeader .festivalLogo span[role=img]");
   await expect(fallback).toHaveText("SF");
   const styles = await fallback.evaluate((node) => ({
     foreground: getComputedStyle(node).color,
@@ -116,7 +119,7 @@ for (const width of [320, 375, 390]) {
     await expect(recommendations.getByRole("link")).toHaveCount(3);
 
     const geometry = await page.evaluate(() => {
-      const recommendations = document.querySelector(".recommendations");
+      const recommendations = document.querySelector(".recommendations ul");
       const box = recommendations?.getBoundingClientRect();
       return {
         viewport: window.innerWidth,

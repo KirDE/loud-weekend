@@ -11,6 +11,7 @@ import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
 import { festivalDateInterval, festivalEnded } from "./festival-dates";
 import { isCancelledAct } from "./festival-lineup";
+import type { FestivalEdition } from "./domain/edition";
 import type { Festival } from "./domain/festival";
 import type { Language } from "./language-preference";
 
@@ -43,25 +44,33 @@ export const readArtistPage = cache(async (slug: string) => {
       discoveryLineups.artistSlugsByFestival[festival.slug]?.includes(artist.slug),
   );
   const today = new Date().toISOString().slice(0, 10);
+  // Only what the page shows: a whole edition would also send its lineup to the browser.
+  const shown = (festival: Festival | FestivalEdition) => ({
+    slug: festival.slug,
+    name: festival.name,
+    editionYear: festival.editionYear,
+    country: festival.country,
+    countryCode: festival.countryCode,
+    city: festival.city,
+    startDate: festival.startDate,
+    endDate: festival.endDate,
+    cancelled: isCancelledAct(festival.lineupDays, artist.slug),
+  });
   const appearances = current
     .filter((festival) => !festivalEnded(festival, today))
-    .map(({ lineupDays, ...festival }) => ({
-      ...festival,
-      cancelled: isCancelledAct(lineupDays, artist.slug),
+    .map((festival) => ({
+      ...shown(festival),
+      editionLifecycle: festival.editionLifecycle,
+      officialUrl: festival.officialUrl,
+      venue: festival.venue,
+      ticketStatus: festival.ticketStatus,
+      ticketsUrl: festival.ticketsUrl,
+      ticketOffers: festival.ticketOffers,
     }));
-  // Only what the page shows: a whole edition would also send its lineup to the browser.
   const pastAppearances = [
     ...current.filter((festival) => festivalEnded(festival, today)),
     ...(catalog.pastAppearances[slug] ?? []),
-  ].map(({ slug, name, editionYear, countryCode, city, startDate, lineupDays }) => ({
-    slug,
-    name,
-    editionYear,
-    countryCode,
-    city,
-    startDate,
-    cancelled: isCancelledAct(lineupDays, artist.slug),
-  }));
+  ].map(shown);
   const [media, repertoire, liveSets, former] = await Promise.all([
     readArtistMedia(slug),
     readArtistRepertoire(slug),

@@ -68,9 +68,9 @@ const copy = {
 };
 
 const depthCopy = {
-  en: ["Playlist depth", "Spotify's request limit was reached"],
-  de: ["Playlist-Umfang", "Spotify-Anfragelimit erreicht"],
-  ru: ["Объём плейлиста", "Лимит запросов Spotify исчерпан"],
+  en: ["Songs per artist", "Spotify's request limit was reached"],
+  de: ["Songs pro Künstler", "Spotify-Anfragelimit erreicht"],
+  ru: ["Треков на артиста", "Лимит запросов Spotify исчерпан"],
 };
 
 for (const [
@@ -99,7 +99,7 @@ for (const [
       route.fulfill({ status: 429, json: { error: "Synthetic quota" } }),
     );
     await chooseLanguage(page, language);
-    await page.goto("/planner/");
+    await page.goto("/planner/playlist/");
     await page.getByText(choose, { exact: true }).click();
     const picker = page.locator(".playlistArtistPicker");
     await expect(picker.getByRole("checkbox")).toHaveCount(3);
@@ -153,7 +153,10 @@ for (const [
   });
 }
 
-test("undo restores pre-reset exclusions without discarding new choices", async ({ page }) => {
+test("undo restores pre-reset exclusions without discarding new choices", async ({
+  context,
+  page,
+}) => {
   await page.addInitScript(() => {
     const key = "festival-radar-planner-v1";
     if (!localStorage.getItem(key))
@@ -169,11 +172,14 @@ test("undo restores pre-reset exclusions without discarding new choices", async 
   await page.getByRole("button", { name: "Clear local data" }).click();
   await page.getByRole("button", { name: "Reset local plan" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
-  const festival = page.getByRole("checkbox", { name: "Synthetic Fest", exact: true });
+  // The undo button is gone once this tab opens another page.
+  const builder = await context.newPage();
+  await builder.goto("/planner/playlist/");
+  const festival = builder.getByRole("checkbox", { name: "Synthetic Fest", exact: true });
   await festival.click();
   await expect(festival).toBeChecked();
-  await page.getByText("Choose artists", { exact: true }).click();
-  const picker = page.locator(".playlistArtistPicker");
+  await builder.getByText("Choose artists", { exact: true }).click();
+  const picker = builder.locator(".playlistArtistPicker");
   const secondArtist = picker.getByRole("checkbox", { name: "Second Artist", exact: true });
   await secondArtist.click();
   await expect(secondArtist).not.toBeChecked();
@@ -181,8 +187,8 @@ test("undo restores pre-reset exclusions without discarding new choices", async 
   await expect(picker.getByRole("checkbox", { name: "Sample Artist" })).not.toBeChecked();
   await expect(picker.getByRole("checkbox", { name: "Second Artist" })).not.toBeChecked();
   await expect(picker.getByRole("checkbox", { name: third })).toBeChecked();
-  await page.getByText("Fallback: export deduplicated artist list", { exact: true }).click();
-  await expect(page.getByRole("link", { name: "Download artist list" })).toHaveAttribute(
+  await builder.getByText("Fallback: export deduplicated artist list", { exact: true }).click();
+  await expect(builder.getByRole("link", { name: "Download artist list" })).toHaveAttribute(
     "href",
     "data:text/plain;charset=utf-8,Third%20Playlist%20Artist",
   );
@@ -243,7 +249,7 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
       }
     });
     await chooseLanguage(page, language);
-    await page.goto("/planner/");
+    await page.goto("/planner/playlist/");
     await page.getByText(choose, { exact: true }).click();
     const artist = page.locator(".playlistArtistPicker").getByRole("checkbox", { name: first });
     const festival = page.getByRole("checkbox", { name: "Synthetic West", exact: true });

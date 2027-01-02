@@ -67,12 +67,12 @@ function provider(t, replies) {
   });
 }
 
-async function finishConnection(t, replies, fromPlanner = false) {
+async function finishConnection(t, replies, planner) {
   provider(t, { "/api/token": tokens, "/v1/me": { id: "synthetic-provider-user" }, ...replies });
   const logged = t.mock.method(console, "error", () => {});
   const saved = [];
   const jar = new Map([["spotify_oauth_state", { value: "state" }]]);
-  if (fromPlanner) jar.set("spotify_planner", { value: "1" });
+  if (planner) jar.set("spotify_planner", { value: planner });
   const { GET } = await route("callback", {
     "next/headers": { cookies: async () => jar },
     "@/lib/auth": { currentUser: async () => user },
@@ -87,13 +87,27 @@ async function finishConnection(t, replies, fromPlanner = false) {
 }
 
 test("a complete Spotify reply stores the connection and returns to the planner", async (t) => {
-  const { response, saved } = await finishConnection(t, {}, true);
+  const { response, saved } = await finishConnection(t, {}, "1");
   assert.equal(
     response.headers.get("location"),
     "https://app.example.test/planner/?spotify=connected",
   );
   assert.equal(saved[0].create.spotifyUserId, "synthetic-provider-user");
   assert.equal(secrets.decrypt(saved[0].create.encryptedRefreshToken), tokens.refresh_token);
+});
+
+test("a connection that began on the playlist page returns there", async (t) => {
+  for (const [replies, outcome] of [
+    [{}, "connected"],
+    [{ "/v1/me": reset }, "failed"],
+  ]) {
+    const { response } = await finishConnection(t, replies, "playlist");
+    assert.equal(
+      response.headers.get("location"),
+      `https://app.example.test/planner/playlist/?spotify=${outcome}`,
+    );
+    t.mock.restoreAll();
+  }
 });
 
 for (const [name, replies] of [
@@ -105,7 +119,7 @@ for (const [name, replies] of [
   ["a profile reply without id", { "/v1/me": {} }],
 ])
   test(`${name} returns to the planner's recovery message`, async (t) => {
-    const planner = await finishConnection(t, replies, true);
+    const planner = await finishConnection(t, replies, "1");
     assert.equal(planner.response.status, 302);
     assert.equal(
       planner.response.headers.get("location"),

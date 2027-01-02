@@ -4,7 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
-import { PlanningTools } from "../components/PlanningTools.tsx";
+import { RelatedFestivals } from "../components/PlanningTools.tsx";
 import { festival } from "./support/catalog.ts";
 
 const item = { ...festival, slug: "anchor", editionYear: 2028, genres: ["Doom Metal"] };
@@ -28,7 +28,7 @@ for (const locale of ["en", "de", "ru"]) {
         h(
           LocalPlannerProvider,
           null,
-          h(PlanningTools, { item, festivals: [candidate], discoveryLineups }),
+          h(RelatedFestivals, { item, festivals: [candidate], discoveryLineups }),
         ),
       ),
     );

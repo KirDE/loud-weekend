@@ -91,7 +91,7 @@ test("a custom origin keeps its name and localizes its country", async ({ page }
   for (const language of ["ru", "de"]) {
     await switchLanguage(page, language);
     await expectOrigin(page, copy[language].custom);
-    // The closed control clips long places, so the complete name is also its tooltip.
+    // The control can clip long places, so the complete name is also its tooltip.
     await expect(originSelect(page)).toHaveAttribute("title", copy[language].custom[0]);
   }
 });

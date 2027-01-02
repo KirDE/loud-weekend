@@ -14,7 +14,10 @@ const copy = {
     not_on_sale: "Not on sale yet",
     unknown: "Availability not confirmed",
     noPrice: "Price not announced",
-    fees: "Fees: unknown — not a checkout total",
+    fees: {
+      unknown: "Fees: unknown — not a checkout total",
+      included: "Ticket fees included",
+    },
     sale: "Sale announcement (year/time zone not specified)",
     source: "Official source",
     checked: "Checked",
@@ -33,7 +36,10 @@ const copy = {
     not_on_sale: "Noch nicht im Verkauf",
     unknown: "Verfügbarkeit nicht bestätigt",
     noPrice: "Preis noch nicht angekündigt",
-    fees: "Gebühren: unbekannt — kein Gesamtpreis",
+    fees: {
+      unknown: "Gebühren: unbekannt — kein Gesamtpreis",
+      included: "Inklusive Ticketgebühren",
+    },
     sale: "Verkaufsankündigung (Jahr/Zeitzone nicht angegeben)",
     source: "Offizielle Quelle",
     checked: "Geprüft",
@@ -52,7 +58,10 @@ const copy = {
     not_on_sale: "Продажи ещё не открыты",
     unknown: "Наличие не подтверждено",
     noPrice: "Цена не объявлена",
-    fees: "Комиссии неизвестны — не итоговая стоимость",
+    fees: {
+      unknown: "Комиссии неизвестны — не итоговая стоимость",
+      included: "Включая билетные сборы",
+    },
     sale: "Анонс продажи (год и часовой пояс не указаны)",
     source: "Официальный источник",
     checked: "Проверено",
@@ -93,7 +102,7 @@ export function FestivalTicketOffers({
               <strong>{t[offer.status]}</strong>
             </p>
             <p>{offer.price ? formatPrice(offer.price, locale) : t.noPrice}</p>
-            {offer.price && <p>{t.fees}</p>}
+            {offer.price && <p>{t.fees[offer.price.fees]}</p>}
             {offer.saleDateText && (
               <p>
                 {t.sale}: <span>{offer.saleDateText}</span>

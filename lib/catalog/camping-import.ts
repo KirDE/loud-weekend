@@ -26,6 +26,25 @@ export const campingObservation = z.strictObject({
 
 export type CampingObservation = z.infer<typeof campingObservation>;
 
+export const campingRows = (record: CampingObservation) =>
+  record.facts.map((fact) => {
+    const description = fact.field === "arrival" ? undefined : fact.description;
+    return {
+      editionId: record.editionId,
+      field: fact.field,
+      editionYear: record.editionYear,
+      city: record.city,
+      countryCode: record.countryCode,
+      organizerHost: record.organizerHost,
+      sourceUrl: record.sourceUrl,
+      earliestDate: fact.field === "arrival" ? new Date(fact.earliestDate + "T00:00:00Z") : null,
+      descriptionEn: description?.en ?? null,
+      descriptionDe: description?.de ?? null,
+      descriptionRu: description?.ru ?? null,
+      checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
+    };
+  });
+
 export async function publishCampingObservation(
   tx: Prisma.TransactionClient,
   record: CampingObservation,
@@ -36,26 +55,11 @@ export async function publishCampingObservation(
   const edition = await readReviewedEdition(tx, record);
   const { editionId } = record;
   const stored = await tx.editionCampingFact.findMany({ where: { editionId } });
-  const checkedOn = new Date(record.checkedOn + "T00:00:00Z");
   let changed = false;
-  for (const fact of record.facts) {
-    const { field } = fact;
-    const earliestDate =
-      fact.field === "arrival" ? new Date(fact.earliestDate + "T00:00:00Z") : null;
+  for (const reviewed of campingRows(record)) {
+    const { field, earliestDate } = reviewed;
     if (earliestDate && edition.endDate && earliestDate > edition.endDate)
       throw new Error("Camping arrival cannot be after the end of the reviewed edition");
-    const reviewed = {
-      editionYear: record.editionYear,
-      city: record.city,
-      countryCode: record.countryCode,
-      organizerHost: record.organizerHost,
-      sourceUrl: record.sourceUrl,
-      earliestDate,
-      descriptionEn: fact.field === "arrival" ? null : fact.description.en,
-      descriptionDe: fact.field === "arrival" ? null : fact.description.de,
-      descriptionRu: fact.field === "arrival" ? null : fact.description.ru,
-      checkedOn,
-    };
     const change = reviewedRowChange(
       stored.find((row) => row.field === field),
       reviewed,
@@ -64,7 +68,7 @@ export async function publishCampingObservation(
     changed ||= change === "guidance";
     await tx.editionCampingFact.upsert({
       where: { editionId_field: { editionId, field } },
-      create: { editionId, field, ...reviewed },
+      create: reviewed,
       update: reviewed,
     });
   }

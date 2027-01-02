@@ -93,8 +93,11 @@ test("legacy names and canonical favorites read back once from explicit account 
   await page.getByRole("link", { name: "My artists", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Second Artist", exact: true })).toHaveCount(1);
   await page.getByRole("link", { name: "Second Artist", exact: true }).click();
-  await expect(page.locator(".artistToolbar button")).toHaveAttribute("aria-pressed", "true");
-  await page.locator(".artistToolbar button").click();
+  await expect(page.locator(".pageActions .favoriteButton")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.locator(".pageActions .favoriteButton").click();
   await page.goBack();
   await expect(page.getByText("No favorite artists yet.")).toBeVisible();
 });

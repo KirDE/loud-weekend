@@ -191,9 +191,12 @@ export function StageTimetable({
   const labels = filters[language];
   const planner = plannerCopy[language];
   const plan = useTimetablePlan(slug, year);
-  const timetableHeading = useRef<HTMLElement>(null);
+  const timetableHeading = useRef<HTMLHeadingElement>(null);
+  const [cleaned, setCleaned] = useState(false);
   const removeSelections = (ids: string[]) => {
-    if (plan.remove(ids)) timetableHeading.current?.focus();
+    if (!plan.remove(ids)) return;
+    setCleaned(true);
+    timetableHeading.current?.focus();
   };
   const selected = orderPerformanceSelections(
     (entries ?? []).filter(
@@ -211,13 +214,19 @@ export function StageTimetable({
       </button>
     </div>
   );
+  // The section stays after the last unlisted choice is removed, because it holds the focus.
+  if (!entries?.length && !unlisted.length && !cleaned) return null;
   if (!entries?.length)
     return (
-      <section className="timetable timetableEmpty" aria-labelledby="stage-timetable-heading">
+      <section
+        id="timetable"
+        className="timetable timetableEmpty"
+        aria-labelledby="stage-timetable-heading"
+      >
         <div>
-          <strong id="stage-timetable-heading" ref={timetableHeading} tabIndex={-1}>
+          <h2 id="stage-timetable-heading" ref={timetableHeading} tabIndex={-1}>
             {t.title}
-          </strong>{" "}
+          </h2>
           <span>{archived ? t.archivedEmpty : t.empty}</span>
           {storageAlert}
           {unlistedRecovery && (
@@ -262,12 +271,16 @@ export function StageTimetable({
     .sort()
     .at(-1)!;
   return (
-    <section className="timetable timetablePublished" aria-labelledby="stage-timetable-heading">
+    <section
+      id="timetable"
+      className="timetable timetablePublished"
+      aria-labelledby="stage-timetable-heading"
+    >
       <div className="timetableHeader">
         <div>
-          <strong id="stage-timetable-heading" ref={timetableHeading} tabIndex={-1}>
+          <h2 id="stage-timetable-heading" ref={timetableHeading} tabIndex={-1}>
             {t.title}
-          </strong>
+          </h2>
           <span>{t.performances(entries.length)}</span>
         </div>
         <span>

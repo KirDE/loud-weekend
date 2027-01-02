@@ -298,6 +298,10 @@ test("a cancelled act keeps its appearance with a mark and leaves the preview im
   const key = { editionId: edition.id, artistId: act.id };
   try {
     assert.deepEqual(await headliners(), [act.name, act.name]);
+    const { festivals } = await readCatalog({ database: db });
+    assert.deepEqual(festivals.find((item) => item.slug === slug)!.namesakes, {
+      [act.name]: [act.slug, namesake.slug],
+    });
     await db.editionLineupDayAllocation.create({
       data: {
         ...key,

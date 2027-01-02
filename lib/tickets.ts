@@ -1,5 +1,6 @@
 import type { Festival } from "@/lib/domain/festival";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
+import type { FieldChange } from "./edition-source-notes.ts";
 
 type TicketLabel =
   | "editionHiatus"
@@ -68,7 +69,37 @@ export function ticketPresentation(item: TicketInput): TicketPresentation {
   }
 }
 
+/** The ticket state in a few words for a card, without a link. A paused edition has none. */
+export function ticketStateLabel(item: TicketInput) {
+  const { status, label } = ticketPresentation(item);
+  if (status === "hiatus") return undefined;
+  if (status === "available") return "ticketsOnSale";
+  if (status === "unknown") return item.ticketOffers ? "ticketsByCategory" : "ticketsNotConfirmed";
+  return label;
+}
+
 export function hasAvailableTickets(item: Festival) {
   const { status, href } = ticketPresentation(item);
   return Boolean(href) && (status === "available" || status === "low");
+}
+
+/** Whether the link leads to tickets for the festival that somebody can buy now. */
+export function ticketsOnSale({ status, href }: TicketPresentation) {
+  return Boolean(href) && ["available", "low", "day_tickets_only"].includes(status);
+}
+
+/**
+ * The newest evidence for the ticket state of an edition. A check of the whole source or the time of a
+ * publication says nothing about tickets, so without such evidence the date stays unknown.
+ */
+export function ticketsCheckedAt(
+  { ticketOffers }: Pick<Festival, "ticketOffers">,
+  evidence: readonly FieldChange[],
+) {
+  if (ticketOffers) return ticketOffers.observedAt;
+  return evidence
+    .filter(({ field, publishedOnly }) => field === "ticketStatus" && !publishedOnly)
+    .map(({ checkedAt }) => checkedAt)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+    .at(-1);
 }

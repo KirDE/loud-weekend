@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { openFilters } from "../support/open-filters.mjs";
 
 const labels = {
   en: {
@@ -46,6 +47,7 @@ for (const [locale, t] of Object.entries(labels)) {
     await search.fill("Synthetic Fest");
     await page.locator(".discoveryOrder select").selectOption("favorites");
     await expect(page).toHaveURL("/");
+    await openFilters(page);
     const share = page.locator("details").filter({ has: page.getByText(t.share, { exact: true }) });
     await share.getByText(t.share, { exact: true }).press("Enter");
     await share.getByRole("button", { name: t.copy }).click();

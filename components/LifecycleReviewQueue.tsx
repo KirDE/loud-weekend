@@ -184,6 +184,7 @@ export function LifecycleReviewQueue({
                 {t.reject}
               </button>
               <button
+                className="primaryButton"
                 type="button"
                 disabled={state !== "busy" && ineligible}
                 aria-disabled={state === "busy"}

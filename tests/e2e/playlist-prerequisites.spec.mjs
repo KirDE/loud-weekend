@@ -69,15 +69,15 @@ for (const [lang, [signin, action, connect, disconnected, unavailable, fallback]
           : { status: 409, json: { code: "spotify_connection_required" } },
       );
     });
-    await page.route("**/api/spotify/connect/?planner=1", (route) => {
+    await page.route("**/api/spotify/connect/?planner=playlist", (route) => {
       access = "unavailable";
       return route.fulfill({
         status: 302,
-        headers: { location: "/planner/?spotify=unavailable" },
+        headers: { location: "/planner/playlist/?spotify=unavailable" },
       });
     });
     await chooseLanguage(page, lang);
-    await page.goto("/planner/");
+    await page.goto("/planner/playlist/");
     const status = page.locator(".playlistStatus");
     const panel = status.locator("..");
     const depth = panel.getByRole("combobox");
@@ -138,7 +138,7 @@ for (const authenticate of [false, true]) {
     await page.route("**/api/spotify/status/", (route) =>
       route.fulfill(signedIn ? { json: { connected: true } } : { status: 401, json: {} }),
     );
-    await page.goto("/planner/");
+    await page.goto("/planner/playlist/");
     const panel = page.locator(".playlistStatus").locator("..");
     const depth = panel.getByRole("combobox");
     await depth.selectOption("deep");
@@ -179,19 +179,22 @@ test("Google form navigation preserves the selected depth for its return", async
   await page.route("**/api/auth/google/start/?mode=login", (route) => {
     expect(route.request().method()).toBe("POST");
     signedIn = true;
+    // Google always returns to the plan, wherever the visitor started.
     return route.fulfill({ status: 303, headers: { location: "/planner/?google=connected" } });
   });
   await page.route("**/api/spotify/status/", (route) =>
     route.fulfill(signedIn ? { json: { connected: true } } : { status: 401, json: {} }),
   );
-  await page.goto("/planner/");
+  await page.goto("/planner/playlist/");
   const panel = page.locator(".playlistStatus").locator("..");
   const depth = panel.getByRole("combobox");
   await depth.selectOption("deep");
   await panel.getByRole("button", { name: "Sign in to Loud Weekend", exact: true }).click();
   await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(page).toHaveURL(/\/planner\/playlist\/$/);
   await expect(panel.locator(".primaryButton")).toBeEnabled();
   await expect(depth).toHaveValue("deep");
+  await expect(page.locator(".accountPopover").getByRole("status")).toBeVisible();
   await page.reload();
   await expect(depth).toHaveValue("quick");
 });

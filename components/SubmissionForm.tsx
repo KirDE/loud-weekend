@@ -51,7 +51,9 @@ export function SubmissionForm() {
         autoComplete="off"
         aria-hidden="true"
       />
-      <button type="submit">{t("sendReview")}</button>
+      <button type="submit" className="primaryButton">
+        {t("sendReview")}
+      </button>
       <p role="status" aria-live="polite">
         {message}
       </p>

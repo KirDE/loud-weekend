@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { openFilters } from "../support/open-filters.mjs";
 
 const longName = "Synthetic" + "VeryLongCityName".repeat(7);
 const city = {
@@ -41,6 +42,7 @@ for (const [language, [region, empty, unavailable]] of Object.entries({
     await chooseLanguage(page, language);
     await page.goto("/");
     await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
+    await openFilters(page);
     const panel = page.locator(".originSearch");
     await panel.locator("summary").click();
     const search = panel.getByRole("searchbox");
@@ -52,7 +54,7 @@ for (const [language, [region, empty, unavailable]] of Object.entries({
     await expect(results).toHaveCount(2);
 
     for (const theme of ["light", "dark"]) {
-      if (theme === "dark") await page.locator(".themeToggle").click();
+      await page.locator("html").evaluate((html, value) => (html.dataset.theme = value), theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       for (const width of [320, 390, 1280]) {
         await page.setViewportSize({ width, height: 900 });

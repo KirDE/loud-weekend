@@ -7,7 +7,7 @@ export type TicketOfferProposal = {
   kind: "full_pass" | "day_pass" | "standard_pass" | "camping" | "vip";
   label: string;
   status: "available" | "sold_out" | "not_on_sale" | "unknown";
-  price: { amountMinor: number; currency: string; fees: "unknown" } | null;
+  price: { amountMinor: number; currency: string; fees: "unknown" | "included" } | null;
   // Unqualified source prose (e.g. no year/time zone) is not a timestamp.
   saleDateText: string | null;
   sourceUrl: string;
@@ -28,6 +28,12 @@ export type TicketOfferProposalBatch = {
   warnings: string[];
   resale?: PublicResaleLink & { officeHash: string; pageHash: string };
 };
+
+/**
+ * How long approved categories stay on the page after their observation. The source is read daily, so one
+ * missed check does not remove them.
+ */
+export const TICKET_OFFER_MAX_AGE_MS = 48 * 3_600_000;
 
 /** Public approved projection: no review IDs, actor, hash or internal excerpts. */
 export type PublicTicketOffers = {

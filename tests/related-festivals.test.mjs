@@ -4,7 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
-import { PlanningTools } from "../components/PlanningTools.tsx";
+import { RelatedFestivals } from "../components/PlanningTools.tsx";
 import { festival as fixture } from "./support/catalog.ts";
 import { relatedFestivalData, similarFestivals } from "../lib/planning.ts";
 
@@ -150,6 +150,39 @@ test("the server leaves out only festivals that cannot be listed, whatever the f
   assert.ok(fewer.length > 0 && fewer.length < relatedYear.length, `${fewer.length} shorter lists`);
 });
 
+function renderRelated(language, props) {
+  const page = h(LocalPlannerProvider, null, h(RelatedFestivals, props));
+  return renderToStaticMarkup(h(LanguageProvider, { initialLanguage: language }, page));
+}
+
+for (const [language, overlap, consecutive, nearby] of [
+  ["en", "Dates overlap", "No day between the festivals", "Days between festivals: 3"],
+  [
+    "de",
+    "Termine überschneiden sich",
+    "Kein Tag zwischen den Festivals",
+    "Tage zwischen den Festivals: 3",
+  ],
+  ["ru", "Даты пересекаются", "Между фестивалями нет ни одного дня", "Дней между фестивалями: 3"],
+]) {
+  test(`related festivals count only the days in between in ${language}`, () => {
+    const item = { ...fixture, ...anchor };
+    for (const [startDate, endDate, reason] of [
+      ["2027-06-05", "2027-06-10", overlap],
+      ["2027-06-12", "2027-06-14", overlap],
+      ["2027-06-08", "2027-06-09", consecutive],
+      ["2027-06-13", "2027-06-14", consecutive],
+      ["2027-06-05", "2027-06-06", nearby],
+      ["2027-06-16", "2027-06-17", nearby],
+    ]) {
+      const other = { ...anchor, slug: "other", name: "Other", startDate, endDate };
+      const html = renderRelated(language, { item, festivals: [other] });
+      const shown = [overlap, consecutive, nearby].filter((text) => html.includes(text));
+      assert.deepEqual(shown, [reason], `${startDate} to ${endDate}`);
+    }
+  });
+}
+
 for (const [language, heading] of [
   ["en", "Related festivals"],
   ["de", "Verwandte Festivals"],
@@ -177,17 +210,10 @@ for (const [language, heading] of [
       editionYear: undefined,
     };
     const render = (anchorEdition) =>
-      renderToStaticMarkup(
-        h(
-          LanguageProvider,
-          { initialLanguage: language },
-          h(
-            LocalPlannerProvider,
-            null,
-            h(PlanningTools, { item: anchorEdition, festivals: [same, previous, unknown] }),
-          ),
-        ),
-      );
+      renderRelated(language, {
+        item: anchorEdition,
+        festivals: [same, previous, unknown],
+      });
     const html = render(item);
     assert.ok(html.includes(heading));
     assert.match(html, /Same Season Fixture/);

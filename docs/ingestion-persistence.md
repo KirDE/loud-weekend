@@ -30,7 +30,7 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 The site still shows organizer names and reviewed ticket categories. No collector writes new ones. See [ticket categories](ticket-states.md).
 [Pauses of an edition](design/festival-hiatus-display.md) and
-[camping and arrival guidance, the venue point and the overview](verified-camping-facts.md) come from recipes.
+[camping and arrival guidance, the venue point, the overview and the sale start](verified-camping-facts.md) come from recipes.
 Without a stored venue of the edition, the map labels the city coordinates as approximate.
 
 An arrival fact covers one kind: the venue, the nearest station, shuttles, shuttles from railway stations,
@@ -109,7 +109,9 @@ An edition page lists its stored `EditionProvenance` notes together with the new
 field. `lib/catalog/field-changes.ts` reads that change from its `CatalogPublication` receipt and shows the
 field, the public source page and the observation time of that field's own evidence. Excerpts, capture
 addresses and administrator drafts stay private. Candidates without a publication are never read, so a
-pending review or a preview changes nothing here.
+pending review or a preview changes nothing here. The newest evidence for `ticketStatus` is also the check date
+beside the ticket state at the top of the festival page and the edition page. Without such evidence they show no
+date, because a check of the whole source proves nothing about tickets.
 
 An accepted check that confirms published dates of its exact edition stores one note for each confirmed date,
 with the public source page and the observation time but no excerpt. A later check of the same page moves the
@@ -174,7 +176,7 @@ table.
 | Date decision | yes | yes | yes | no |
 | Operator request for a [missing provider](#playlists-after-a-published-line-up) | no | no | no | that provider only |
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
-| Camping, arrival, venue or overview decision | no | no | no | no |
+| Camping, arrival, venue, overview or sale start decision | no | no | no | no |
 | Line-up days, imported or read from a source | no | no | no | no |
 | Import of a stage timetable | no | no | first timetable of a current edition | no |
 

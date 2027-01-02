@@ -75,15 +75,14 @@ for (const [language, copy] of Object.entries(locales)) {
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await chooseLanguage(page, language);
-    await page.goto("/planner/");
-    const section = page
-      .locator(".plannerSection")
-      .filter({ has: page.locator(".playlistFestivalGrid") });
+    await page.goto("/planner/playlist/");
+    const section = page.locator(".plannerColumns");
     const festival = section.getByRole("checkbox", {
       name: `${name} — ${copy.unlisted}`,
       exact: true,
     });
-    const notice = section.getByRole("status").first();
+    // The first status belongs to the search.
+    const notice = section.getByRole("status").nth(1);
     const picker = section.locator(".playlistArtistPicker");
     const exported = section.locator('a[download="loud-weekend-playlist-artists.txt"]');
 
@@ -93,7 +92,7 @@ for (const [language, copy] of Object.entries(locales)) {
     await expect(festival).toBeChecked();
     await expect(notice).toContainText(copy.empty);
     await expect(notice).toContainText(copy.only);
-    await expect(section.locator(".sectionHeading")).toContainText(copy.count);
+    await expect(section.locator(".plannerCard h2")).toContainText(copy.count);
     await expect(picker).toHaveCount(0);
 
     // Synthetic West shares its whole lineup with Synthetic Fest, so it is not an empty festival.

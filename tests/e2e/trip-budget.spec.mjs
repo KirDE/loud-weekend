@@ -55,7 +55,7 @@ for (const [lang, t] of Object.entries(labels))
       return route.fulfill({ json: { document: null } });
     });
     await chooseLanguage(page, lang);
-    await page.goto("/planner/");
+    await page.goto("/planner/budget/");
     const section = page.getByRole("region", { name: t.title });
     const select = section.getByLabel(t.select);
     await select.selectOption("synthetic-fest:2027");
@@ -154,6 +154,8 @@ test("explicit sync restores an estimate on another device; sharing sends only a
   await other.evaluate(() => localStorage.removeItem("festival-radar-planner-v1"));
   await other.reload();
   await other.getByRole("button", { name: "Use account data on this device" }).click();
+  await expect(other.getByText("Everything is synchronized.")).toBeVisible();
+  await other.goto("/planner/budget/");
   await expect(other.getByRole("region", { name: "Trip budgets" }).locator("li")).toContainText(
     "250",
   );
@@ -198,6 +200,8 @@ test("accepting an unrelated remote revision never drops unsynced estimates", as
   await page.goto("/planner/");
   await page.getByRole("button", { name: "Sync now", exact: true }).click();
   await page.getByRole("button", { name: "Use other device" }).click();
+  await expect(page.getByText("Conflict resolved.", { exact: false })).toBeVisible();
+  await page.goto("/planner/budget/");
   await expect(page.getByRole("region", { name: "Trip budgets" }).locator("li")).toContainText(
     "725",
   );
@@ -209,6 +213,7 @@ test("accepting an unrelated remote revision never drops unsynced estimates", as
 });
 
 test("undo refuses an over-limit merge, keeps the backup and can succeed after removal", async ({
+  context,
   page,
 }) => {
   const estimate = { currency: "EUR", people: 1, nights: 1, days: 1, ticket: 25000 };
@@ -222,7 +227,10 @@ test("undo refuses an over-limit merge, keeps the backup and can succeed after r
   await page.goto("/planner/");
   await page.getByRole("button", { name: "Clear local data" }).click();
   await page.getByRole("button", { name: "Reset local plan", exact: true }).click();
-  const budget = page.getByRole("region", { name: "Trip budgets" });
+  // The undo button is gone once this tab opens another page.
+  const budgets = await context.newPage();
+  await budgets.goto("/planner/budget/");
+  const budget = budgets.getByRole("region", { name: "Trip budgets" });
   await budget.getByLabel("Festival edition").selectOption("synthetic-fest:2027");
   await budget.getByLabel("Ticket per person", { exact: true }).fill("275");
   await budget.getByRole("button", { name: "Save estimate" }).click();
@@ -240,12 +248,12 @@ test("undo refuses an over-limit merge, keeps the backup and can succeed after r
   await budget.getByRole("button", { name: "Remove estimate" }).click();
   await undo.click();
   await expect(budget.locator("li")).toHaveCount(100);
-  await page.reload();
+  await budgets.reload();
   await expect(budget.locator("li")).toHaveCount(100);
 });
 
 test("a saved non-EUR currency remains selected through the next edit", async ({ page }) => {
-  await page.goto("/planner/");
+  await page.goto("/planner/budget/");
   const budget = page.getByRole("region", { name: "Trip budgets" });
   await budget.getByLabel("Festival edition").selectOption("synthetic-fest:2027");
   const currency = budget.getByRole("combobox", { name: /^Currency/ });
@@ -280,7 +288,7 @@ test("an estimate remains editable and removable after its edition leaves the cu
         }),
       );
   }, oldKey);
-  await page.goto("/planner/");
+  await page.goto("/planner/budget/");
   const budget = page.getByRole("region", { name: "Trip budgets" });
   await budget.getByLabel("Festival edition").selectOption(oldKey);
   await expect(budget.getByLabel("Ticket per person", { exact: true })).toHaveValue("250.00");

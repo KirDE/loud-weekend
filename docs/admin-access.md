@@ -50,7 +50,7 @@ most 2,048 characters long. Saving and approval both refuse any other value. An 
 
 The setlist.fm link belongs to the festival, not to one edition, so the pages of all years show it. It must be the page
 of the festival on setlist.fm, `https://www.setlist.fm/festivals/<name>-<id>.html`. A page of one year or a search is
-refused. An empty value removes the link, and the festival page then shows no setlist.fm tile.
+refused. An empty value removes the link, and the festival page then shows no setlist.fm link.
 
 The console offers a list of countries and sends the ISO code. The review queue shows the English name, and
 the approval writes the name and the code together.

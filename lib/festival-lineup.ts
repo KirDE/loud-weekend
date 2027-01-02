@@ -1,4 +1,4 @@
-import type { Festival } from "@/lib/domain/festival";
+import type { Festival, LineupDayAppearance, TimetableEntry } from "@/lib/domain/festival";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 
@@ -23,7 +23,7 @@ export function lineupProfiles<Artist extends { name: string }>(
 }
 
 export function sortFestivalLineup(
-  item: Pick<Festival, "lineup" | "timetable">,
+  item: { lineup: readonly string[]; timetable?: readonly TimetableEntry[] },
   sort: LineupSort,
   locale: string,
   popularity: Readonly<Record<string, number | null | undefined>> = {},
@@ -98,6 +98,27 @@ export function isCancelledAct(days: Festival["lineupDays"], artistSlug: string)
   return days?.some((day) => day.cancelled && day.artistSlug === artistSlug) ?? false;
 }
 
+/** Acts of the day list in the order of the bill. Where acts share a name, the slug tells their places apart. */
+export function inBillOrder(
+  acts: readonly LineupDayAppearance[],
+  bill: readonly { name: string; slug?: string }[],
+) {
+  const slugs = new Map(bill.map(({ slug }, index) => [slug, index]));
+  const names = new Map(bill.map(({ name }, index) => [name, index]));
+  const place = ({ artist, artistSlug }: LineupDayAppearance) =>
+    slugs.get(artistSlug) ?? names.get(artist) ?? bill.length;
+  return acts.toSorted((a, b) => place(a) - place(b));
+}
+
+/** The acts of each day of the reviewed day list. Those without a day come last, as "unassigned". */
+export function lineupDayGroups(days: NonNullable<Festival["lineupDays"]>) {
+  const dates = [...new Set(days.flatMap((act) => act.dates))].sort();
+  return [
+    ...dates.map((date) => ({ date, acts: days.filter((act) => act.dates.includes(date)) })),
+    { date: "unassigned", acts: days.filter((act) => !act.dates.length) },
+  ].filter(({ acts }) => acts.length);
+}
+
 export function hasAnnouncedLineup(item: FestivalLineup) {
   return announcedArtists(item).length > 0;
 }
@@ -108,8 +129,4 @@ export function lineupPresentation(item: FestivalLineup & Pick<Festival, "finalL
   return item.finalLineup
     ? ({ tone: "confirmed", label: "finalLineup" } as const)
     : ({ tone: "partial", label: "actsAnnounced" } as const);
-}
-
-export function lineupPreviewArtists(item: FestivalLineup) {
-  return editionOnHiatus(item) ? [] : item.headliners.length > 0 ? item.headliners : item.lineup;
 }

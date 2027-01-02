@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { openFilters } from "../support/open-filters.mjs";
 
 const saveFilters = (page, savedFilters) =>
   page.addInitScript((planner) => {
@@ -12,17 +13,16 @@ async function openHome(page, path) {
   await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
 }
 
-test("the date panel stays open while its values are deleted and retyped", async ({ page }) => {
+test("the date fields stay in use while their values are deleted and retyped", async ({ page }) => {
   await openHome(page, "/");
-  const panel = page.locator(".discoveryDates").first();
+  const panel = (await openFilters(page)).locator(".discoveryDates");
   const from = panel.getByLabel("From", { exact: true });
   const maxDays = panel.getByLabel("Maximum festival days", { exact: true });
   const weekend = panel.getByLabel("Includes a Saturday or Sunday", { exact: true });
   const expectInUse = async (control) => {
-    await expect(panel).toHaveAttribute("open");
+    await expect(control).toBeVisible();
     await expect(control).toBeFocused();
   };
-  await panel.locator("summary").press("Enter");
 
   await maxDays.press("5");
   await expect(maxDays).toHaveValue("5");
@@ -52,19 +52,24 @@ test("the date panel stays open while its values are deleted and retyped", async
   await expectInUse(weekend);
 });
 
-test("dates from a link or saved filters open the panel, which can still be closed", async ({
-  page,
-}) => {
+test("the panel button counts the filters from a link or an earlier visit", async ({ page }) => {
   await saveFilters(page, { weekendOnly: true });
-  const panel = page.locator(".discoveryDates").first();
-  for (const path of ["/", "/?maxDays=3"]) {
-    await openHome(page, path);
-    await expect(panel).toHaveAttribute("open");
-    await panel.locator("summary").press("Enter");
-    await expect(panel).not.toHaveAttribute("open");
-    await page.locator(".filterToggles input").first().press("Space");
-    await expect(panel).not.toHaveAttribute("open");
-  }
+  const button = (count) =>
+    page.getByRole("button", { name: `More filters, ${count} active`, exact: true });
+  await openHome(page, "/");
+  await expect(button(1)).toHaveText("More filters (1)");
+  const panel = await openFilters(page);
+  await expect(panel.getByLabel("Includes a Saturday or Sunday", { exact: true })).toBeChecked();
+  await panel.getByLabel("With announced acts", { exact: true }).check();
+  await panel.getByRole("button", { name: "Show 4 festivals", exact: true }).click();
+  await expect(button(2)).toBeFocused();
+
+  // The dates of a link replace the saved ones, and the other saved filters stay.
+  await openHome(page, "/?maxDays=3");
+  await expect(button(2)).toHaveText("More filters (2)");
+  await openFilters(page);
+  await expect(panel.getByLabel("Maximum festival days", { exact: true })).toHaveValue("3");
+  await expect(panel.getByLabel("With announced acts", { exact: true })).toBeChecked();
 });
 
 for (const [locale, { none, one, all, other }] of Object.entries({
@@ -80,7 +85,7 @@ for (const [locale, { none, one, all, other }] of Object.entries({
     await page.clock.pauseAt(new Date(Date.now() + 1000));
     const cards = page.locator(".festivalCard");
     const search = page.locator(".search input");
-    const country = page.locator(".filterBar select").first();
+    const country = page.locator('.filterBar > select:has(option[value="FR"])');
     const status = page.locator('.filterBar > [role="status"]');
 
     // Filters from a link or an earlier visit are not a change made by the visitor.

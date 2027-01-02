@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { closeFilters, openFilters } from "../support/open-filters.mjs";
 
 const labels = {
   en: {
@@ -52,10 +53,9 @@ for (const [locale, t] of Object.entries(labels)) {
     const cards = page.locator(".festivalCard");
     const initialCount = await cards.count();
     expect(initialCount).toBeGreaterThan(0);
+    await openFilters(page);
     const dates = page.locator(".discoveryDates");
-    const summary = dates.getByText(t.summary, { exact: true }).filter({ visible: true });
-    await summary.focus();
-    await summary.press("Enter");
+    await expect(dates.getByRole("group", { name: t.summary, exact: true })).toBeVisible();
     const from = dates.getByLabel(t.from, { exact: true });
     const to = dates.getByLabel(t.to, { exact: true });
     await from.fill("2027-06-12");
@@ -78,6 +78,7 @@ for (const [locale, t] of Object.entries(labels)) {
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(375);
     await page.locator(".search input").fill("private search test");
+    await openFilters(page);
     await dates.getByRole("button", { name: t.copy }).click();
     await expect(dates.getByRole("status")).toHaveText(t.copied);
     const link = await page.evaluate(() => navigator.clipboard.readText());
@@ -145,31 +146,40 @@ for (const [locale, t] of Object.entries(labels)) {
     const copy = dates.getByRole("button", { name: t.copy });
     await expect(search).toHaveValue(saved.query);
     await expect(from).toHaveValue("2027-06-12");
+    await openFilters(page);
     await from.fill("2027-07-01");
+    await closeFilters(page);
     await search.fill("Synthetic West");
     await expect(page).toHaveURL(linkedUrl);
     await expect(from).toHaveValue("2027-07-01");
+    await openFilters(page);
     await copy.click();
     await expect(fallback).toHaveValue(/\?dateFrom=2027-07-01$/);
+    await closeFilters(page);
 
     await page.getByRole("button", { name: t.reset, exact: true }).click();
     await expect(page).toHaveURL("/?ref=festival-guide");
     await expect(search).toHaveValue(saved.query);
     await expect(from).toHaveValue(saved.dateFrom);
     await expect(search).toBeFocused();
+    await openFilters(page);
     await expect(fallback).toHaveCount(0);
     await copy.click();
     await expect(fallback).toHaveValue(/\?dateFrom=2027-05-01$/);
+    await closeFilters(page);
 
     await page.goBack();
     await expect(page).toHaveURL(linkedUrl);
     await expect(search).toHaveValue(saved.query);
     await expect(from).toHaveValue("2027-06-12");
+    await openFilters(page);
     await expect(fallback).toHaveCount(0);
     await copy.click();
     await expect(fallback).toHaveValue(/\?dateFrom=2027-06-12$/);
+    await closeFilters(page);
     await page.goForward();
     await expect(from).toHaveValue(saved.dateFrom);
+    await openFilters(page);
     await expect(fallback).toHaveCount(0);
     expect(
       await page.evaluate((key) => {

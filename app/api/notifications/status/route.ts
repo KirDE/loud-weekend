@@ -44,15 +44,11 @@ export async function GET() {
     db.telegramConnectCode.count({ where: { userId: user.id } }),
   ]);
   return Response.json({
-    subscriptions: subscriptions.map((item) => ({
+    subscriptions: subscriptions.map(({ endpoint, ...item }) => ({
       ...item,
       enabled: subscriptionActive(item),
-      endpoint:
-        item.channel === NotificationChannel.EMAIL
-          ? "account email"
-          : item.channel === NotificationChannel.TELEGRAM
-            ? `chat …${item.endpoint.slice(-4)}`
-            : "browser subscription",
+      // Addresses stay on the server. The end of a chat ID tells the user which chat is connected.
+      chat: item.channel === NotificationChannel.TELEGRAM ? endpoint.slice(-4) : undefined,
     })),
     recent: recent.map(({ lastError, ...delivery }) => ({
       ...delivery,

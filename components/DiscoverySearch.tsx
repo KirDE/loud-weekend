@@ -83,7 +83,6 @@ export function DiscoverySearch({
         }
       }}
     >
-      <span aria-hidden="true">⌕</span>
       <input
         ref={inputRef}
         aria-label={t("filterSearch")}

@@ -8,19 +8,19 @@ const copy = {
     nav: "Festival seasons",
     heading: "2028 festival editions",
     noArtists: "No current acts listed",
-    editionCalendar: "Download edition calendar (.ics)",
+    editionCalendar: "Download .ics",
   },
   de: {
     nav: "Festivalsaisons",
     heading: "Festivalausgaben 2028",
     noArtists: "Derzeit keine Acts gelistet",
-    editionCalendar: "Ausgabekalender herunterladen (.ics)",
+    editionCalendar: ".ics herunterladen",
   },
   ru: {
     nav: "Фестивальные сезоны",
     heading: "Выпуски фестивалей 2028 года",
     noArtists: "Артисты не указаны",
-    editionCalendar: "Скачать календарь выпуска (.ics)",
+    editionCalendar: "Скачать .ics",
   },
 };
 

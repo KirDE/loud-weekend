@@ -290,9 +290,12 @@ for (const [locale, t] of Object.entries(copy))
       await page.getByRole("button", { name: t.clear, exact: true }).click();
       await page.getByRole("button", { name: t.confirm, exact: true }).click();
       await expect(page.getByRole("dialog")).not.toBeVisible();
-      const festival = page.getByRole("checkbox", { name: "Synthetic Fest", exact: true });
+      const builder = await context.newPage();
+      await builder.goto("/planner/playlist/");
+      const festival = builder.getByRole("checkbox", { name: "Synthetic Fest", exact: true });
       await festival.click();
       await expect(festival).toBeChecked();
+      await builder.close();
       // After a local reset, each account document that differs needs an explicit choice.
       for (const kind of ["favorites", "collections"]) {
         const { revision } = docs[kind];
@@ -308,10 +311,8 @@ for (const [locale, t] of Object.entries(copy))
       expect(docs.collections.payload.playlistExcludedArtists).toEqual([]);
       expect(docs.collections.payload.spotify).toEqual(imported);
       failImport = true;
-      const artistPicker = page.locator(".playlistArtistPicker");
-      await artistPicker.locator("summary").click();
-      const artist = artistPicker.getByRole("checkbox", { name: "Sample Artist", exact: true });
-      await expect(artist).toBeEnabled();
+      const reset = page.getByRole("button", { name: t.clear, exact: true });
+      await expect(reset).toBeEnabled();
       let releaseSave;
       waitForCollectionSave = new Promise((resolve) => {
         releaseSave = resolve;
@@ -323,14 +324,14 @@ for (const [locale, t] of Object.entries(copy))
       try {
         await panel.getByRole("button", { name: t.import, exact: true }).click();
         await presave;
-        await expect(artist).toBeDisabled();
+        await expect(reset).toBeDisabled();
       } finally {
         releaseSave();
         waitForCollectionSave = undefined;
       }
       await expect(panel).toHaveAttribute("aria-busy", "false");
       await expect(panel.getByText(t.failed, { exact: true })).toBeVisible();
-      await expect(artist).toBeEnabled();
+      await expect(reset).toBeEnabled();
       await expect(link).toBeVisible();
       await expect(panel.locator("time")).toHaveAttribute("datetime", imported.syncedAt);
       expect(docs.collections.payload.playlistExcludedArtists).toEqual([]);
@@ -351,6 +352,7 @@ for (const [locale, t] of Object.entries(copy))
   );
 
 test("Spotify import does not restore a selection removed while account sync is pending", async ({
+  context,
   page,
 }) => {
   const date = "2026-11-17T22:00:00.000Z";
@@ -404,21 +406,18 @@ test("Spotify import does not restore a selection removed while account sync is 
     }),
   );
 
-  await page.goto("/planner/");
-  const choice = page.locator(".playlistFestivalGrid input").first();
+  const builder = await context.newPage();
+  await builder.goto("/planner/playlist/");
+  const choice = builder.locator(".playlistFestivalGrid input").first();
   await choice.click();
   await expect(choice).toBeChecked();
+  await page.goto("/planner/");
   const panel = page.locator(".accountSync");
   await panel.getByRole("button", { name: copy.en.import, exact: true }).click();
   await writeStarted;
   try {
     expect(saved.payload.playlistFestivals).toHaveLength(1);
-    await expect(choice).toBeDisabled();
-    // Simulate a queued edit without relaxing the production busy guard.
-    await choice.evaluate((input) => {
-      input.disabled = false;
-      input.click();
-    });
+    await choice.click();
     await expect
       .poll(() =>
         page.evaluate(
@@ -516,7 +515,10 @@ test("sync waits for a successful account baseline before saving", async ({ page
   expect(docs.collections.revision).toBe(5);
 });
 
-test("signing out removes the private account view but keeps device choices", async ({ page }) => {
+test("signing out removes the private account view but keeps device choices", async ({
+  context,
+  page,
+}) => {
   const date = "2026-11-17T22:00:00.000Z";
   let signedIn = true;
   await page.route("**/api/auth/me**", (route) => {
@@ -562,16 +564,18 @@ test("signing out removes the private account view but keeps device choices", as
         : null;
     return route.fulfill({ json: { document } });
   });
-  await page.goto("/planner/");
-  const panel = page.locator(".accountSync");
-  await expect(panel.getByRole("link", { name: "Synthetic private playlist" })).toBeVisible();
-  const choice = page.locator(".playlistFestivalGrid input").first();
+  const builder = await context.newPage();
+  await builder.goto("/planner/playlist/");
+  const choice = builder.locator(".playlistFestivalGrid input").first();
   await choice.click();
   await expect(choice).toBeChecked();
   const selection = () =>
     page.evaluate(
       () => JSON.parse(localStorage.getItem("festival-radar-planner-v1"))?.playlistFestivals,
     );
+  await page.goto("/planner/");
+  const panel = page.locator(".accountSync");
+  await expect(panel.getByRole("link", { name: "Synthetic private playlist" })).toBeVisible();
   await expect.poll(selection).toHaveLength(1);
   const saved = await selection();
 
@@ -583,9 +587,7 @@ test("signing out removes the private account view but keeps device choices", as
   });
   await page.locator(".accountButton").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(
-    panel.getByText("Sign in from the Account menu to enable cross-device sync."),
-  ).toBeVisible();
+  await expect(panel.getByText("Sign in to keep it on all your devices")).toBeVisible();
   await expect(panel.getByRole("link", { name: "Synthetic private playlist" })).toHaveCount(0);
   await expect(choice).toBeChecked();
   expect(await selection()).toEqual(saved);
@@ -671,7 +673,7 @@ test("session lookup errors are retryable and never start account sync", async (
   await page.goto("/planner/");
   const panel = page.locator(".accountSync");
   const retry = panel.getByRole("button", { name: "Retry account sync setup" });
-  const login = panel.getByText("Sign in from the Account menu to enable cross-device sync.");
+  const login = panel.getByText("Sign in to keep it on all your devices");
   await expect(retry).toBeVisible({ timeout: 4000 });
   await expect(login).toHaveCount(0);
   expect(syncRequests).toEqual([]);

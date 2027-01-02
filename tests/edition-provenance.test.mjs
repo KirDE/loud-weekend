@@ -42,7 +42,7 @@ for (const [language, locale, checked, labels] of [
         ),
       );
       const provenance = html.match(
-        /<section class="sourceNote" aria-labelledby="edition-provenance">.*?<\/section>/s,
+        /<section class="editionHistory" aria-labelledby="edition-provenance">.*?<\/section>/s,
       )?.[0];
       assert.ok(provenance);
       assert.match(
