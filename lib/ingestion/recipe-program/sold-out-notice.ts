@@ -451,13 +451,21 @@ function applyStyles(html: ReturnType<typeof loadPage>) {
  */
 function visibleBlocks(html: ReturnType<typeof loadPage>) {
   const blocks: { node: AnyNode; text: string; start?: AnyNode }[] = [];
+  const holds = (part: AnyNode, selector: string) =>
+    html(part).is(selector) || html(part).find(selector).length > 0;
   let text = "";
   let first: AnyNode | undefined;
   const close = (node: AnyNode) => {
     if (text.trim()) {
       let start = first;
       while (start?.parent && start.parent !== node) start = start.parent;
-      const follows = start && html(start).prevAll(`${blockElements},summary`).length > 0;
+      // A header is no block of this list, but the title inside it is.
+      const blocksIn = `${blockElements},summary`;
+      const follows =
+        start &&
+        html(start)
+          .prevAll()
+          .is((_index, part) => holds(part, blocksIn));
       blocks.push({ node, text, ...(follows && { start }) });
     }
     text = "";
@@ -689,19 +697,26 @@ function underOtherTitle(before: string, read: (text: string) => string) {
   );
 }
 
+const negation =
+  "no|not|none|neither|nor|nicht|kein\\w*|pas|plus|aucun\\w*|sin|non|nessun\\w*|niet|geen|nie|brak|ei|eivat|" +
+  "inte|inga|ikke|ingen|nejsou|neni|zadn\\w*|nao|sem";
+/** "Tickets are not available", but not "passes are not" or "passes are not sold out". */
+const denied = new RegExp(
+  `\\b(?:${negation})\\b(?! *$| (?:\\w+ )?(?:${languages.map(({ sold }) => sold).join("|")})\\b)`,
+);
+
 /** Whether the ordinary pass is left: "sold out, except festival passes", but not "sold out, but VIP remains". */
 function leavesPass(text: string, { except, but, anyTicket }: (typeof rules)[number]) {
   // The commas stay, because every ticket of the list counts.
-  const words = text
-    .split(/[&,/+|]/u)
-    .map(plain)
-    .join(" , ");
-  const others = except.exec(words)?.[1];
+  const wordsOf = (separator: RegExp) => text.split(separator).map(plain).join(" , ");
+  const others = except.exec(wordsOf(/[&,/+|]/u))?.[1];
   // Unlike an exception, the words after "but" can be about anything, for example a waiting list.
-  const remaining = productsIn(but.exec(words)?.[1] ?? "");
+  const remaining = productsIn(but.exec(wordsOf(/[&,/+|.!?…]/u))?.[1] ?? "");
   return (
     (others !== undefined && !namesOtherTickets(others, plain)) ||
-    remaining.some((product) => anyTicket.test(product) && !isOtherTicket(product))
+    remaining.some(
+      (product) => anyTicket.test(product) && !isOtherTicket(product) && !denied.test(product),
+    )
   );
 }
 
