@@ -1,4 +1,4 @@
-import type { Festival, TimetableEntry } from "@/lib/domain/festival";
+import type { Festival, LineupDayAppearance, TimetableEntry } from "@/lib/domain/festival";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 
@@ -96,6 +96,18 @@ export function cancelledNames(days: Festival["lineupDays"] = []) {
 /** The same decision for one act, where its slug is known. */
 export function isCancelledAct(days: Festival["lineupDays"], artistSlug: string) {
   return days?.some((day) => day.cancelled && day.artistSlug === artistSlug) ?? false;
+}
+
+/** Acts of the day list in the order of the bill. Where acts share a name, the slug tells their places apart. */
+export function inBillOrder(
+  acts: readonly LineupDayAppearance[],
+  bill: readonly { name: string; slug?: string }[],
+) {
+  const slugs = new Map(bill.map(({ slug }, index) => [slug, index]));
+  const names = new Map(bill.map(({ name }, index) => [name, index]));
+  const place = ({ artist, artistSlug }: LineupDayAppearance) =>
+    slugs.get(artistSlug) ?? names.get(artist) ?? bill.length;
+  return acts.toSorted((a, b) => place(a) - place(b));
 }
 
 /** The acts of each day of the reviewed day list. Those without a day come last, as "unassigned". */
