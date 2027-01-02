@@ -8,6 +8,7 @@ import { festivalDateInterval, formatFestivalDateRange } from "@/lib/festival-da
 import { hasAnnouncedLineup } from "@/lib/festival-lineup";
 import { FestivalHeader } from "./FestivalHeader";
 import { FestivalSections } from "./FestivalSections";
+import { sharedPlanTitle } from "@/lib/plan-page-titles";
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
@@ -83,7 +84,7 @@ const copy = {
       ticketsUrl: "ticket link",
     },
     sharedEyebrow: "PUBLIC FESTIVAL PLAN",
-    sharedTitle: "Shared plan",
+    sharedTitle: sharedPlanTitle.en,
     updated: "Last updated",
     attendance: "Festival attendance",
     noAttendance: "No attendance selections have been shared yet.",
@@ -146,7 +147,7 @@ const copy = {
       ticketsUrl: "Ticketlink",
     },
     sharedEyebrow: "ÖFFENTLICHER FESTIVALPLAN",
-    sharedTitle: "Geteilter Plan",
+    sharedTitle: sharedPlanTitle.de,
     updated: "Zuletzt aktualisiert",
     attendance: "Festivalteilnahme",
     noAttendance: "Noch keine Teilnahmeangaben geteilt.",
@@ -206,7 +207,7 @@ const copy = {
       ticketsUrl: "ссылка на билеты",
     },
     sharedEyebrow: "ОБЩИЙ ПЛАН ФЕСТИВАЛЕЙ",
-    sharedTitle: "Общий план",
+    sharedTitle: sharedPlanTitle.ru,
     updated: "Обновлено",
     attendance: "Посещение фестивалей",
     noAttendance: "Данные о посещении ещё не опубликованы.",

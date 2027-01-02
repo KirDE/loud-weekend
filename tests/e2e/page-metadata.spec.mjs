@@ -1,4 +1,7 @@
+import { randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
 const site = "https://loudweekend.eu";
 const previews = [
@@ -37,6 +40,7 @@ async function readHead(request, path, language) {
   const [html] = (await response.text()).split("</head>");
   const read = (pattern) => [...html.matchAll(pattern)].map((match) => match[1]);
   return {
+    title: read(/<title>([^<]*)</g),
     meta: (name) => read(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`, "g")),
     canonical: read(/<link rel="canonical" href="([^"]*)"/g),
     alternates: read(/(hrefLang="[^"]*")/gi),
@@ -73,6 +77,40 @@ test.describe("page metadata", { tag: "@smoke" }, () => {
       }
     });
   }
+
+  test("a group trip and a shared plan have a title of their own and stay out of search", async ({
+    request,
+  }) => {
+    requireLocalDisposableDatabase(process.env.DATABASE_URL);
+    const db = createPrismaClient();
+    const slug = `plan2-${randomBytes(18).toString("base64url")}`;
+    const { id } = await db.user.create({
+      data: { email: `page-title-${randomUUID()}@example.test` },
+    });
+    try {
+      const document = await db.syncDocument.create({
+        data: { userId: id, kind: "FESTIVAL_PLANS", payload: {} },
+      });
+      const expiresAt = new Date(Date.now() + 3_600_000);
+      await db.shareLink.create({ data: { slug, userId: id, documentId: document.id, expiresAt } });
+      for (const [language, trips, plan] of [
+        ["en", "Group trips", "Shared plan"],
+        ["de", "Gruppenreisen", "Geteilter Plan"],
+        ["ru", "Групповые поездки", "Общий план"],
+      ])
+        for (const [path, title] of [
+          ["/group-trips/", trips],
+          [`/share/${slug}/`, plan],
+        ]) {
+          const head = await readHead(request, path, language);
+          expect(head.title).toEqual([`${title} · Loud Weekend`]);
+          expect(head.meta("robots")).toEqual(["noindex, nofollow"]);
+        }
+    } finally {
+      await db.user.delete({ where: { id } });
+      await db.$disconnect();
+    }
+  });
 
   for (const page of ["planner", "notifications", "submit"]) {
     test(`${page} has the same canonical address in every language`, async ({ request }) => {

@@ -6,9 +6,9 @@ the saved list but does not schedule it; Not going never adds it to a download.
 The planner says when the download leaves out a marked festival without dates.
 The season page names each marked festival that its download leaves out, with the
 reason: no published dates, or an edition on hiatus.
-Downloads and Google Calendar links name the country in the language of the
-page. The subscription feed has no page language and keeps the stored English
-name.
+Downloads and Google Calendar links name the country and introduce the official
+website in the language of the page. The subscription feed has no page language
+and keeps both in English.
 
 ## Published dates
 
