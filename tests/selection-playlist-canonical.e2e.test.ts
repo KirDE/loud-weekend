@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -60,7 +61,7 @@ test("canonical DB identity/verified link and alias drive selection without fuzz
     alias = "Synthetic Alias " + suffix,
     row = await artist(name, true, [alias]);
   const requested = [alias, alias, alias.toLowerCase(), name];
-  const resolved = await selectionArtists(db, requested);
+  const resolved = await selectionArtists(databaseOf(db), requested);
   assert.equal(resolved.length, 2);
   assert.equal(resolved[0].spotifyId, row.providerId);
   assert.equal(resolved[0].name, name);
@@ -107,7 +108,7 @@ test(
     await artist("Synthetic First " + suffix, true, [alias]);
     await artist("Synthetic Second " + suffix, true, [alias]);
     const unverified = await artist("Synthetic Unverified " + suffix, false);
-    const resolved = await selectionArtists(db, [
+    const resolved = await selectionArtists(databaseOf(db), [
       alias,
       unverified.name,
       "Synthetic Missing " + suffix,
@@ -157,7 +158,7 @@ test(
     keys.push(profileKey, bindingKey);
     await db.operationalState.create({ data: { key: profileKey, payload: profile } });
     await db.operationalState.create({ data: { key: bindingKey, payload: { profileKey: key } } });
-    const [resolved] = await selectionArtists(db, [row.name]);
+    const [resolved] = await selectionArtists(databaseOf(db), [row.name]);
     assert.deepEqual(resolved.repertoire, profile);
     assert.equal(resolved.spotifyId, null);
     await db.operationalState.update({
@@ -165,7 +166,7 @@ test(
       data: { payload: { ...profile, artistSlugs: ["different-reviewed-act"] } },
     });
     await assert.rejects(
-      selectionArtists(db, [row.name]),
+      selectionArtists(databaseOf(db), [row.name]),
       /Missing or mismatched repertoire binding/,
     );
   },
@@ -182,7 +183,7 @@ test("reviewed canonical MBID drives cached recent evidence and global reservati
       { artistId: row.id, provider: "setlistFm", externalId: mbid },
     ],
   });
-  const [resolved] = await selectionArtists(db, [row.name]);
+  const [resolved] = await selectionArtists(databaseOf(db), [row.name]);
   assert.equal(resolved.catalogueId, row.id);
   assert.equal(resolved.setlistMbid, mbid);
   const globalKey = "recent-setlists-api-v1";
@@ -190,13 +191,13 @@ test("reviewed canonical MBID drives cached recent evidence and global reservati
   await db.operationalState.deleteMany({ where: { key: globalKey } });
   const now = new Date();
   const reservations = await Promise.all(
-    Array.from({ length: 20 }, () => reserveRecentSetlistRead(db, now)),
+    Array.from({ length: 20 }, () => reserveRecentSetlistRead(databaseOf(db), now)),
   );
   assert.equal(reservations.filter(Boolean).length, 1);
   await db.operationalState.update({ where: { key: globalKey }, data: { leaseExpiresAt: null } });
   const date = now.toISOString().slice(0, 10).split("-").reverse().join("-");
   let reads = 0;
-  const [ready] = await withRecentSetlists(db, [resolved], {
+  const [ready] = await withRecentSetlists(databaseOf(db), [resolved], {
     apiKey: "synthetic",
     now: () => now,
     request: async () => {
@@ -216,15 +217,18 @@ test("reviewed canonical MBID drives cached recent evidence and global reservati
   });
   assert.deepEqual(recentSongShows(ready, now), [["Verified song"]]);
   assert.equal(reads, 1);
-  const [cached] = await withRecentSetlists(db, [resolved], { apiKey: "", now: () => now });
+  const [cached] = await withRecentSetlists(databaseOf(db), [resolved], {
+    apiKey: "",
+    now: () => now,
+  });
   assert.deepEqual(cached.recentEvidence, ready.recentEvidence);
   await db.artistIdentity.update({
     where: { artistId_provider: { artistId: row.id, provider: "setlistFm" } },
     data: { externalId: randomUUID() },
   });
-  const [mismatch] = await selectionArtists(db, [row.name]);
+  const [mismatch] = await selectionArtists(databaseOf(db), [row.name]);
   assert.equal(mismatch.setlistMbid, null);
-  const [unresolved] = await withRecentSetlists(db, [mismatch], { apiKey: "" });
+  const [unresolved] = await withRecentSetlists(databaseOf(db), [mismatch], { apiKey: "" });
   assert.equal(unresolved.recentEvidence, undefined);
 });
 
@@ -249,12 +253,12 @@ test("same-name DB artists retain distinct verified IDs and independent track po
     keys.push(key);
   }
 
-  const [left, right] = await selectionArtists(db, {
+  const [left, right] = await selectionArtists(databaseOf(db), {
     slugs: [first.slug, second.slug, first.slug],
   });
   assert.equal(left.spotifyId, first.providerId);
   assert.equal(right.spotifyId, second.providerId);
   assert.deepEqual(left.trackPolicy, blocked);
   assert.deepEqual(right.trackPolicy, selected);
-  assert.equal((await selectionArtists(db, [name]))[0].slug, null);
+  assert.equal((await selectionArtists(databaseOf(db), [name]))[0].slug, null);
 });

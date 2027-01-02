@@ -381,7 +381,7 @@ async function rejectedLink(name: string, rejected: "website" | "profile") {
 }
 const joinInto = (from: string, into: string) => {
   const review = { actorLabel: actor.email, evidence: "https://proof.example.test/" };
-  return joinArtists(db, { from, into, ...review }, true);
+  return joinArtists(databaseOf(db), { from, into, ...review }, true);
 };
 const afterJoin = {
   website: { [joinedSite]: "review", [joinedProfile]: "automatic" },

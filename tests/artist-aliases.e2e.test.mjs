@@ -334,7 +334,10 @@ test("a confirmed separate act is published with the rest of the held bill", asy
       [{ evidence: " " }, /evidence required/],
       [{ name: "???" }, /Invalid artist name/],
     ])
-      await assert.rejects(addSeparateArtist(db, { ...confirmation, ...change }), refusal);
+      await assert.rejects(
+        addSeparateArtist(databaseOf(db), { ...confirmation, ...change }),
+        refusal,
+      );
     assert.equal(await db.artist.count(), artists);
     assert.equal(await listed(), undefined);
 

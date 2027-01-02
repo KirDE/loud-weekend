@@ -4,15 +4,16 @@ import {
   createReviewedLineupArtists,
   reviewedLineupNameConflicts,
 } from "../lib/catalog/publication.ts";
+import { bridges } from "../lib/transaction-bridge.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const artist = (slug, name, aliases = []) => ({ id: slug, slug, name, aliases });
 
 /** Addresses of new artists from the resolver that every publication uses. */
 async function createdSlugs(names, stored = []) {
-  const db = {
-    artist: { findMany: async () => stored, create: async ({ data }) => ({ id: "new", ...data }) },
-    formerArtist: { findMany: async () => [] },
-  };
+  const db = { artist: { findMany: async () => stored } };
+  const created = { rows: [], create: async (data) => ({ id: "new", ...data }) };
+  bridges.set(db, Promise.resolve(storedRows({ Artist: { ...created, select: () => created } })));
   const { artists } = await createReviewedLineupArtists(db, names, "2027-01-01T00:00:00.000Z");
   return artists.map(({ slug }) => slug);
 }

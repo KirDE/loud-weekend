@@ -11,7 +11,7 @@ os.environ["FESTIVAL_WORKER_STDIO"] = "1"
 os.environ["FESTIVAL_REPORT_ONLY"] = "1"
 import festival_playlists as p
 
-# tests/recent-setlists.test.mjs checks the personal playlists with the same file.
+# tests/recent-setlists.e2e.test.mjs checks the personal playlists with the same file.
 RULE = json.loads((Path(__file__).parent / "fixtures/recent-songs.json").read_text(encoding="utf-8"))
 BAND = "B" * 22
 

@@ -238,8 +238,9 @@ function artistResolver(db: Database, observedAt: Date) {
     const rivals = near(name);
     if (rivals.length) throw catalogueConflict(nearNameReason(name, rivals));
     if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
-    const created = await createArtist(db, {
-      slug: await freeArtistSlug(db, slug, all),
+    const reader = await within(db);
+    const created = await createArtist(reader, {
+      slug: await freeArtistSlug(reader, slug, all),
       name,
       observedAt,
     });

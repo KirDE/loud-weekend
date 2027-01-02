@@ -48,8 +48,9 @@ export async function runPlaylistProvider(
       });
       // A worker that continues a stored plan does not need the catalogue, which takes long to load.
       const { databaseOf } = await import("../database.ts");
+      const database = databaseOf(db);
       const { readCatalog } = await import("./repository.ts");
-      const snapshot = await readCatalog({ database: databaseOf(db) });
+      const snapshot = await readCatalog({ database });
       const festival = snapshot.festivals.find(
         (f) => f.slug === claim.festivalSlug && f.editionYear === publication.editionYear,
       );
@@ -74,7 +75,7 @@ export async function runPlaylistProvider(
         if (!plan) {
           run.stage = "spotify_discovery";
           const names = new Set([...festival.headliners, ...festival.lineup]);
-          const identities = await festivalSpotifyArtists(db, [...names], {
+          const identities = await festivalSpotifyArtists(database, [...names], {
             festivalSlug: festival.slug,
             editionYear: publication.editionYear,
           });
@@ -141,7 +142,7 @@ export async function runPlaylistProvider(
           );
           if (missing.length) {
             // The planner leaves out excluded, tribute and DJ acts. Only its own rule decides which.
-            const { spotifyTrackPolicies } = await festivalSpotifyArtists(db, missing, {
+            const { spotifyTrackPolicies } = await festivalSpotifyArtists(database, missing, {
               festivalSlug: festival.slug,
               editionYear: publication.editionYear,
             });

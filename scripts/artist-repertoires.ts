@@ -1,3 +1,4 @@
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import {
   backfillSpotifyRepertoires,
@@ -9,8 +10,8 @@ const args = process.argv.slice(2);
 if (args.length > 1 || (args[0] && args[0] !== "--backfill"))
   throw new Error("Only --backfill is supported");
 try {
-  const playlists = args[0] ? await backfillSpotifyRepertoires(db) : undefined;
-  console.log(JSON.stringify({ playlists, repertoires: await countArtistRepertoires(db) }));
+  const playlists = args[0] ? await backfillSpotifyRepertoires(database) : undefined;
+  console.log(JSON.stringify({ playlists, repertoires: await countArtistRepertoires(database) }));
 } finally {
   await db.$disconnect();
 }

@@ -1,3 +1,4 @@
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 
@@ -15,7 +16,9 @@ const input = {
 if (Object.values(input).some((value) => !value.trim()))
   throw new Error("--from, --into, --actor and --evidence required");
 try {
-  console.log(JSON.stringify(await joinArtists(db, input, args.includes("--apply")), null, 2));
+  console.log(
+    JSON.stringify(await joinArtists(database, input, args.includes("--apply")), null, 2),
+  );
 } finally {
   await db.$disconnect();
 }

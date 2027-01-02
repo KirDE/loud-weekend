@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
-import type { PrismaClient } from "@prisma/client";
+import { or } from "@prisma/orm-postgres/orm-client";
+import type { Database } from "../lib/database.ts";
 import { artistBatch } from "../lib/catalog/artist-batch.ts";
 import {
   setlistKey,
@@ -22,7 +23,7 @@ const dayMs = 86_400_000;
 
 /** Reads the set lists of due artists: coming festival appearances first, then the oldest check. */
 export async function refreshArtistSetlists({
-  db,
+  database,
   lease,
   apiKey = process.env.SETLIST_API_KEY,
   request = fetch,
@@ -31,7 +32,7 @@ export async function refreshArtistSetlists({
   // Hourly runs use at most 480 requests a day. The playlist features share the key and its limit.
   maxRequests = 20,
 }: {
-  db: PrismaClient;
+  database: Database;
   lease: Pick<Awaited<ReturnType<typeof claimOperationalState>>, "payload" | "save">;
   apiKey?: string;
   request?: typeof fetch;
@@ -39,31 +40,22 @@ export async function refreshArtistSetlists({
   wait?: () => Promise<void>;
   maxRequests?: number;
 }) {
-  const today = new Date(now().toISOString().slice(0, 10));
-  const rows = await db.artist.findMany({
-    select: {
-      id: true,
-      identityState: true,
-      identities: true,
-      appearances: {
-        where: {
-          status: "ANNOUNCED",
-          edition: { recordState: "CURRENT", OR: [{ endDate: null }, { endDate: { gte: today } }] },
-        },
-        select: { id: true },
-        take: 1,
-      },
-    },
-    orderBy: { slug: "asc" },
-  });
-  const stored = { key: { startsWith: setlistKeyPrefix } };
-  await db.operationalState.deleteMany({
-    where: { ...stored, updatedAt: { lt: new Date(now().getTime() - setlistRetentionMs) } },
-  });
-  const checks = await db.operationalState.findMany({
-    where: stored,
-    select: { key: true, updatedAt: true },
-  });
+  const { Artist, FestivalEdition, OperationalState } = database.orm.public;
+  const today = now().toISOString().slice(0, 10);
+  const coming = await FestivalEdition.where({ recordState: "CURRENT" })
+    .where(({ endDate }) => or(endDate.isNull(), endDate.gte(today)))
+    .select("id")
+    .include("lineup", (entry) => entry.where({ status: "ANNOUNCED" }).select("artistId"))
+    .all();
+  const appearing = new Set(coming.flatMap(({ lineup }) => lineup.map(({ artistId }) => artistId)));
+  const rows = await Artist.select("id", "identityState")
+    .include("identities")
+    .orderBy((artist) => artist.slug.asc())
+    .all();
+  const stored = OperationalState.where((state) => state.key.like(`${setlistKeyPrefix}%`));
+  const expired = new Date(now().getTime() - setlistRetentionMs);
+  await stored.where((state) => state.updatedAt.lt(expired)).deleteAndCount();
+  const checks = await stored.select("key", "updatedAt").all();
   const checkedAt = new Map(checks.map(({ key, updatedAt }) => [key, updatedAt]));
   const artists = rows.map((artist) => {
     const mbid = verifiedSetlistMbid(artist);
@@ -82,7 +74,7 @@ export async function refreshArtistSetlists({
   // A playlist request can hold the shared slot for about a second per read.
   const takeSlot = async () => {
     for (let attempt = 0; attempt < 30; attempt++) {
-      if (await reserveRecentSetlistRead(db, now())) return;
+      if (await reserveRecentSetlistRead(database, now())) return;
       await wait();
     }
     throw new RecentSetlistUnavailable("Setlist request slot is busy");
@@ -100,7 +92,7 @@ export async function refreshArtistSetlists({
       null | "missingKey" | "requestLimit" | "rateLimit" | "unavailable",
   };
   for (const artist of batch.artists.toSorted(
-    (a, b) => b.appearances.length - a.appearances.length,
+    (a, b) => Number(appearing.has(b.id)) - Number(appearing.has(a.id)),
   )) {
     const { id, mbid, key } = artist;
     if (!mbid || !key) {
@@ -134,7 +126,7 @@ export async function refreshArtistSetlists({
         continue;
       }
       const identity = { catalogueId: id, setlistMbid: mbid };
-      evidence = await fetchRecentSetlists(db, identity, { request, apiKey, now });
+      evidence = await fetchRecentSetlists(database, identity, { request, apiKey, now });
     } catch (error) {
       if (error instanceof RecentSetlistRateLimit) summary.stopped = "rateLimit";
       else if (error instanceof RecentSetlistUnavailable) summary.stopped = "unavailable";
@@ -145,18 +137,21 @@ export async function refreshArtistSetlists({
       continue;
     }
     const check = { payload: evidence, updatedAt: new Date(evidence.checkedAt) };
-    await db.operationalState.upsert({
-      where: { key },
+    await OperationalState.upsert({
       create: { key, ...check },
       update: check,
+      conflictOn: ["key"],
     });
     batch.stored(artist);
     summary.updated++;
   }
-  const [catalogue] = await db.$queryRaw<{ checked: number; withShows: number }[]>`
+  const count = database.raw.sql`
     SELECT count(*)::int AS checked,
       count(*) FILTER (WHERE payload->'shows' <> '[]')::int AS "withShows"
     FROM "OperationalState" WHERE starts_with(key, ${setlistKeyPrefix})`;
+  const [catalogue] = await database.query(
+    count.returnsRow({ checked: "pg/int4@1", withShows: "pg/int4@1" }).build(),
+  );
   const result = { ...summary, catalogue, finishedAt: now().toISOString() };
   await lease.save({ ...result, failedChecks: batch.failedChecks() });
   return result;
@@ -168,7 +163,7 @@ async function main() {
   try {
     const { database } = await import("../lib/database.ts");
     lease = await claimOperationalState(database, "artist-setlists");
-    console.log(JSON.stringify(await refreshArtistSetlists({ db, lease })));
+    console.log(JSON.stringify(await refreshArtistSetlists({ database, lease })));
   } finally {
     await lease?.release();
     await db.$disconnect();

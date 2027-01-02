@@ -1,5 +1,5 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import type { Database } from "../database.ts";
 import {
   TRACK_POLICY_MIGRATION_KEY,
   trackPolicyMigrationSchema,
@@ -20,29 +20,24 @@ export const artistTrackPolicySubmission = z
   .strict();
 
 /** Audited immutable restrictions on an existing artist, not aliases or new identities. */
-export async function publishArtistTrackPolicy(db: PrismaClient, input: unknown, apply = false) {
+export async function publishArtistTrackPolicy(database: Database, input: unknown, apply = false) {
   const value = artistTrackPolicySubmission.parse(input);
   const key = trackPolicyKey(value.slug, value.edition);
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const artist = await tx.artist.findUnique({
-        where: { slug: value.slug },
-        select: { id: true },
-      });
+      const { AdminAuditEntry, Artist, FestivalEdition, OperationalState } = tx.orm.public;
+      const artist = await Artist.where({ slug: value.slug }).select("id").first();
       if (!artist) throw new Error("Unknown artist slug");
       if (value.edition) {
-        const edition = await tx.festivalEdition.findFirst({
-          where: {
-            festival: { slug: value.edition.festivalSlug },
-            year: value.edition.editionYear,
-            recordState: "CURRENT",
-            lineup: { some: { artistId: artist.id, status: "ANNOUNCED" } },
-          },
-          select: { id: true },
-        });
+        const { festivalSlug: slug, editionYear: year } = value.edition;
+        const edition = await FestivalEdition.where({ year, recordState: "CURRENT" })
+          .where((row) => row.festival.some({ slug }))
+          .where((row) => row.lineup.some({ artistId: artist.id, status: "ANNOUNCED" }))
+          .select("id")
+          .first();
         if (!edition) throw new Error("Track policy requires announced artist in current edition");
       }
-      const existing = await tx.operationalState.findUnique({ where: { key } });
+      const existing = await OperationalState.where({ key }).first();
       if (
         existing &&
         JSON.stringify(spotifyTrackPolicySchema.parse(existing.payload)) !==
@@ -50,25 +45,23 @@ export async function publishArtistTrackPolicy(db: PrismaClient, input: unknown,
       )
         throw new Error("Policy conflict; reviewed revision required");
       if (apply && !existing) {
-        await tx.operationalState.create({ data: { key, payload: value.policy } });
-        await tx.adminAuditEntry.create({
-          data: {
-            actorLabel: value.actorLabel,
-            action: "artist.track-policy.publish",
-            resourceKind: "ARTIST",
-            resourceKey: value.slug,
-            afterValue: value.policy,
-            evidence: {
-              verification: value.evidence,
-              sourceUrls: value.sourceUrls,
-              ...(value.edition ? { edition: value.edition } : {}),
-            },
+        await OperationalState.create({ key, payload: value.policy });
+        await AdminAuditEntry.create({
+          actorLabel: value.actorLabel,
+          action: "artist.track-policy.publish",
+          resourceKind: "ARTIST",
+          resourceKey: value.slug,
+          afterValue: value.policy,
+          evidence: {
+            verification: value.evidence,
+            sourceUrls: value.sourceUrls,
+            ...(value.edition ? { edition: value.edition } : {}),
           },
         });
       }
       return { key, existing: !!existing, applied: apply && !existing, providerWrites: 0 };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
@@ -92,15 +85,16 @@ const migrationSubmission = z
 
 /** Activate only after reviewed legacy dispositions; verifies referenced DB policies atomically. */
 export async function activateArtistTrackPolicyMigration(
-  db: PrismaClient,
+  database: Database,
   input: unknown,
   apply = false,
 ) {
   const value = migrationSubmission.parse(input);
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
+      const { AdminAuditEntry, OperationalState } = tx.orm.public;
       for (const required of value.requiredPolicies) {
-        const row = await tx.operationalState.findUnique({ where: { key: required.key } });
+        const row = await OperationalState.where({ key: required.key }).first();
         if (
           !row ||
           JSON.stringify(spotifyTrackPolicySchema.parse(row.payload)) !==
@@ -108,31 +102,26 @@ export async function activateArtistTrackPolicyMigration(
         )
           throw new Error("Required migrated policy missing or conflicting");
       }
-      const existing = await tx.operationalState.findUnique({
-        where: { key: TRACK_POLICY_MIGRATION_KEY },
-      });
+      const existing = await OperationalState.where({ key: TRACK_POLICY_MIGRATION_KEY }).first();
       if (existing) trackPolicyMigrationSchema.parse(existing.payload);
       if (apply && !existing) {
-        await tx.operationalState.create({
-          data: { key: TRACK_POLICY_MIGRATION_KEY, payload: { schemaVersion: 1, ready: true } },
-        });
-        await tx.adminAuditEntry.create({
-          data: {
-            actorLabel: value.actorLabel,
-            action: "artist.track-policy.migration.activate",
-            resourceKind: "ARTIST",
-            resourceKey: TRACK_POLICY_MIGRATION_KEY,
-            afterValue: { schemaVersion: 1, ready: true },
-            evidence: {
-              verification: value.evidence,
-              sourceUrls: value.sourceUrls,
-              requiredPolicies: value.requiredPolicies,
-            },
+        const payload = { schemaVersion: 1, ready: true };
+        await OperationalState.create({ key: TRACK_POLICY_MIGRATION_KEY, payload });
+        await AdminAuditEntry.create({
+          actorLabel: value.actorLabel,
+          action: "artist.track-policy.migration.activate",
+          resourceKind: "ARTIST",
+          resourceKey: TRACK_POLICY_MIGRATION_KEY,
+          afterValue: payload,
+          evidence: {
+            verification: value.evidence,
+            sourceUrls: value.sourceUrls,
+            requiredPolicies: value.requiredPolicies,
           },
         });
       }
       return { existing: !!existing, applied: apply && !existing, providerWrites: 0 };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }

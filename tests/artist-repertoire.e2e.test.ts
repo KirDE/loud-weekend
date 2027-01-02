@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -149,7 +150,7 @@ async function publishSpotify(entries: Entry[]) {
   return { slug, editionId, job, publish };
 }
 const songs = async (name: string) => {
-  const { spotify, youtube_music } = await readArtistRepertoire(prefix + name, db);
+  const { spotify, youtube_music } = await readArtistRepertoire(prefix + name, databaseOf(db));
   const list = (value: typeof spotify) =>
     value?.songs.map(({ title, trackId, reason }) => [title, trackId, reason]);
   return { spotify: list(spotify), youtube: list(youtube_music) };
@@ -328,7 +329,8 @@ test("YouTube Music keeps its own list and shows a missing match as missing", as
 
 test("the backfill adds finished playlists once and never replaces a newer list", async () => {
   const count = async () =>
-    (await countArtistRepertoires(db)).find(({ provider }) => provider === "spotify")?.artists ?? 0;
+    (await countArtistRepertoires(databaseOf(db))).find(({ provider }) => provider === "spotify")
+      ?.artists ?? 0;
   const before = await count();
   const { job, editionId } = await publishSpotify([
     { artist: "finished", songs: [["Song", id("h"), "setlist.fm"]] },
@@ -340,7 +342,7 @@ test("the backfill adds finished playlists once and never replaces a newer list"
   await addRule(repertoireBindingKey(prefix + "corrected"), { profileKey: "test" });
   const syncedAt = new Date("2026-11-01T10:00:00.000Z");
   await db.festivalPlaylist.updateMany({ where: { editionId }, data: { syncedAt, trackCount: 4 } });
-  await backfillSpotifyRepertoires(db);
+  await backfillSpotifyRepertoires(databaseOf(db));
   assert.equal((await songs("finished")).spotify, undefined, "the playlist is not finished yet");
 
   await finishJob(job.id);
@@ -354,13 +356,13 @@ test("the backfill adds finished playlists once and never replaces a newer list"
     },
   });
   for (let run = 0; run < 2; run++) {
-    await backfillSpotifyRepertoires(db);
+    await backfillSpotifyRepertoires(databaseOf(db));
     assert.deepEqual((await songs("finished")).spotify, [["Song", id("h"), "recent_setlist"]]);
     assert.deepEqual((await songs("newer")).spotify, [["New", id("j"), "top_track"]]);
     for (const name of ["excluded", "corrected"])
       assert.equal((await songs(name)).spotify, undefined, name);
     assert.equal(await count(), before + 2);
   }
-  const { spotify } = await readArtistRepertoire(prefix + "finished", db);
+  const { spotify } = await readArtistRepertoire(prefix + "finished", databaseOf(db));
   assert.equal(spotify?.checkedAt, syncedAt.toISOString());
 });

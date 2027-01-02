@@ -1,5 +1,6 @@
 import { verifiedSetlistMbid } from "./recent-setlists.ts";
-import type { PrismaClient } from "@prisma/client";
+import type { DatabaseReader } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import {
   requireTrackPolicyMigration,
@@ -29,24 +30,19 @@ export function matchSelectionArtists(rows: IdentityRow[], names: string[]) {
 }
 /** No fuzzy provider search: ambiguity stays unresolved and binding validation is shared. */
 export async function selectionArtists(
-  db: Pick<PrismaClient, "artist" | "operationalState">,
+  reader: Pick<DatabaseReader, "orm">,
   input: string[] | { slugs: string[] },
   edition?: RepertoireEdition,
 ): Promise<SelectionArtist[]> {
-  await requireTrackPolicyMigration(db);
+  await requireTrackPolicyMigration(reader);
   const slugs = Array.isArray(input) ? null : [...new Set(input.slugs)];
-  const rows = await db.artist.findMany({
-    ...(slugs && { where: { slug: { in: slugs } } }),
-    select: {
-      id: true,
-      slug: true,
-      name: true,
-      aliases: true,
-      identityState: true,
-      identities: { select: { provider: true, externalId: true } },
-      links: { select: { source: true, url: true, verified: true } },
-    },
-  });
+  const { Artist } = reader.orm.public;
+  const stored = await (slugs ? Artist.where((artist) => artist.slug.in(slugs)) : Artist)
+    .select("id", "slug", "name", "aliases", "identityState")
+    .include("identities", (identity) => identity.select("provider", "externalId"))
+    .include("links", (link) => link.select("source", "url", "verified"))
+    .all();
+  const rows = stored.map((artist) => ({ ...artist, aliases: listValues(artist.aliases) }));
   const rowsBySlug = new Map(rows.map((row) => [row.slug, row]));
   const matches = Array.isArray(input)
     ? matchSelectionArtists(rows, deduplicateArtists(input))
@@ -59,8 +55,8 @@ export async function selectionArtists(
       matches.flatMap((m) => (m.artist ? [[m.artist.id, m.artist] as const] : [])),
     ).values(),
   ];
-  const profiles = await spotifyRepertoiresForArtists(db, matched, edition);
-  const policies = await spotifyTrackPoliciesForArtists(db, matched, edition);
+  const profiles = await spotifyRepertoiresForArtists(reader, matched, edition);
+  const policies = await spotifyTrackPoliciesForArtists(reader, matched, edition);
   return matches.map(({ requestedName, artist }) => ({
     requestedName,
     name: artist?.name ?? requestedName,
@@ -85,11 +81,11 @@ export async function selectionArtists(
 
 /** Same canonical/verified identity boundary for both festival discovery entrypoints. */
 export async function festivalSpotifyArtists(
-  db: Pick<PrismaClient, "artist" | "operationalState">,
+  reader: Pick<DatabaseReader, "orm">,
   names: string[],
   edition?: RepertoireEdition,
 ) {
-  const artists = await selectionArtists(db, names, edition);
+  const artists = await selectionArtists(reader, names, edition);
   return {
     aliases: Object.fromEntries(
       artists
