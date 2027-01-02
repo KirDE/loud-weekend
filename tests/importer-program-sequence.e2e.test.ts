@@ -2680,3 +2680,163 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
   assert.equal((await db.festivalSource.findUniqueOrThrow({ where })).consecutiveFailures, 0);
   assert.equal(await db.artist.count({ where: { name: act } }), 0);
 });
+
+test("a separately reviewed pass correction does not publish the held observation", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { origin, source, scope, slug, where, baseline, actorId } = fixture;
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: "pages",
+    revision: 1,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+    editionYear: 2027,
+    pageSequence: {
+      maxPages: 2,
+      routes: [{ path: "/tickets", format: "html" }],
+      discovery: `function parse({documents}) {
+      return {next:documents.length===1?[{parent:0,path:"/tickets"}]:[]};
+    }`,
+    },
+  });
+  const ticketWarning = "Ordinary ticket status unclear";
+  function pair(revision: number) {
+    const parser = `function parse({documents:[entry,shop],editionYear}){
+    const $=cheerio.load(shop.body), pass=$("article.pass").text(), day=$("article.day").text();
+    const stock=pass==="Full pass available"?"available":pass==="Full pass low"?"low":
+      ${revision === 1 ? "" : 'pass==="Full pass sold out" && day==="Day tickets on sale"?"day_tickets_only":'}
+      undefined;
+    const facts={startDate:entry.body,...(stock && {ticketsUrl:shop.url,ticketStatus:stock})};
+    return {candidate:{schemaVersion:1,festivalSlug:${JSON.stringify(slug)},
+      sourceUrl:entry.url,fetchedAt:entry.observedAt,
+      observedEditionYears:[editionYear],...facts,warnings:stock?[]:["${ticketWarning}"],
+      evidence:Object.keys(facts).map(field=>{
+        const doc=field==="startDate"?entry:shop;
+        return {field,sourceUrl:doc.url,observedAt:doc.observedAt};
+      })}};
+  }`;
+    const verification = `function parse({documents,editionYear}){
+    const [entry,tickets]=documents, $=cheerio.load(tickets.body);
+    if(!entry.body.startsWith(editionYear+"-") || $("h1").text()!=="Tickets "+editionYear)return {status:"withheld"};
+    const pass=$(".pass").text(), excerpt=$("article").toArray().map(node=>$(node).text()).join(", ");
+    const value=${revision === 1 ? "" : 'excerpt==="Full pass sold out, Day tickets on sale"?"day_tickets_only":'}
+      ({"Full pass available":"available","Full pass low":"low"})[pass];
+    return {status:"confirmed",editionYear,requiredFields:["startDate"],
+      warnings:value?[]:["${ticketWarning}"],...(value && {ordinaryAdmission:true}),
+      documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
+      claims:[{field:"startDate",role:"entry",value:entry.body,excerpt:entry.body},
+        ...(value?[{field:"ticketsUrl",role:tickets.stepId,value:tickets.url,excerpt:$("h1").text()},
+        {field:"ticketStatus",role:tickets.stepId,value,excerpt}]:[])]};
+  }`;
+    const recipe = {
+      version: 2,
+      recipeId: "tickets",
+      revision,
+      engine: RECIPE_PROGRAM_ENGINE,
+      source: parser,
+      verification,
+    };
+    return { binding, recipe };
+  }
+
+  await db.festivalEdition.update({
+    where: { id: scope.editionId },
+    data: { ticketStatus: "LOW", ticketsUrl: origin + "/tickets" },
+  });
+  const before = await baseline();
+  const roles = { startDate: "entry", ticketsUrl: "page-1", ticketStatus: "page-1" };
+  const effects = ["manualReview", "publication", "dateMovedNotification", "otherNotifications"];
+  const { targetFor } = await reviewCompleteProgram(fixture, pair(1), roles, effects);
+  const request = (stock: string) => () => async (url: string) =>
+    new Response(
+      url === origin + "/tickets"
+        ? '<h1>Tickets 2027</h1><article class="pass">Full pass ' +
+            stock +
+            '</article><article class="day">Day tickets on sale</article>'
+        : startDate,
+      { headers: { "content-type": "text/html" } },
+    );
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select previous admission reader",
+    target: await targetFor({ revision: null, generation: 0 }, request("low")),
+  });
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  assert.deepEqual(await scheduledRun(scope, request("sold out"))(), { status: "reviewPending" });
+  const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
+  const queued = await readRecipeImportEvent(db, reviewPinId!);
+  assert(queued?.profile === "candidate" && queued.decision === "completeCandidateHold");
+  const event = programCandidateReviewEvent.parse(
+    (await prepareRecipeImportEvent(db, queued)).event,
+  );
+  const { reviewProgramRevision } =
+    await import("../lib/ingestion/recipe-program/revision-event.ts");
+  const inspected = await reviewProgramRevision(db, {
+    operation: "inspectProgramRevision",
+    actorId,
+    event,
+  });
+  assert(inspected.status === "readyRevision");
+  const { recipe } = pair(2);
+  const apply = () =>
+    reviewProgramRevision(db, {
+      operation: "applyProgramRevision",
+      actorId,
+      event,
+      caseSha256: inspected.caseSha256,
+      source: recipe.source,
+      verification: recipe.verification,
+    });
+  const blocked = { status: "blocked", reason: "admissionClaimUnproven" };
+  assert.deepEqual(await apply(), blocked);
+  await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
+  assert.deepEqual(await apply(), blocked);
+  const reviewer = await db.user.create({ data: { email: slug + "@example.test", role: "ADMIN" } });
+  t.after(async () => {
+    await db.user.update({ where: { id: reviewer.id }, data: { role: "USER" } });
+  });
+  const draft = validateStoredRecipeDraft(binding, recipe, 2);
+  const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
+    source,
+    2,
+    draft,
+  );
+  const review = {
+    version: 1,
+    sourceSha256,
+    pairSha256,
+    verificationSha256,
+    legacyCommitSha: "1".repeat(40),
+    inventoryEvidenceSha256: "2".repeat(64),
+    transport: "composedDocuments",
+    fields: ["startDate", "ordinaryAdmission"],
+    effects,
+  };
+  const record = (id: string, changes: Partial<typeof review> = {}) =>
+    recordRecipeSourceAuthority(db, {
+      sourceId: source.id,
+      actorId: id,
+      revision: 2,
+      review: { ...review, ...changes },
+    });
+  await record(reviewer.id, { effects: ["manualReview"] });
+  assert.deepEqual(await apply(), blocked);
+  const own = await record(actorId);
+  assert.deepEqual(await record(actorId), own);
+  assert.deepEqual(await apply(), blocked);
+  assert.deepEqual(await baseline(), before);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  const independent = await record(reviewer.id);
+  assert.notDeepEqual(independent, own);
+  const applied = await apply();
+  assert(applied.status === "applied", JSON.stringify(applied));
+  assert.equal(applied.revision, 2);
+  assert.equal(applied.generation, 2);
+  // The active selection keeps the review that it is bound to.
+  assert.deepEqual(await record(actorId), independent);
+  assert.deepEqual(await apply(), applied);
+  assert.deepEqual(await baseline(), before);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+});

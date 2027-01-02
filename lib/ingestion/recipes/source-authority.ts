@@ -172,7 +172,7 @@ export async function readRecipeSourceAuthority(tx: Prisma.TransactionClient, ke
     review.verificationSha256 !== key.verificationSha256
   )
     return null;
-  return { id: audit.id, review };
+  return { id: audit.id, actorId: audit.actorId, review };
 }
 
 export function recordsCompleteDateAuthority(

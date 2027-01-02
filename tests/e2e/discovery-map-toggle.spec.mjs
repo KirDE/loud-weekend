@@ -66,6 +66,8 @@ async function openDiscovery(page, lang) {
     },
     async hide(pointer) {
       const button = map.getByRole("button", { name: t.hide, exact: true });
+      // A click waits until the page has stopped scrolling, for example to an opened result. A key press does not.
+      await (await button.elementHandle()).waitForElementState("stable");
       await (pointer ? button.click() : button.press("Space"));
       const toggle = map.getByRole("button", { name: t.show, exact: true });
       await expect(toggle).toBeFocused();

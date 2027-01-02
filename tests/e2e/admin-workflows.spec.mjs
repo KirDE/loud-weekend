@@ -33,7 +33,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({
   await page.getByLabel("Edition year").fill("2029");
   await page.getByLabel("Notes").fill("Browser-created durable submission");
   await page.getByRole("button", { name: "Send for editorial review" }).click();
-  await expect(page.getByRole("status")).toContainText("Received for review");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Received for review");
   expect(
     (
       await page.request.post("/api/auth/register", {
@@ -102,7 +102,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({
   await page.getByRole("button", { name: "Festivals & artists" }).click();
   await page.getByLabel("City", { exact: true }).fill("Sample E2E City");
   await page.getByRole("button", { name: "Save festival draft" }).click();
-  await expect(page.getByRole("status")).toContainText("persisted and queued");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("persisted and queued");
 
   const sampledArtist = await db.artist.findUniqueOrThrow({ where: { slug: "sample-artist" } });
   const site = "https://sample-artist.example.test/";
@@ -133,7 +133,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({
   await page.getByRole("button", { name: "Edit" }).first().click();
   await page.getByLabel("Canonical name").fill("Sample Artist E2E");
   await page.getByRole("button", { name: "Save artist draft" }).click();
-  await expect(page.getByRole("status")).toContainText("persisted and queued");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("persisted and queued");
 
   const biography = page.getByRole("form", { name: "Review an artist biography" });
   for (const [language, heading] of [
@@ -388,14 +388,16 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({
           .getByLabel(copy.city, { exact: true })
           .fill(`Localized synthetic city ${language} ${testInfo.retry}`);
         await page.getByRole("button", { name: copy.save }).click();
-        await expect(page.getByRole("status")).toContainText(copy.saved);
+        await expect(page.getByRole("main").getByRole("status")).toContainText(copy.saved);
         await page
           .locator(".adminPanel")
           .filter({ has: page.getByRole("heading", { name: copy.refresh }) })
           .getByRole("button")
           .click();
-        await expect(page.getByRole("status")).toContainText(copy.refreshFailed);
-        await expect(page.getByRole("status")).not.toContainText("Raw upstream error");
+        await expect(page.getByRole("main").getByRole("status")).toContainText(copy.refreshFailed);
+        await expect(page.getByRole("main").getByRole("status")).not.toContainText(
+          "Raw upstream error",
+        );
       }
       await open(copy.sections[3]);
       await expect(page.getByRole("heading", { name: copy.playlist })).toBeVisible();

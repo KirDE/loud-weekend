@@ -1108,8 +1108,9 @@ test("a day-ticket sale stays public only while a recent official check proves i
       { tickets: [{ field: "ticketStatus", before: "sold_out", after: "day_tickets_only" }] },
     ]);
 
+    // The evidence of an earlier run counts too.
     await db.ingestionEvidence.updateMany({
-      where: { candidate: { attemptId: attempt.id } },
+      where: { field: "ticketStatus", candidate: { festivalSlug: "synthetic-fest" } },
       data: { observedAt: new Date(Date.now() - 5 * 86_400_000) },
     });
     assert.deepEqual(await publicStates(), ["sold_out", "sold_out"]);

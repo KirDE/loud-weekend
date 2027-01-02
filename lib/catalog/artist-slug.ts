@@ -13,10 +13,16 @@ export function artistWords(name: string) {
   return (folded.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? []).join("-");
 }
 
+/** The Latin letters and digits of a name for an address, or "" if it has none. */
+export const latinSlug = (name: string) =>
+  artistWords(name)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
 /** The address of a new artist, or "" for a name without a letter or digit in any script. */
 export function artistSlug(name: string) {
   const words = artistWords(name);
-  const slug = words.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const slug = latinSlug(name);
   if (slug || !words) return slug;
   return `artist-${createHash("sha256").update(words).digest("hex").slice(0, 8)}`;
 }

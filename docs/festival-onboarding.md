@@ -7,8 +7,8 @@ source scope and selection. Each step keeps its own rules, commits on its own an
 The festival stays hidden until the importer publishes its first observation. Until then no page, list,
 sitemap, feed or shared plan shows it. The first publication makes the edition current, with its facts.
 
-Use it for a festival that the catalogue does not have. Another edition of a known festival goes through
-the follow-on review of its submission.
+Use it for a festival that the catalogue does not have. The [search for missing festivals](festival-suggestions.md)
+suggests such festivals. Another edition of a known festival goes through the follow-on review of its submission.
 
 ## Before you start
 
@@ -204,8 +204,8 @@ festival, and the next call continues with it.
 | `invalidRecipe` | The binding, the recipe, the roles or the required fields are not valid, or the verifier is missing. |
 | `wrongEdition` | The recipe and the request name different years, or the year is over. |
 | `wrongSource` | The recipe starts at another page than `source.url`, or the page is not on the official host. |
-| `submissionPending` | A visitor sent the same festival. An editor has to decide on that submission first. |
-| `submissionRejected` | The submission of an earlier request was rejected. Do not send it again. |
+| `submissionPending` | A visitor or the search for missing festivals sent the same festival. An editor has to decide on it first. |
+| `submissionRejected` | The submission of an earlier request or of the search was rejected. Do not send it again. |
 | `evidenceSite` | `evidenceUrl` or the visitor's address is not on the official site. |
 | `evidenceName`, `evidenceEdition`, `evidenceCity`, `evidenceCountry` | The excerpt does not contain this fact. |
 | `unknownCountry` | The catalogue has no festival of this country. Check the code, then set `firstOfCountry`. |

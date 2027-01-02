@@ -15,11 +15,15 @@ const ownFailures = [
   "Enrichment result exceeds publication bound",
   "Unsafe enrichment evidence",
   "imported_evidence_integrity_mismatch",
+  "wikidata_empty",
+  "wikidata_unavailable",
 ];
+const refusedBySource = /^wikidata_http_\d{3}$/;
 
 /** Driver and network messages can contain connection details: log only their type and codes. */
 export function jobFailureReason(error: any): string {
-  if (ownFailures.includes(error?.message)) return error.message;
+  if (ownFailures.includes(error?.message) || refusedBySource.test(error?.message))
+    return error.message;
   const cause = error?.meta?.driverAdapterError?.cause;
   return [error?.name, error?.code, cause?.kind, cause?.originalCode]
     .filter((part) => /^\w+$/.test(part ?? ""))
