@@ -63,9 +63,17 @@ async function main(args) {
   const limit = alone ? budgetMs : sharedBudgetMs;
   const known = new Set(JSON.parse(readFileSync(listFile, "utf8")));
   const problems = [];
-  for (const [name, { ms }] of times)
-    if (ms > limit && !known.has(name))
-      problems.push(`Over the budget of ${limit} ms: ${name} (${Math.round(ms)} ms)`);
+  /** @param {[string, { ms: number }]} test */
+  const isLong = ([name, { ms }]) => ms > limit && !known.has(name);
+  let long = [...times].filter(isLong);
+  // A slow CI machine must not stop a release, so a second measurement without other tests decides.
+  if (long.length && !alone) {
+    const again = [...new Set(long.map(([, { file }]) => file))];
+    console.log(`Measure again without other tests: ${again.map((file) => basename(file))}`);
+    long = [...(await runFiles(again, { concurrency: false }))].filter(isLong);
+  }
+  for (const [name, { ms }] of long)
+    problems.push(`Over the budget of ${limit} ms: ${name} (${Math.round(ms)} ms)`);
   // An entry for a test that is gone would allow a new slow test with the same name.
   const names = new Set(files.map((file) => basename(file)));
   for (const name of known)
