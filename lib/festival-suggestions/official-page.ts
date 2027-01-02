@@ -70,7 +70,9 @@ export async function readUpcomingEdition(
   if (!page?.body || !/html/i.test(page.contentType ?? "")) return "unreadable";
 
   const { body } = page;
-  const { origin, pathname } = new URL(page.url);
+  const { origin, pathname, search } = new URL(page.url);
+  // The evidence has no query, and without it the address can show another edition.
+  if (search) return "unreadable";
   const url = origin + pathname;
   const thisYear = now.getUTCFullYear();
   const today = now.toISOString().slice(0, 10);

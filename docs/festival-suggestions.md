@@ -38,7 +38,7 @@ Each festival gets the first outcome that fits:
 | `rejected` | A submission of the festival was rejected. |
 | `belowThreshold` | Wikidata gives fewer than 10,000 visitors. An unknown size does not exclude a festival. |
 | `silent` | The official page names no coming edition. |
-| `unreadable` | `robots.txt` forbids the page, it leads to another site or it gives no usable answer, for example one that does not fit into a suggestion. |
+| `unreadable` | `robots.txt` forbids the page, it leads to another site or to an address with a query, or it gives no usable answer, for example one that does not fit into a suggestion. |
 | `new` | The official page names a coming edition, so the festival is a new suggestion. |
 | `deferred` | The official page is due, but the run reached a limit. The next run goes on with it. |
 
@@ -58,7 +58,7 @@ the suggestion pending.
 - At most 100 official pages in a run, one after the other, and no new page after one hour. Festivals without a
   check come first, starting with the largest known size. A page without a coming edition is read again after 60 days.
   This counts for its address: a second festival with the same address gets the same outcome, and a corrected address
-  in Wikidata is read in the next run.
+  in Wikidata is read in the next run. The 60 days also go on while Wikidata does not list the festival.
 
 ## Wikidata
 
