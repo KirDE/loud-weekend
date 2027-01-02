@@ -13,6 +13,13 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
+/** The test server compiles a route on its first request, which can take longer than an assertion waits. */
+async function clickAndWait(page, name, route) {
+  const answered = page.waitForResponse(`**/api/auth/${route}/`);
+  await page.getByRole("button", { name }).click();
+  expect((await answered).ok()).toBe(true);
+}
+
 test("creates an account and signs back in with a discoverable passkey", async ({
   context,
   page,
@@ -34,7 +41,7 @@ test("creates an account and signs back in with a discoverable passkey", async (
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByRole("tab", { name: "Create account" }).click();
   await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Create account with passkey" }).click();
+  await clickAndWait(page, "Create account with passkey", "passkey/register/verify");
   await expect(page.locator(".accountButton")).toHaveText(email);
 
   const stored = await db.user.findUniqueOrThrow({ where: { email }, include: { passkeys: true } });
@@ -43,11 +50,11 @@ test("creates an account and signs back in with a discoverable passkey", async (
   expect(stored.passkeys[0].publicKey.byteLength).toBeGreaterThan(0);
 
   await page.locator(".accountButton").click();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await clickAndWait(page, "Sign out", "logout");
   await expect(page.locator(".accountButton")).toHaveText("Account");
 
   await page.locator(".accountButton").click();
-  await page.getByRole("button", { name: "Sign in with passkey" }).click();
+  await clickAndWait(page, "Sign in with passkey", "passkey/login/verify");
   await expect(page.locator(".accountButton")).toHaveText(email);
   await expect
     .poll(
