@@ -38,9 +38,12 @@ The Quality workflow runs independent jobs on pull requests and on pushes to `ma
 
 ### Database tests
 
-One test may take **one second**. `npm run test:database` measures every test. It measures a longer one twice more without
-the others, and fails if it is longer each time. Make such a test smaller: fewer rows, one rule per test, a call of the
-function instead of a new process. Tests work on fixtures only and never ask a real site or provider.
+One test may take **one second**. `npm run test:database -- tests/a.e2e.test.ts` runs single files one after another
+and fails if a test is longer. Make such a test smaller: fewer rows, one rule per test, a call of the function
+instead of a new process. Tests work on fixtures only and never ask a real site or provider.
+
+The Quality workflow runs all files in three parallel jobs with `--shard=1/3` and so on. There a test shares the
+processor with others, and the speed of the machines varies, so only a test over three seconds fails the job.
 
 `tests/over-budget.json` names the tests from before this rule that are still longer. Remove an entry when its test
 is fast enough, and add none.
@@ -51,7 +54,7 @@ is fast enough, and add none.
   process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
   program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
 - `tests/support/operator-route.ts` calls the administrator routes without a server.
-- `npm run test:database -- tests/a.e2e.test.ts` runs single files. Files that contain `TEST_DB_TIMEZONE` run a second
+- Files that contain `TEST_DB_TIMEZONE` run a second
   time on a database with another time zone.
 
 A new database test must pass twice in a row on the same database, also after an aborted run:

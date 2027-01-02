@@ -4,8 +4,10 @@ import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import { pathToFileURL } from "node:url";
 
-/** One test may take this long. A longer one is cut or freed from work that it does not check. */
+/** One test may take this long when its file runs alone. Cut a longer one, or free it from work it does not check. */
 const budgetMs = 1000;
+/** In a run of all files, a test shares the processor, and the speed of the CI machines varies. */
+const sharedBudgetMs = 3 * budgetMs;
 /** A test that hangs ends here. */
 const timeout = 60_000;
 /** The tests that are still too long. Nothing may be added. */
@@ -49,32 +51,32 @@ async function runFiles(files, { concurrency = true, timeZone = "" } = {}) {
   await new Promise((resolve, reject) => report.on("end", resolve).on("error", reject));
   return times;
 }
-/** @param {Map<string, { file: string, ms: number }>} times */
-const tooLong = (times) => [...times].filter(([, { ms }]) => ms > budgetMs);
-
-/** @param {string[]} named */
-async function main(named) {
-  const files = named.length ? named : databaseTestFiles();
-  const times = await runFiles(files);
+/** @param {string[]} args Files, or `--shard=1/3` for the first third of all files. None means all files. */
+async function main(args) {
+  const [, part, parts] = args[0]?.match(/^--shard=(\d+)\/(\d+)$/) ?? [];
+  const alone = args.length > 0 && !part;
+  const all = databaseTestFiles();
+  const files = alone
+    ? args
+    : all.filter((_, i) => !part || i % Number(parts) === Number(part) - 1);
+  if (!files.length) throw new Error("No test files");
+  const times = await runFiles(files, { concurrency: !alone });
   const moved = files.filter((file) => readFileSync(file, "utf8").includes("TEST_DB_TIMEZONE"));
   if (moved.length) await runFiles(moved, { timeZone: otherTimeZone });
 
+  const limit = alone ? budgetMs : sharedBudgetMs;
   const known = new Set(JSON.parse(readFileSync(listFile, "utf8")));
-  let over = tooLong(times).filter(([name]) => !known.has(name));
-  // The files compete for the processor, and its speed varies. Only a test that is never fast enough is too long.
-  for (let attempt = 0; attempt < 2 && over.length; attempt++) {
-    const names = new Set(over.map(([name]) => name));
-    const again = await runFiles([...new Set(over.map(([, { file }]) => file))], {
-      concurrency: 1,
-    });
-    over = tooLong(again).filter(([name]) => names.has(name));
-  }
-  for (const [name, { ms }] of over)
-    console.error(`Over the budget of ${budgetMs} ms: ${name} (${Math.round(ms)} ms)`);
-  // A complete run also shows which entries of the list are out of date.
-  const gone = named.length ? [] : [...known].filter((name) => !times.has(name));
-  for (const name of gone) console.error(`Remove from ${listFile}, no such test: ${name}`);
-  if (over.length || gone.length) process.exitCode = 1;
+  const problems = [];
+  for (const [name, { ms }] of times)
+    if (ms > limit && !known.has(name))
+      problems.push(`Over the budget of ${limit} ms: ${name} (${Math.round(ms)} ms)`);
+  // An entry for a test that is gone would allow a new slow test with the same name.
+  const names = new Set(files.map((file) => basename(file)));
+  for (const name of known)
+    if (names.has(name.split(": ", 1)[0]) && !times.has(name))
+      problems.push(`Remove from ${listFile}, no such test: ${name}`);
+  for (const problem of problems) console.error(problem);
+  if (problems.length) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
