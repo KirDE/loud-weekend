@@ -93,6 +93,8 @@ import {
 } from "@/lib/ingestion/recipes/schema";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
 import {
+  changeSourceCadence,
+  changeSourceCadenceInput,
   enableRecipeSource,
   enableSourceInput,
   moveRecipeSource,
@@ -178,6 +180,7 @@ const input = z.discriminatedUnion("operation", [
   moveSourceInput,
   retireSourceInput,
   enableSourceInput,
+  changeSourceCadenceInput,
   registerSourceInput,
   sourceMaintenanceInput,
   onboardFestivalInput,
@@ -410,6 +413,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await retireRecipeSource(db, command, actorId));
     case "enableSource":
       return reply(await enableRecipeSource(db, command, actorId));
+    case "changeSourceCadence":
+      return reply(await changeSourceCadence(db, command, actorId));
     case "registerSource":
       return reply(await registerRecipeSource(db, command, actorId));
     case "recordMaintenance":

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { adminSnapshot } from "../lib/admin-store.ts";
 import { readFreshnessEvidence } from "../lib/catalog/freshness.ts";
@@ -17,11 +18,13 @@ import {
   moveRecipeSource,
   registerRecipeSource,
   retireRecipeSource,
+  sourceCadenceAction,
   sourceEnableAction,
   sourceMoveAction,
   sourceRegisterAction,
   sourceRetireAction,
 } from "../lib/ingestion/recipes/source-move.ts";
+import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { stageCandidate } from "./support/staged-candidate.ts";
 
@@ -592,4 +595,186 @@ test("an administrator switches a disabled source on again with a new cadence", 
     }),
     1,
   );
+});
+
+test("an administrator changes the cadence of a selected source without losing review or retry state", async (t) => {
+  const { key, admin, editions } = await fixture("source-cadence");
+  const [{ id: editionId }, { id: archivedId }] = editions;
+  const reason = "Renew day ticket evidence before it expires";
+  const { sourceId, url } = await registerRecipeSource(
+    db,
+    {
+      operation: "registerSource",
+      festivalSlug: key,
+      editionId,
+      url: "https://festival.example.test/tickets/",
+      refreshPolicy: "weekly",
+      reason,
+    },
+    admin.id,
+  );
+  const where = { id: sourceId };
+  // The immutable draft keeps the synthetic source in the disposable database.
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  await db.importerRecipeDraft.create({
+    data: { sourceId, revision: 1, editionId, binding: {}, recipe: {} },
+  });
+  const selection = await db.importerRecipeActivation.create({
+    data: { sourceId, revision: 1, generation: 1 },
+  });
+  const lastAttemptAt = new Date(Date.now() - 86_400_000);
+  const { id: reviewPinId } = await db.recipeAttemptPin.create({
+    data: { id: randomUUID(), sourceId, revision: 1, generation: 1, claimedAt: lastAttemptAt },
+  });
+  const afterDays = (days: number) => new Date(lastAttemptAt.getTime() + days * 86_400_000);
+  const before = await db.festivalSource.update({
+    where,
+    data: {
+      reviewPinId,
+      lastAttemptAt,
+      lastSuccessAt: lastAttemptAt,
+      updatedAt: lastAttemptAt,
+      nextRunAt: afterDays(7),
+    },
+  });
+
+  // Exercise the administrator route with a real session and a synthetic cookie jar.
+  const cookies = new Map<string, { value: string }>();
+  Object.assign(globalThis, { testCookies: cookies });
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier !== "next/headers") return nextResolve(specifier, context);
+      const source = "export const cookies = async () => globalThis.testCookies";
+      return { url: `data:text/javascript,${source}`, shortCircuit: true };
+    },
+  });
+  const allowed = process.env.ADMIN_EMAILS;
+  t.after(async () => {
+    hooks.deregister();
+    Reflect.deleteProperty(globalThis, "testCookies");
+    if (allowed === undefined) delete process.env.ADMIN_EMAILS;
+    else process.env.ADMIN_EMAILS = allowed;
+    await db.session.deleteMany({ where: { userId: admin.id } });
+  });
+  const { POST } = await import("../app/api/admin/importer-recipes/route.ts");
+  const endpoint = new URL(
+    "/api/admin/importer-recipes/",
+    process.env.APP_URL ?? "https://app.example.test",
+  );
+  const command = {
+    operation: "changeSourceCadence",
+    sourceId,
+    editionId,
+    expectedUrl: url,
+    expectedRefreshPolicy: "weekly",
+    refreshPolicy: "every_3_days",
+    reason,
+  };
+  const post = (change = {}) =>
+    POST(
+      new Request(endpoint, {
+        method: "POST",
+        headers: { origin: endpoint.origin },
+        body: JSON.stringify({ ...command, ...change }),
+      }),
+    );
+  assert.equal((await post()).status, 401);
+  const value = newSessionToken();
+  await db.session.create({
+    data: { userId: admin.id, tokenHash: sessionTokenHash(value), expiresAt: afterDays(2) },
+  });
+  cookies.set(SESSION_COOKIE, { value });
+  process.env.ADMIN_EMAILS = "";
+  assert.equal((await post()).status, 403);
+  process.env.ADMIN_EMAILS = admin.email;
+  const response = await post();
+  assert.equal(response.status, 200);
+  const receipt = await response.json();
+  const read = () => db.festivalSource.findUniqueOrThrow({ where });
+  const changed = {
+    refreshPolicy: "every_3_days",
+    cadenceSeconds: 259_200,
+    nextRunAt: afterDays(3),
+  };
+  assert.deepEqual(receipt, {
+    sourceId,
+    url,
+    ...changed,
+    nextRunAt: changed.nextRunAt.toISOString(),
+    auditId: receipt.auditId,
+  });
+  assert.deepEqual(await read(), { ...before, ...changed });
+  assert.deepEqual(await (await post()).json(), receipt);
+  assert.deepEqual(
+    await db.importerRecipeActivation.findUnique({ where: { sourceId } }),
+    selection,
+  );
+  const audits = () =>
+    db.adminAuditEntry.findMany({
+      where: { resourceKey: sourceId, action: sourceCadenceAction },
+      select: { id: true, actorId: true, beforeValue: true, afterValue: true, metadata: true },
+    });
+  assert.deepEqual(await audits(), [
+    {
+      id: receipt.auditId,
+      actorId: admin.id,
+      beforeValue: {
+        refreshPolicy: "weekly",
+        cadenceSeconds: 604_800,
+        nextRunAt: afterDays(7).toISOString(),
+      },
+      afterValue: { ...changed, nextRunAt: changed.nextRunAt.toISOString() },
+      metadata: { editionId, url, reason },
+    },
+  ]);
+
+  const daily = { expectedRefreshPolicy: "every_3_days", refreshPolicy: "daily" };
+  for (const change of [{ refreshPolicy: "hourly" }, { reason: " " }, { nextRunAt: null }])
+    assert.equal((await post(change)).status, 400);
+  for (const change of [
+    { expectedUrl: url + "other" },
+    { editionId: archivedId },
+    { refreshPolicy: "daily" },
+  ])
+    assert.equal((await post(change)).status, 409);
+  for (const data of [
+    { enabled: false },
+    { enabled: true, deprecatedAt: new Date() },
+    { deprecatedAt: null, leaseOwner: "worker", leaseExpiresAt: afterDays(2) },
+  ]) {
+    const blocked = await db.festivalSource.update({ where, data });
+    assert.equal((await post(daily)).status, 409);
+    assert.deepEqual(await read(), blocked);
+  }
+  assert.equal((await audits()).length, 1);
+  const failed = await db.festivalSource.update({
+    where,
+    data: {
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      reviewPinId: null,
+      lastAttemptAt: new Date(),
+      consecutiveFailures: 4,
+      failureStartedAt: lastAttemptAt,
+      lastError: "fetch_error",
+      nextRunAt: afterDays(4),
+    },
+  });
+  assert.equal((await post(daily)).status, 200);
+  assert.deepEqual(await read(), { ...failed, refreshPolicy: "daily", cadenceSeconds: 86_400 });
+
+  // A deferred fetch can leave a retry deadline without recording a failure.
+  const deferred = await db.festivalSource.update({
+    where,
+    data: {
+      ...changed,
+      nextRunAt: afterDays(6),
+      lastAttemptAt,
+      consecutiveFailures: 0,
+      failureStartedAt: null,
+      lastError: null,
+    },
+  });
+  assert.equal((await post(daily)).status, 200);
+  assert.deepEqual(await read(), { ...deferred, refreshPolicy: "daily", cadenceSeconds: 86_400 });
 });
