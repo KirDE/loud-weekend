@@ -3,6 +3,7 @@ import { error } from "@/lib/api";
 import type { currentSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { googleOAuthConfig } from "@/lib/google-authorization";
+import { lockSession } from "@/lib/session-lock";
 import { recentSignInCutoff } from "@/lib/session-token";
 
 type Session = NonNullable<Awaited<ReturnType<typeof currentSession>>>;
@@ -36,10 +37,7 @@ export async function changeSignInMethods(
   try {
     return await db.$transaction(async (transaction) => {
       // The locked account orders parallel removals, so each one sees what the other left.
-      await transaction.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${session.userId} FOR UPDATE`;
-      const current = await transaction.session.findFirst({
-        where: { id: session.id, expiresAt: { gt: new Date() } },
-      });
+      const current = await lockSession(transaction, session);
       if (!current) return error("Authentication required.", 401);
       const refused = refuseOldSession(current);
       if (refused) return refused;

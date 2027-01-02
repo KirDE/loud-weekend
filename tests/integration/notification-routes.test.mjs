@@ -795,4 +795,32 @@ test("browser push ends with the session of its browser", async () => {
   await client.json("/api/auth/login", "POST", { email, password });
   assert.equal((await client.json("/api/auth/sessions", "DELETE")).status, 204);
   assert.deepEqual(await stored(email), ["1002"]);
+
+  // Another browser enables push while this one signs it out. It was still signed in when it asked.
+  const other = new Client();
+  await other.json("/api/auth/login", "POST", { email, password });
+  const waiting = async (count) => {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const rows = await db.$queryRaw`SELECT DISTINCT pid FROM pg_locks WHERE NOT granted`;
+      if (rows.length >= count) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.fail(`${count} requests should wait for the account`);
+  };
+  const [signedOut, late] = await db
+    .$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
+        const first = client.json("/api/auth/sessions", "DELETE");
+        await waiting(1);
+        const subscription = { channel: "WEB_PUSH", endpoint: elsewhere, metadata };
+        const second = other.json("/api/notifications/subscriptions", "PUT", subscription);
+        await waiting(2);
+        return [first, second];
+      },
+      { timeout: 20_000 },
+    )
+    .then((requests) => Promise.all(requests));
+  assert.deepEqual([signedOut.status, late.status], [204, 401]);
+  assert.deepEqual(await stored(email), ["1002"]);
 });
