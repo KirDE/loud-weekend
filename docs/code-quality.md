@@ -105,6 +105,10 @@ npx prisma7 migrate diff --from-config-datasource --to-schema prisma/schema.pris
   diff -B -I '^--' prisma/pending-drops.sql -
 ```
 
+`npx prisma db verify --schema-only` compares the database with the contract of Prisma 8. It also finds an index that
+should be a constraint, a column that is required in only one of the two and another order of enum values. It accepts
+the columns that wait for their removal.
+
 Exit code 1 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
 `prisma/pending-drops.sql` is the only exception: the exact statements for the table and columns that the code no
 longer uses and a later release drops. Leave them out of any other generated migration. The migration that drops
