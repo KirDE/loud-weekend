@@ -291,7 +291,9 @@ const rules = languages.map(
       sold: new RegExp(`\\b(?:${sold})\\b`),
       condition: new RegExp(`\\b(?:${condition})\\b`),
       except: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${except})\\b(.*)`),
-      but: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${but})\\b.*\\b(?:${pass})\\b`),
+      but: new RegExp(`\\b(?:${sold})\\b.*?\\b(?:${but})\\b(.*)`),
+      // Also the end of a compound such as "Wochenendtickets".
+      anyTicket: new RegExp(`(?:${pass}|${ticket}|pass(?:es?)?)\\b`),
       part: new RegExp(
         `\\b(?:${sold}) (?:(?:${only}) (?:${of}|${at})|(?:${of}|${at})\\b.* (?:${only})$)`,
       ),
@@ -513,14 +515,28 @@ const weekdays = locales.flatMap((locale) => {
   const { format } = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
   return Array.from({ length: 7 }, (_day, index) => plain(format(Date.UTC(2027, 0, 1 + index))));
 });
+const weekday = `(?:${[...new Set(weekdays)].join("|")})`;
 /** The start of a word for a ticket that is not the ordinary pass: an extra, one day or one price step. */
 const otherTicket = new RegExp(
   "\\b(?:vip|premium|upgrade|early|fruhbucher|phase|tier|resale|glamping|camp(?!us|ag|aig)|caravan|motorhome|" +
     "wohnmobil|zelt|hotel|parking|parken|park(?:t|p|k|eer)|estacionamiento|aparcamiento|parcheggi|parkov|pysakoin|" +
     "shuttle|bus(?:se|es)?\\b|bustick|travel|reise|locker|merch|day|tages|dag|jour(?:nee)?s?\\b|" +
     "dia(?:ri[oa]s?)?\\b|giorn|paiva|jednodn|dzien|" +
-    `(?:${[...new Set(weekdays)].join("|")})\\b(?!.*${YEAR}))`,
+    `${weekday}\\b(?!.*${YEAR}))`,
 );
+
+const wholePass = new RegExp(
+  `\\b(?:full|weekend|week end|wochenend\\w*|${languages.map(({ pass }) => pass).join("|")})\\b`,
+);
+/** How long a pass is valid: "3 days", "Friday to Sunday". */
+const duration = new RegExp(
+  "\\b[2-9] (?:days?|tages?|dagen|dage?|dagar|dagers?|jours|dias|giorni|dni|paivaa|dny)\\b|" +
+    `\\b${weekday} (?:(?:to|till|bis|au|a|al|tot|til|do) )?${weekday}\\b`,
+  "g",
+);
+/** An extra, one day or one price step. A festival pass for three days is none of them. */
+const isOtherTicket = (product: string) =>
+  otherTicket.test(wholePass.test(product) ? product.replace(duration, "") : product);
 
 /** Words before "festival" that do not name one, as in "our festival 2027". */
 const generalWords = new Set(
@@ -557,13 +573,13 @@ function headingsBefore(html: ReturnType<typeof loadPage>, branch: AnyNode) {
   return titles;
 }
 
+const productsIn = (text: string) =>
+  text.split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/iu);
+
 /** Whether a title names tickets, but not the ordinary pass, as in "VIP and camping". */
 function namesOtherTickets(title: string, read: (text: string) => string) {
-  const products = title
-    .split(/[&,/+|]|\s(?:and|und|et|y|e|en|i|ja|och|og|a)\s/iu)
-    .map(read)
-    .filter(Boolean);
-  return products.length > 0 && products.every((product) => otherTicket.test(product));
+  const products = productsIn(title).map(read).filter(Boolean);
+  return products.length > 0 && products.every(isOtherTicket);
 }
 
 /**
@@ -634,15 +650,20 @@ function underOtherTitle(before: string, read: (text: string) => string) {
   );
 }
 
-/** Whether the ordinary pass is left: "sold out, except festival passes", but not "sold out, except VIP". */
-function leavesPass(text: string, { except, but }: (typeof rules)[number]) {
+/** Whether the ordinary pass is left: "sold out, except festival passes", but not "sold out, but VIP remains". */
+function leavesPass(text: string, { except, but, anyTicket }: (typeof rules)[number]) {
   // The commas stay, because every ticket of the list counts.
   const words = text
     .split(/[&,/+|]/u)
     .map(plain)
     .join(" , ");
   const others = except.exec(words)?.[1];
-  return but.test(words) || (others !== undefined && !namesOtherTickets(others, plain));
+  // Unlike an exception, the words after "but" can be about anything, for example a waiting list.
+  const remaining = productsIn(but.exec(words)?.[1] ?? "");
+  return (
+    (others !== undefined && !namesOtherTickets(others, plain)) ||
+    remaining.some((product) => anyTicket.test(product) && !isOtherTicket(product))
+  );
 }
 
 /** A visible sentence which says that the whole festival or its ordinary pass is sold out. */
