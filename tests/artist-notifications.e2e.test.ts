@@ -220,6 +220,29 @@ test("homonymous IDs are not guessed and unlinked, cancelled and archived entrie
   assert.equal(await db.notificationEvent.count({ where: { artistId: otherId } }), count);
 });
 
+test("an artist of a TBA edition alerts only when the edition has a date", async (t) => {
+  const { id } = await db.artist.create({
+    data: {
+      ...artist(`${prefix}-first`, `First Artist ${prefix}`),
+      appearances: { create: { editionId, billing: "LINEUP", position: 99 } },
+    },
+  });
+  const setEdition = (data: { status: "TBA" | "CONFIRMED"; startDate: Date | null }) =>
+    db.festivalEdition.update({ where: { id: editionId }, data });
+  t.after(async () => {
+    await setEdition({ status: "CONFIRMED", startDate: null });
+    await db.lineupEntry.deleteMany({ where: { artistId: id } });
+  });
+  const alerts = async () => {
+    await db.$transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
+    return db.notificationEvent.count({ where: { artistId: id } });
+  };
+  await setEdition({ status: "TBA", startDate: null });
+  assert.equal(await alerts(), 0);
+  await setEdition({ status: "TBA", startDate: new Date("2027-07-08") });
+  assert.equal(await alerts(), 1);
+});
+
 test("daily and weekly cadence, provider failure, unsubscribe and replay do not leak deliveries", async () => {
   const queued = await db.artist.create({
     data: artist(`${prefix}-queued`, `Queued Artist ${prefix}`),
