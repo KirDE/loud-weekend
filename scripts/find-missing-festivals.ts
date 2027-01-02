@@ -62,7 +62,9 @@ export async function findMissingFestivals({
 }) {
   const state = lease ?? (await db.operationalState.findUnique({ where: { key: stateKey } }));
   /** By the address of the page. An entry of the open data can get another address, and two can share one. */
-  const earlier = (state?.payload as { checks?: Record<string, PageCheck> } | undefined)?.checks;
+  const { checks: earlier, ...lastReport } = (state?.payload ?? {}) as {
+    checks?: Record<string, PageCheck>;
+  };
   const isRecent = ({ checkedAt }: PageCheck) =>
     now.getTime() - Date.parse(checkedAt) < pageCheckMs;
   // A recent look stays, also while the open data does not have its festival.
@@ -89,8 +91,10 @@ export async function findMissingFestivals({
 
     pages--;
     const page = await readUpcomingEdition(officialUrl, names, { request: requestPage, now });
-    const withoutSuggestion = (outcome: PageCheck["outcome"]) => {
+    const withoutSuggestion = async (outcome: PageCheck["outcome"]) => {
       checks[officialUrl] = { checkedAt: now.toISOString(), outcome };
+      // A run that fails later must not make the next one read this page again.
+      await lease?.save({ ...lastReport, checks });
       return { outcome };
     };
     if (typeof page === "string") return withoutSuggestion(page);
