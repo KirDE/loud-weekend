@@ -61,6 +61,10 @@ the next regular run continues. A failed search ends the run in the same way and
 apply only to the same job and the same song report. They are deleted when the plan is staged, or after seven days if
 the job does not continue. The artist search for a Spotify playlist stores its progress under its own key.
 
+Before each provider request, the Python adapter asks the lease guard, which checks and renews the lease in the
+database. One guard process (`scripts/playlist-lease-guard.ts`) answers all questions of a run. It ends when it refuses
+one, and the adapter then sends no request.
+
 An insertion checkpoint carries both ordered ID lists, before and after the insert. The lease guard allows
 both full lists for reservation, confirmation and explicit rejection. After an interrupted write the next
 attempt reads the existing playlist and verifies the pending insert before it can continue the same plan.

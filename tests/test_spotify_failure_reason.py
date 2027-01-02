@@ -9,7 +9,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts/spotify_gmm_2026"
 
 # The real CLI, planner and token refresh run; only the network, waits and the lease guard are replaced.
 HARNESS = """
-import os, runpy, subprocess, sys, time
+import os, runpy, sys, time
+import lease_guard
 import requests
 
 def answer(method, url, **kwargs):
@@ -22,7 +23,7 @@ def answer(method, url, **kwargs):
 
 requests.request = answer
 requests.post = lambda url, **kwargs: answer("POST", url, **kwargs)
-subprocess.run = lambda *args, **kwargs: None
+lease_guard.ask = lambda *question: {}
 time.sleep = lambda seconds: None
 sys.argv = ["playlist_worker_rpc.py", os.environ["RPC_OPERATION"]]
 runpy.run_path(os.environ["RPC_SCRIPT"], run_name="__main__")
@@ -77,8 +78,6 @@ class SpotifyFailureReasonTests(unittest.TestCase):
                         "RPC_OPERATION": operation,
                         "REJECTING_HOST": host,
                         "REJECTED_STATUS": str(status),
-                        "PLAYLIST_GUARD_NODE": "node",
-                        "PLAYLIST_GUARD_SCRIPT": "guard.ts",
                         "SETLIST_API_KEY": "test-only",
                         "SPOTIFY_CLIENT_ID": "test-only",
                         "SPOTIFY_CLIENT_SECRET": "test-only",

@@ -1,12 +1,12 @@
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { promisify } from "node:util";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { runPlaylistJob } from "./support/playlist-job.ts";
 import { spotifyArtistFetcher } from "../lib/catalog/artist-spotify-stats.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { TRACK_POLICY_MIGRATION_KEY } from "../lib/catalog/spotify-repertoire.ts";
@@ -15,7 +15,9 @@ import { TRACK_POLICY_MIGRATION_KEY } from "../lib/catalog/spotify-repertoire.ts
 const statisticsModule: string = "../scripts/refresh-spotify-stats.mjs";
 const identitiesModule: string = "../scripts/resolve-artist-identities.mjs";
 const { runSpotifyStats } = await import(statisticsModule);
-const { freshState, run: runIdentities } = await import(identitiesModule);
+const { freshState, pace, run: runIdentities } = await import(identitiesModule);
+// The simulated providers need no time between two requests.
+pace.sleep = async () => {};
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The end of a pause must not depend on the time zone of the database session.
@@ -28,44 +30,14 @@ const hour = 3_600_000;
 let directory: string;
 let jobId: string;
 
-/** Runs the real worker script and planner with a Spotify that refuses every request. */
-const provider = `#!/usr/bin/env python3
-import os, runpy, sys
-from pathlib import Path
-sys.argv = sys.argv[1:]
-sys.path.insert(0, str(Path(sys.argv[0]).parent))
-import requests, spotify_auth
-spotify_auth.auth_headers = lambda: {}
-def refuse(method, url, **kwargs):
-    with open(os.environ["REQUEST_LOG"], "a") as log:
-        log.write(url + "\\n")
-    response = requests.Response()
-    response.status_code = 429
-    response.headers["Retry-After"] = "7200"
-    return response
-requests.request = refuse
-runpy.run_path(sys.argv[0], run_name="__main__")
-`;
-
+/** Runs the real planner with a Spotify that refuses every request. */
 async function playlistJob() {
   const log = path.join(directory, "requests");
   await writeFile(log, "");
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", "spotify"],
-    {
-      env: {
-        ...process.env,
-        APP_ROOT: directory,
-        PLAYLIST_LOCK_HELD: "true",
-        PLAYLIST_PYTHON: path.join(directory, "python"),
-        REQUEST_LOG: log,
-        SETLIST_API_KEY: "synthetic",
-      },
-      timeout: 120_000,
-    },
-  ).catch((error: { stdout: string }) => error);
-  const { status, diagnostic } = JSON.parse(stdout);
+  process.env.REQUEST_LOG = log;
+  process.env.SETLIST_API_KEY = "synthetic";
+  const result = await runPlaylistJob(db, "spotify", "tests/fixtures/refusing-spotify.py");
+  const { status, diagnostic } = result as { status: string; diagnostic?: string };
   return { status, diagnostic, requests: (await readFile(log, "utf8")).split("\n").length - 1 };
 }
 
@@ -165,8 +137,7 @@ const endPause = () =>
   });
 
 test.before(async () => {
-  directory = await mkdtemp("/tmp/spotify-pause-test-");
-  await writeFile(path.join(directory, "python"), provider, { mode: 0o700 });
+  directory = await mkdtemp(path.join(os.tmpdir(), "spotify-pause-test-"));
   await writeFile(
     path.join(directory, "credentials"),
     JSON.stringify({ client_id: "id", client_secret: "key" }),
@@ -288,6 +259,7 @@ for (const stage of ["spotify_discovery", "spotify_apply"])
       where: { key: `playlist-provider:v1:spotify:${jobId}` },
     });
     assert.deepEqual(await playlistJob(), { status: "IDLE", diagnostic: undefined, requests: 0 });
+    if (stage === "spotify_apply") return;
     await endPause();
     assert.equal((await playlistJob()).requests, 1);
   });

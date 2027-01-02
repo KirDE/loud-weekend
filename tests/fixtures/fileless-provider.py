@@ -4,6 +4,7 @@
 from pathlib import Path
 import runpy
 import sys
+import time
 from unittest.mock import patch
 
 script = sys.argv[1]
@@ -76,6 +77,7 @@ def request(method, url, **kwargs):
 
 
 requests.request = request
+time.sleep = lambda seconds: None
 with (
     patch("builtins.open", side_effect=AssertionError("File exchange forbidden")),
     patch.object(Path, "write_text", side_effect=AssertionError("File exchange forbidden")),

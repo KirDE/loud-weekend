@@ -200,17 +200,15 @@ class CreationTests(unittest.TestCase):
                 return answer
             return reply(200, json.dumps(self.request(method, url, **kwargs)).encode())
 
-        def guard_script(args, **kwargs):
-            if len(args) > 3:
-                return SimpleNamespace(stdout=json.dumps(self.store(*args[3:])))
+        def ask(*question):
+            if question:
+                return self.store(*question)
             if guard and self.state["sent"]:
                 raise guard
 
-        environment = {"PLAYLIST_GUARD_NODE": "node", "PLAYLIST_GUARD_SCRIPT": "guard.ts"}
         with (
-            patch.dict(os.environ, environment),
             patch.object(worker, "auth_headers", headers),
-            patch.object(worker.subprocess, "run", guard_script),
+            patch.object(worker.lease_guard, "ask", ask),
             patch.object(worker.requests, "request", transport),
         ):
             return worker.run_plan(self.plan.copy())

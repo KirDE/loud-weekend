@@ -105,11 +105,8 @@ class FilelessWorkerTests(unittest.TestCase):
             },
         )()
         with (
-            patch.dict(
-                os.environ, {"PLAYLIST_GUARD_NODE": "node", "PLAYLIST_GUARD_SCRIPT": "guard.ts"}
-            ),
             patch.object(spotify, "auth_headers", return_value={}),
-            patch.object(spotify.subprocess, "run") as guard,
+            patch.object(spotify.lease_guard, "ask") as guard,
             patch.object(spotify.requests, "request", return_value=response) as request,
             patch("builtins.open", side_effect=AssertionError("file access")),
         ):
@@ -184,7 +181,8 @@ runpy.run_path(os.environ['RPC_SCRIPT'],run_name='__main__')
     def test_cli_names_the_cause_and_keeps_details_private(self):
         # The real CLI, plan, token refresh and planner run; only the network and the lease guard are replaced.
         harness = """
-import json, os, runpy, subprocess, sys, types
+import json, os, runpy, sys
+import lease_guard
 import requests
 import ytmusicapi
 
@@ -200,7 +198,7 @@ def failed_search(*args, **kwargs):
 
 requests.request = requests.Session.post = answer
 ytmusicapi.YTMusic.search = failed_search
-subprocess.run = lambda *args, **kwargs: types.SimpleNamespace(stdout="{}")
+lease_guard.ask = lambda *question: {}
 sys.argv = ["playlist_worker_rpc.py", os.environ["RPC_OPERATION"]]
 runpy.run_path(os.environ["RPC_SCRIPT"], run_name="__main__")
 """
@@ -260,8 +258,6 @@ runpy.run_path(os.environ["RPC_SCRIPT"], run_name="__main__")
                     "RPC_OPERATION": operation,
                     "REPLY_STATUS": str(status),
                     "REPLY_ERROR": error,
-                    "PLAYLIST_GUARD_NODE": "node",
-                    "YOUTUBE_GUARD_SCRIPT": "guard.ts",
                     "SETLIST_API_KEY": "test-only",
                 }
                 names = ("YOUTUBE_MUSIC_CREDENTIALS_FILE", "YOUTUBE_MUSIC_OAUTH_FILE")

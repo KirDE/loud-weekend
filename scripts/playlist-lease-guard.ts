@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { db } from "../lib/db.ts";
 import {
   renewPlaylistRefreshLease,
@@ -10,7 +11,7 @@ import {
   saveYoutubeProgress,
 } from "../lib/catalog/youtube-playlist-queue.ts";
 
-async function guardSpotify() {
+async function guardSpotify(action: string, payload?: string) {
   const claim = JSON.parse(process.env.PLAYLIST_LEASE ?? "null");
   claim.leaseExpiresAt = new Date(claim.leaseExpiresAt);
   const renewed = await renewPlaylistRefreshLease(db, claim, 120_000);
@@ -21,7 +22,6 @@ async function guardSpotify() {
   });
   const expectedUrl = process.env.PLAYLIST_EXPECTED_URL ?? "";
   const creating = ["", "NEW"].includes(expectedUrl);
-  const action = process.argv[2] ?? "read";
   let state;
   if (creating) {
     // Includes edition, binding and newer-publication checks inside the fence.
@@ -30,7 +30,7 @@ async function guardSpotify() {
       claim,
       action as "read" | "reserve" | "bind" | "create-rejected",
       expectedUrl,
-      process.argv[3],
+      payload === undefined ? undefined : JSON.parse(payload),
     );
   } else {
     if (action !== "read") throw new Error("Existing playlist cannot create");
@@ -52,10 +52,10 @@ async function guardSpotify() {
   >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   if (renewed.leaseExpiresAt.getTime() - stamp.now.getTime() < 60_000)
     throw new Error("Insufficient request lifetime");
-  if (process.argv[2]) console.log(JSON.stringify(state));
+  return state;
 }
 
-async function guardYoutube() {
+async function guardYoutube(action: string, json?: string) {
   const claim = JSON.parse(process.env.PLAYLIST_LEASE ?? "null");
   claim.leaseExpiresAt = new Date(claim.leaseExpiresAt);
   const renewed = await renewPlaylistRefreshLease(db, claim, 120_000);
@@ -65,7 +65,6 @@ async function guardYoutube() {
   if (renewed.leaseExpiresAt.getTime() - stamp.now.getTime() < 60_000)
     throw new Error("Insufficient request lifetime");
   const expectedUrl = process.env.YOUTUBE_EXPECTED_URL ?? "";
-  const action = process.argv[2] ?? "read";
   let payload: unknown;
   if (
     [
@@ -82,34 +81,36 @@ async function guardYoutube() {
       "metadata-rejected",
     ].includes(action)
   ) {
-    payload = await readYoutubeCheckpoint(action, process.stdin);
+    payload = readYoutubeCheckpoint(action, json ?? "");
   }
-  if (action === "progress") {
-    await saveYoutubeProgress(
+  if (action === "progress")
+    return saveYoutubeProgress(
       db,
       claim,
       expectedUrl,
       payload as Parameters<typeof saveYoutubeProgress>[3],
     );
-    console.log("{}");
-  } else {
-    const state = await youtubeProviderState(
-      db,
-      claim,
-      expectedUrl,
-      action as Parameters<typeof youtubeProviderState>[3],
-      payload,
-    );
-    if (process.argv[2]) console.log(JSON.stringify(state));
-  }
+  return youtubeProviderState(
+    db,
+    claim,
+    expectedUrl,
+    action as Parameters<typeof youtubeProviderState>[3],
+    payload,
+  );
 }
 
+const guards = { youtube_music: guardYoutube, spotify: guardSpotify };
 try {
-  if (process.env.PLAYLIST_PROVIDER === "youtube_music") await guardYoutube();
-  else if (process.env.PLAYLIST_PROVIDER === "spotify") await guardSpotify();
-  else throw new Error("Explicit playlist provider required");
+  const guard = guards[process.env.PLAYLIST_PROVIDER as keyof typeof guards];
+  if (!guard) throw new Error("Explicit playlist provider required");
+  // One question per line: the action and, after a space, its payload as JSON. Any refusal ends the process.
+  for await (const line of createInterface({ input: process.stdin })) {
+    const [, action, payload] = line.match(/^([a-z-]+)(?: (.+))?$/)!;
+    console.log(JSON.stringify((await guard(action, payload)) ?? {}));
+  }
 } catch {
   process.exitCode = 1;
 } finally {
+  process.stdin.destroy();
   await db.$disconnect();
 }

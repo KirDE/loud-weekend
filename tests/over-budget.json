@@ -2,8 +2,6 @@
   "database-backup.e2e.test.mjs: an unreadable file fails the run after the database backup, a changing file does not",
   "database-backup.e2e.test.mjs: the daily job stores encrypted backups that restore the database and the files",
   "festival-onboarding.e2e.test.ts: a large page and a declared ticket page pass the database guards while hidden",
-  "fileless-playlist-worker.e2e.test.ts: a YouTube-only request accepts a song report without the acts that the planner leaves out",
-  "fileless-playlist-worker.e2e.test.ts: actual worker pipes durable plans to Python and commits fenced read-back without any plan files",
   "find-missing-festivals.e2e.test.ts: the script runs alone, prints its report and names the reason of a failure",
   "importer-program-archive-only.e2e.test.ts: a larger archive stores only its exact sealed entry and its approved control",
   "importer-program-archive-only.e2e.test.ts: large archive repair exposes the approved entry limit but still requires reviewed selection",
@@ -57,14 +55,7 @@
   "official-logo.e2e.test.ts: a logo that one theme would swallow gets the ground of the other theme",
   "origin-import-mode.e2e.test.ts: city-only application preserves postal/other-country data and rolls back malformed refreshes",
   "prisma-adapter.e2e.test.mjs: every form of a write conflict between parallel transactions is recognized",
-  "spotify-pause.e2e.test.ts: a long Retry-After in spotify_apply stops both jobs until it is over",
-  "spotify-pause.e2e.test.ts: a long Retry-After in spotify_discovery stops both jobs until it is over",
-  "spotify-pause.e2e.test.ts: a long Retry-After in the identity job stops all jobs and keeps the rest due",
-  "spotify-pause.e2e.test.ts: a pause of another job stops the identity job before and during its run",
-  "spotify-pause.e2e.test.ts: the identity job stores a wait of 1 seconds after \"token,New,New\"",
-  "spotify-pause.e2e.test.ts: the identity job stores a wait of 7200 seconds after \"token\"",
   "spotify-repertoire.e2e.test.mjs: audited edition configuration rejects unannounced/archive scope and cannot leak to another edition",
   "spotify-repertoire.e2e.test.mjs: single=false: configuration preview/apply, DB worker transport and idempotency do not alter identities, plans or providers",
-  "spotify-repertoire.e2e.test.mjs: single=true: configuration preview/apply, DB worker transport and idempotency do not alter identities, plans or providers",
-  "youtube-playlist-publication.e2e.test.ts: DB/Python publication recovers unknown create and insert across jobs without duplicates"
+  "spotify-repertoire.e2e.test.mjs: single=true: configuration preview/apply, DB worker transport and idempotency do not alter identities, plans or providers"
 ]
