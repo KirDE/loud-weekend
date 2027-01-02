@@ -25,6 +25,9 @@ const blocks =
 export function soldOutSentences(html: string) {
   const page = load(html);
   page("script, style, template, noscript, [hidden]").remove();
+  // A line break in the source is only a space on the page.
+  for (const node of page("body, body *").contents())
+    if (node.type === "text") node.data = node.data.replace(/\s+/gu, " ");
   page("br").replaceWith("\n");
   page(blocks).prepend("\n").append("\n");
   const sentences = page("body")

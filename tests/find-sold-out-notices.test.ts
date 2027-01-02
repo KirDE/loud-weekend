@@ -24,6 +24,11 @@ test("finds the sold-out sentence of a festival in each supported language", () 
     );
 });
 
+test("reads a sentence that is broken over several source lines", () => {
+  const page = "<main><p>All tickets\n  are <b>sold\n out</b>.</p></main>";
+  assert.deepEqual(soldOutSentences(page), ["All tickets are sold out."]);
+});
+
 test("keeps neighbours apart and skips tickets of one type and text that is never shown", () => {
   const page = `
     <ul><li>Festival pass 199 €</li><li>VIP camping sold out</li></ul>
