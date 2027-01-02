@@ -33,7 +33,7 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
 
 async function lineupEventFixture(t: TestContext) {
-  const key = "lineup-event-" + randomUUID();
+  const key = "lineup-event-" + randomUUID().replaceAll("-", "");
   const binding = { ...datedLineupFixtureBinding, origin: `https://${key}.example.test` };
   const url = binding.origin + binding.entryPath;
   const fixtureBody = (body: string) => body.replaceAll(datedLineupFixtureUrl, url);

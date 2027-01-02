@@ -67,7 +67,7 @@ const changed = "8th – 11th July 2027";
 
 async function fixture(t: TestContext, parserKey = "official_markup") {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const slug = "program-date-" + randomUUID();
+  const slug = "program-date-" + randomUUID().replaceAll("-", "");
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/official/";
   const binding: RecipeBinding = {

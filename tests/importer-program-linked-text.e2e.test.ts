@@ -90,7 +90,7 @@ function sourceProgram(slug: string, acceptsRepair = false) {
 
 async function setup(t: TestContext, entryPath = "/") {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const slug = "native-linked-" + randomUUID();
+  const slug = "native-linked-" + randomUUID().replaceAll("-", "");
   const origin = "https://" + slug + ".example.test";
   const url = origin + entryPath;
   const childUrl = origin + path;

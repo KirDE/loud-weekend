@@ -28,11 +28,11 @@ Historical runbooks describing GitHub operational dispatch are superseded by
 ## Web app
 
 To run the site locally, install the Node.js version from `.node-version` and Docker, then start a disposable
-PostgreSQL 16 and fill it with synthetic festivals:
+PostgreSQL 15 and fill it with synthetic festivals:
 
 ```bash
 docker run -d --name loud-weekend-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=festival \
-  -e POSTGRES_PASSWORD=festival -e POSTGRES_DB=festival_integration postgres:16-alpine
+  -e POSTGRES_PASSWORD=festival -e POSTGRES_DB=festival_integration postgres:15-alpine
 npm ci
 cp .env.example .env
 npx prisma migrate deploy
@@ -41,7 +41,7 @@ npm run dev
 ```
 
 Open <http://localhost:3000/>. Without Docker, create the same role, and the database owned by it, on a local
-PostgreSQL 16. The catalogue pages answer with HTTP 500 until the database is migrated and seeded.
+PostgreSQL 15. The catalogue pages answer with HTTP 500 until the database is migrated and seeded.
 
 Production build:
 
@@ -64,7 +64,7 @@ DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration 
 The suite resets only the database named by `DATABASE_URL`, starts a local
 Next.js server, and mocks Spotify OAuth and Web API traffic. Never point it at
 a shared or production database. The CI integration job provisions its own
-fresh PostgreSQL 16 service before running this required check.
+fresh PostgreSQL 15 service before running this required check.
 
 Quality runs parallel code, fixture, integration, release and browser checks; see
 [Code quality](docs/code-quality.md) for what each job covers. The required

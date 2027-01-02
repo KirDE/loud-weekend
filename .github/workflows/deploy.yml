@@ -104,6 +104,7 @@ jobs:
         if: steps.main.outputs.superseded != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_PORT: ${{ vars.DATABASE_PORT }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
           APP_URL: ${{ secrets.APP_URL }}
           GOOGLE_OIDC_ENABLED: ${{ vars.GOOGLE_OIDC_ENABLED || 'false' }}
@@ -136,6 +137,14 @@ jobs:
           SPOTIFY_CLIENT_SECRET SPOTIFY_REFRESH_TOKEN SETLIST_API_KEY; do
             test -n "${!name}" || { echo "Missing required production secret: $name" >&2; exit 1; }
           done
+          # Each PostgreSQL version on the host has its own port, so a move to another version needs no new secret.
+          if test -n "$DATABASE_PORT"; then
+            [[ "$DATABASE_PORT" =~ ^[0-9]+$ && "$DATABASE_URL" =~ ^([^/]+//[^/]+@[^/:]+)(:[0-9]+)?(/.*)$ ]] || {
+              echo 'DATABASE_PORT or DATABASE_URL has an unexpected form' >&2
+              exit 1
+            }
+            DATABASE_URL="${BASH_REMATCH[1]}:$DATABASE_PORT${BASH_REMATCH[3]}"
+          fi
           umask 077
           {
             printf 'DATABASE_URL=%q\n' "$DATABASE_URL"

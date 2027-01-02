@@ -54,7 +54,7 @@ async function exerciseRequiredHtml(
   feedType?: "json" | "js",
 ) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const slug = "native-required-" + randomUUID();
+  const slug = "native-required-" + randomUUID().replaceAll("-", "");
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
   const supplement = !!feedType;

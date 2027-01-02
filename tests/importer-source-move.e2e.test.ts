@@ -38,7 +38,7 @@ test.after(() => db.$disconnect());
 
 /** A fixture festival with a current 2027 edition and an administrator. */
 async function fixture(name: string) {
-  const key = `${name}-${randomUUID()}`;
+  const key = `${name}-${randomUUID().replaceAll("-", "")}`;
   const admin = await db.user.create({ data: { email: key + "@example.test", role: "ADMIN" } });
   const edition = { status: "TBA", ticketStatus: "UNKNOWN", completeness: "TBA" } as const;
   const sourceUpdatedAt = new Date();

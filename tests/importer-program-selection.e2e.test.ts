@@ -84,7 +84,7 @@ const continuationText = "More artists will be announced.";
 const artistPathPrefix = "/artists/";
 
 async function fixture(t: TestContext, variant?: "extraOutput") {
-  const key = randomUUID();
+  const key = randomUUID().replaceAll("-", "");
   const origin = `https://selection-${key}.example.test`;
   const sourceUrl = origin + "/";
   const binding = recipeBinding.parse({
@@ -1136,7 +1136,7 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
 
 test("stored dated cards keep full review, repair selectors and roll back to the first program", async (t) => {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const key = randomUUID();
+  const key = randomUUID().replaceAll("-", "");
   const origin = "https://cards-" + key + ".example.test";
   const binding = recipeBinding.parse({ ...datedLineupFixtureBinding, origin });
   const url = binding.origin + binding.entryPath;

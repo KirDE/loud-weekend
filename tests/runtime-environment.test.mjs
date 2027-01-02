@@ -50,7 +50,7 @@ done
   for (const [, name, kind, setting, fallback = ""] of settings.matchAll(
     /(\w+): \$\{\{ (vars|secrets)\.(\w+)(?: \|\| '([^']*)')? \}\}/g,
   ))
-    env[name] = kind === "secrets" ? "test-secret" : variables[setting] || fallback;
+    env[name] = variables[setting] || (kind === "secrets" ? "test-secret" : fallback);
   await run("bash", ["-ec", script], { cwd: root, env });
   const { stdout } = await run("bash", ["-ec", "set -a; . ./production.env; exec bash launcher"], {
     cwd: root,
@@ -98,7 +98,8 @@ test("every variable the application reads reaches the container or is exempt", 
   const variables = Object.fromEntries(
     [...workflow.matchAll(/vars\.(\w+)/g)].map(([, name]) => [name, "true"]),
   );
-  const available = await containerEnvironment(t, variables);
+  const database = { DATABASE_PORT: "5433", DATABASE_URL: "postgresql://app:test@127.0.0.1/site" };
+  const available = await containerEnvironment(t, { ...variables, ...database });
   const read = new Set();
   for (const directory of ["app", "lib"])
     for (const entry of await readdir(directory, { recursive: true, withFileTypes: true }))
@@ -123,4 +124,18 @@ test("the README names every secret that a deployment requires", async () => {
     [...sentence.matchAll(/`([A-Z_]+)`/g)].map(([, name]) => name).sort(),
     [...connection, ...loop.match(/\w+/g)].sort(),
   );
+});
+
+test("a variable moves the release to the PostgreSQL version on another port", async (t) => {
+  const address = (port) => `postgresql://app:p%40ss@127.0.0.1${port}/site?schema=public`;
+  const release = async (variables) => (await containerEnvironment(t, variables)).DATABASE_URL;
+  assert.equal(await release({ DATABASE_URL: address(":5432") }), address(":5432"));
+  const moved = { DATABASE_PORT: "5433" };
+  for (const port of [":5432", ""])
+    assert.equal(await release({ ...moved, DATABASE_URL: address(port) }), address(":5433"));
+  for (const wrong of [{ DATABASE_PORT: "5433/other" }, { DATABASE_URL: "unexpected" }])
+    await assert.rejects(
+      release({ DATABASE_URL: address(":5432"), ...moved, ...wrong }),
+      /unexpected form/,
+    );
 });

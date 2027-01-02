@@ -309,6 +309,9 @@ notice names both commits, and the run of the newest commit follows. Any other r
 the run. A green run, or its entry in the GitHub environment history, therefore does not
 prove that its commit went live.
 
+The host can run two PostgreSQL versions on different ports. The variable `DATABASE_PORT` of the `production`
+environment replaces the port in the secret `DATABASE_URL`. Without it, the port of the secret applies.
+
 Use Prisma's existing migration ledger. A short-lived container from the same
 image as the web service runs `prisma migrate deploy` before activation; it
 receives only the database URL. Failure prevents the new web release from

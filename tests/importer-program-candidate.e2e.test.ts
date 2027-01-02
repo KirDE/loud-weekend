@@ -679,7 +679,7 @@ async function fixture(
       : verifiedFields;
   const storedVerification = witness === "storedVerification" || unranked || complete;
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const key = randomUUID();
+  const key = randomUUID().replaceAll("-", "");
   const slug = "native-candidate-" + key;
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
@@ -2753,7 +2753,7 @@ test("signed chained creation rechecks ownership, rolls back and appends unresol
 });
 
 async function exerciseChainedSelection(t: TestContext, creation: boolean) {
-  const slug = "fixture-chain-" + randomUUID();
+  const slug = "fixture-chain-" + randomUUID().replaceAll("-", "");
   const origin = "https://" + slug + ".example.test";
   const articlePath = "/news/first/";
   const revisedPath = "/news/second/";
