@@ -218,15 +218,15 @@ class Provider:
                 return {"id": item["id"]}
         raise AssertionError("unexpected API request")
 
-    def run(self, quota_limit=5000):
+    def run(self, **options):
         return publish_plan(
             self.plan,
             self.request,
             self.guard,
             self.state,
             lambda data: self.progress.append(data),
-            quota_limit=quota_limit,
             wait=lambda delay: None,
+            **options,
         )
 
     def writes(self, resource=None):
@@ -777,6 +777,28 @@ class YoutubePlanTests(unittest.TestCase):
         provider.run()
         self.assertEqual(len([call for call in provider.writes() if call[0] == "POST"]), 3)
         self.assertTrue(provider.progress[-1]["complete"])
+
+    def test_time_bound_ends_a_run_before_the_next_write_and_the_next_run_continues(self):
+        provider = Provider(creating=True)
+        provider.plan.update(videoIds=VIDEOS[:12], sourceTracks=12)
+        seconds, answer = 480, provider.request
+
+        def request(method, url, **kwargs):
+            nonlocal seconds
+            seconds += 100 if url.endswith("/playlistItems") and method == "POST" else 0
+            return answer(method, url, **kwargs)
+
+        provider.request = request
+        starts = iter([0])  # The first run has no time left when it wants to create the playlist.
+        for finished in (0, 5, 10):
+            with self.assertRaisesRegex(NamedFailure, "^youtube_time_bound_reached$"):
+                provider.run(clock=lambda: next(starts, seconds))
+            self.assertEqual(provider.saved["sent"], finished > 0)
+            self.assertIsNone(provider.saved["pendingInsert"])
+            self.assertEqual([item["video"] for item in provider.items], VIDEOS[:finished])
+            self.assertEqual(provider.progress[-1]["verifiedTracks"], finished)
+        self.assertEqual(provider.run(clock=lambda: seconds)["tracks"], 12)
+        self.assertEqual(len(provider.writes("playlistItems")), 12)
 
     def test_pagination_checks_complete_order_and_hidden_extras(self):
         provider = Provider(videos=VIDEOS[:104])

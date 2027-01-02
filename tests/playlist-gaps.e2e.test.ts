@@ -167,6 +167,7 @@ test("the newest job names the reason, and YouTube Music follows Spotify without
   for (const [status, stage, code, reason, visible] of [
     ["FAILED", "youtube_discovery", "youtube_discovery_empty", "tooFewSongs", "tooFewSongs"],
     ["FAILED", "youtube_apply", "youtube_provider_quota_exceeded", "providerLimit", true],
+    ["FAILED", "youtube_apply", "youtube_time_bound_reached", "waiting", undefined],
     ["BLOCKED", "youtube_apply", "youtube_owner_ambiguous", "identity", true],
     ["FAILED", "youtube_apply", "playlist_rpc_failed", "failed", true],
   ] as const) {

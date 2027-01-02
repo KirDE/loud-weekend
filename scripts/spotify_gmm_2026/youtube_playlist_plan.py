@@ -24,6 +24,8 @@ MAX_PLAN_TRACKS = MAX_ELIGIBLE_ARTISTS * 5
 URL = re.compile(r"https://(?:music|www)\.youtube\.com/playlist\?list=([A-Za-z0-9_-]{10,100})")
 # The last description line of a created playlist. Digits of the job ID can look like a year.
 CREATION_MARKER = re.compile(r"\n\[festival-radar:youtube:[A-Za-z0-9_-]+\]\Z")
+# The worker stops a run after ten minutes. The last change still needs its read-back before that.
+WRITE_SECONDS = 480
 
 
 class ReconciliationRequired(RuntimeError):
@@ -72,13 +74,17 @@ def failure_diagnostic(error):
 
 
 class Budget:
-    def __init__(self, limit=5000):
+    def __init__(self, limit, clock):
         if not isinstance(limit, int) or not 1 <= limit <= 5000:
             raise ValueError("Invalid YouTube quota bound")
         self.limit = limit
         self.used = 0
+        self.clock = clock
+        self.started = clock()
 
     def charge(self, method):
+        if method != "GET" and self.clock() - self.started >= WRITE_SECONDS:
+            raise NamedFailure("youtube_time_bound_reached")
         cost = 1 if method == "GET" else 50
         if self.used + cost > self.limit:
             raise QuotaBoundReached("youtube_quota_bound_reached")
@@ -226,7 +232,9 @@ def require_edition(snippet, festival_name, year):
         raise ReconciliationRequired("youtube_playlist_edition_mismatch")
 
 
-def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wait=time.sleep):
+def publish_plan(
+    plan, request, guard, state, progress, *, quota_limit=5000, wait=time.sleep, clock=time.monotonic
+):
     validate_plan(plan)
     year = plan.get("editionYear")
     if type(year) is not int or year < datetime.now(timezone.utc).year:
@@ -241,7 +249,7 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
         require_edition(snippet, festival_name, year)
 
     edition_metadata(plan)
-    budget = Budget(quota_limit)
+    budget = Budget(quota_limit, clock)
     desired = plan["videoIds"]
     verified = 0
 

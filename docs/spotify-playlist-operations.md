@@ -89,6 +89,7 @@ A run normally writes one line with its `status`:
     row `playlist-provider-quota:spotify:v1` then shows when it ends.
   - `youtube_discovery_checkpoint`: the same for the song search of YouTube Music. A large line-up needs several runs.
   - `spotify_plan_superseded`: a newer line-up publication already has its own plan.
+  - `youtube_time_bound_reached`: the changes of a large playlist need more than one run. A later run adds the rest.
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
   - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
