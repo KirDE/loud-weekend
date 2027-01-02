@@ -68,7 +68,7 @@ test("IPC bounds input/output and respects cancellation/timeout", async () => {
 });
 
 test("database playlist worker has no file-backed plan/report exchange", async () => {
-  const worker = await readFile("scripts/playlist-provider-worker.ts", "utf8");
+  const worker = await readFile("lib/catalog/playlist-provider-run.ts", "utf8");
   assert.doesNotMatch(
     worker,
     /node:fs|mkdtemp|writeFile|readFile|reportPath|planPath|WORK_DIRECTORY/,

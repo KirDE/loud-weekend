@@ -12,20 +12,14 @@ const maxEligibleArtists = 1_000;
 // Match the Python planner's full report of up to five songs per artist.
 const maxPlanTracks = maxEligibleArtists * 5;
 
-export async function readYoutubeCheckpoint(action: string, input: AsyncIterable<Buffer | string>) {
+export function readYoutubeCheckpoint(action: string, json: string): unknown {
   // Python json.dumps sends two ordered lists, up to 15 bytes per quoted ID including ", ".
   // Leave room for the playlist ID, position and the optional rejection envelope.
   const limit = ["insert", "confirm", "insert-rejected"].includes(action)
     ? 2 * maxPlanTracks * 15 + 1024
     : 32_000;
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of input) {
-    bytes += Buffer.byteLength(chunk);
-    if (bytes > limit) throw new Error("Invalid provider checkpoint");
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString()) as unknown;
+  if (Buffer.byteLength(json) > limit) throw new Error("Invalid provider checkpoint");
+  return JSON.parse(json);
 }
 
 export type YoutubePlan = {

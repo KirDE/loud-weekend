@@ -7,12 +7,12 @@ must be confirmed by exact read-back before another mutation is permitted.
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import lease_guard
 import requests
 
 API = "https://www.googleapis.com/youtube/v3/"
@@ -672,29 +672,9 @@ def run_plan(mode, value):
         except KeyError:
             raise NamedFailure("youtube_credentials_missing") from None
 
-        def state(action, payload=None):
-            args = [
-                os.environ["PLAYLIST_GUARD_NODE"],
-                "--experimental-strip-types",
-                os.environ["YOUTUBE_GUARD_SCRIPT"],
-                action,
-            ]
-            reply = subprocess.run(
-                args,
-                input=json.dumps(payload) if payload is not None else None,
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=20,
-            )
-            return json.loads(reply.stdout)
-
-        def guard():
-            state("read")
-
         def request(method, url, **kwargs):
             headers = youtube_data_api_headers(credentials, oauth)
-            guard()  # Refresh may have waited; fence again immediately pre-call.
+            lease_guard.ask()  # Refresh may have waited; fence again immediately pre-call.
             response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
             if response.status_code >= 400:
                 if response.status_code == 401 and method not in ("POST", "PUT"):
@@ -731,9 +711,9 @@ def run_plan(mode, value):
         result = publish_plan(
             value,
             request,
-            guard,
-            state,
-            lambda data: state("progress", data),
+            lease_guard.ask,
+            lease_guard.ask,
+            lambda data: lease_guard.ask("progress", data),
             quota_limit=int(os.environ.get("YOUTUBE_WORKER_QUOTA_UNITS", "5000")),
         )
     else:

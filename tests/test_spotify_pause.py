@@ -77,7 +77,7 @@ class SpotifyPauseTests(unittest.TestCase):
             patch.object(p, "SETLIST_API_KEY", "synthetic"),
             patch.object(p, "auth_headers", return_value={}),
             patch.object(apply, "auth_headers", return_value={}),
-            patch.object(apply.subprocess, "run"),
+            patch.object(apply.lease_guard, "ask"),
             patch.object(spotify_auth, "RUN_STARTED", time.monotonic() - self.elapsed, create=True),
             patch.object(requests, "request", side_effect=self.spotify),
             patch.object(requests, "get", side_effect=self.setlists),
@@ -85,7 +85,6 @@ class SpotifyPauseTests(unittest.TestCase):
             patch("builtins.print"),
             patch.dict(os.environ, {
                 "FESTIVAL_ARTISTS": "", "FESTIVAL_FAST_SORT": "",
-                "PLAYLIST_GUARD_NODE": "node", "PLAYLIST_GUARD_SCRIPT": "guard.ts",
             }),
             *extra,
         ]
