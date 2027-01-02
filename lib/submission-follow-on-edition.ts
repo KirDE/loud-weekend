@@ -49,7 +49,8 @@ export const normalizeEvidenceWords = (value: string) =>
 export const includesWords = (text: string, words: string) =>
   ` ${normalizeEvidenceWords(text)} `.includes(` ${normalizeEvidenceWords(words)} `);
 
-const AGENT_EVIDENCE_MS = 7 * 86_400_000;
+/** The review agent accepts only evidence of this age. */
+export const AGENT_EVIDENCE_MS = 7 * 86_400_000;
 
 export function readFollowOnDraft(
   audit: { action: string; detail: unknown; id: string; createdAt: Date }[],

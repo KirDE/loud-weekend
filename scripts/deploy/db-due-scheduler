@@ -82,7 +82,8 @@ if [[ "$action" == tick ]]; then
   record="$(cat "$audit")"
   pattern='^DB_DUE_TICK fetch_ok=([01]) idle=([01]) fetch_error=([01]) drain_ok=([01]) drain_er'\
 'ror=([01]) delivered=(0|[1-9][0-9]?|100)( stage=(capture_cleanup|claim|fetch|extraction|source_setup))?'\
-'( import_failed=([0-9]|10)( import_settled=[a-z_]{1,24}:([1-9]|10)(,[a-z_]{1,24}:([1-9]|10)){0,9})?)?$'
+'( import_failed=([0-9]|10)( request_failed=1)?'\
+'( import_settled=[a-z_]{1,24}:([1-9]|10)(,[a-z_]{1,24}:([1-9]|10)){0,9})?)?$'
   [[ "$record" =~ $pattern ]] || exit 6
   fetch_ok="${BASH_REMATCH[1]}"; idle="${BASH_REMATCH[2]}"; fetch_error="${BASH_REMATCH[3]}"
   drain_ok="${BASH_REMATCH[4]}"; drain_error="${BASH_REMATCH[5]}"; delivered="${BASH_REMATCH[6]}"

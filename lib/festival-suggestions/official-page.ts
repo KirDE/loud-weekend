@@ -52,18 +52,18 @@ function namesYear(body: string, year: number) {
     );
 }
 
-/** Look once at the official home page, if the site allows it. */
-export async function readUpcomingEdition(
+/** Read one page of the official site, if the site allows it. */
+export async function readOfficialPage(
+  pageUrl: string,
   officialUrl: string,
-  names: string[],
-  { request = requestPublic, now = new Date() } = {},
-): Promise<UpcomingEdition> {
+  request: typeof requestPublic = requestPublic,
+) {
   const ask = (maxBytes: number) => (url: string) => request(url, { maxBytes }).catch(() => null);
   // The review accepts evidence only from the address of the festival itself, not from a subdomain of it.
   const ofReview = (url: string) =>
     isOnOfficialSite(url, officialUrl, { withinOfficialPath: true });
   const ofSite = (url: string) => isOnOfficialSite(url, officialUrl, { reviewedSubdomain: true });
-  const page = await follow(officialUrl, ofReview, async (url) => {
+  const page = await follow(pageUrl, ofReview, async (url) => {
     const robotsUrl = new URL("/robots.txt", url).href;
     const file = await follow(robotsUrl, ofSite, ask(maxRobotsBytes));
     // A missing file allows everything. After an error of the server the rules are unknown.
@@ -71,13 +71,21 @@ export async function readUpcomingEdition(
     const refused = robotsParser(robotsUrl, file.body ?? "").isDisallowed(url, bot);
     return refused ? null : ask(maxPageBytes)(url);
   });
-  if (!page?.body || !/html/i.test(page.contentType ?? "")) return "unreadable";
-
-  const { body } = page;
+  if (!page?.body || !/html/i.test(page.contentType ?? "")) return null;
   const { origin, pathname, search } = new URL(page.url);
   // The evidence has no query, and without it the address can show another edition.
-  if (search) return "unreadable";
-  const url = origin + pathname;
+  return search ? null : { url: origin + pathname, body: page.body };
+}
+
+/** Look once at the official home page. */
+export async function readUpcomingEdition(
+  officialUrl: string,
+  names: string[],
+  { request = requestPublic, now = new Date() } = {},
+): Promise<UpcomingEdition> {
+  const page = await readOfficialPage(officialUrl, officialUrl, request);
+  if (!page) return "unreadable";
+  const { url, body } = page;
   const thisYear = now.getUTCFullYear();
   const today = now.toISOString().slice(0, 10);
   const namesFestival = (text: string) => names.some((name) => includesWords(text, name));
