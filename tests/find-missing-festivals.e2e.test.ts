@@ -322,7 +322,14 @@ test("a run reads no new page after an hour", async (t) => {
 });
 
 test("a run that has lost its lease stores nothing more", async () => {
-  const festivals = [festival("first"), festival("second")];
+  const festivals = [
+    festival("silent", visitors(20_000)),
+    festival("first", visitors(15_000)),
+    festival("second"),
+  ];
+  const pages = { silent: page("Thanks for 2030") };
+  await search([]);
+  const { payload } = (await storedState())!;
   let next: Awaited<ReturnType<typeof claimOperationalState>> | undefined;
   const onRead = async (label: string) => {
     if (label !== "second") return;
@@ -330,12 +337,17 @@ test("a run that has lost its lease stores nothing more", async () => {
     next = await claimOperationalState(db, key);
   };
   try {
-    await assert.rejects(search(festivals, { onRead }), /Operational state lease lost/);
+    await assert.rejects(search(festivals, { pages, onRead }), /Operational state lease lost/);
     assert.deepEqual(
       (await suggested()).map(({ name }) => name),
       [nameOf("first")],
     );
-    assert.equal((await storedState())?.leaseOwner, next?.owner);
+    const state = await storedState();
+    assert.equal(state?.leaseOwner, next?.owner);
+    // The page that was already read keeps its check next to the numbers of the last finished run.
+    const checkedAt = new Date(start).toISOString();
+    const checks = { [site("silent")]: { checkedAt, outcome: "silent" } };
+    assert.deepEqual(state?.payload, { ...(payload as object), checks });
   } finally {
     await next?.release();
   }
