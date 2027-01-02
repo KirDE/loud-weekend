@@ -13,7 +13,7 @@ export async function sourceCheckedAt(db: PrismaClient, editionId: string) {
 
 /** Why the only source of an edition without dates or acts supplies none. */
 export async function missingFactReason(db: PrismaClient, editionId: string) {
-  const edition = (await missingFactDiagnostics(db)).find(({ id }) => id === editionId);
+  const edition = (await missingFactDiagnostics(databaseOf(db))).find(({ id }) => id === editionId);
   if (edition?.sources.length !== 1) throw new Error("Expected one listed source");
   return edition.sources[0].reason;
 }

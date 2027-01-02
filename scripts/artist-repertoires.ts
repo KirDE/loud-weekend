@@ -1,5 +1,4 @@
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import {
   backfillSpotifyRepertoires,
   countArtistRepertoires,
@@ -13,5 +12,5 @@ try {
   const playlists = args[0] ? await backfillSpotifyRepertoires(database) : undefined;
   console.log(JSON.stringify({ playlists, repertoires: await countArtistRepertoires(database) }));
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

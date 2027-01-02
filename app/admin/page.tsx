@@ -11,7 +11,6 @@ import { adminSnapshot } from "@/lib/admin-store";
 import { readPlaylistGaps } from "@/lib/catalog/playlist-gaps";
 import { getCatalog } from "@/lib/catalog/repository";
 import { database } from "@/lib/database";
-import { db } from "@/lib/db";
 import { lineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
 import { missingActDiagnostics } from "@/lib/ingestion/missing-acts";
 import { missingFactDiagnostics } from "@/lib/ingestion/missing-facts";
@@ -33,12 +32,12 @@ export default async function AdminPage({
     adminSnapshot(queueQuery),
     getCatalog(),
     listTicketOfferReviewEditions(database),
-    lineupPageDiagnostics(db),
+    lineupPageDiagnostics(database),
   ]);
   const { festivals, editions, artists } = catalog;
   const playlistGaps = await readPlaylistGaps(database, catalog);
-  const missingFacts = await missingFactDiagnostics(db);
-  const missingActs = await missingActDiagnostics(db);
+  const missingFacts = await missingFactDiagnostics(database);
+  const missingActs = await missingActDiagnostics(database);
   const festivalSearch = await readLastFestivalSearch(database);
   const targets = await database.orm.public.FestivalEdition.where({ recordState: "CURRENT" })
     .where((edition) => edition.lifecycleProposals.some())

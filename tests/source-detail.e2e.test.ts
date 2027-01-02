@@ -53,7 +53,7 @@ async function fixture(t: TestContext) {
   };
   /** The page must never show what the importer read, the stored program or an account. */
   const detail = async () => {
-    const found = await readSourceDetail(db, sourceId);
+    const found = await readSourceDetail(databaseOf(db), sourceId);
     assert(found);
     const text = JSON.stringify(found);
     const { email } = await db.user.findUniqueOrThrow({ where: { id: actorId } });
@@ -107,7 +107,7 @@ test("a check names the document that failed, and a later deferral keeps this ca
   });
   const paused = await detail();
   assert.deepEqual([paused.state, paused.action], ["paused", "wait"]);
-  const listed = (await listSourceHealth(db)).find(({ id }) => id === sourceId);
+  const listed = (await listSourceHealth(databaseOf(db))).find(({ id }) => id === sourceId);
   assert.equal(listed?.state, "paused");
 });
 
@@ -268,8 +268,8 @@ test("the list tells the sources of one festival apart and includes one without 
       [id, 2027, url, "notChecked", null],
     ],
   );
-  assert.equal((await readSourceDetail(db, sourceId))?.action, "accessRefused");
-  const unchecked = await readSourceDetail(db, id);
+  assert.equal((await readSourceDetail(databaseOf(db), sourceId))?.action, "accessRefused");
+  const unchecked = await readSourceDetail(databaseOf(db), id);
   assert.deepEqual([unchecked?.action, unchecked?.recipe], ["noRecipe", null]);
-  assert.equal(await readSourceDetail(db, "unknown"), null);
+  assert.equal(await readSourceDetail(databaseOf(db), "unknown"), null);
 });

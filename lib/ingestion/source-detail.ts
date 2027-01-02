@@ -1,6 +1,7 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { param } from "@prisma/orm-postgres/runtime";
 import { z } from "zod";
-import { claimableSource } from "./due-health.ts";
+import { readSnapshot, timestamp, type Database, type DatabaseReader } from "../database.ts";
+import { isClaimable } from "./due-health.ts";
 import { claimRefusedAction } from "./lease.ts";
 import { archiveFailureAction } from "./recipes/archive-watch-attempts.ts";
 import { loadStoredRecipeDraft, RecipeNotApplicableError } from "./recipes/drafts.ts";
@@ -12,14 +13,13 @@ import type { RecipeBinding } from "./recipes/schema.ts";
 import { readRecipeSourceAuthority, recipeSourceAuthorityKey } from "./recipes/source-authority.ts";
 import { outcomeOf } from "./source-metrics.ts";
 import { nextSourceAction, sourceState } from "./source-state.ts";
-import { within } from "../transaction-bridge.ts";
 
 /** The page lists this many checks and selections. */
 const LISTED = 20;
 
 /** The enabled sources whose last check was put off by the website or by full storage for page copies. */
-async function readPaused(db: Prisma.TransactionClient, now: Date, sourceId?: string) {
-  const rows = await db.$queryRaw<{ id: string }[]>`
+async function readPaused(reader: DatabaseReader, now: Date, sourceId?: string) {
+  const deferred = reader.raw.sql`
     SELECT source.id FROM "FestivalSource" source
     CROSS JOIN LATERAL (
       SELECT pin.id FROM "RecipeAttemptPin" pin
@@ -28,35 +28,36 @@ async function readPaused(db: Prisma.TransactionClient, now: Date, sourceId?: st
       LIMIT 1
     ) latest
     JOIN "RecipeAttemptCost" cost ON cost."attemptPinId" = latest.id
-    WHERE source.enabled ${sourceId ? Prisma.sql`AND source.id = ${sourceId}` : Prisma.empty}
-      AND source."nextRunAt" > (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+    WHERE source.enabled AND source.id = coalesce(${param(sourceId ?? null, { codecId: "pg/text@1" })}, source.id)
+      AND source."nextRunAt" > ${timestamp(reader, now)}
       AND cost.outcome = 'deferred' AND cost.reason IN ('originPaused', 'captureQuota')
   `;
+  const rows = await reader.query(deferred.returnsRow({ id: "pg/text@1" }).build());
   return new Set(rows.map(({ id }) => id));
 }
 
 /** The enabled sources with their state, for the list in Parser diagnostics. */
-export async function listSourceHealth(db: PrismaClient) {
+export async function listSourceHealth(database: Database) {
+  const { FestivalSource } = database.orm.public;
   const [sources, claimable, paused] = await Promise.all([
-    db.festivalSource.findMany({
-      where: { enabled: true },
-      select: {
-        id: true,
-        festivalSlug: true,
-        editionYear: true,
-        url: true,
-        consecutiveFailures: true,
-        failureStartedAt: true,
-        deprecatedAt: true,
-        lastError: true,
-        lastAttemptAt: true,
-        nextRunAt: true,
-      },
-      orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
-      take: 1000,
-    }),
-    db.festivalSource.findMany({ where: claimableSource, select: { id: true } }),
-    readPaused(db, new Date()),
+    FestivalSource.where({ enabled: true })
+      .orderBy([(source) => source.festivalSlug.asc(), (source) => source.url.asc()])
+      .select(
+        "id",
+        "festivalSlug",
+        "editionYear",
+        "url",
+        "consecutiveFailures",
+        "failureStartedAt",
+        "deprecatedAt",
+        "lastError",
+        "lastAttemptAt",
+        "nextRunAt",
+      )
+      .limit(1000)
+      .all(),
+    FestivalSource.where(isClaimable).select("id").all(),
+    readPaused(database, new Date()),
   ]);
   const checked = new Set(claimable.map(({ id }) => id));
   return sources.map((source) => ({
@@ -106,47 +107,24 @@ function documentRoles({ binding }: StoredPair) {
   return [entry, ...routes.slice(1).map((r) => ({ role: r.stepId, address: local(r.url) }))];
 }
 
-const sourceSelect = {
-  id: true,
-  festivalId: true,
-  festivalSlug: true,
-  editionId: true,
-  editionYear: true,
-  url: true,
-  parserKey: true,
-  strategies: true,
-  fetchUrl: true,
-  followLinkPattern: true,
-  requestHeaders: true,
-  enabled: true,
-  consecutiveFailures: true,
-  failureStartedAt: true,
-  deprecatedAt: true,
-  lastError: true,
-  lastAttemptAt: true,
-  lastSuccessAt: true,
-  nextRunAt: true,
-  leaseExpiresAt: true,
-  leaseRecipeAttemptId: true,
-  festival: { select: { name: true } },
-  edition: { select: { recordState: true } },
-  recipeActivation: { select: { revision: true, generation: true } },
-} satisfies Prisma.FestivalSourceSelect;
-type Source = Prisma.FestivalSourceGetPayload<{ select: typeof sourceSelect }>;
+const readSource = ({ orm }: DatabaseReader, id: string) =>
+  orm.public.FestivalSource.where({ id })
+    .include("festival", (festival) => festival.select("name"))
+    .include("edition", (edition) => edition.select("recordState"))
+    .include("recipeActivation", (selection) => selection.select("revision", "generation"))
+    .first();
+type Source = NonNullable<Awaited<ReturnType<typeof readSource>>>;
 
 /** The selected pair without its program source. `stored` is null if the pair no longer validates. */
-async function readSelectedRecipe(tx: Prisma.TransactionClient, source: Source) {
+async function readSelectedRecipe(tx: DatabaseReader, source: Source) {
   const { revision, generation } = source.recipeActivation ?? {};
   if (revision == null || generation === undefined) return null;
   try {
-    const pair = await loadStoredRecipeDraft(await within(tx), { sourceId: source.id, revision });
+    const pair = await loadStoredRecipeDraft(tx, { sourceId: source.id, revision });
     const { binding, recipe } = pair;
     const authority =
       source.editionId &&
-      (await readRecipeSourceAuthority(
-        await within(tx),
-        recipeSourceAuthorityKey(source, revision, pair),
-      ));
+      (await readRecipeSourceAuthority(tx, recipeSourceAuthorityKey(source, revision, pair)));
     return {
       revision,
       generation,
@@ -167,6 +145,8 @@ async function readSelectedRecipe(tx: Prisma.TransactionClient, source: Source) 
   }
 }
 
+const orNull = <Codec extends string>(codecId: Codec) => ({ codecId, nullable: true }) as const;
+
 type SelectionRow = {
   id: string;
   at: Date;
@@ -176,16 +156,28 @@ type SelectionRow = {
   reason: string | null;
 };
 /** The approval evidence and the actor stay in the audit. */
-const readSelections = (tx: Prisma.TransactionClient, sourceId: string) => tx.$queryRaw<
-  SelectionRow[]
->`
-  SELECT id, "createdAt" AS at, "beforeValue"->'revision' AS before, "afterValue"->'revision' AS after,
-    "afterValue"->'generation' AS generation, metadata->>'reason' AS reason
+async function readSelections(tx: DatabaseReader, sourceId: string): Promise<SelectionRow[]> {
+  const selections = tx.raw.sql`
+  SELECT id, "createdAt" AS at, ("beforeValue"->>'revision')::int AS before,
+    ("afterValue"->>'revision')::int AS after, ("afterValue"->>'generation')::int AS generation,
+    metadata->>'reason' AS reason
   FROM "AdminAuditEntry"
   WHERE "resourceKind" IS NULL AND "resourceKey" = ${sourceId} AND action = ${recipeSelectionAction}
   ORDER BY "createdAt" DESC, id DESC
   LIMIT ${LISTED}
-`;
+  `;
+  const plan = selections
+    .returnsRow({
+      id: "pg/text@1",
+      at: "pg/timestamp-date@1",
+      before: orNull("pg/int4@1"),
+      after: orNull("pg/int4@1"),
+      generation: "pg/int4@1",
+      reason: orNull("pg/text@1"),
+    })
+    .build();
+  return tx.query(plan);
+}
 
 const step = z.object({
   stepId: z.string().optional(),
@@ -217,7 +209,8 @@ type RunRow = {
   candidateId: string | null;
 };
 /** The failures of optional documents are only in the manifest. Nothing else of it leaves the database. */
-const readRuns = (tx: Prisma.TransactionClient, sourceId: string) => tx.$queryRaw<RunRow[]>`
+async function readRuns(tx: DatabaseReader, sourceId: string): Promise<RunRow[]> {
+  const runs = tx.raw.sql`
   SELECT pin.id, pin.revision, pin."claimedAt" AS at, cost.outcome, cost.reason,
     attempt.status::text, attempt.error IS NOT NULL AS partial,
     capture.id AS "captureId", capture."expiresAt",
@@ -230,29 +223,46 @@ const readRuns = (tx: Prisma.TransactionClient, sourceId: string) => tx.$queryRa
   WHERE pin."sourceId" = ${sourceId}
   ORDER BY pin."claimedAt" DESC, pin.id DESC
   LIMIT ${LISTED}
-`;
+  `;
+  const plan = runs
+    .returnsRow({
+      id: "pg/text@1",
+      revision: "pg/int4@1",
+      at: "pg/timestamp-date@1",
+      outcome: orNull("pg/text@1"),
+      reason: orNull("pg/text@1"),
+      status: orNull("pg/text@1"),
+      partial: "pg/bool@1",
+      captureId: orNull("pg/text@1"),
+      expiresAt: orNull("pg/timestamp-date@1"),
+      failures: orNull("pg/jsonb@1"),
+      candidateId: orNull("pg/text@1"),
+    })
+    .build();
+  return tx.query(plan);
+}
 
-async function readCauses(tx: Prisma.TransactionClient, sourceId: string, since?: Date) {
-  const query = {
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: LISTED,
-    select: { id: true, action: true, createdAt: true, metadata: true },
-  } satisfies Prisma.AdminAuditEntryFindManyArgs;
-  const action = { in: [collectionFailureAction, nativeProgramFailureAction, claimRefusedAction] };
-  const entries = await tx.adminAuditEntry.findMany({
-    ...query,
-    where: { resourceKind: null, resourceKey: sourceId, action },
-  });
+async function readCauses(tx: DatabaseReader, sourceId: string, since?: Date) {
+  const newest = tx.orm.public.AdminAuditEntry.orderBy([
+    (entry) => entry.createdAt.desc(),
+    (entry) => entry.id.desc(),
+  ])
+    .select("id", "action", "createdAt", "metadata")
+    .limit(LISTED);
+  const actions = [collectionFailureAction, nativeProgramFailureAction, claimRefusedAction];
+  const entries = await newest
+    .where({ resourceKind: null, resourceKey: sourceId })
+    .where((entry) => entry.action.in(actions))
+    .all();
   // The archive entry names its source only in the metadata, so the listed checks bound the search.
   const archive = since
-    ? await tx.adminAuditEntry.findMany({
-        ...query,
-        where: {
-          action: archiveFailureAction,
-          createdAt: { gte: since },
-          metadata: { path: ["sourceId"], equals: sourceId },
-        },
-      })
+    ? await newest
+        .where({ action: archiveFailureAction })
+        .where((entry) => entry.createdAt.gte(since))
+        .where(({ metadata }) =>
+          tx.raw.sql`${metadata}->>'sourceId' = ${sourceId}`.returns("pg/bool@1"),
+        )
+        .all()
     : [];
   return [...entries, ...archive].flatMap(({ metadata, ...entry }) => {
     const parsed = cause.safeParse(metadata);
@@ -276,7 +286,7 @@ function failingSteps(found: Cause | undefined, stored: unknown, reason?: string
 }
 
 /** Claims of the importer and refused claims, newest first. */
-async function readChecks(tx: Prisma.TransactionClient, sourceId: string, runningId?: string) {
+async function readChecks(tx: DatabaseReader, sourceId: string, runningId?: string) {
   const runs = await readRuns(tx, sourceId);
   const causes = await readCauses(tx, sourceId, runs.at(-1)?.at);
   const byRun = new Map(causes.map((entry) => [entry.attemptPinId, entry]));
@@ -313,14 +323,17 @@ async function readChecks(tx: Prisma.TransactionClient, sourceId: string, runnin
 }
 
 /** One consistent, read-only view of a source for the admin console. Null if no source has this ID. */
-export function readSourceDetail(db: PrismaClient, id: string, now = new Date()) {
-  return db.$transaction(
+export function readSourceDetail(database: Database, id: string, now = new Date()) {
+  return readSnapshot(
+    database,
     async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
-      const source = await tx.festivalSource.findUnique({ where: { id }, select: sourceSelect });
+      await tx.execute(tx.raw.sql`SET LOCAL statement_timeout = '5s'`.affectedCount().build());
+      const source = await readSource(tx, id);
       if (!source) return null;
-      const claimable = await tx.festivalSource.count({ where: { id, ...claimableSource } });
+      const claimable = await tx.orm.public.FestivalSource.where({ id })
+        .where(isClaimable)
+        .select("id")
+        .first();
       const running = source.leaseExpiresAt && source.leaseExpiresAt > now;
       const runningId = (running && source.leaseRecipeAttemptId) || undefined;
       const checks = await readChecks(tx, id, runningId);
@@ -328,7 +341,7 @@ export function readSourceDetail(db: PrismaClient, id: string, now = new Date())
       const recipe = await readSelectedRecipe(tx, source);
 
       const paused = (await readPaused(tx, now, id)).size > 0;
-      const state = sourceState({ ...source, claimable: claimable > 0, paused });
+      const state = sourceState({ ...source, claimable: claimable !== null, paused });
       const selection = recipe && selections.find((s) => s.generation === recipe.generation);
       const failed = checks.find(({ outcome, steps }) => outcome !== "deferred" && steps.length);
       const { lastError, lastAttemptAt, deprecatedAt, fetchUrl } = source;
@@ -358,7 +371,7 @@ export function readSourceDetail(db: PrismaClient, id: string, now = new Date())
         checks,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 },
+    30_000,
   );
 }
 export type SourceDetail = NonNullable<Awaited<ReturnType<typeof readSourceDetail>>>;

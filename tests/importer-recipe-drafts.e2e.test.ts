@@ -1734,7 +1734,7 @@ test("revision rollback preserves a committed notification and its original retr
   const deliveries = () =>
     db.notificationDelivery.findMany({ where: { event: { dedupeKey }, userId: user.id } });
   await assert.rejects(
-    drainIngestionNotificationOutbox(db, {
+    drainIngestionNotificationOutbox(databaseOf(db), {
       afterRecord: async () => {
         throw new Error("fixture drain lost its commit");
       },
@@ -1745,7 +1745,7 @@ test("revision rollback preserves a committed notification and its original retr
   assert.deepEqual(await deliveries(), []);
   assert.deepEqual(await getOutbox(), pending);
 
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   const recorded = await event();
   assert(recorded);
   assert.equal(recorded.dedupeKey, pending.dedupeKey);
@@ -1762,7 +1762,7 @@ test("revision rollback preserves a committed notification and its original retr
   });
   await deselect(3);
   assert.equal(await active(), null);
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   assert.deepEqual(await event(), recorded);
   assert.deepEqual(await deliveries(), [sent]);
   assert.deepEqual(await getOutbox(), acknowledged);

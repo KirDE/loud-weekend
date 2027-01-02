@@ -1,12 +1,8 @@
 import { pruneAnalytics } from "../lib/analytics-retention.ts";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { closeDatabase, database } from "../lib/database.ts";
 
-const db = createPrismaClient();
 try {
-  console.log(
-    JSON.stringify(await pruneAnalytics(databaseOf(db), process.env.ANALYTICS_RETENTION_DAYS)),
-  );
+  console.log(JSON.stringify(await pruneAnalytics(database, process.env.ANALYTICS_RETENTION_DAYS)));
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

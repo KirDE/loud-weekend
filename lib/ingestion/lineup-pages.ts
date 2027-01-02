@@ -1,26 +1,26 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import type { RecipeBinding } from "./recipes/schema.ts";
 
-const selectedRecipeStates = (page: NonNullable<RecipeBinding["lineupPage"]>) =>
-  ({
-    enabled: true,
-    recipeActivation: {
-      is: { draft: { is: { binding: { path: ["lineupPage"], equals: page } } } },
-    },
-  }) satisfies Prisma.FestivalSourceWhereInput;
-
 /** What the selected recipes state about their line-up pages. No statement counts as unknown. */
-export async function lineupPageDiagnostics(db: PrismaClient) {
+export async function lineupPageDiagnostics({ orm, raw }: Database) {
+  const enabled = orm.public.FestivalSource.where({ enabled: true });
+  const stating = (page: NonNullable<RecipeBinding["lineupPage"]>) =>
+    enabled.where((source) =>
+      source.recipeActivation.some((selection) =>
+        selection.draft.some(({ binding }) =>
+          raw.sql`${binding}->>'lineupPage' = ${page}`.returns("pg/bool@1"),
+        ),
+      ),
+    );
   const [sources, full, excerpts] = await Promise.all([
-    db.festivalSource.count({ where: { enabled: true } }),
-    db.festivalSource.count({ where: selectedRecipeStates("full") }),
-    db.festivalSource.findMany({
-      where: selectedRecipeStates("excerpt"),
-      select: { id: true, festivalSlug: true, editionYear: true, url: true },
-      orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
-    }),
+    enabled.aggregate((rows) => ({ count: rows.count() })),
+    stating("full").aggregate((rows) => ({ count: rows.count() })),
+    stating("excerpt")
+      .orderBy([(source) => source.festivalSlug.asc(), (source) => source.url.asc()])
+      .select("id", "festivalSlug", "editionYear", "url")
+      .all(),
   ]);
-  return { full, unknown: sources - full - excerpts.length, excerpts };
+  return { full: full.count, unknown: sources.count - full.count - excerpts.length, excerpts };
 }
 
 export type LineupPageDiagnostics = Awaited<ReturnType<typeof lineupPageDiagnostics>>;

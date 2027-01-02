@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { database } from "../lib/database.ts";
+import { databaseOf, database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { within } from "../lib/transaction-bridge.ts";
 import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
@@ -509,7 +509,7 @@ test("publication cutoffs use insertion time, not an older publication transacti
   });
   const { drainIngestionNotificationOutbox } =
     await import("../lib/ingestion/notification-outbox.ts");
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   const event = await db.notificationEvent.findUniqueOrThrow({
     where: { dedupeKey: payload.dedupeKey },
   });

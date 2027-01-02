@@ -1,5 +1,4 @@
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { addArtistAliases } from "../lib/catalog/artist-alias-repository.ts";
 const args = process.argv.slice(2);
 const one = (key) => args.find((arg) => arg.startsWith(`--${key}=`))?.slice(key.length + 3);
@@ -22,5 +21,5 @@ try {
     ),
   );
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

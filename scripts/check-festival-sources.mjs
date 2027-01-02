@@ -1,13 +1,12 @@
-import { db } from "../lib/db.ts";
 import { listConfiguredSources } from "../lib/sources/repository.ts";
-import { databaseOf } from "../lib/database.ts";
+import { database, closeDatabase } from "../lib/database.ts";
 
 // No repository fallback: an unavailable or unconfigured database is a failed
 // monitor, not a reason to check obsolete file URLs.
 if (!process.env.DATABASE_URL) throw new Error("Database-backed source monitor unavailable");
 let sources;
 try {
-  sources = await listConfiguredSources(databaseOf(db));
+  sources = await listConfiguredSources(database);
 } catch {
   throw new Error("Configured source load failed");
 }
@@ -65,4 +64,4 @@ console.log(
   }),
 );
 if (reviewRequired || setlist === "review-required") process.exitCode = 1;
-await db.$disconnect();
+await closeDatabase();

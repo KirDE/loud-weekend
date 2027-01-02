@@ -1,5 +1,4 @@
 import { repairResponseJson } from "@/lib/ingestion/program-repair-wire";
-import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
 import { logAdminFailure } from "@/lib/admin-responses";
@@ -624,9 +623,7 @@ export async function POST(request: Request) {
       error instanceof RecipeNotApplicableError ||
       error instanceof RecipeSelectionConflictError ||
       isPrismaSerializationConflict(error) ||
-      isDuplicate(error) ||
-      (error instanceof Prisma.PrismaClientKnownRequestError &&
-        ["P2002", "P2025"].includes(error.code))
+      isDuplicate(error)
     ) {
       return reply(
         { error: "Recipe state does not match this request.", detail: refusalDetail(error) },

@@ -112,15 +112,14 @@ export async function runSpotifyStats({
 }
 
 async function main() {
-  let db, lease;
+  const { closeDatabase, database } = await import("../lib/database.ts");
+  let lease;
   try {
-    ({ db } = await import("../lib/db.ts"));
-    const { database } = await import("../lib/database.ts");
     lease = await claimOperationalState(database, "artist-enrichment");
     console.log(JSON.stringify(await runSpotifyStats({ database, lease })));
   } finally {
     await lease?.release();
-    await db?.$disconnect();
+    await closeDatabase();
   }
 }
 

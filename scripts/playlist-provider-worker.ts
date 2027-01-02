@@ -1,5 +1,4 @@
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { playlistFailure, type PlaylistStage } from "../lib/catalog/playlist-failure.ts";
 import { acquireProviderProcessLock } from "../lib/catalog/playlist-process-lock.ts";
 import { runPlaylistProvider } from "../lib/catalog/playlist-provider-run.ts";
@@ -21,5 +20,5 @@ try {
   process.exitCode = 1;
 } finally {
   await release?.();
-  await db.$disconnect();
+  await closeDatabase();
 }

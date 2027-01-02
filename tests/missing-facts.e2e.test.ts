@@ -10,6 +10,7 @@ import { missingFactDiagnostics } from "../lib/ingestion/missing-facts.ts";
 import { recipeSelectionAction } from "../lib/ingestion/recipes/program-selection.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -234,7 +235,7 @@ test("the diagnostics name what is stored about each current edition without dat
   });
   for (const [name, fixture] of Object.entries(editions)) await addEdition(name, fixture);
 
-  const all = await missingFactDiagnostics(db);
+  const all = await missingFactDiagnostics(databaseOf(db));
   const listed = all.filter(({ slug }) => slug.startsWith(prefix));
   const expected = Object.entries(editions).filter(([, { reason }]) => reason);
   assert.deepEqual(

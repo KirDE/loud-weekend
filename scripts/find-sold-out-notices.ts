@@ -1,9 +1,8 @@
 import { pathToFileURL } from "node:url";
-import type { PrismaClient } from "@prisma/client";
 import { load } from "cheerio";
+import { closeDatabase, database } from "../lib/database.ts";
 import { decodeRecipeCapturePayload } from "../lib/ingestion/recipes/capture-store.ts";
 import { readSealedRecipeManifest } from "../lib/ingestion/recipes/sealed-replay.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
 
 /** "Sold out" and its relatives without accents, in the languages of the official pages. */
 const soldOut = new RegExp(
@@ -41,20 +40,23 @@ export function soldOutSentences(html: string) {
 }
 
 /** Sentences against the tickets that the catalogue shows on sale, from the last stored pages. Changes nothing. */
-export async function findSoldOutNotices(db: PrismaClient) {
-  const sources = await db.festivalSource.findMany({
-    where: { enabled: true, edition: { ticketStatus: { in: ["AVAILABLE", "LOW"] } } },
-    select: { id: true, festivalSlug: true, editionYear: true },
-    orderBy: { festivalSlug: "asc" },
-  });
+export async function findSoldOutNotices() {
+  const { FestivalSource, ImporterRecipeCaptureRun } = database.orm.public;
+  const sources = await FestivalSource.where({ enabled: true })
+    .where((source) =>
+      source.edition.some((edition) => edition.ticketStatus.in(["AVAILABLE", "LOW"])),
+    )
+    .orderBy((source) => source.festivalSlug.asc())
+    .select("id", "festivalSlug", "editionYear")
+    .all();
   const notices = [];
   const withoutPages = [];
   for (const { id, festivalSlug, editionYear } of sources) {
-    const run = await db.importerRecipeCaptureRun.findFirst({
-      where: { sourceId: id, bodies: { some: {} } },
-      orderBy: { recordedAt: "desc" },
-      include: { bodies: true },
-    });
+    const run = await ImporterRecipeCaptureRun.where({ sourceId: id })
+      .where((capture) => capture.bodies.some())
+      .orderBy((capture) => capture.recordedAt.desc())
+      .include("bodies")
+      .first();
     const manifest = run && readSealedRecipeManifest(run.manifest, run.manifestSha256);
     const payload = manifest && decodeRecipeCapturePayload(manifest, run.bodies);
     if (!payload) withoutPages.push(festivalSlug);
@@ -66,10 +68,9 @@ export async function findSoldOutNotices(db: PrismaClient) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const db = createPrismaClient();
   try {
-    console.log(JSON.stringify(await findSoldOutNotices(db), null, 2));
+    console.log(JSON.stringify(await findSoldOutNotices(), null, 2));
   } finally {
-    await db.$disconnect();
+    await closeDatabase();
   }
 }

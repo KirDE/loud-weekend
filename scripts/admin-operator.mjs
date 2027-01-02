@@ -1,7 +1,6 @@
 import { request as requestLoopback } from "undici";
 import { fstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   isOperatorIdentity,
   OPERATOR_COOKIE,
@@ -66,33 +65,34 @@ function command([method, target, ...extra]) {
 }
 
 function audit(tx, action, actorId, detail) {
-  return tx.adminAuditEntry.create({
-    data: { actorId, actorLabel: OPERATOR_ID, action: `admin.operator.${action}`, detail },
+  return tx.orm.public.AdminAuditEntry.create({
+    actorId,
+    actorLabel: OPERATOR_ID,
+    action: `admin.operator.${action}`,
+    detail,
   });
 }
 
-async function locked(db, operation) {
-  return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${OPERATOR_ID}))`;
-    const user = await tx.user.findUnique({ where: { id: OPERATOR_ID } });
+async function locked({ database, lockInTransaction }, operation) {
+  return database.transaction(async (tx) => {
+    await lockInTransaction(tx, OPERATOR_ID);
+    const user = await tx.orm.public.User.where({ id: OPERATOR_ID }).first();
     if (user && !isOperatorIdentity(user)) throw new Error("Operator identity conflict.");
     return operation(tx, user);
   });
 }
 
-async function setOperatorEnabled(db, enabled) {
-  return locked(db, async (tx, user) => {
+async function setOperatorEnabled(connection, enabled) {
+  return locked(connection, async (tx, user) => {
+    const { Session, User } = tx.orm.public;
     if (!user && !enabled) return;
     if (user?.role === "ADMIN" && enabled) return;
     if (user && !["ADMIN", "USER"].includes(user.role)) throw new Error("Operator role conflict.");
     if (!user) {
-      await tx.user.create({ data: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" } });
+      await User.create({ id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" });
     } else {
-      await tx.user.update({
-        where: { id: OPERATOR_ID },
-        data: { role: enabled ? "ADMIN" : "USER" },
-      });
-      await tx.session.deleteMany({ where: { userId: OPERATOR_ID } });
+      await User.where({ id: OPERATOR_ID }).updateFirst({ role: enabled ? "ADMIN" : "USER" });
+      await Session.where({ userId: OPERATOR_ID }).deleteAndCount();
     }
     if (enabled || user?.role === "ADMIN")
       await audit(tx, enabled ? "enabled" : "disabled", OPERATOR_ID, { enabled });
@@ -116,12 +116,11 @@ async function runningRelease() {
   return { loopback, deployment };
 }
 
-async function shadowProgram(db) {
+async function shadowProgram(connection) {
   if (process.stdout.isTTY || fstatSync(1).isFile())
     throw new Error("A private output pipe is required.");
   const { inspectProgramShadow, programShadowInput } =
     await import("../lib/ingestion/recipes/shadow.ts");
-  const { databaseOf } = await import("../lib/database.ts");
   const bytes = await readBytes(process.stdin, 4096);
   const { release, ...input } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   const pins = programShadowInput.parse(input);
@@ -134,18 +133,18 @@ async function shadowProgram(db) {
     revision: pins.revision,
     deployment,
   };
-  await locked(db, async (tx, user) => {
+  await locked(connection, async (tx, user) => {
     if (user?.role !== "ADMIN") throw new Error("The automation administrator is disabled.");
     await audit(tx, "dispatched", user.id, detail);
   });
   let result;
   let enabled;
   try {
-    const shadow = await inspectProgramShadow(databaseOf(db), OPERATOR_ID, pins);
+    const shadow = await inspectProgramShadow(connection.database, OPERATOR_ID, pins);
     if ((await runningRelease()).deployment !== deployment) throw new Error("The release changed.");
     result = shadow;
   } finally {
-    enabled = await locked(db, async (tx, user) => {
+    enabled = await locked(connection, async (tx, user) => {
       const status = user?.role === "ADMIN" ? (result?.status ?? "failed") : "revoked";
       await audit(tx, "finished", OPERATOR_ID, { ...detail, status });
       return user?.role === "ADMIN";
@@ -156,7 +155,7 @@ async function shadowProgram(db) {
   if (result.status !== "captured") process.exitCode = 3;
 }
 
-async function sendAdminRequest(db, { method, pathname, query }) {
+async function sendAdminRequest(connection, { method, pathname, query }) {
   const origin = new URL(process.env.APP_URL).origin;
   if (!/^https?:\/\//.test(origin)) throw new Error("Invalid application origin.");
   const recipe = method === "POST" && pathname === "/api/admin/importer-recipes/";
@@ -177,18 +176,19 @@ async function sendAdminRequest(db, { method, pathname, query }) {
       : 32 * 1024 * 1024;
   const { loopback } = await runningRelease();
   const token = newSessionToken();
-  const { id } = await locked(db, async (tx, user) => {
+  const { id } = await locked(connection, async (tx, user) => {
     if (user?.role !== "ADMIN") throw new Error("The automation administrator is disabled.");
     const now = new Date();
-    await tx.session.deleteMany({ where: { userId: OPERATOR_ID, expiresAt: { lte: now } } });
+    const { Session } = tx.orm.public;
+    await Session.where({ userId: OPERATOR_ID })
+      .where((session) => session.expiresAt.lte(now))
+      .deleteAndCount();
     await audit(tx, "dispatched", user.id, { method, pathname });
-    return tx.session.create({
-      data: {
-        userId: user.id,
-        tokenHash: operatorTokenHash(token),
-        createdAt: now,
-        expiresAt: new Date(now.getTime() + OPERATOR_SESSION_MS),
-      },
+    return Session.select("id").create({
+      userId: user.id,
+      tokenHash: operatorTokenHash(token),
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + OPERATOR_SESSION_MS),
     });
   });
   let status = null;
@@ -212,14 +212,14 @@ async function sendAdminRequest(db, { method, pathname, query }) {
       : "";
     return { status, output };
   } finally {
-    await db.$transaction(async (tx) => {
-      await tx.session.deleteMany({ where: { id, userId: OPERATOR_ID } });
+    await connection.database.transaction(async (tx) => {
+      await tx.orm.public.Session.where({ id, userId: OPERATOR_ID }).deleteAndCount();
       await audit(tx, "finished", OPERATOR_ID, { method, pathname, status });
     });
   }
 }
 
-let db;
+let connection;
 function fail() {
   console.error(
     "Automation administrator command failed. Before retrying a write, check its receipt.",
@@ -229,24 +229,25 @@ function fail() {
 
 try {
   const request = command(process.argv.slice(2));
-  db = createPrismaClient();
+  // Loading Prisma takes about half a second, so an invalid command ends before it.
+  connection = await import("../lib/database.ts");
   if (request.method === "shadow-program") {
-    await shadowProgram(db);
+    await shadowProgram(connection);
   } else if (request.pathname) {
-    const { status, output } = await sendAdminRequest(db, request);
+    const { status, output } = await sendAdminRequest(connection, request);
     if (output) console.log(output);
     process.exitCode = status >= 200 && status < 300 ? 0 : 3;
   } else {
     const enabled = request.method === "enable";
     if (enabled) await expectedRelease();
-    await setOperatorEnabled(db, enabled);
+    await setOperatorEnabled(connection, enabled);
     console.log(JSON.stringify({ actor: OPERATOR_ID, enabled }));
   }
 } catch {
   fail();
 } finally {
   try {
-    await db?.$disconnect();
+    await connection?.closeDatabase();
   } catch {
     fail();
   }

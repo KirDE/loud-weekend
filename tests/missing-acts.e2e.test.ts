@@ -8,6 +8,7 @@ import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { missingActDiagnostics } from "../lib/ingestion/missing-acts.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -151,7 +152,9 @@ test("the console lists the acts that the official pages no longer show", async 
   await addEdition("other-year", [{ checks: [{ lineup: withoutLast, years: [year - 1] }] }]);
   await addEdition("retired", [{ enabled: false, checks: [{ lineup: withoutLast }] }]);
 
-  const listed = (await missingActDiagnostics(db)).filter(({ slug }) => slug.startsWith(prefix));
+  const listed = (await missingActDiagnostics(databaseOf(db))).filter(({ slug }) =>
+    slug.startsWith(prefix),
+  );
   assert.deepEqual(
     listed.map(({ slug, acts, pages }) => [
       slug.slice(prefix.length),

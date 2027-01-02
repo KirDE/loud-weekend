@@ -103,14 +103,11 @@ async function formerSlugs(slug: string) {
 
 /** The present address of a record that was joined into another artist. */
 export async function joinedArtistPath(slug: string) {
-  const { db } = await import("./db");
-  const former = await db.formerArtist.findUnique({
-    where: { slug },
-    select: { artist: { select: { slug: true } } },
-  });
-  return former && (await readArtistPage(former.artist.slug))
-    ? `/artists/${former.artist.slug}/`
-    : null;
+  const { database } = await import("./database");
+  const artist = await database.orm.public.Artist.where((row) => row.formerArtists.some({ slug }))
+    .select("slug")
+    .first();
+  return artist && (await readArtistPage(artist.slug)) ? `/artists/${artist.slug}/` : null;
 }
 
 type MetadataAppearance = Pick<

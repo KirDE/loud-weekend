@@ -2,8 +2,7 @@ import {
   configureSpotifyRepertoire,
   repertoireOptions,
 } from "../lib/catalog/spotify-repertoire-repository.ts";
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 
 // Private stdin configuration; no catalogue identities, plans or providers changed.
 const options = repertoireOptions(process.argv.slice(2));
@@ -18,5 +17,5 @@ try {
   const profile: unknown = JSON.parse(Buffer.concat(parts).toString("utf8"));
   console.log(JSON.stringify(await configureSpotifyRepertoire(database, profile, options)));
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

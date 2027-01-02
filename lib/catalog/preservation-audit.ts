@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import { constantSql } from "../database-values.ts";
+import { readSnapshot, type Database } from "../database.ts";
 
 // Fixed catalogue allowlist, never credentials/account tables. No contents are printed.
 export const preservationTables = [
@@ -32,15 +33,16 @@ const hash = (value: unknown) =>
   createHash("sha256")
     .update(JSON.stringify(canonical(value)))
     .digest("hex");
-export async function auditDatabasePreservation(db: PrismaClient) {
-  return db.$transaction(
+export function auditDatabasePreservation(database: Database) {
+  return readSnapshot(
+    database,
     async (tx) => {
-      await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
       const tables: Record<string, { count: number; sha256: string }> = {};
       for (const table of preservationTables) {
-        const rows = await tx.$queryRawUnsafe<{ value: unknown }[]>(
-          `SELECT row_to_json(record) AS value FROM "${table}" AS record`,
+        const records = tx.raw.sql(
+          constantSql(`SELECT to_jsonb(record) AS value FROM "${table}" AS record`),
         );
+        const rows = await tx.query(records.returnsRow({ value: "pg/jsonb@1" }).build());
         const ordered = rows
           .map((row) => canonical(row.value))
           .sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)));
@@ -48,6 +50,6 @@ export async function auditDatabasePreservation(db: PrismaClient) {
       }
       return { tables, hash: hash(tables) };
     },
-    { isolationLevel: "RepeatableRead", timeout: 60_000 },
+    60_000,
   );
 }

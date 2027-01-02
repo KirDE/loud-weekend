@@ -2,8 +2,7 @@ import { drainImportEvents } from "../lib/ingestion/import-events.ts";
 import { sendFestivalRequests } from "../lib/festival-requests/dispatch.ts";
 import { sendRequestReplies } from "../lib/festival-requests/replies.ts";
 import { sendImportEvent, transportConfigured } from "../lib/ingestion/import-event-transport.mjs";
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 
 // Fixed bounded drain, used independently and by the opt-in tick.
@@ -16,7 +15,7 @@ try {
   const events = transportConfigured()
     ? await drainImportEvents(database, sendImportEvent)
     : { delivered: 0, failed: 0 };
-  const delivered = await drainIngestionNotificationOutbox(db, { limit: 100 });
+  const delivered = await drainIngestionNotificationOutbox(database, { limit: 100 });
   // The requests of the form come last and only in the time that is left, so they hold up nothing else.
   // The tick stops this process after 120 seconds, and two messages to the agent take up to 50.
   const festivalRequests =
@@ -29,5 +28,5 @@ try {
     JSON.stringify({ delivered, importEvents: events, festivalRequests, requestReplies }),
   );
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

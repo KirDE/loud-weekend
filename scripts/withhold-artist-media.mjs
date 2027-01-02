@@ -1,6 +1,5 @@
 import { withholdArtistMedia } from "../lib/catalog/artist-media-publication.ts";
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 
 const args = process.argv.slice(2);
 /** @param {string} key */
@@ -17,5 +16,5 @@ try {
   const result = await withholdArtistMedia(database, { slug, actorLabel, reason: reason || null });
   console.log(JSON.stringify(result));
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

@@ -286,7 +286,7 @@ test("a published event waits in the outbox and the independent drain records it
       0,
     );
     await assert.rejects(
-      drainIngestionNotificationOutbox(db, {
+      drainIngestionNotificationOutbox(databaseOf(db), {
         afterRecord: async () => {
           throw new Error("simulated post-record crash");
         },
@@ -318,7 +318,7 @@ test("a published event waits in the outbox and the independent drain records it
       festivalRequests: { delivered: 0, failed: 0 },
       requestReplies: { delivered: 0, failed: 0 },
     });
-    assert.equal(await drainIngestionNotificationOutbox(db), 0);
+    assert.equal(await drainIngestionNotificationOutbox(databaseOf(db)), 0);
     const recorded = await db.notificationEvent.findMany({
       where: { dedupeKey: outbox[0].dedupeKey },
     });
