@@ -4,6 +4,7 @@ import { notificationEventsForChanges } from "../ingestion/notification-events.t
 import { isOfficialTimetableSource, validateFestivalTimetable } from "../timetables.ts";
 import type { Festival, TimetableEntry } from "../domain/festival.ts";
 import { createPublication } from "./publication-effects.ts";
+import { within } from "../transaction-bridge.ts";
 
 export async function importTimetable(
   db: PrismaClient,
@@ -151,7 +152,7 @@ export async function importTimetable(
             ],
             new Date().toISOString(),
           );
-          await createPublication(tx, {
+          await createPublication(await within(tx), {
             source: "ADMIN",
             sourceId: `timetable:${randomUUID()}`,
             festivalSlug: slug,

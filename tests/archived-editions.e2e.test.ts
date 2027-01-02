@@ -113,7 +113,7 @@ test("a new name, place and website leave an archived edition unchanged", async 
   });
   const [, { id: finished }, { id: following }] = festival.editions;
   const none = { none: "Fixture dates" };
-  await createPublication(db, {
+  await createPublication(databaseOf(db), {
     source: "ADMIN",
     sourceId: `${slug}:dates`,
     festivalSlug: slug,

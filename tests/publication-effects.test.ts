@@ -24,7 +24,7 @@ test("only the shared module creates a publication", () => {
   // The delegate, a nested write through a relation of the receipt, and SQL.
   const creation = new RegExp(
     [
-      String.raw`\bcatalogPublication\s*\.\s*(?:create|upsert)`,
+      String.raw`\bcatalogPublication\s*\.\s*(?:select\([^)]*\)\s*\.\s*)?(?:create|upsert)`,
       String.raw`\bpublication:\s*\{\s*(?:create|connectOrCreate)\b`,
       String.raw`\bINSERT\s+INTO\s+(?:"?public"?\.)?"CatalogPublication"`,
     ].join("|"),

@@ -107,6 +107,7 @@ import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 import {
   operatorRequest,
   postRecipeCommand,
@@ -3196,21 +3197,11 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     await db.artist.update({ where: { id: added.id }, data: { aliases: [missing] } });
     assert.equal((await operatorRequest(approve, 3)).status, "blocked");
     await db.artist.update({ where: { id: added.id }, data: { aliases: [] } });
-    const failing = db.$extends({
-      query: {
-        catalogPublication: {
-          create: async () => {
-            throw new Error("Fixture publication unavailable");
-          },
-        },
-      },
-    });
     await assert.rejects(
-      reviewProgramRosterEvent(failing as unknown as typeof db, {
-        ...approve,
-        actorId: OPERATOR_ID,
-      }),
-      /Fixture publication unavailable/,
+      withRefusedInserts(db, "CatalogPublication", () =>
+        reviewProgramRosterEvent(db, { ...approve, actorId: OPERATOR_ID }),
+      ),
+      /injected insert failure/,
     );
     assert.deepEqual(await namesCreated(), []);
     assert.deepEqual(await lineup(), original);

@@ -1,4 +1,4 @@
-import type { CatalogPublication, Prisma } from "@prisma/client";
+import type { DatabaseReader, Row } from "../database.ts";
 import { notificationEventsForChanges } from "../ingestion/notification-events.ts";
 import type { ChangeKind, FestivalChange } from "../ingestion/types.ts";
 import { stageFestivalAlert, type PublicationEffects } from "./publication-effects.ts";
@@ -18,24 +18,27 @@ type AppliedChange = {
   added?: string[];
   removed?: string[];
 };
-type Receipt = Pick<CatalogPublication, "festivalSlug" | "editionYear"> & { evidence: unknown };
+type Receipt = Pick<Row<"CatalogPublication">, "festivalSlug" | "editionYear"> & {
+  evidence: unknown;
+};
 type CurrentEdition = { startDate?: string; endDate?: string; announced: string[] };
 
 /** The other date or list of the same draft: its value, whether it is undecided, and its publication. */
 export async function readOtherHalf(
-  db: Prisma.TransactionClient,
+  database: DatabaseReader,
   change: { draftId?: string | null; field: string },
 ) {
   const field = otherHalves.get(change.field);
   if (!field || !change.draftId) return null;
-  const other = await db.adminChange.findFirst({ where: { draftId: change.draftId, field } });
+  const { AdminChange, CatalogPublication } = database.orm.public;
+  const other = await AdminChange.where({ draftId: change.draftId, field }).first();
   if (!other) return null;
   const sourceId = `admin:${other.id}`;
   return {
     field,
     afterValue: other.afterValue,
     pending: other.status === "PENDING",
-    publication: await db.catalogPublication.findUnique({ where: { sourceId } }),
+    publication: await CatalogPublication.where({ sourceId }).first(),
   };
 }
 
@@ -77,26 +80,27 @@ function alertedChanges(receipts: Receipt[], edition: CurrentEdition): FestivalC
     });
 }
 
-async function alertsFor(db: Prisma.TransactionClient, receipts: Receipt[]) {
+async function alertsFor(database: DatabaseReader, receipts: Receipt[]) {
   const { festivalSlug: slug, editionYear } = receipts[0];
-  const { festival, lineup, ...dates } = await db.festivalEdition.findFirstOrThrow({
-    where: { year: editionYear, festival: { slug } },
-    select: {
-      startDate: true,
-      endDate: true,
-      festival: { select: { name: true } },
-      lineup: { where: { status: "ANNOUNCED" }, select: { artist: { select: { name: true } } } },
-    },
-  });
-  const [startDate, endDate] = [dates.startDate, dates.endDate].map((date) =>
-    date?.toISOString().slice(0, 10),
-  );
+  const edition = await database.orm.public.FestivalEdition.where({ year: editionYear })
+    .where((row) => row.festival.some({ slug }))
+    .select("startDate", "endDate")
+    .include("festival", (festival) => festival.select("name"))
+    .include("lineup", (lineup) =>
+      lineup
+        .where({ status: "ANNOUNCED" })
+        .select("id")
+        .include("artist", (artist) => artist.select("name")),
+    )
+    .firstOrThrow();
+  const startDate = edition.startDate ?? undefined;
+  const endDate = edition.endDate ?? undefined;
   return notificationEventsForChanges(
-    { slug, name: festival.name, editionYear, startDate, endDate },
+    { slug, name: edition.festival!.name, editionYear, startDate, endDate },
     alertedChanges(receipts, {
       startDate,
       endDate,
-      announced: lineup.map(({ artist }) => artist.name),
+      announced: edition.lineup.map(({ artist }) => artist!.name),
     }),
     new Date().toISOString(),
   );
@@ -104,7 +108,7 @@ async function alertsFor(db: Prisma.TransactionClient, receipts: Receipt[]) {
 
 /** The alert of an approved change. It waits while the other half of the draft is undecided. */
 export async function adminFestivalAlert(
-  db: Prisma.TransactionClient,
+  database: DatabaseReader,
   receipt: Receipt & { evidence: { correction?: boolean } },
   other: Awaited<ReturnType<typeof readOtherHalf>>,
 ): Promise<PublicationEffects["festivalAlert"]> {
@@ -113,15 +117,19 @@ export async function adminFestivalAlert(
   };
   const waiting = { none: "The alert waits for the other date or list of the draft" };
   if (other?.pending) return correction || waiting;
-  const alerts = await alertsFor(db, [...(other?.publication ? [other.publication] : []), receipt]);
+  const alerts = await alertsFor(database, [
+    ...(other?.publication ? [other.publication] : []),
+    receipt,
+  ]);
   return alerts.length ? alerts : correction || alerts;
 }
 
 /** A decision that publishes nothing still ends the wait of the approved other half. */
 export async function releaseWaitingAlert(
-  db: Prisma.TransactionClient,
+  database: DatabaseReader,
   change: Parameters<typeof readOtherHalf>[1],
 ) {
-  const publication = (await readOtherHalf(db, change))?.publication;
-  if (publication) await stageFestivalAlert(db, publication, await alertsFor(db, [publication]));
+  const publication = (await readOtherHalf(database, change))?.publication;
+  if (publication)
+    await stageFestivalAlert(database, publication, await alertsFor(database, [publication]));
 }

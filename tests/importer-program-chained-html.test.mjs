@@ -35,6 +35,8 @@ import {
   verifySealedProgramCaptures,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
+import { bridges } from "../lib/transaction-bridge.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const origin = "https://festival.example.test";
 const paths = ["/edition/", "/updates/", "/updates/first-announcement/"];
@@ -637,17 +639,18 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
     editionProvenance: { findFirst: async () => null },
     festivalEdition: {
       update: async ({ data }) => updates.push(data),
-      updateMany: async ({ data }) => clocks.push(data),
     },
-    catalogPublication: {
-      findUnique: async () => null,
-      create: async ({ data }) => ({ id: "publication", ...data }),
-    },
-    ingestionNotificationOutbox: { createMany: async ({ data }) => effects.push(...data) },
+    catalogPublication: { findUnique: async () => null },
     importerRecipeActivation: { findUnique: async () => ({ revision: 1, generation: 1 }) },
     importerRecipeDraft: { findUnique: async () => f.draft },
     festivalSource: { findUnique: async () => source, findFirst: async () => source },
   };
+  const database = storedRows({
+    FestivalEdition: { updateAll: async (data) => clocks.push(data) },
+    CatalogPublication: { create: async (data) => ({ id: "publication", ...data }) },
+    IngestionNotificationOutbox: { createAll: async (rows) => effects.push(...rows) },
+  });
+  bridges.set(tx, Promise.resolve(database));
   const plan = await planProgramCandidate(tx, catalogue, projected.programCandidate, policy);
   assert.equal(plan.announcementDecision, "ordinaryAdmission");
   const payload = serializeCapturedProgramResult(f);

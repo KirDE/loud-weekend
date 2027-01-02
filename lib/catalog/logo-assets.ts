@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
 import type { DatabaseReader } from "../database.ts";
 
 export const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -53,18 +52,19 @@ export function validateLogo(bytes: Uint8Array, mimeType: LogoMimeType) {
 
 /** Content-addressed storage for reviewed database-served logos. Call it in the transaction of the audit entry. */
 export async function saveFestivalLogo(
-  tx: Prisma.TransactionClient,
+  { orm }: DatabaseReader,
   slug: string,
   bytes: Uint8Array,
   mimeType: LogoMimeType,
 ) {
   const { sha256, sizeBytes, image } = validateLogo(bytes, mimeType);
-  const festival = await tx.festival.findUniqueOrThrow({ where: { slug }, select: { id: true } });
-  // An empty-update Prisma upsert can race on the primary key across clients.
-  // PostgreSQL waits for a competing insert before resolving this conflict.
-  await tx.$executeRaw`INSERT INTO "AssetBlob" ("sha256", "mimeType", "sizeBytes", "bytes")
-      VALUES (${sha256}, ${mimeType}, ${sizeBytes}, ${image}) ON CONFLICT ("sha256") DO NOTHING`;
-  const stored = await tx.assetBlob.findUniqueOrThrow({ where: { sha256 } });
+  const { AssetBlob, Festival, FestivalLogo } = orm.public;
+  const festival = await Festival.where({ slug }).select("id").firstOrThrow();
+  // PostgreSQL waits for a competing insert of the same image, and then skips this one.
+  await AssetBlob.createAndCount([{ sha256, mimeType, sizeBytes, bytes: image }], {
+    onConflict: "skip",
+  });
+  const stored = await AssetBlob.where({ sha256 }).firstOrThrow();
   if (
     stored.mimeType !== mimeType ||
     stored.sizeBytes !== sizeBytes ||
@@ -72,17 +72,16 @@ export async function saveFestivalLogo(
   ) {
     throw new Error("Stored logo hash collision or corrupted asset");
   }
-  await tx.festivalLogo.upsert({
-    where: { festivalId: festival.id },
+  await FestivalLogo.upsert({
     create: { festivalId: festival.id, assetHash: sha256 },
     update: { assetHash: sha256 },
+    conflictOn: ["festivalId"],
   });
   return { sha256, etag: '"' + sha256 + '"', mimeType, sizeBytes };
 }
 
-/** Every publisher takes this lock before it compares the current logo and replaces it. */
-export const lockFestivalLogo = (tx: Prisma.TransactionClient, slug: string) =>
-  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`festival-logo:${slug}`}, 0))`;
+/** Every publisher locks this key before it compares the current logo and replaces it. */
+export const festivalLogoLock = (slug: string) => `festival-logo:${slug}`;
 
 /** The hash of the current logo, without its image bytes. */
 export async function readFestivalLogoHash({ orm }: DatabaseReader, slug: string) {

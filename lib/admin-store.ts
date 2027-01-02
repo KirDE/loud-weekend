@@ -32,14 +32,8 @@ import {
   reviewedSpotifyIdentityEvidenceSha256,
 } from "@/lib/catalog/reviewed-spotify-identity";
 import { spotifyIdentityField } from "@/lib/catalog/spotify-identity-publication";
-import {
-  type AdminChange,
-  AdminChangeStatus,
-  AdminDraftStatus,
-  AdminResourceKind,
-  AdminRunStatus,
-  Prisma,
-} from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { claimRefreshRecipeLease } from "@/lib/ingestion/lease";
@@ -48,17 +42,26 @@ import { readEarlyObservationPause } from "@/lib/ingestion/recipes/early-observa
 import { lockRecipeReviewAdministrator } from "@/lib/ingestion/recipes/review-preflight";
 import { listSourceHealth } from "@/lib/ingestion/source-detail";
 import type { Festival } from "@/lib/domain/festival";
+import { database, type DatabaseReader, type EnumValue, type Row } from "@/lib/database";
+import { jsonNull } from "@/lib/database-values";
 import { db } from "@/lib/db";
 import { releaseWaitingAlert } from "@/lib/catalog/admin-change-alerts";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
 import { readCatalog } from "@/lib/catalog/repository";
+import { within } from "@/lib/transaction-bridge";
 
-const json = (value: unknown) => value as Prisma.InputJsonValue;
+const json = (value: unknown) => value as JsonValue;
+type ResourceKind = EnumValue<"AdminResourceKind">;
 const kind = (value: string) =>
-  AdminResourceKind[value.toUpperCase() as keyof typeof AdminResourceKind];
+  database.nativeEnums.public.AdminResourceKind.values.find((item) => item === value.toUpperCase());
+const fieldsOf = (values: unknown) =>
+  values && typeof values === "object" && !Array.isArray(values)
+    ? (values as Record<string, unknown>)
+    : {};
 const spotifyIdentityEvidenceKind = "spotify-identity-draft";
 type SpotifyIdentityProof = Awaited<ReturnType<typeof prepareReviewedSpotifyIdentityEvidence>>;
 type AdminActor = { id: string; email: string };
+type AdminChange = Row<"AdminChange">;
 
 function spotifyIdentityStage(
   change: Pick<AdminChange, "id" | "draftId" | "beforeValue" | "afterValue">,
@@ -75,23 +78,19 @@ function spotifyIdentityStage(
 }
 
 function isSpotifyIdentityChange(change: Pick<AdminChange, "resourceKind" | "field">) {
-  return change.resourceKind === AdminResourceKind.ARTIST && change.field === spotifyIdentityField;
+  return change.resourceKind === "ARTIST" && change.field === spotifyIdentityField;
 }
 
-async function requireSpotifyIdentityAdmin(
-  client: Pick<Prisma.TransactionClient, "user">,
-  actor: AdminActor,
-) {
-  const user = await client.user.findUnique({
-    where: { id: actor.id },
-    select: { id: true, email: true, role: true, passwordHash: true, emailVerifiedAt: true },
-  });
+async function requireSpotifyIdentityAdmin({ orm }: DatabaseReader, actor: AdminActor) {
+  const user = await orm.public.User.where({ id: actor.id })
+    .select("id", "email", "role", "passwordHash", "emailVerifiedAt")
+    .first();
   if (user?.role !== "ADMIN" || user.email !== actor.email || !proposalReviewerAllowed(user))
     throw new AdminRequestError("forbidden", "Forbidden");
 }
 
-async function lockSpotifyIdentityAdmin(tx: Prisma.TransactionClient, actor: AdminActor) {
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+async function lockSpotifyIdentityAdmin(tx: DatabaseReader, actor: AdminActor) {
+  await tx.orm.public.User.where({ id: actor.id }).forShare().select("id").first();
   await requireSpotifyIdentityAdmin(tx, actor);
 }
 
@@ -100,32 +99,31 @@ async function verifySpotifyIdentityDraft(
   submitted: unknown,
   actor: AdminActor,
 ) {
-  await requireSpotifyIdentityAdmin(db, actor);
+  await requireSpotifyIdentityAdmin(database, actor);
   const proposal = parseReviewedSpotifyIdentityProposal(submitted);
-  const artist = await db.artist.findUnique({ where: { slug: resourceKey }, select: { id: true } });
+  const artist = await database.orm.public.Artist.where({ slug: resourceKey }).select("id").first();
   if (artist?.id !== proposal.artistId) throw invalidValues("Select the exact canonical artist");
   return prepareReviewedSpotifyIdentityEvidence(proposal);
 }
 
-const changeViewStatus = {
-  pending: AdminChangeStatus.PENDING,
-  conflicts: AdminChangeStatus.CONFLICT,
-  reviewed: { not: AdminChangeStatus.PENDING },
-};
-
 async function readChanges(view: AdminChangeView, requested: number) {
-  const where = { status: changeViewStatus[view] };
-  const [total, pending] = await Promise.all([
-    db.adminChange.count({ where }),
-    db.adminChange.count({ where: { status: AdminChangeStatus.PENDING } }),
+  const { AdminChange } = database.orm.public;
+  const waiting = AdminChange.where({ status: "PENDING" });
+  const selected = {
+    pending: waiting,
+    conflicts: AdminChange.where({ status: "CONFLICT" }),
+    reviewed: AdminChange.where((change) => change.status.neq("PENDING")),
+  }[view];
+  const [{ total }, { pending }] = await Promise.all([
+    selected.aggregate((row) => ({ total: row.count() })),
+    waiting.aggregate((row) => ({ pending: row.count() })),
   ]);
   const start = adminQueueStart(requested, total);
-  const rows = await db.adminChange.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-    skip: start,
-    take: adminQueuePageSize,
-  });
+  const rows = await selected
+    .orderBy([(change) => change.createdAt.desc(), (change) => change.id.asc()])
+    .offset(start)
+    .limit(adminQueuePageSize)
+    .all();
   return { rows, page: { start, total, pending } };
 }
 
@@ -140,38 +138,51 @@ async function readChangeQueue(query?: AdminQueueQuery) {
 }
 
 async function readSubmissions(requested: number) {
-  const [total, pending] = await Promise.all([
-    db.festivalSubmission.count(),
-    db.festivalSubmission.count({ where: { status: "PENDING" } }),
+  const { FestivalSubmission } = database.orm.public;
+  const [{ total }, { pending }] = await Promise.all([
+    FestivalSubmission.aggregate((row) => ({ total: row.count() })),
+    FestivalSubmission.where({ status: "PENDING" }).aggregate((row) => ({ pending: row.count() })),
   ]);
   const start = adminQueueStart(requested, total);
-  const rows = await db.festivalSubmission.findMany({
-    include: { audit: { orderBy: { createdAt: "asc" } } },
+  const rows = await FestivalSubmission.include("audit", (audit) =>
+    audit.orderBy((entry) => entry.createdAt.asc()),
+  )
     // The status enum starts with PENDING, then APPROVED, so requests with open work come first.
-    orderBy: [{ status: "asc" }, { submittedAt: "desc" }, { id: "asc" }],
-    skip: start,
-    take: adminQueuePageSize,
-  });
+    .orderBy([(row) => row.status.asc(), (row) => row.submittedAt.desc(), (row) => row.id.asc()])
+    .offset(start)
+    .limit(adminQueuePageSize)
+    .all();
   return { rows, page: { start, total, pending } };
 }
 
 export async function resourceRevision(resourceKind: string, resourceKey: string) {
   const selected = kind(resourceKind);
   if (!selected || !resourceKey) return null;
-  const resource = await db.adminResourceState.findUnique({
-    where: { resourceKind_resourceKey: { resourceKind: selected, resourceKey } },
-    select: { revision: true },
-  });
+  const resource = await database.orm.public.AdminResourceState.where({
+    resourceKind: selected,
+    resourceKey,
+  })
+    .select("revision")
+    .first();
   return resource?.revision ?? 0;
 }
 
 export async function adminSnapshot(query?: AdminQueueQuery) {
+  const { AdminAuditEntry, AdminDraft, AdminParserRun, AdminResourceState } = database.orm.public;
   const [drafts, resources, changes, runs, audit, submissions, sourceHealth] = await Promise.all([
-    db.adminDraft.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
-    db.adminResourceState.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
+    AdminDraft.orderBy((row) => row.updatedAt.desc())
+      .limit(100)
+      .all(),
+    AdminResourceState.orderBy((row) => row.updatedAt.desc())
+      .limit(100)
+      .all(),
     readChangeQueue(query),
-    db.adminParserRun.findMany({ orderBy: { startedAt: "desc" }, take: 100 }),
-    db.adminAuditEntry.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
+    AdminParserRun.orderBy((row) => row.startedAt.desc())
+      .limit(100)
+      .all(),
+    AdminAuditEntry.orderBy((row) => row.createdAt.desc())
+      .limit(200)
+      .all(),
     readSubmissions(query?.submissions ?? 0),
     listSourceHealth(db),
   ]);
@@ -188,17 +199,9 @@ export async function adminSnapshot(query?: AdminQueueQuery) {
 }
 
 export async function parserRunLog(id: string) {
-  const run = await db.adminParserRun.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      festivalSlug: true,
-      status: true,
-      startedAt: true,
-      finishedAt: true,
-      log: true,
-    },
-  });
+  const run = await database.orm.public.AdminParserRun.where({ id })
+    .select("id", "festivalSlug", "status", "startedAt", "finishedAt", "log")
+    .first();
   if (!run) throw new AdminRequestError("not_found", "Parser run not found");
   return run;
 }
@@ -209,45 +212,43 @@ export async function decideSubmission(
   reviewNote: string,
   actor: { id: string; email: string },
 ) {
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const submission = await tx.festivalSubmission.findUnique({
-        where: { publicReference: reference },
-      });
+      const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
+      const submission = await FestivalSubmission.where({ publicReference: reference })
+        .select("id", "status")
+        .first();
       if (!submission || submission.status !== "PENDING")
         throw new AdminRequestError("already_decided", "Submission is not pending");
       const status = decision === "approve" ? "APPROVED" : "REJECTED";
-      const changed = await tx.festivalSubmission.updateMany({
-        where: { id: submission.id, status: "PENDING" },
-        data: {
-          status,
-          reviewedAt: new Date(),
-          reviewedById: actor.id,
-          reviewNote: reviewNote || null,
-        },
+      const changed = await FestivalSubmission.where({
+        id: submission.id,
+        status: "PENDING",
+      }).updateAndCount({
+        status,
+        reviewedAt: new Date(),
+        reviewedById: actor.id,
+        reviewNote: reviewNote || null,
       });
-      if (changed.count !== 1)
+      if (changed !== 1)
         throw new AdminRequestError("already_decided", "Submission was reviewed concurrently");
-      await tx.festivalSubmissionAudit.create({
-        data: {
-          submissionId: submission.id,
-          actorId: actor.id,
-          action: status,
-          detail: { actor: actor.email, reviewNote: reviewNote || null },
-        },
+      await FestivalSubmissionAudit.create({
+        submissionId: submission.id,
+        actorId: actor.id,
+        action: status,
+        detail: { actor: actor.email, reviewNote: reviewNote || null },
       });
-      return tx.festivalSubmission.findUniqueOrThrow({
-        where: { id: submission.id },
-        include: { audit: { orderBy: { createdAt: "asc" } } },
-      });
+      return FestivalSubmission.where({ id: submission.id })
+        .include("audit", (audit) => audit.orderBy((entry) => entry.createdAt.asc()))
+        .firstOrThrow();
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
 async function draftChanges(
-  tx: Prisma.TransactionClient,
-  draft: { id: string; resourceKind: AdminResourceKind; resourceKey: string; baseRevision: number },
+  tx: DatabaseReader,
+  draft: { id: string; resourceKind: ResourceKind; resourceKey: string; baseRevision: number },
   values: Record<string, unknown>,
   before: Record<string, unknown>,
   spotifyProof?: SpotifyIdentityProof,
@@ -257,22 +258,16 @@ async function draftChanges(
     ? Object.fromEntries(Object.entries(values).filter(([field]) => field !== spotifyIdentityField))
     : values;
   const artistDraft =
-    resourceKind === AdminResourceKind.ARTIST
-      ? await prepareArtistDraft(tx, resourceKey, artistValues)
-      : null;
+    resourceKind === "ARTIST" ? await prepareArtistDraft(tx, resourceKey, artistValues) : null;
   const logoDraft =
-    resourceKind === AdminResourceKind.ASSET
-      ? await prepareLogoDraft(tx, resourceKey, values)
-      : null;
+    resourceKind === "ASSET" ? await prepareLogoDraft(tx, resourceKey, values) : null;
   const playlistDraft =
-    resourceKind === AdminResourceKind.PLAYLIST
-      ? await preparePlaylistDraft(tx, resourceKey, values)
-      : null;
+    resourceKind === "PLAYLIST" ? await preparePlaylistDraft(tx, resourceKey, values) : null;
   const festivalDraft =
-    resourceKind === AdminResourceKind.FESTIVAL || resourceKind === AdminResourceKind.LINK
+    resourceKind === "FESTIVAL" || resourceKind === "LINK"
       ? await prepareFestivalDraft(tx, resourceKey, values)
       : null;
-  if (resourceKind === AdminResourceKind.FESTIVAL && !festivalDraft)
+  if (resourceKind === "FESTIVAL" && !festivalDraft)
     throw invalidValues("Select an existing festival by its canonical slug");
   const changes =
     artistDraft?.changes ??
@@ -320,13 +315,13 @@ async function draftChanges(
               }
             : {}),
   };
-  const data = queuedChanges.map(({ field, beforeValue, afterValue, evidence }) => ({
+  const rows = queuedChanges.map(({ field, beforeValue, afterValue, evidence }) => ({
     field,
     resourceKind,
     resourceKey,
     baseRevision,
-    beforeValue: beforeValue === null ? Prisma.JsonNull : json(beforeValue),
-    afterValue: afterValue === null ? Prisma.JsonNull : json(afterValue),
+    beforeValue: beforeValue === null ? jsonNull : json(beforeValue),
+    afterValue: afterValue === null ? jsonNull : json(afterValue),
     sourceEvidence:
       field === spotifyIdentityField && spotifyProof
         ? {
@@ -336,18 +331,12 @@ async function draftChanges(
             proof: spotifyProof,
             proofSha256: reviewedSpotifyIdentityEvidenceSha256(spotifyProof),
           }
-        : { ...sourceEvidence, ...evidence },
+        : json({ ...sourceEvidence, ...evidence }),
     confidence: 100,
     draftId: draft.id,
   }));
-  if (!spotifyProof) {
-    await tx.adminChange.createMany({ data });
-    return null;
-  }
-  const queued = await tx.adminChange.createManyAndReturn({
-    data,
-    select: { id: true, draftId: true, field: true, beforeValue: true, afterValue: true },
-  });
+  const queued = await tx.orm.public.AdminChange.createAll(rows);
+  if (!spotifyProof) return null;
   const spotifyChange = queued.find(({ field }) => field === spotifyIdentityField);
   if (!spotifyChange) throw new Error("Spotify identity draft could not be staged");
   return spotifyIdentityStage(spotifyChange, spotifyProof);
@@ -371,62 +360,52 @@ export async function saveDraft(
   const values = input.values as Record<string, unknown>;
   if (!Object.keys(values).length) throw invalidValues("Draft has no fields");
   const spotifyProof =
-    resourceKind === AdminResourceKind.ARTIST && Object.hasOwn(values, spotifyIdentityField)
+    resourceKind === "ARTIST" && Object.hasOwn(values, spotifyIdentityField)
       ? await verifySpotifyIdentityDraft(input.resourceKey, values[spotifyIdentityField], actor)
       : undefined;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
       if (spotifyProof) await lockSpotifyIdentityAdmin(tx, actor);
-      const resource = await tx.adminResourceState.findUnique({
-        where: { resourceKind_resourceKey: { resourceKind, resourceKey: input.resourceKey } },
-      });
+      const { AdminAuditEntry, AdminDraft, AdminResourceState } = tx.orm.public;
+      const scope = { resourceKind, resourceKey: input.resourceKey };
+      const resource = await AdminResourceState.where(scope).first();
       const currentRevision = resource?.revision ?? 0;
       if (input.baseRevision !== currentRevision)
         throw new AdminRequestError(
           "revision_conflict",
           `Revision conflict: expected ${currentRevision}`,
         );
-      const latestDraft = await tx.adminDraft.findFirst({
-        where: { resourceKind, resourceKey: input.resourceKey },
-        orderBy: { revision: "desc" },
-        select: { revision: true },
-      });
+      const latestDraft = await AdminDraft.where(scope)
+        .orderBy((draft) => draft.revision.desc())
+        .select("revision")
+        .first();
       // Pending and rejected drafts still occupy their draft revisions.
       const draftRevision = Math.max(currentRevision, latestDraft?.revision ?? 0) + 1;
-      const draft = await tx.adminDraft.create({
-        data: {
-          resourceKind,
-          resourceKey: input.resourceKey,
-          baseRevision: currentRevision,
-          revision: draftRevision,
-          status: AdminDraftStatus.QUEUED,
-          values: json(values),
-          validation: json({ valid: true, checkedAt: new Date().toISOString() }),
-          createdById: actor.id,
-        },
+      const draft = await AdminDraft.create({
+        ...scope,
+        baseRevision: currentRevision,
+        revision: draftRevision,
+        status: "QUEUED",
+        values: json(values),
+        validation: { valid: true, checkedAt: new Date().toISOString() },
+        createdById: actor.id,
       });
-      const before =
-        resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
-          ? (resource.values as Record<string, unknown>)
-          : {};
+      const before = fieldsOf(resource?.values);
       const spotifyStage = await draftChanges(tx, draft, values, before, spotifyProof);
-      await tx.adminAuditEntry.create({
-        data: {
-          actorId: actor.id,
-          actorLabel: actor.email,
-          action: "DRAFT_SAVED",
-          resourceKind,
-          resourceKey: input.resourceKey,
-          afterValue: json(input.values),
-          metadata: json({
-            revision: draft.revision,
-            ...(spotifyStage && { spotifyIdentityStage: spotifyStage }),
-          }),
-        },
+      await AdminAuditEntry.create({
+        ...scope,
+        actorId: actor.id,
+        actorLabel: actor.email,
+        action: "DRAFT_SAVED",
+        afterValue: json(input.values),
+        metadata: json({
+          revision: draft.revision,
+          ...(spotifyStage && { spotifyIdentityStage: spotifyStage }),
+        }),
       });
       return draft;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
@@ -445,126 +424,102 @@ export async function updateDraft(
   const values = valuesInput as Record<string, unknown>;
   let spotifyProof: SpotifyIdentityProof | undefined;
   if (Object.hasOwn(values, spotifyIdentityField)) {
-    const target = await db.adminDraft.findUnique({
-      where: { id },
-      select: { createdById: true, resourceKind: true, resourceKey: true },
-    });
+    const target = await database.orm.public.AdminDraft.where({ id })
+      .select("createdById", "resourceKind", "resourceKey")
+      .first();
     if (!target || target.createdById !== actor.id)
       throw new AdminRequestError("not_found", "Draft not found");
-    if (target.resourceKind === AdminResourceKind.ARTIST)
+    if (target.resourceKind === "ARTIST")
       spotifyProof = await verifySpotifyIdentityDraft(
         target.resourceKey,
         values[spotifyIdentityField],
         actor,
       );
   }
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const draft = await tx.adminDraft.findUnique({
-        where: { id },
-        include: { queuedChanges: true },
-      });
+      const { AdminAuditEntry, AdminChange, AdminDraft, AdminResourceState } = tx.orm.public;
+      const draft = await AdminDraft.where({ id }).include("queuedChanges").first();
       if (!draft || draft.createdById !== actor.id)
         throw new AdminRequestError("not_found", "Draft not found");
-      if (draft.queuedChanges.some((change) => change.status !== AdminChangeStatus.PENDING))
+      if (draft.queuedChanges.some((change) => change.status !== "PENDING"))
         throw new AdminRequestError("already_decided", "Decided drafts cannot be edited");
       if (spotifyProof || draft.queuedChanges.some(isSpotifyIdentityChange))
         await lockSpotifyIdentityAdmin(tx, actor);
-      const resource = await tx.adminResourceState.findUnique({
-        where: {
-          resourceKind_resourceKey: {
-            resourceKind: draft.resourceKind,
-            resourceKey: draft.resourceKey,
-          },
-        },
-      });
+      const { resourceKind, resourceKey } = draft;
+      const resource = await AdminResourceState.where({ resourceKind, resourceKey }).first();
       if ((resource?.revision ?? 0) !== draft.baseRevision)
         throw new AdminRequestError(
           "revision_conflict",
           `Revision conflict: expected ${resource?.revision ?? 0}`,
         );
-      const before =
-        resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
-          ? (resource.values as Record<string, unknown>)
-          : {};
-      await tx.adminChange.deleteMany({ where: { draftId: id } });
+      const before = fieldsOf(resource?.values);
+      await AdminChange.where({ draftId: id }).deleteAll();
       const spotifyStage = await draftChanges(tx, draft, values, before, spotifyProof);
-      const updated = await tx.adminDraft.update({
-        where: { id },
-        data: {
-          values: json(values),
-          validation: json({ valid: true, checkedAt: new Date().toISOString() }),
-        },
+      const updated = await AdminDraft.where({ id }).updateFirst({
+        values: json(values),
+        validation: { valid: true, checkedAt: new Date().toISOString() },
       });
-      await tx.adminAuditEntry.create({
-        data: {
-          actorId: actor.id,
-          actorLabel: actor.email,
-          action: "DRAFT_UPDATED",
-          resourceKind: draft.resourceKind,
-          resourceKey: draft.resourceKey,
-          afterValue: json(values),
-          metadata: json({
-            draftId: id,
-            ...(spotifyStage && { spotifyIdentityStage: spotifyStage }),
-          }),
-        },
+      await AdminAuditEntry.create({
+        actorId: actor.id,
+        actorLabel: actor.email,
+        action: "DRAFT_UPDATED",
+        resourceKind,
+        resourceKey,
+        afterValue: json(values),
+        metadata: json({
+          draftId: id,
+          ...(spotifyStage && { spotifyIdentityStage: spotifyStage }),
+        }),
       });
       return updated;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
 export async function deleteDraft(id: string, actor: { id: string; email: string }) {
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const draft = await tx.adminDraft.findUnique({
-        where: { id },
-        include: { queuedChanges: true },
-      });
+      const { AdminAuditEntry, AdminChange, AdminDraft } = tx.orm.public;
+      const draft = await AdminDraft.where({ id }).include("queuedChanges").first();
       if (!draft || draft.createdById !== actor.id)
         throw new AdminRequestError("not_found", "Draft not found");
-      if (draft.queuedChanges.some((change) => change.status !== AdminChangeStatus.PENDING))
+      if (draft.queuedChanges.some((change) => change.status !== "PENDING"))
         throw new AdminRequestError("already_decided", "Decided drafts cannot be deleted");
-      await tx.adminChange.deleteMany({ where: { draftId: id } });
-      await tx.adminDraft.delete({ where: { id } });
-      await tx.adminAuditEntry.create({
-        data: {
-          actorId: actor.id,
-          actorLabel: actor.email,
-          action: "DRAFT_DELETED",
-          resourceKind: draft.resourceKind,
-          resourceKey: draft.resourceKey,
-          beforeValue: json(draft.values),
-          metadata: json({ draftId: id }),
-        },
+      await AdminChange.where({ draftId: id }).deleteAll();
+      await AdminDraft.where({ id }).deleteAll();
+      await AdminAuditEntry.create({
+        actorId: actor.id,
+        actorLabel: actor.email,
+        action: "DRAFT_DELETED",
+        resourceKind: draft.resourceKind,
+        resourceKey: draft.resourceKey,
+        beforeValue: draft.values,
+        metadata: { draftId: id },
       });
       return { deleted: true };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
-async function finishReviewedDraft(tx: Prisma.TransactionClient, draftId: string) {
-  const decisions = await tx.adminChange.findMany({
-    where: { draftId },
-    select: { status: true },
-    distinct: ["status"],
-  });
+async function finishReviewedDraft(tx: DatabaseReader, draftId: string) {
+  const { AdminChange, AdminDraft } = tx.orm.public;
+  const decisions = await AdminChange.where({ draftId }).select("status").all();
   const statuses = new Set(decisions.map(({ status }) => status));
-  if (statuses.has(AdminChangeStatus.PENDING)) return;
+  if (statuses.has("PENDING")) return;
 
-  let status: AdminDraftStatus;
-  if (statuses.has(AdminChangeStatus.CONFLICT)) status = AdminDraftStatus.CONFLICT;
-  else if (!statuses.has(AdminChangeStatus.APPROVED)) status = AdminDraftStatus.REJECTED;
-  else if (statuses.has(AdminChangeStatus.REJECTED)) status = AdminDraftStatus.PARTIALLY_APPLIED;
-  else status = AdminDraftStatus.APPLIED;
-  await tx.adminDraft.update({ where: { id: draftId }, data: { status } });
+  let status: EnumValue<"AdminDraftStatus">;
+  if (statuses.has("CONFLICT")) status = "CONFLICT";
+  else if (!statuses.has("APPROVED")) status = "REJECTED";
+  else if (statuses.has("REJECTED")) status = "PARTIALLY_APPLIED";
+  else status = "APPLIED";
+  await AdminDraft.where({ id: draftId }).updateAll({ status });
 }
 
 async function recordReviewConflict(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   change: AdminChange,
   actor: { id: string; email: string },
   currentRevision: number,
@@ -572,24 +527,24 @@ async function recordReviewConflict(
   reason?: "CANONICAL_STATE_CHANGED",
 ) {
   const { id, draftId, resourceKind, resourceKey, baseRevision } = change;
-  const status = AdminChangeStatus.CONFLICT;
-  const updated = await tx.adminChange.updateMany({
-    where: { id, status: AdminChangeStatus.PENDING },
-    data: { status, decidedById: actor.id, decidedAt: new Date() },
+  const { AdminAuditEntry, AdminChange } = tx.orm.public;
+  const status = "CONFLICT";
+  const updated = await AdminChange.where({ id, status: "PENDING" }).updateAndCount({
+    status,
+    decidedById: actor.id,
+    decidedAt: new Date(),
   });
-  if (updated.count !== 1)
+  if (updated !== 1)
     throw new AdminRequestError("already_decided", "Change was decided concurrently");
   await releaseWaitingAlert(tx, change);
   if (draftId) await finishReviewedDraft(tx, draftId);
-  await tx.adminAuditEntry.create({
-    data: {
-      actorId: actor.id,
-      actorLabel: actor.email,
-      action: "CHANGE_CONFLICT",
-      resourceKind,
-      resourceKey,
-      metadata: { changeId: id, baseRevision, currentRevision, ...(reason && { reason }) },
-    },
+  await AdminAuditEntry.create({
+    actorId: actor.id,
+    actorLabel: actor.email,
+    action: "CHANGE_CONFLICT",
+    resourceKind,
+    resourceKey,
+    metadata: { changeId: id, baseRevision, currentRevision, ...(reason && { reason }) },
   });
   return { conflict: { status, error } };
 }
@@ -620,32 +575,31 @@ function storedSpotifyIdentityProof(change: AdminChange) {
 }
 
 async function assertSpotifyIdentityStage(
-  client: Pick<Prisma.TransactionClient, "adminDraft" | "adminAuditEntry">,
+  reader: DatabaseReader,
   change: AdminChange,
   proof: SpotifyIdentityProof,
 ) {
+  const { AdminAuditEntry, AdminDraft } = reader.orm.public;
+  const scope = { resourceKind: change.resourceKind, resourceKey: change.resourceKey };
   const draft = change.draftId
-    ? await client.adminDraft.findUnique({
-        where: {
-          id: change.draftId,
-          resourceKind: change.resourceKind,
-          resourceKey: change.resourceKey,
-        },
-        select: { createdById: true },
-      })
+    ? await AdminDraft.where({ ...scope, id: change.draftId })
+        .select("createdById")
+        .first()
     : null;
   const audits = draft
-    ? await client.adminAuditEntry.findMany({
-        where: {
-          action: { in: ["DRAFT_SAVED", "DRAFT_UPDATED"] },
-          actorId: draft.createdById,
-          resourceKind: change.resourceKind,
-          resourceKey: change.resourceKey,
-          metadata: { path: ["spotifyIdentityStage", "changeId"], equals: change.id },
-        },
-        select: { metadata: true },
-        take: 2,
-      })
+    ? await AdminAuditEntry.where({ ...scope, actorId: draft.createdById })
+        .where((entry) =>
+          and(
+            entry.action.in(["DRAFT_SAVED", "DRAFT_UPDATED"]),
+            reader.raw
+              .sql`${entry.metadata} #>> '{spotifyIdentityStage,changeId}' = ${change.id}`.returns(
+              "pg/bool@1",
+            ),
+          ),
+        )
+        .select("metadata")
+        .limit(2)
+        .all()
     : [];
   const metadata = audits[0]?.metadata as { spotifyIdentityStage?: unknown } | null;
   if (
@@ -656,9 +610,9 @@ async function assertSpotifyIdentityStage(
 }
 
 async function verifySpotifyIdentityApproval(change: AdminChange, actor: AdminActor) {
-  await requireSpotifyIdentityAdmin(db, actor);
+  await requireSpotifyIdentityAdmin(database, actor);
   const proof = storedSpotifyIdentityProof(change);
-  await assertSpotifyIdentityStage(db, change, proof);
+  await assertSpotifyIdentityStage(database, change, proof);
   assertFreshReviewedSpotifyIdentityEvidence(proof);
   const { provider, ...proposal } = proof;
   const fresh = await prepareReviewedSpotifyIdentityEvidence(proposal);
@@ -674,32 +628,26 @@ async function verifySpotifyIdentityApproval(change: AdminChange, actor: AdminAc
 }
 
 async function replaySpotifyIdentityDecision(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   change: AdminChange,
   decision: "approve" | "reject",
   actor: AdminActor,
 ) {
   const approved = decision === "approve";
-  const status = approved ? AdminChangeStatus.APPROVED : AdminChangeStatus.REJECTED;
+  const status = approved ? "APPROVED" : "REJECTED";
   if (change.status !== status || change.decidedById !== actor.id)
     throw new AdminRequestError("already_decided", "Change is no longer pending");
-  const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
-    where: {
-      action: approved ? "CHANGE_APPROVED" : "CHANGE_REJECTED",
-      resourceKind: change.resourceKind,
-      resourceKey: change.resourceKey,
-      metadata: { path: ["changeId"], equals: change.id },
-    },
-    select: {
-      id: true,
-      actorId: true,
-      beforeValue: true,
-      afterValue: true,
-      evidence: true,
-      metadata: true,
-    },
-    take: 2,
-  });
+  const [receipt, duplicate] = await tx.orm.public.AdminAuditEntry.where({
+    action: approved ? "CHANGE_APPROVED" : "CHANGE_REJECTED",
+    resourceKind: change.resourceKind,
+    resourceKey: change.resourceKey,
+  })
+    .where((entry) =>
+      tx.raw.sql`${entry.metadata} ->> 'changeId' = ${change.id}`.returns("pg/bool@1"),
+    )
+    .select("id", "actorId", "beforeValue", "afterValue", "evidence", "metadata")
+    .limit(2)
+    .all();
   const metadata = receipt?.metadata as { field?: string; artistPublication?: unknown } | null;
   const artistPublication = metadata?.artistPublication;
   if (
@@ -730,7 +678,7 @@ async function replaySpotifyIdentityDecision(
 }
 
 async function publishReviewedResource(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   change: AdminChange,
   decision: "approve" | "reject",
   spotifyProof?: SpotifyIdentityProof,
@@ -749,17 +697,15 @@ async function publishReviewedResource(
   }
   return {
     playlistPublication:
-      approve && change.resourceKind === AdminResourceKind.PLAYLIST
+      approve && change.resourceKind === "PLAYLIST"
         ? await publishAdminPlaylistChange(tx, change)
         : null,
     artistPublication:
-      approve && change.resourceKind === AdminResourceKind.ARTIST
+      approve && change.resourceKind === "ARTIST"
         ? await publishAdminArtistChange(tx, change)
         : null,
     logoPublication:
-      approve && change.resourceKind === AdminResourceKind.ASSET
-        ? await publishAdminLogoChange(tx, change)
-        : null,
+      approve && change.resourceKind === "ASSET" ? await publishAdminLogoChange(tx, change) : null,
   };
 }
 
@@ -771,42 +717,37 @@ export async function decideChange(
 ) {
   const pendingSpotifyChange =
     decision === "approve"
-      ? await db.adminChange.findUnique({
-          where: {
-            id,
-            resourceKind: AdminResourceKind.ARTIST,
-            field: spotifyIdentityField,
-            status: AdminChangeStatus.PENDING,
-          },
-        })
+      ? await database.orm.public.AdminChange.where({
+          id,
+          resourceKind: "ARTIST",
+          field: spotifyIdentityField,
+          status: "PENDING",
+        }).first()
       : null;
   const spotifyApproval = pendingSpotifyChange
     ? await verifySpotifyIdentityApproval(pendingSpotifyChange, actor)
     : undefined;
   return db.$transaction(
-    async (tx) => {
-      const change = await tx.adminChange.findUnique({ where: { id } });
+    async (outer) => {
+      // The publication of a festival change still needs version 7.
+      const tx = await within(outer);
+      const { AdminAuditEntry, AdminChange, AdminResourceState, Festival } = tx.orm.public;
+      const change = await AdminChange.where({ id }).first();
       if (!change) throw new AdminRequestError("already_decided", "Change is no longer pending");
       const spotifyReview = isSpotifyIdentityChange(change);
       if (spotifyReview) {
         await lockSpotifyIdentityAdmin(tx, actor);
-        if (change.status !== AdminChangeStatus.PENDING)
+        if (change.status !== "PENDING")
           return replaySpotifyIdentityDecision(tx, change, decision, actor);
         if (decision === "approve" && !isDeepStrictEqual(spotifyApproval?.change, change))
           throw new CanonicalReviewConflict(
             "The Spotify identity draft changed during verification",
           );
-      } else if (change.status !== AdminChangeStatus.PENDING) {
+      } else if (change.status !== "PENDING") {
         throw new AdminRequestError("already_decided", "Change is no longer pending");
       }
-      const resource = await tx.adminResourceState.findUnique({
-        where: {
-          resourceKind_resourceKey: {
-            resourceKind: change.resourceKind,
-            resourceKey: change.resourceKey,
-          },
-        },
-      });
+      const { resourceKind, resourceKey } = change;
+      const resource = await AdminResourceState.where({ resourceKind, resourceKey }).first();
       const currentRevision = resource?.revision ?? 0;
       if (decision === "approve" && currentRevision !== change.baseRevision) {
         return recordReviewConflict(
@@ -819,23 +760,16 @@ export async function decideChange(
       }
 
       const catalogFestival =
-        change.resourceKind === AdminResourceKind.FESTIVAL
-          ? true
-          : change.resourceKind === AdminResourceKind.LINK
-            ? Boolean(
-                await tx.festival.findUnique({
-                  where: { slug: change.resourceKey },
-                  select: { id: true },
-                }),
-              )
-            : false;
+        resourceKind === "FESTIVAL" ||
+        (resourceKind === "LINK" &&
+          Boolean(await Festival.where({ slug: resourceKey }).select("id").first()));
 
       let publication: Awaited<ReturnType<typeof publishReviewedResource>>;
       let catalogPublication: Awaited<ReturnType<typeof publishAdminFestivalChange>> = null;
       try {
         publication = await publishReviewedResource(tx, change, decision, spotifyApproval?.proof);
         if (decision === "approve" && catalogFestival)
-          catalogPublication = await publishAdminFestivalChange(tx, {
+          catalogPublication = await publishAdminFestivalChange(outer, {
             change,
             actorLabel: actor.email,
             correction,
@@ -852,42 +786,26 @@ export async function decideChange(
         );
       }
       if (!catalogPublication) await releaseWaitingAlert(tx, change);
-      const status =
-        decision === "approve" ? AdminChangeStatus.APPROVED : AdminChangeStatus.REJECTED;
-      const updated = await tx.adminChange.updateMany({
-        where: { id, status: AdminChangeStatus.PENDING },
-        data: { status, decidedById: actor.id, decidedAt: new Date() },
+      const status = decision === "approve" ? "APPROVED" : "REJECTED";
+      const updated = await AdminChange.where({ id, status: "PENDING" }).updateAndCount({
+        status,
+        decidedById: actor.id,
+        decidedAt: new Date(),
       });
-      if (updated.count !== 1)
+      if (updated !== 1)
         throw new AdminRequestError("already_decided", "Change was decided concurrently");
+      const nextRevision = currentRevision + 1;
       if (decision === "approve") {
-        const existing =
-          resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
-            ? (resource.values as Record<string, unknown>)
-            : {};
-        await tx.adminResourceState.upsert({
-          where: {
-            resourceKind_resourceKey: {
-              resourceKind: change.resourceKind,
-              resourceKey: change.resourceKey,
-            },
-          },
-          create: {
-            resourceKind: change.resourceKind,
-            resourceKey: change.resourceKey,
-            revision: currentRevision + 1,
-            values: json({ ...existing, [change.field]: change.afterValue }),
-          },
-          update: {
-            revision: { increment: 1 },
-            values: json({ ...existing, [change.field]: change.afterValue }),
-          },
-        });
+        const next = {
+          revision: nextRevision,
+          values: json({ ...fieldsOf(resource?.values), [change.field]: change.afterValue }),
+        };
+        if (resource) await AdminResourceState.where({ resourceKind, resourceKey }).updateAll(next);
+        else await AdminResourceState.create({ resourceKind, resourceKey, ...next });
         if (change.draftId)
-          await tx.adminChange.updateMany({
-            where: { draftId: change.draftId, status: AdminChangeStatus.PENDING, NOT: { id } },
-            data: { baseRevision: currentRevision + 1 },
-          });
+          await AdminChange.where({ draftId: change.draftId, status: "PENDING" })
+            .where((other) => other.id.neq(id))
+            .updateAll({ baseRevision: nextRevision });
       }
       const refresh = change.parserRunId
         ? (change.sourceEvidence as { kind?: string; editionId?: string } | null)
@@ -900,46 +818,46 @@ export async function decideChange(
         refresh.kind === "scoped-refresh" &&
         refresh.editionId
       ) {
-        await tx.adminChange.updateMany({
-          where: {
-            resourceKind: change.resourceKind,
-            resourceKey: change.resourceKey,
-            status: AdminChangeStatus.PENDING,
-            baseRevision: currentRevision,
-            field: { not: change.field },
-            parserRunId: { not: null },
-            AND: [
-              { sourceEvidence: { path: ["kind"], equals: "scoped-refresh" } },
-              { sourceEvidence: { path: ["editionId"], equals: refresh.editionId } },
-            ],
-          },
-          data: { baseRevision: currentRevision + 1 },
-        });
+        await AdminChange.where({
+          resourceKind,
+          resourceKey,
+          status: "PENDING",
+          baseRevision: currentRevision,
+        })
+          .where((other) =>
+            and(
+              other.field.neq(change.field),
+              other.parserRunId.isNotNull(),
+              tx.raw.sql`${other.sourceEvidence} ->> 'kind' = 'scoped-refresh'
+                AND ${other.sourceEvidence} ->> 'editionId' = ${refresh.editionId!}`.returns(
+                "pg/bool@1",
+              ),
+            ),
+          )
+          .updateAll({ baseRevision: nextRevision });
       }
       if (change.draftId) {
         await finishReviewedDraft(tx, change.draftId);
       }
-      const audit = await tx.adminAuditEntry.create({
-        data: {
-          actorId: actor.id,
-          actorLabel: actor.email,
-          action: decision === "approve" ? "CHANGE_APPROVED" : "CHANGE_REJECTED",
-          resourceKind: change.resourceKind,
-          resourceKey: change.resourceKey,
-          beforeValue: json(change.beforeValue),
-          afterValue: json(change.afterValue),
-          evidence: json(change.sourceEvidence),
-          metadata: json({
-            changeId: change.id,
-            field: change.field,
-            ...(decision === "approve" && correction && { correction }),
-            ...publication,
-            catalogPublicationId: catalogPublication?.id ?? null,
-            playlistRefreshRequested: catalogPublication?.playlistRefreshRequested ?? false,
-          }),
-        },
+      const audit = await AdminAuditEntry.create({
+        actorId: actor.id,
+        actorLabel: actor.email,
+        action: decision === "approve" ? "CHANGE_APPROVED" : "CHANGE_REJECTED",
+        resourceKind,
+        resourceKey,
+        beforeValue: change.beforeValue,
+        afterValue: change.afterValue,
+        evidence: change.sourceEvidence,
+        metadata: json({
+          changeId: change.id,
+          field: change.field,
+          ...(decision === "approve" && correction && { correction }),
+          ...publication,
+          catalogPublicationId: catalogPublication?.id ?? null,
+          playlistRefreshRequested: catalogPublication?.playlistRefreshRequested ?? false,
+        }),
       });
-      const decided = await tx.adminChange.findUniqueOrThrow({ where: { id } });
+      const decided = await AdminChange.where({ id }).firstOrThrow();
       return {
         decided: {
           ...decided,
@@ -950,7 +868,7 @@ export async function decideChange(
         },
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
@@ -995,7 +913,7 @@ async function refreshSelectedRecipe(
           sourceId,
           adapter: `recipe ${revision} (generation ${generation})`,
           requestedById: actor.id,
-          log: json([{ at: now.toISOString(), message: "Fetch started" }]),
+          log: [{ at: now.toISOString(), message: "Fetch started" }],
         },
       });
       await tx.adminAuditEntry.create({
@@ -1003,9 +921,9 @@ async function refreshSelectedRecipe(
           actorId: actor.id,
           actorLabel: actor.email,
           action: "FESTIVAL_REFRESHED",
-          resourceKind: AdminResourceKind.FESTIVAL,
+          resourceKind: "FESTIVAL",
           resourceKey: festival.slug,
-          metadata: json({
+          metadata: {
             refreshId,
             runId: run.id,
             sourceId,
@@ -1014,12 +932,12 @@ async function refreshSelectedRecipe(
             revision,
             generation,
             attemptId: claim.pin.attemptId,
-          }),
+          },
         },
       });
       return { claim, run };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    { isolationLevel: "RepeatableRead" },
   );
   if (!reservation) return { status: "skipped" as const };
   const { claim, run } = reservation;
@@ -1033,21 +951,14 @@ async function refreshSelectedRecipe(
   const finishedAt = new Date();
   const queued = result.status === "reviewPending" ? 1 : 0;
   const status =
-    result.status === "failed"
-      ? AdminRunStatus.FAILED
-      : result.status === "deferred"
-        ? AdminRunStatus.PARTIAL
-        : AdminRunStatus.SUCCEEDED;
-  await db.adminParserRun.update({
-    where: { id: run.id },
-    data: {
-      status,
-      finishedAt,
-      durationMs: finishedAt.getTime() - run.startedAt.getTime(),
-      extracted: queued,
-      message: `Recipe ${result.status} · ${queued} review(s) queued`,
-      log: json([{ at: finishedAt.toISOString(), attemptId: claim.pin.attemptId, ...result }]),
-    },
+    result.status === "failed" ? "FAILED" : result.status === "deferred" ? "PARTIAL" : "SUCCEEDED";
+  await database.orm.public.AdminParserRun.where({ id: run.id }).updateAll({
+    status,
+    finishedAt,
+    durationMs: finishedAt.getTime() - run.startedAt.getTime(),
+    extracted: queued,
+    message: `Recipe ${result.status} · ${queued} review(s) queued`,
+    log: json([{ at: finishedAt.toISOString(), attemptId: claim.pin.attemptId, ...result }]),
   });
   if (result.status === "deferred") return { status: "skipped" as const };
   if (result.status === "failed") return { status: "failed" as const, id: run.id };
@@ -1055,24 +966,26 @@ async function refreshSelectedRecipe(
 }
 
 export async function refreshFestival(slug: string, actor: RefreshActor, editionYear?: number) {
-  const editions = await db.festivalEdition.findMany({
-    where: { festival: { slug }, year: editionYear, recordState: "CURRENT" },
-    select: { id: true, year: true },
-  });
+  const { FestivalEdition, FestivalSource } = database.orm.public;
+  const ofYear = editionYear === undefined ? {} : { year: editionYear };
+  const editions = await FestivalEdition.where({ recordState: "CURRENT", ...ofYear })
+    .where((edition) => edition.festival.some({ slug }))
+    .select("id", "year")
+    .all();
   if (editions.length !== 1)
     throw new FestivalRefreshError("Select one current festival edition.", 404);
   const [edition] = editions;
-  const sources = await db.festivalSource.findMany({
-    where: {
-      festivalSlug: slug,
-      enabled: true,
-      editionId: edition.id,
-      editionYear: edition.year,
-      configurationBackfilledAt: { not: null },
-    },
-    select: { id: true, recipeActivation: { select: { revision: true, generation: true } } },
-    orderBy: { id: "asc" },
-  });
+  const sources = await FestivalSource.where({
+    festivalSlug: slug,
+    enabled: true,
+    editionId: edition.id,
+    editionYear: edition.year,
+  })
+    .where((source) => source.configurationBackfilledAt.isNotNull())
+    .orderBy((source) => source.id.asc())
+    .select("id")
+    .include("recipeActivation", (activation) => activation.select("revision", "generation"))
+    .all();
   if (!sources.length)
     throw new FestivalRefreshError("No enabled sources are configured for this edition.", 409);
   const runnable = sources.flatMap(({ id, recipeActivation }) =>

@@ -53,8 +53,8 @@ test.after(async () => {
 });
 
 test("reviewed image bytes dedupe by hash, retain immutable ETag and replace festival binding", async () => {
-  const first = await saveFestivalLogo(db, slugs[0], images[0], "image/png");
-  const second = await saveFestivalLogo(db, slugs[1], images[0], "image/png");
+  const first = await saveFestivalLogo(databaseOf(db), slugs[0], images[0], "image/png");
+  const second = await saveFestivalLogo(databaseOf(db), slugs[1], images[0], "image/png");
   assert.equal(first.sha256, second.sha256);
   assert.match(first.etag, /^"[0-9a-f]{64}"$/);
   assert.equal(await db.assetBlob.count({ where: { sha256: first.sha256 } }), 1);
@@ -63,11 +63,11 @@ test("reviewed image bytes dedupe by hash, retain immutable ETag and replace fes
     Buffer.from((await readFestivalLogo(databaseOf(db), slugs[1]))!.bytes),
     images[0],
   );
-  const replaced = await saveFestivalLogo(db, slugs[0], images[1], "image/png");
+  const replaced = await saveFestivalLogo(databaseOf(db), slugs[0], images[1], "image/png");
   assert.notEqual(replaced.etag, first.etag);
   assert.equal((await readFestivalLogo(databaseOf(db), slugs[1]))?.etag, first.etag);
   assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.etag, replaced.etag);
-  const jpeg = await saveFestivalLogo(db, slugs[0], images[2], "image/jpeg");
+  const jpeg = await saveFestivalLogo(databaseOf(db), slugs[0], images[2], "image/jpeg");
   assert.equal(jpeg.mimeType, "image/jpeg");
   assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.etag, jpeg.etag);
   assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.mimeType, "image/jpeg");
@@ -77,13 +77,13 @@ test("reviewed image bytes dedupe by hash, retain immutable ETag and replace fes
 test("two independent clients save the same hash concurrently without a uniqueness race", async () => {
   const other = createPrismaClient();
   try {
-    await saveFestivalLogo(db, slugs[1], images[1], "image/png");
+    await saveFestivalLogo(databaseOf(db), slugs[1], images[1], "image/png");
     const hash = validateLogo(images[0], "image/png").sha256;
     await db.assetBlob.delete({ where: { sha256: hash } });
     assert.equal(await db.assetBlob.count({ where: { sha256: hash } }), 0);
     const [first, second] = await Promise.all([
-      saveFestivalLogo(db, slugs[0], images[0], "image/png"),
-      saveFestivalLogo(other, slugs[1], images[0], "image/png"),
+      saveFestivalLogo(databaseOf(db), slugs[0], images[0], "image/png"),
+      saveFestivalLogo(databaseOf(other), slugs[1], images[0], "image/png"),
     ]);
     assert.equal(first.sha256, second.sha256);
     assert.equal(await db.assetBlob.count({ where: { sha256: first.sha256 } }), 1);
@@ -100,7 +100,7 @@ test("invalid MIME, oversize, and malformed bytes are rejected before database w
   assert.throws(() => validateLogo(images[0], "text/html" as never), /MIME/);
   assert.throws(() => validateLogo(Buffer.from("<svg><script/></svg>"), "image/png"), /MIME/);
   assert.throws(() => validateLogo(new Uint8Array(MAX_LOGO_BYTES + 1), "image/png"), /bytes/);
-  await assert.rejects(saveFestivalLogo(db, slugs[0], images[0], "image/webp"), /MIME/);
+  await assert.rejects(saveFestivalLogo(databaseOf(db), slugs[0], images[0], "image/webp"), /MIME/);
   const row = await readFestivalLogo(databaseOf(db), slugs[0]);
   assert.equal(row?.sha256, previous);
 });
@@ -159,7 +159,7 @@ test("a preexisting hash with mismatched MIME cannot be bound", async () => {
       },
     });
     await assert.rejects(
-      saveFestivalLogo(db, slugs[0], images[1], "image/png"),
+      saveFestivalLogo(databaseOf(db), slugs[0], images[1], "image/png"),
       /collision or corrupted/,
     );
     assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.sha256, previous);
@@ -205,7 +205,7 @@ test("a current browser copy is confirmed from the stored hash without reading t
   };
   const imageReads = () => queries.filter((query) => query.includes('"AssetBlob"')).length;
   try {
-    const old = await saveFestivalLogo(db, slugs[0], images[0], "image/png");
+    const old = await saveFestivalLogo(databaseOf(db), slugs[0], images[0], "image/png");
     assert.equal((await serve()).status, 200);
     assert.equal(imageReads(), 1);
     const current = await serve(old.etag);
@@ -213,7 +213,7 @@ test("a current browser copy is confirmed from the stored hash without reading t
     assert.equal(current.headers.get("etag"), old.etag);
     assert.ok(queries.length > 0);
     assert.equal(imageReads(), 0);
-    const replacement = await saveFestivalLogo(db, slugs[0], images[1], "image/png");
+    const replacement = await saveFestivalLogo(databaseOf(db), slugs[0], images[1], "image/png");
     const replaced = await serve(old.etag);
     assert.equal(replaced.status, 200);
     assert.equal(replaced.headers.get("etag"), replacement.etag);

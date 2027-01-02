@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isOnOfficialSite } from "../official-site.ts";
 import { timetableEntrySchema } from "../timetables.ts";
 import { createPublication } from "./publication-effects.ts";
+import { within } from "../transaction-bridge.ts";
 
 export const day = timetableEntrySchema.shape.date;
 const documentSchema = z.strictObject({
@@ -178,7 +179,7 @@ export async function writeLineupDays(
   }
   const changed = changedArtistIds.length;
   if (!checkOnly && changed > 0) {
-    await createPublication(tx, {
+    await createPublication(await within(tx), {
       source: "ADMIN",
       sourceId: `lineup-days:${randomUUID()}`,
       festivalSlug: edition.festival.slug,

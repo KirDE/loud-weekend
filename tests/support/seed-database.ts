@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./disposable-db.ts";
 import { seedCatalog } from "./seed-catalog.ts";
@@ -64,7 +65,7 @@ try {
   });
   // Only this festival has a logo. No other test deletes an image of this colour.
   const logo = await logoFixture("image/png", "#445566");
-  await saveFestivalLogo(db, festival.slug, logo.bytes, logo.mimeType);
+  await saveFestivalLogo(databaseOf(db), festival.slug, logo.bytes, logo.mimeType);
 } finally {
   await db.$disconnect();
 }

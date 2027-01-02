@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { databaseOf } from "../lib/database.ts";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
 import type { LinkAnswer } from "../lib/catalog/artist-link-check.ts";
 import { runArtistLinks } from "../lib/catalog/artist-link-job.ts";
@@ -49,7 +50,7 @@ test.after(async () => {
 
 /** Verifies the Spotify identity of an artist, as the resolver and an approved review do. */
 const linkSpotify = (artistId: string, spotifyId: string) =>
-  db.$transaction((tx) =>
+  databaseOf(db).transaction((tx) =>
     writeCanonicalSpotifyIdentity(tx, {
       artistId,
       spotifyId,

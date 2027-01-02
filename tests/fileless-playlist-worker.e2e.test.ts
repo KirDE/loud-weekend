@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -234,7 +235,7 @@ for (const provider of ["spotify", "youtube_music"] as const) {
     const { slug, editionId } = await playlistFestival(t);
     await db.festivalPlaylist.updateMany({ where: { editionId }, data: { syncedAt: new Date() } });
     const logo = sharp({ create: { width: 60, height: 60, channels: 3, background: "#336699" } });
-    await saveFestivalLogo(db, slug, await logo.png().toBuffer(), "image/png");
+    await saveFestivalLogo(databaseOf(db), slug, await logo.png().toBuffer(), "image/png");
     const idle = { status: "IDLE", provider };
     const cover = { festivalSlug: slug, status: "APPLIED" };
     assert.deepEqual(await runPlaylistJob(db, provider, readBack), { ...idle, cover });

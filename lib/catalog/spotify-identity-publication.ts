@@ -1,10 +1,10 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../database.ts";
 
 export const spotifyIdentityField = "spotifyIdentity";
 
 /** Callers establish identity, ownership and applicable authorization in their transaction. */
 export async function writeCanonicalSpotifyIdentity(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     artistId: string;
     spotifyId: string;
@@ -16,17 +16,15 @@ export async function writeCanonicalSpotifyIdentity(
   },
 ) {
   const { artistId, spotifyId, url } = input;
+  const { Artist, ArtistIdentity, ArtistLink, ArtistProvenance } = tx.orm.public;
   if (!input.hasIdentity)
-    await tx.artistIdentity.create({
-      data: {
-        artistId,
-        provider: "spotify",
-        externalId: spotifyId,
-        position: input.identityPosition,
-      },
+    await ArtistIdentity.create({
+      artistId,
+      provider: "spotify",
+      externalId: spotifyId,
+      position: input.identityPosition,
     });
-  await tx.artistLink.upsert({
-    where: { artistId_url: { artistId, url } },
+  await ArtistLink.upsert({
     create: {
       artistId,
       label: "Spotify",
@@ -36,11 +34,10 @@ export async function writeCanonicalSpotifyIdentity(
       position: input.linkPosition,
     },
     update: { source: "spotify", verified: true },
+    conflictOn: ["artistId", "url"],
   });
-  await tx.artist.update({ where: { id: artistId }, data: { identityState: "LINKED" } });
-  await tx.artistProvenance.create({
-    data: { artistId, field: spotifyIdentityField, ...input.provenance },
-  });
+  await Artist.where({ id: artistId }).updateAll({ identityState: "LINKED" });
+  await ArtistProvenance.create({ artistId, field: spotifyIdentityField, ...input.provenance });
 }
 
 const normalized = (value: unknown) =>
@@ -83,24 +80,30 @@ export function spotifyResolution(evidence: any, name: string, observed?: any) {
 }
 
 export async function publishSpotifyIdentity(
-  db: PrismaClient,
+  database: Database,
   lease: { key: string; owner: string },
   slug: string,
   observed: unknown,
 ) {
   if (lease.key !== "artist-enrichment") throw new Error("Invalid enrichment lease key");
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const held = await tx.$queryRaw<
-        { key: string }[]
-      >`SELECT key FROM "OperationalState" WHERE key = ${lease.key}
-      AND "leaseOwner" = ${lease.owner} AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
-      if (held.length !== 1) throw new Error("Operational state lease lost");
-      const state = await tx.operationalState.findUnique({ where: { key: "artist-identities" } });
-      const artist = await tx.artist.findUnique({
-        where: { slug },
-        include: { identities: true, links: true },
-      });
+      const { AdminAuditEntry, AdminChange, AdminResourceState, Artist, ArtistIdentity } =
+        tx.orm.public;
+      const holdsLease = async () => {
+        const held = await tx.query(
+          tx.raw.sql`SELECT key FROM "OperationalState" WHERE key = ${lease.key}
+      AND "leaseOwner" = ${lease.owner} AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`
+            .returnsRow({ key: "pg/text@1" })
+            .build(),
+        );
+        if (held.length !== 1) throw new Error("Operational state lease lost");
+      };
+      await holdsLease();
+      const state = await tx.orm.public.OperationalState.where({
+        key: "artist-identities",
+      }).first();
+      const artist = await Artist.where({ slug }).include("identities").include("links").first();
       if (!artist || artist.identityState === "AMBIGUOUS") return "unverified";
       const evidence = (state?.payload as any)?.artists?.[artist.name];
       const proof = spotifyResolution(evidence, artist.name, observed);
@@ -119,17 +122,14 @@ export async function publishSpotifyIdentity(
         artist.links.some((l) => l.source === "spotify" && l.verified && l.url === proof.url)
       )
         return "unchanged";
-      const resource = await tx.adminResourceState.findUnique({
-        where: { resourceKind_resourceKey: { resourceKind: "ARTIST", resourceKey: slug } },
-      });
-      const decisions = await tx.adminChange.findMany({
-        where: {
-          resourceKind: "ARTIST",
-          resourceKey: slug,
-          status: { in: ["PENDING", "APPROVED", "CONFLICT"] },
-        },
-        select: { field: true },
-      });
+      const resource = await AdminResourceState.where({
+        resourceKind: "ARTIST",
+        resourceKey: slug,
+      }).first();
+      const decisions = await AdminChange.where({ resourceKind: "ARTIST", resourceKey: slug })
+        .where((change) => change.status.in(["PENDING", "APPROVED", "CONFLICT"]))
+        .select("field")
+        .all();
       const fields = new Set([
         ...Object.keys((resource?.values as object) ?? {}),
         ...decisions.map((d) => d.field),
@@ -140,9 +140,10 @@ export async function publishSpotifyIdentity(
         )
       )
         return "conflict";
-      const owner = await tx.artistIdentity.findUnique({
-        where: { provider_externalId: { provider: "spotify", externalId: proof.spotifyId } },
-      });
+      const owner = await ArtistIdentity.where({
+        provider: "spotify",
+        externalId: proof.spotifyId,
+      }).first();
       if (owner && owner.artistId !== artist.id) return "conflict";
       await writeCanonicalSpotifyIdentity(tx, {
         artistId: artist.id,
@@ -157,24 +158,18 @@ export async function publishSpotifyIdentity(
           checkedAt: new Date(),
         },
       });
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel: "automatic-spotify-identity",
-          action: "ARTIST_SPOTIFY_IDENTITY_PUBLICATION",
-          resourceKind: "ARTIST",
-          resourceKey: slug,
-          detail: {
-            spotifyArtistId: proof.spotifyId,
-            musicBrainzId: proof.musicBrainzId,
-            sourceUrl: proof.sourceUrl,
-          },
+      await AdminAuditEntry.create({
+        actorLabel: "automatic-spotify-identity",
+        action: "ARTIST_SPOTIFY_IDENTITY_PUBLICATION",
+        resourceKind: "ARTIST",
+        resourceKey: slug,
+        detail: {
+          spotifyArtistId: proof.spotifyId,
+          musicBrainzId: proof.musicBrainzId,
+          sourceUrl: proof.sourceUrl,
         },
       });
-      const valid = await tx.$queryRaw<
-        { key: string }[]
-      >`SELECT key FROM "OperationalState" WHERE key = ${lease.key}
-      AND "leaseOwner" = ${lease.owner} AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')`;
-      if (valid.length !== 1) throw new Error("Operational state lease lost");
+      await holdsLease();
       return "published";
     },
     { isolationLevel: "Serializable", timeout: 30_000 },

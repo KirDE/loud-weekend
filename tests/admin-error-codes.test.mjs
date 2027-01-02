@@ -24,28 +24,27 @@ const drafts = {
   foreign: { ...draft, resourceKey: "known", createdById: "colleague", queuedChanges: [] },
 };
 const artist = { id: "artist", name: "Known Artist", aliases: [], links: [] };
-const database = {
-  $transaction: (run) => run(database),
-  adminDraft: {
-    findUnique: async ({ where }) => drafts[where.id] ?? null,
-    findFirst: async () => null,
-    create: async ({ data }) => ({ id: "new", ...data }),
+const rowOf = (row) => (row ? [row] : []);
+const models = {
+  AdminDraft: {
+    rows: ({ id }) => rowOf(drafts[id]),
+    create: async (row) => ({ id: "new", ...row }),
   },
-  adminChange: {
-    findUnique: async ({ where }) =>
-      where.id === "decided" && !where.status ? { status: "APPROVED" } : null,
-    deleteMany: async () => ({ count: 0 }),
+  AdminChange: {
+    rows: ({ id, status }) => rowOf(id === "decided" && !status && { status: "APPROVED" }),
+    deleteAll: async () => [],
   },
-  adminParserRun: { findUnique: async () => null },
-  adminResourceState: {
-    findUnique: async ({ where }) =>
-      where.resourceKind_resourceKey.resourceKey === "revised" ? { revision: 3 } : null,
-  },
-  artist: { findUnique: async ({ where }) => (where.slug === "known" ? artist : null) },
-  festivalSubmission: { findUnique: async () => ({ id: "submission", status: "APPROVED" }) },
+  AdminResourceState: ({ resourceKey }) => rowOf(resourceKey === "revised" && { revision: 3 }),
+  Artist: ({ slug }) => rowOf(slug === "known" && artist),
+  FestivalSubmission: [{ id: "submission", status: "APPROVED" }],
 };
-globalThis.prisma = database;
-globalThis.prisma8 = storedRows();
+const database = storedRows(models);
+// The decision about a change still opens its transaction with version 7 (#1524).
+const version7 = { $transaction: (run) => run(version7) };
+globalThis.prisma = version7;
+globalThis.prisma8 = database;
+const { bridges } = await import("../lib/transaction-bridge.ts");
+bridges.set(version7, Promise.resolve(database));
 
 const routes = {
   save: ["route.ts", "POST"],
@@ -144,9 +143,11 @@ function failDatabase(t, cause) {
   const fail = async () => {
     throw cause;
   };
-  t.mock.method(database, "$transaction", fail);
-  t.mock.method(database.adminChange, "findUnique", fail);
-  t.mock.method(database.adminParserRun, "findUnique", fail);
+  t.mock.method(database, "transaction", fail);
+  t.mock.method(version7, "$transaction", fail);
+  t.mock.method(models.AdminChange, "rows", fail);
+  models.AdminParserRun = fail;
+  t.after(() => delete models.AdminParserRun);
 }
 
 test("an unexpected error returns a general 500 and is logged once without its message", async (t) => {

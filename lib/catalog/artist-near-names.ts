@@ -17,7 +17,10 @@ const nearKey = (slug: string) =>
 export function nearArtistIndex<T extends Omit<AliasArtist, "id">>(artists: readonly T[]) {
   const index = new Map<string, Set<T>>();
   const add = (artist: T) => {
-    for (const slug of [artist.slug, ...[artist.name, ...artist.aliases].map(artistSlug)]) {
+    for (const slug of [
+      artist.slug,
+      ...[artist.name, ...listValues(artist.aliases)].map(artistSlug),
+    ]) {
       const key = nearKey(slug);
       index.set(key, (index.get(key) ?? new Set()).add(artist));
     }

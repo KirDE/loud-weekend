@@ -1,4 +1,4 @@
-import type { AdminAuditEntry } from "@prisma/client";
+import type { Row } from "./database.ts";
 
 export type ReviewChange = {
   id: string;
@@ -34,7 +34,7 @@ export type AuditEntry = {
 };
 
 /** Some writers, such as the operator script, fill `target` and `detail` instead of the key and metadata. */
-export function auditEntryView(item: AdminAuditEntry): AuditEntry {
+export function auditEntryView(item: Row<"AdminAuditEntry">): AuditEntry {
   return {
     id: item.id,
     at: item.createdAt.toISOString(),

@@ -1,12 +1,11 @@
-import type { PrismaClient } from "@prisma/client";
 import sharp from "sharp";
 import { z } from "zod";
 import { AdminRequestError, catalogueConflict, invalidValues } from "../admin-request-error.ts";
-import { within } from "../transaction-bridge.ts";
+import { lockInTransaction, type Database } from "../database.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import {
   MAX_LOGO_BYTES,
-  lockFestivalLogo,
+  festivalLogoLock,
   readFestivalLogoHash,
   saveFestivalLogo,
   validateLogo,
@@ -107,7 +106,7 @@ export async function prepareOfficialLogo(
 
 /** Stores a logo that an administrator has compared with the official site, and writes the audit entry. */
 export async function publishOfficialLogo(
-  db: PrismaClient,
+  database: Database,
   {
     festivalSlug,
     image,
@@ -119,10 +118,9 @@ export async function publishOfficialLogo(
   }: z.infer<typeof officialLogoInput>,
   actor: { id: string; email: string },
 ) {
-  const festival = await db.festival.findUnique({
-    where: { slug: festivalSlug },
-    select: { officialUrl: true },
-  });
+  const festival = await database.orm.public.Festival.where({ slug: festivalSlug })
+    .select("officialUrl")
+    .first();
   if (!festival) throw new AdminRequestError("not_found", "The catalogue has no such festival");
   if (!isOnOfficialSite(pageUrl, festival.officialUrl, { httpOfficial: true }))
     throw invalidValues("The page is not on the official site of the festival");
@@ -134,9 +132,9 @@ export async function publishOfficialLogo(
   );
   const { sha256 } = validateLogo(prepared.bytes, "image/png");
   const result = { sha256, ground: prepared.ground };
-  return db.$transaction(async (tx) => {
-    await lockFestivalLogo(tx, festivalSlug);
-    const current = await readFestivalLogoHash(await within(tx), festivalSlug);
+  return database.transaction(async (tx) => {
+    await lockInTransaction(tx, festivalLogoLock(festivalSlug));
+    const current = await readFestivalLogoHash(tx, festivalSlug);
     if (current === sha256) return { status: "unchanged" as const, ...result };
     if (current !== replaces)
       throw catalogueConflict(
@@ -145,17 +143,15 @@ export async function publishOfficialLogo(
           : 'The festival has no logo yet. Leave out "replaces"',
       );
     await saveFestivalLogo(tx, festivalSlug, prepared.bytes, "image/png");
-    const { id } = await tx.adminAuditEntry.create({
-      data: {
-        actorId: actor.id,
-        actorLabel: actor.email,
-        action: "FESTIVAL_LOGO_PUBLISHED",
-        resourceKind: "ASSET",
-        resourceKey: festivalSlug,
-        ...(current && { beforeValue: { logoAssetHash: current } }),
-        afterValue: { logoAssetHash: sha256 },
-        metadata: { pageUrl, imageUrl, reason, ground: prepared.ground },
-      },
+    const { id } = await tx.orm.public.AdminAuditEntry.select("id").create({
+      actorId: actor.id,
+      actorLabel: actor.email,
+      action: "FESTIVAL_LOGO_PUBLISHED",
+      resourceKind: "ASSET",
+      resourceKey: festivalSlug,
+      ...(current && { beforeValue: { logoAssetHash: current } }),
+      afterValue: { logoAssetHash: sha256 },
+      metadata: { pageUrl, imageUrl, reason, ground: prepared.ground },
     });
     return { status: "published" as const, ...result, auditId: id };
   });

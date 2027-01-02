@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { CanonicalReviewConflict, invalidValues } from "../admin-request-error.ts";
+import type { DatabaseReader } from "../database.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { boundedEnrichmentEvidence } from "./artist-enrichment-state.ts";
 import { spotifyArtistFetcher } from "./artist-spotify-stats.ts";
@@ -198,52 +198,48 @@ function approvedSpotifyUrls(id: string) {
 }
 
 export async function readReviewedSpotifyIdentityBaseline(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   artistId: string,
   proof: ReviewedSpotifyIdentityEvidence,
 ) {
   const { festivalCard } = proof;
   if (artistId !== proof.artistId) throw new CanonicalReviewConflict("The reviewed artist changed");
-  const artist = await tx.artist.findUnique({
-    where: { id: artistId },
-    select: {
-      id: true,
-      slug: true,
-      name: true,
-      aliases: true,
-      identityState: true,
-      identities: {
-        orderBy: { provider: "asc" },
-        select: { id: true, provider: true, externalId: true, position: true },
-      },
-      links: {
-        orderBy: { id: "asc" },
-        select: { id: true, url: true, label: true, source: true, verified: true, position: true },
-      },
-      provenance: {
-        where: { field: spotifyIdentityField },
-        orderBy: [{ checkedAt: "desc" }, { id: "asc" }],
-        take: 1,
-        select: { id: true, checkedAt: true, source: true, url: true, position: true },
-      },
-    },
-  });
+  const { Artist, ArtistIdentity, ArtistLink, FestivalSource, LineupEntry } = tx.orm.public;
+  const artist = await Artist.where({ id: artistId })
+    .select("id", "slug", "name", "aliases", "identityState")
+    .include("identities", (identities) =>
+      identities
+        .orderBy((identity) => identity.provider.asc())
+        .select("id", "provider", "externalId", "position"),
+    )
+    .include("links", (links) =>
+      links
+        .orderBy((link) => link.id.asc())
+        .select("id", "url", "label", "source", "verified", "position"),
+    )
+    .include("provenance", (provenance) =>
+      provenance
+        .where({ field: spotifyIdentityField })
+        .orderBy([(row) => row.checkedAt.desc(), (row) => row.id.asc()])
+        .limit(1)
+        .select("id", "checkedAt", "source", "url", "position"),
+    )
+    .first();
   if (!artist || artist.identityState === "AMBIGUOUS")
     throw new CanonicalReviewConflict("The reviewed canonical artist is no longer unambiguous");
-  const source = await tx.festivalSource.findUnique({
-    where: { id: festivalCard.sourceId },
-    select: {
-      id: true,
-      url: true,
-      editionId: true,
-      editionYear: true,
-      festivalId: true,
-      enabled: true,
-      fetchUrl: true,
-      deprecatedAt: true,
-      edition: { select: { festivalId: true, recordState: true, year: true } },
-    },
-  });
+  const source = await FestivalSource.where({ id: festivalCard.sourceId })
+    .select(
+      "id",
+      "url",
+      "editionId",
+      "editionYear",
+      "festivalId",
+      "enabled",
+      "fetchUrl",
+      "deprecatedAt",
+    )
+    .include("edition", (edition) => edition.select("festivalId", "recordState", "year"))
+    .first();
   if (
     !source?.enabled ||
     !source.festivalId ||
@@ -256,17 +252,13 @@ export async function readReviewedSpotifyIdentityBaseline(
     source.edition.year !== source.editionYear
   )
     throw new CanonicalReviewConflict("The reviewed festival source or edition changed");
-  const appearance = await tx.lineupEntry.findUnique({
-    where: { editionId_artistId: { editionId: festivalCard.editionId, artistId } },
-    select: { id: true, billing: true, status: true, position: true },
-  });
+  const appearance = await LineupEntry.where({ editionId: festivalCard.editionId, artistId })
+    .select("id", "billing", "status", "position")
+    .first();
   if (appearance?.status !== "ANNOUNCED")
     throw new CanonicalReviewConflict("The artist is no longer announced for the reviewed edition");
 
-  const registry = await tx.artist.findMany({
-    take: 10_001,
-    select: { id: true, slug: true, name: true, aliases: true },
-  });
+  const registry = await Artist.select("id", "slug", "name", "aliases").limit(10_001).all();
   if (registry.length > 10_000) throw new Error("Canonical artist registry exceeds review bound");
   const owners = artistAliasIndex(registry);
   if (
@@ -282,14 +274,14 @@ export async function readReviewedSpotifyIdentityBaseline(
     ({ source, url }) => source === "spotify" || url.startsWith("https://open.spotify.com/artist/"),
   );
   const identity = artist.identities.find(({ provider }) => provider === "spotify");
-  const owner = await tx.artistIdentity.findUnique({
-    where: { provider_externalId: { provider: "spotify", externalId: proof.spotifyId } },
-    select: { artistId: true },
-  });
-  const otherLink = await tx.artistLink.findFirst({
-    where: { artistId: { not: artistId }, url: { in: urls }, verified: true },
-    select: { id: true },
-  });
+  const owner = await ArtistIdentity.where({ provider: "spotify", externalId: proof.spotifyId })
+    .select("artistId")
+    .first();
+  const otherLink = await ArtistLink.where({ verified: true })
+    .where((link) => link.artistId.neq(artistId))
+    .where((link) => link.url.in(urls))
+    .select("id")
+    .first();
   if (
     (owner && owner.artistId !== artistId) ||
     otherLink ||
@@ -330,7 +322,7 @@ export async function readReviewedSpotifyIdentityBaseline(
 
 /** The protected draft decision owns authorization and the successful audit in this transaction. */
 export async function publishReviewedSpotifyIdentity(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     artistId: string;
     slug: string;
@@ -341,7 +333,8 @@ export async function publishReviewedSpotifyIdentity(
 ) {
   const { artistId, slug, proof } = input;
   assertFreshReviewedSpotifyIdentityEvidence(proof, input.now);
-  await tx.$queryRaw`SELECT id FROM "Artist" WHERE id = ${artistId} FOR UPDATE`;
+  const { Artist, ArtistLink } = tx.orm.public;
+  await Artist.where({ id: artistId }).forUpdate().select("id").first();
   const baseline = await readReviewedSpotifyIdentityBaseline(tx, artistId, proof);
   if (baseline.artist.slug !== slug || !isDeepStrictEqual(baseline, input.before))
     throw new CanonicalReviewConflict("The reviewed Spotify identity baseline changed");
@@ -351,11 +344,10 @@ export async function publishReviewedSpotifyIdentity(
   if (previousProof && previousProof.checkedAt >= proof.firstParty.observedAt)
     throw new CanonicalReviewConflict("A newer first-party Spotify observation is required");
 
-  const lastLink = await tx.artistLink.findFirst({
-    where: { artistId },
-    orderBy: { position: "desc" },
-    select: { position: true },
-  });
+  const lastLink = await ArtistLink.where({ artistId })
+    .orderBy((link) => link.position.desc())
+    .select("position")
+    .first();
   await writeCanonicalSpotifyIdentity(tx, {
     artistId,
     spotifyId: proof.spotifyId,

@@ -3,6 +3,7 @@ import { AdminRequestError, catalogueConflict } from "../admin-request-error.ts"
 import { playlistProviders, requestedProviders } from "./playlist-provider-scope.ts";
 import { enqueuePlaylistRefresh } from "./playlist-queue.ts";
 import { createPlaylistRequest } from "./publication-effects.ts";
+import { within } from "../transaction-bridge.ts";
 
 /**
  * Queue the playlists of a line-up that is already published. Each provider works on the newest job of an
@@ -65,7 +66,7 @@ export function requestPlaylistRefresh(
         return { status: "finished" as const, jobId: newest.playlistRefresh.id };
 
       const job = newest.playlistRefresh
-        ? await createPlaylistRequest(tx, {
+        ? await createPlaylistRequest(await within(tx), {
             lineupPublicationId: newest.id,
             festivalSlug,
             editionYear,

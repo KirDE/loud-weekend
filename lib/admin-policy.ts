@@ -1,6 +1,7 @@
-import type { UserRole } from "@prisma/client";
+import type { EnumValue } from "./database.ts";
 import { isOperatorIdentity, OPERATOR_ID } from "./admin-operator-identity.ts";
 
+export type UserRole = EnumValue<"UserRole">;
 export const ADMIN_ROLES: readonly UserRole[] = ["EDITOR", "ADMIN"];
 
 export function roleAllowed(role: UserRole, allowed: readonly UserRole[] = ADMIN_ROLES) {
