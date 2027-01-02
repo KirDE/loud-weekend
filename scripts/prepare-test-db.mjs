@@ -18,16 +18,10 @@ export function validateDisposableDatabase(value) {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   validateDisposableDatabase(process.env.DATABASE_URL);
-  for (const args of [["generate"], ["migrate", "deploy"]]) {
-    execFileSync(
-      process.execPath,
-      [
-        "node_modules/@prisma/prisma7/build/prisma7.js",
-        ...args,
-        "--schema",
-        "prisma/schema.prisma",
-      ],
-      { stdio: "inherit" },
-    );
+  for (const args of [
+    ["node_modules/@prisma/prisma7/build/prisma7.js", "generate"],
+    ["scripts/migrate-database.ts"],
+  ]) {
+    execFileSync(process.execPath, args, { stdio: "inherit" });
   }
 }

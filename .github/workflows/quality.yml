@@ -102,13 +102,11 @@ jobs:
             psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $setting"
           done
           psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
-      - run: npx prisma7 migrate deploy
-      - name: Verify that schema.prisma matches the migrated database except for the pending drops
-        run: >-
-          npx prisma7 migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
-          diff -B -I '^--' prisma/pending-drops.sql -
-      # Prisma 8 also compares the kind of an index, required columns and the order of enum values.
-      - run: npx prisma db verify --schema-only
+      - run: npm run db:migrate
+      - name: Verify that every migration is complete and leads to schema.prisma
+        run: |
+          npx prisma migration check
+          npx prisma db verify
       - run: npm run test:seed
       - run: python3 -m pip install -r requirements.txt
       - run: npm run test:database -- --shard=${{ matrix.part }}/3
@@ -141,7 +139,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: npm ci
-      - run: npx prisma7 migrate deploy
+      - run: npm run db:migrate
       - run: npm run test:seed
       - run: npm run build
       # Exercise the actual archive: builder and production both target Python 3.13.
@@ -157,7 +155,7 @@ jobs:
           cd "$RUNNER_TEMP/prisma7-release/app"
           .runtime/node .runtime/npm/bin/npm-cli.js ci --omit=dev --ignore-scripts --no-audit --no-fund
           .runtime/node node_modules/@prisma/prisma7/build/prisma7.js generate
-          .runtime/node node_modules/@prisma/prisma7/build/prisma7.js migrate deploy
+          .runtime/node scripts/migrate-database.ts
           .runtime/node scripts/deploy/check-prisma-release.mjs
           .runtime/node scripts/deploy/check-importer-release.mjs
       - name: Validate archive in the production Python version
@@ -169,9 +167,9 @@ jobs:
       - run: npm run test:routes
       - name: Check the HTML size of the home and festival pages with the large catalogue
         run: |
-          printf 'CREATE DATABASE loud_weekend_475_mobile_test;' | npx prisma7 db execute --stdin
+          psql "$DATABASE_URL" -qc 'CREATE DATABASE loud_weekend_475_mobile_test'
           export DATABASE_URL="${DATABASE_URL%/*}/loud_weekend_475_mobile_test"
-          npx prisma7 migrate deploy
+          npm run db:migrate
           node --import tsx --test tests/page-size.e2e.test.mjs
 
   browser-tests:

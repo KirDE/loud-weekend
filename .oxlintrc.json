@@ -9,7 +9,8 @@
     ".next/**",
     "out/**",
     "public/vendor/**",
-    "lib/contract/**"
+    "lib/contract/**",
+    "migrations/**"
   ],
   "rules": {
     "import/no-cycle": "error",

@@ -4,3 +4,4 @@ out/
 package-lock.json
 public/vendor/
 lib/contract/
+migrations/

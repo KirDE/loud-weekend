@@ -17,6 +17,6 @@ const version = JSON.parse(readFileSync('node_modules/@playwright/test/package.j
 if (version !== process.env.PLAYWRIGHT_IMAGE_VERSION) throw new Error('Playwright image/package versions differ');
 if (!existsSync(chromium.executablePath())) throw new Error('Preinstalled Chromium missing');
 JS
-npx prisma7 migrate deploy
+npm run db:migrate
 npm run test:seed
 npm run test:browser:smoke

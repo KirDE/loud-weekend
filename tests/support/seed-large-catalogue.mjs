@@ -79,7 +79,7 @@ try {
     where: { id: { startsWith: "mobile-fest-" } },
   });
   if (existingFixtureCount === 0) {
-    assert.equal(await db.festival.count(), 1, "Use a freshly migrated dedicated test database");
+    assert.equal(await db.festival.count(), 0, "Use a freshly migrated dedicated test database");
     assert.equal(await db.artist.count(), 0, "Use a freshly migrated dedicated test database");
     // This is a large isolated fixture import, not an application transaction.
     // Keep all rows atomic while allowing time for 13,200 synthetic billing rows.
@@ -95,13 +95,12 @@ try {
       { timeout: 60_000 },
     );
   }
-  assert.equal(await db.festival.count(), 551);
-  assert.equal(await db.festivalEdition.count(), 1651);
+  assert.equal(await db.festival.count(), 550);
+  assert.equal(await db.festivalEdition.count(), 1650);
   assert.equal(await db.artist.count(), 3500);
   assert.equal(await db.lineupEntry.count(), 13200);
   console.log(
-    "Synthetic fixture ready: 550 synthetic festivals, 1650 synthetic editions plus one " +
-      "migration-seeded fixture, 3500 artists, 13200 billing rows",
+    "Synthetic fixture ready: 550 festivals, 1650 editions, 3500 artists, 13200 billing rows",
   );
 } finally {
   await db.$disconnect();

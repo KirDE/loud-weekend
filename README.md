@@ -35,7 +35,7 @@ docker run -d --name loud-weekend-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=fes
   -e POSTGRES_PASSWORD=festival -e POSTGRES_DB=festival_integration postgres:15-alpine
 npm ci
 cp .env.example .env
-npx prisma7 migrate deploy
+npm run db:migrate
 npm run test:seed
 npm run dev
 ```
@@ -56,7 +56,7 @@ after applying the migrations and the synthetic festivals:
 
 ```bash
 DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
-  npx prisma7 migrate deploy
+  npm run db:migrate
 DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
   npm run test:seed
 DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
@@ -93,7 +93,7 @@ imports their owned/followed playlists into the collections sync document.
 Production runs as a Next.js standalone server behind Apache, managed by
 systemd, with PostgreSQL-backed account APIs. The deploy workflow packages the
 exact `main` commit together with the supported Node.js 26 runtime, waits until
-Quality has passed for it, runs `prisma7 migrate deploy`, atomically switches the
+Quality has passed for it, applies the migrations, atomically switches the
 `/opt/festival-radar/current` symlink, and restores the previous release if the
 database-aware health check fails. The public deployed revision is available
 from `/api/health/deployment/`.
@@ -127,7 +127,7 @@ only small synthetic fixtures and shortened copies of official pages.
 For a migrated **local disposable test/integration database**, `npm run test:seed`
 resets the test catalogue to synthetic browser-test content. It reads `DATABASE_URL` from the environment or
 `.env` and refuses a remote host or a database name without `test` or `integration`. Importer tests leave
-recipe drafts that block the seed; run `npx prisma7 migrate reset --force` first in that case. This helper
+recipe drafts that block the seed; drop and create the database and migrate it again in that case. This helper
 is not packaged in releases and must never be used for production. Production packaging always uses the
 database-owned runtime; see [runtime ownership](docs/runtime-ownership.md).
 
@@ -278,8 +278,8 @@ for the browser tests marked `[no-db]`, which need no catalogue or account datab
 ### Prisma 7 release contract
 
 CLI, client and PostgreSQL adapter move together (7.10.1). CLI commands read
-`prisma7.config.ts` (including `.env`); generation needs no database connection,
-while migrations require `DATABASE_URL`. All application, maintenance and test
+`prisma7.config.ts` (including `.env`); generation needs no database connection.
+All application, maintenance and test
 clients use `lib/prisma-client.mjs`; explicit `url` overrides are never replaced
 by the process environment. The URL's `schema` selects the Prisma namespace.
 The pg pool defaults to 10 connections and a 10-second acquisition/connect
@@ -293,16 +293,38 @@ Queries move to Prisma 8 step by step ([#1524](https://github.com/KirDE/loud-wee
 `prisma/schema.prisma` into the untracked `lib/contract`; the release archive ships it with `lib`.
 `lib/database.ts` opens version 8 on the pool of a version 7 client, so both share its limits.
 It refuses a database URL with another `schema` than `public`.
-Version 8 returns `@db.Date` columns as `YYYY-MM-DD` text. Version 7 keeps the migrations until
-no query is left. A transaction belongs to one version: never use the other client inside it.
+Version 8 returns `@db.Date` columns as `YYYY-MM-DD` text. A transaction belongs to one version: never use the
+other client inside it. Prisma 8 owns the [migrations](#database-migrations).
 
 Before deployment, Quality extracts the real archive, installs production-only
-dependencies, runs its bundled Prisma generation/migrations, and executes
+dependencies, runs its bundled Prisma generation and the migrations, and executes
 `scripts/deploy/check-prisma-release.mjs` (query, timestamp and rollback checks).
-The installer runs the same CLI commands from the extracted release root, where
+The installer runs the same commands from the extracted release root, where
 `prisma7.config.ts` is packaged. The existing
 failed-health rollback test verifies release selection and environment restoration.
-Never run `migrate reset` on production; disposable integration DBs only.
+
+### Database migrations
+
+`prisma/schema.prisma` describes the tables, and `migrations/` leads every database to them. `npm run db:migrate`
+applies what is missing. The release installer, CI and a local setup all use it. To change a table:
+
+1. Edit `prisma/schema.prisma` and run `npm run prisma:generate`.
+2. Run `npx prisma migration plan --name add_something` and review the SQL that it prints.
+3. Write data changes and rules that the schema cannot describe into `migration.ts`, then run that file with Node.
+   It compiles `ops.json`, the file that the database gets. Never edit `ops.json` or `migration.json` by hand.
+4. Apply it with `npx prisma db migrate`. This also moves `migrations/app/refs/db.json`, where the next plan starts.
+5. Commit the migration, its snapshot and the moved reference.
+
+Checks of a row, partial indexes, deferrable keys, triggers and their functions are not part of the schema. The first
+migration creates those of `rules.sql`. A later migration changes them with `rawSql`, because an applied migration
+never runs again. Give such a step a check that is true only after it. One run is one transaction, so `CREATE INDEX
+CONCURRENTLY` is not possible.
+
+The first migration replaces the migrations of Prisma 7. A database that has all of them takes part as well:
+`npm run db:migrate` compares it with the first migration, records that it has this state and goes on from there. It
+stops and changes no table if the two differ. Then the database, for example an older backup, lacks some of the old
+migrations: check out commit `565dbf4f`, the last one that contains them, run `npx prisma7 migrate deploy` there and
+try again.
 
 ### Verified artist aliases
 
