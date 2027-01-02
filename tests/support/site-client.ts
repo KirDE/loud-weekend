@@ -7,6 +7,13 @@ import { randomUUID } from "node:crypto";
 import { globSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { RequestCookies, ResponseCookies } from "next/dist/compiled/@edge-runtime/cookies/index.js";
+import {
+  OPERATOR_COOKIE,
+  OPERATOR_EMAIL,
+  OPERATOR_ID,
+  operatorTokenHash,
+} from "../../lib/admin-operator-identity.ts";
+import type { UserRole } from "../../lib/admin-policy.ts";
 import { db } from "../../lib/db.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 
@@ -140,4 +147,25 @@ export async function signedInClient(data: NewUser) {
   const client = new SiteClient();
   client.cookies.set(SESSION_COOKIE, token);
   return { client, user };
+}
+
+/** A client of a listed editor or administrator. */
+export async function adminClient(role: UserRole = "ADMIN") {
+  const email = `${role.toLowerCase()}-${randomUUID()}@example.test`;
+  process.env.ADMIN_EMAILS = [process.env.ADMIN_EMAILS, email].filter(Boolean).join(",");
+  return signedInClient({ email, role });
+}
+
+/** A client with a session of the automation administrator, as `scripts/admin-operator.mjs` opens it. */
+export async function operatorClient() {
+  const token = newSessionToken();
+  const identity = { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" as const };
+  const update = { role: identity.role };
+  await db.user.upsert({ where: { id: OPERATOR_ID }, create: identity, update });
+  const expiresAt = new Date(Date.now() + 30_000);
+  const session = { userId: OPERATOR_ID, tokenHash: operatorTokenHash(token), expiresAt };
+  await db.session.create({ data: session });
+  const client = new SiteClient();
+  client.cookies.set(OPERATOR_COOKIE, token);
+  return client;
 }

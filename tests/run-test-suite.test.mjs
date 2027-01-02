@@ -20,35 +20,38 @@ function project(t, files) {
 
 test("a suite contains the files that name it in the first line, sorted by path", (t) => {
   const directory = project(t, {
-    "tests/orders.e2e.test.ts": "// test-suite: integration\n",
-    "tests/integration/routes.test.mjs": "// test-suite: runtime, integration\n",
-    "tests/bands.e2e.test.mjs": "// test-suite: integration\n",
+    "tests/orders.e2e.test.ts": "// test-suite: ingestion-review-queue\n",
+    "tests/queue/routes.test.mjs": "// test-suite: runtime, ingestion-review-queue\n",
+    "tests/bands.e2e.test.mjs": "// test-suite: ingestion-review-queue\n",
     "tests/other.e2e.test.ts": "// test-suite: runtime\n",
-    "tests/late.e2e.test.ts": "\n// test-suite: integration\n",
-    "tests/helper.mjs": "// test-suite: integration\n",
+    "tests/late.e2e.test.ts": "\n// test-suite: ingestion-review-queue\n",
+    "tests/helper.mjs": "// test-suite: ingestion-review-queue\n",
   });
   assert.deepEqual(
-    suiteFiles("integration", directory),
-    [
-      "tests/bands.e2e.test.mjs",
-      "tests/integration/routes.test.mjs",
-      "tests/orders.e2e.test.ts",
-    ].map(path.normalize),
+    suiteFiles("ingestion-review-queue", directory),
+    ["tests/bands.e2e.test.mjs", "tests/orders.e2e.test.ts", "tests/queue/routes.test.mjs"].map(
+      path.normalize,
+    ),
   );
 });
 
 test("an unknown suite, an unknown marker and a suite without files are errors", (t) => {
-  const directory = project(t, { "tests/bands.e2e.test.ts": "// test-suite: integration\n" });
+  const directory = project(t, {
+    "tests/bands.e2e.test.ts": "// test-suite: ingestion-review-queue\n",
+  });
   assert.throws(() => suiteFiles("catalogue", directory), /The command .* unknown .* "catalogue"/);
   assert.throws(() => suiteFiles("runtime", directory), /No test file names .* "runtime"/);
-  writeFileSync(path.join(directory, "tests/typo.e2e.test.ts"), "// test-suite: integratoin\n");
-  assert.throws(() => suiteFiles("integration", directory), /typo\.e2e.* unknown .* "integratoin"/);
+  writeFileSync(path.join(directory, "tests/typo.e2e.test.ts"), "// test-suite: ingestion-queue\n");
+  assert.throws(
+    () => suiteFiles("ingestion-review-queue", directory),
+    /typo\.e2e.* unknown .* "ingestion-queue"/,
+  );
 });
 
 test("the command runs the suite with its options and fails when a test fails", (t) => {
   const directory = project(t, {
-    "tests/integration/a.test.mjs": "// test-suite: integration\n",
-    "tests/integration/b.test.mjs": "// test-suite: integration\nthrow new Error('broken');\n",
+    "tests/queue/a.test.mjs": "// test-suite: ingestion-review-queue\n",
+    "tests/queue/b.test.mjs": "// test-suite: ingestion-review-queue\nthrow new Error('broken');\n",
   });
   const run = (suite) =>
     spawnSync(process.execPath, [script, suite], {
@@ -57,24 +60,23 @@ test("the command runs the suite with its options and fails when a test fails", 
       // With this variable, Node runs no files in a test run inside another one.
       env: { ...process.env, NODE_TEST_CONTEXT: undefined },
     });
-  const failed = run("integration");
-  assert.match(
-    failed.stdout,
-    /^> node --test-concurrency=1 --test \S+a\.test\.mjs \S+b\.test\.mjs$/m,
-  );
+  const failed = run("ingestion-review-queue");
+  assert.match(failed.stdout, /^> node --test \S+a\.test\.mjs \S+b\.test\.mjs$/m);
   assert.match(failed.stdout, /pass 1\n.*fail 1\n/);
   assert.equal(failed.status, 1);
   writeFileSync(
-    path.join(directory, "tests/integration/b.test.mjs"),
-    "// test-suite: integration\n",
+    path.join(directory, "tests/queue/b.test.mjs"),
+    "// test-suite: ingestion-review-queue\n",
   );
-  assert.equal(run("integration").status, 0);
+  assert.equal(run("ingestion-review-queue").status, 0);
   assert.equal(run("runtime").status, 1);
 });
 
-test("each suite has files, and several database files run one at a time", () => {
-  for (const [suite, options] of Object.entries(suites)) {
-    const database = suiteFiles(suite).filter((file) => /\.e2e\.|integration/.test(file));
-    if (database.length > 1) assert.ok(options.includes("--test-concurrency=1"), suite);
-  }
+test("each suite has files, and the database tests belong to none", () => {
+  for (const suite of Object.keys(suites))
+    assert.deepEqual(
+      suiteFiles(suite).filter((file) => file.includes(".e2e.")),
+      [],
+      suite,
+    );
 });

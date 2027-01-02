@@ -51,19 +51,21 @@ npm run test:data
 npm run build
 ```
 
-Run the route-level integration suite against an isolated PostgreSQL database
-after applying the migrations:
+Run the tests of the API and the importer against an isolated PostgreSQL database
+after applying the migrations and the synthetic festivals:
 
 ```bash
 DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
   npx prisma7 migrate deploy
 DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
-  npm run test:integration
+  npm run test:seed
+DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
+  npm run test:database
 ```
 
-The suite resets only the database named by `DATABASE_URL`, starts a local
-Next.js server, and mocks Spotify OAuth and Web API traffic. Never point it at
-a shared or production database. The CI integration job provisions its own
+`npm run test:seed` resets the database named by `DATABASE_URL`. Each test file works on its own copy of it, calls
+the API in the test process, and mocks Spotify and YouTube. Never point it at
+a shared or production database. The CI integration jobs provision their own
 fresh PostgreSQL 15 service before running this required check.
 
 Quality runs parallel code, fixture, integration, release and browser checks; see

@@ -111,43 +111,6 @@ jobs:
       - run: python3 -m pip install -r requirements.txt
       - run: npm run test:database -- --shard=${{ matrix.part }}/3
 
-  site-tests:
-    runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_USER: festival
-          POSTGRES_PASSWORD: festival
-          POSTGRES_DB: festival_integration
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U festival -d festival_integration"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgresql://festival:festival@127.0.0.1:5432/festival_integration
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: ".node-version"
-          cache: npm
-      - run: npm ci
-      # The database ends with the job. Its log would show every write that a test wants to be refused.
-      - name: Prepare the disposable database
-        run: |
-          for setting in "fsync = off" "synchronous_commit = off" "log_min_messages = fatal"; do
-            psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $setting"
-          done
-          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
-      - run: npx prisma7 migrate deploy
-      - run: npm run test:seed
-      - run: npm run test:logo-serving-db
-      - run: npm run test:integration
-
   release-tests:
     runs-on: ubuntu-24.04
     services:
@@ -248,7 +211,7 @@ jobs:
   # Keep the existing required-check name and fail closed on every job.
   test-and-build:
     runs-on: ubuntu-24.04
-    needs: [lint, core, fixture-tests, integration-tests, site-tests, release-tests, browser-tests]
+    needs: [lint, core, fixture-tests, integration-tests, release-tests, browser-tests]
     if: ${{ always() }}
     steps:
       - name: Require every Quality job to pass
@@ -257,7 +220,6 @@ jobs:
           CORE_RESULT: ${{ needs.core.result }}
           FIXTURE_RESULT: ${{ needs.fixture-tests.result }}
           INTEGRATION_RESULT: ${{ needs.integration-tests.result }}
-          SITE_RESULT: ${{ needs.site-tests.result }}
           RELEASE_RESULT: ${{ needs.release-tests.result }}
           BROWSER_RESULT: ${{ needs.browser-tests.result }}
         run: |
@@ -265,6 +227,5 @@ jobs:
           test "$CORE_RESULT" = success
           test "$FIXTURE_RESULT" = success
           test "$INTEGRATION_RESULT" = success
-          test "$SITE_RESULT" = success
           test "$RELEASE_RESULT" = success
           test "$BROWSER_RESULT" = success

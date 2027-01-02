@@ -4,21 +4,17 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const tsx = ["--import", "tsx"];
-const oneByOne = "--test-concurrency=1";
 
 /**
  * The Node options of each suite. The test files themselves name their suites in the first line, for example
- * "// test-suite: integration" or "// test-suite: logo-serving, runtime". A list here would conflict in Git.
+ * "// test-suite: runtime" or "// test-suite: logo-serving, runtime". A list here would conflict in Git.
  * @type {Record<string, string[]>}
  */
 export const suites = {
   "admin-auth": tsx,
-  "admin:integration": [oneByOne],
   "artist-enrichment": ["--experimental-strip-types"],
   "ingestion-review-queue": [],
-  integration: [oneByOne],
   "logo-serving": tsx,
-  "logo-serving-db": tsx,
   runtime: tsx,
 };
 

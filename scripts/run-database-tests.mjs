@@ -12,12 +12,12 @@ const sharedBudgetMs = 3 * budgetMs;
 const timeout = 60_000;
 /** The tests that are still too long. Nothing may be added. */
 const listFile = "tests/over-budget.json";
-/** These files start the site, so other jobs run them. */
-const elsewhere = ["logo-serving", "page-size"];
+/** This test starts a build of the site, so the release job runs it. */
+const releaseTest = "page-size.e2e.test.mjs";
 
 export const databaseTestFiles = () =>
   globSync("tests/*.e2e.test.*")
-    .filter((file) => !elsewhere.includes(basename(file).split(".")[0]))
+    .filter((file) => basename(file) !== releaseTest)
     .sort();
 
 /** @param {{ file: string, name: string }} test */

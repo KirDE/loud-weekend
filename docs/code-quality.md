@@ -20,15 +20,14 @@ The Quality workflow runs independent jobs on pull requests and on pushes to `ma
 - `lint`: lint, line-length and dependency audit.
 - `core`: TypeScript, fast authentication and locale tests, and a backup that is restored in a container of its own.
 - `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including recipe fixtures.
-  `npm run test:data` selects every `tests/*.test.{mjs,ts,tsx}` file except `*.e2e.test.*`.
+  `npm run test:data` selects every `tests/*.test.{mjs,ts,tsx}` file except `*.e2e.test.*`. Smaller suites name
+  themselves in the first line of their files, for example `// test-suite: runtime`, see `scripts/run-test-suite.mjs`.
+  `tests/test-selection.test.mjs` fails while no job runs a test file.
 - `integration-tests`: `npm run test:database` runs every `tests/*.e2e.test.*` file on a disposable PostgreSQL with
   the fixture catalogue, including mocked Spotify and YouTube. See [database tests](#database-tests).
-- `site-tests`: the tests that start the site (`tests/integration/`, `tests/logo-serving.e2e.test.ts`). The first line
-  of such a file names its suite from `scripts/run-test-suite.mjs`, for example `// test-suite: integration`.
-  `tests/test-selection.test.mjs` fails while no job runs a test file.
-- `release-tests`: build, container and archive checks, and a check of every language against a seeded disposable database.
-  It also limits [the size of the HTML and the style sheets](performance/catalogue-mobile.md#size-of-the-html)
-  with a large catalogue.
+- `release-tests`: build, container and archive checks, and a check of every language and of the logo addresses
+  on the built site with a seeded disposable database. It also limits
+  [the size of the HTML and the style sheets](performance/catalogue-mobile.md#size-of-the-html) with a large catalogue.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
   navigation and local plan persistence, locale preference, account sign-out and the admin role boundary.
   Tests use disposable fixtures, not production catalogue facts or provider calls. After applying migrations
