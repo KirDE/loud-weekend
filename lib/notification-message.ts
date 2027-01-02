@@ -1,17 +1,23 @@
-import type { NotificationChannel, NotificationEvent } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { EnumValue } from "./database.ts";
 import type { FestivalChange } from "./ingestion/types.ts";
 import type { Language } from "./language-preference.ts";
 import { alertCopy } from "./notification-copy.ts";
 import { absolutePublicUrl } from "./public-url.ts";
 
-type Event = Pick<
-  NotificationEvent,
-  "festivalId" | "type" | "title" | "message" | "url" | "payload"
->;
+type Event = {
+  festivalId: string;
+  type: EnumValue<"NotificationEventType">;
+  title: string;
+  message: string;
+  url: string | null;
+  payload: JsonValue;
+};
+type Channel = EnumValue<"NotificationChannel">;
 type Line = { artists?: "added" | "cancelled"; state?: "dates" | "tickets"; text: string };
 
 /** Telegram refuses longer texts, a push message has 4 KB for everything, and a mail stays readable. */
-const maxLength: Record<NotificationChannel, number> = {
+const maxLength: Record<Channel, number> = {
   TELEGRAM: 4096,
   WEB_PUSH: 1000,
   EMAIL: 20_000,
@@ -67,7 +73,7 @@ function largestFit(max: number, fits: (count: number) => boolean) {
 }
 
 /** One message for all these changes. The same changes always give the same message in one language. */
-export function composeMessage(channel: NotificationChannel, events: Event[], language: Language) {
+export function composeMessage(channel: Channel, events: Event[], language: Language) {
   const copy = alertCopy[language];
   const festivals = [...Map.groupBy(events, (event) => event.festivalId).values()].map((group) => {
     // Long artist lists come last, so that a shortened message still names a moved date.

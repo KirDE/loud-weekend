@@ -1,7 +1,7 @@
+import { all } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database, lockInTransaction } from "@/lib/database";
 import { error, requireUser } from "@/lib/api";
 import { channels, eventTypes, frequencies } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -13,20 +13,19 @@ const preference = z.object({
   frequency: z.enum(frequencies),
   enabled: z.boolean().default(true),
 });
+const { Artist, ArtistWatch, Festival, NotificationPreference } = database.orm.public;
 const removal = z.object({ id: z.string().min(1) });
 export async function GET() {
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
   const [preferences, watches] = await Promise.all([
-    db.notificationPreference.findMany({
-      where: { userId: user.id },
-      orderBy: { updatedAt: "desc" },
-    }),
-    db.artistWatch.findMany({
-      where: { userId: user.id },
-      orderBy: { updatedAt: "desc" },
-      include: { artist: { select: { name: true, slug: true, origin: true } } },
-    }),
+    NotificationPreference.where({ userId: user.id })
+      .orderBy((row) => row.updatedAt.desc())
+      .all(),
+    ArtistWatch.where({ userId: user.id })
+      .orderBy((row) => row.updatedAt.desc())
+      .include("artist", (artist) => artist.select("name", "slug", "origin"))
+      .all(),
   ]);
   return Response.json(
     {
@@ -53,16 +52,17 @@ export async function PUT(request: Request) {
     return error("Artist watches require Artist added and no festival restriction.");
   if (
     artistId &&
-    !(await db.artist.findFirst({
-      where: { id: artistId, ...(parsed.data.enabled ? { identityState: "LINKED" as const } : {}) },
-    }))
+    !(await Artist.where({
+      id: artistId,
+      ...(parsed.data.enabled && { identityState: "LINKED" as const }),
+    })
+      .select("id")
+      .first())
   )
     return error("Choose a linked canonical artist.");
   if (artistId) {
-    const watch = await db.artistWatch.upsert({
-      where: {
-        userId_artistId_channel: { userId: user.id, artistId, channel: parsed.data.channel },
-      },
+    const watch = await ArtistWatch.upsert({
+      conflictOn: ["userId", "artistId", "channel"],
       create: {
         userId: user.id,
         artistId,
@@ -79,43 +79,27 @@ export async function PUT(request: Request) {
   if (
     slug !== undefined &&
     parsed.data.enabled &&
-    !(await db.festival.findFirst({
-      where: { slug, ...(year && { editions: { some: { year: Number(year) } } }) },
-      select: { id: true },
-    }))
+    !(await Festival.where({ slug })
+      .where((row) => (year ? row.editions.some({ year: Number(year) }) : all()))
+      .select("id")
+      .first())
   )
     return error("Choose an existing festival.");
-  const saved = await db.$transaction(async (tx) => {
+  const saved = await database.transaction(async (tx) => {
     const lockKey = [
       user.id,
       festivalId ?? "<global>",
       parsed.data.eventType,
       parsed.data.channel,
     ].join(":");
-    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
-    const existing = await tx.notificationPreference.findFirst({
-      where: {
-        userId: user.id,
-        festivalId,
-        eventType: parsed.data.eventType,
-        channel: parsed.data.channel,
-      },
-    });
-    return existing
-      ? tx.notificationPreference.update({
-          where: { id: existing.id },
-          data: { frequency: parsed.data.frequency, enabled: parsed.data.enabled },
-        })
-      : tx.notificationPreference.create({
-          data: {
-            userId: user.id,
-            festivalId,
-            eventType: parsed.data.eventType,
-            channel: parsed.data.channel,
-            frequency: parsed.data.frequency,
-            enabled: parsed.data.enabled,
-          },
-        });
+    await lockInTransaction(tx, lockKey);
+    const { NotificationPreference } = tx.orm.public;
+    const { eventType, channel, frequency, enabled } = parsed.data;
+    const key = { userId: user.id, festivalId, eventType, channel };
+    return (
+      (await NotificationPreference.where(key).updateFirst({ frequency, enabled })) ??
+      NotificationPreference.create({ ...key, frequency, enabled })
+    );
   });
   return Response.json({ preference: saved });
 }
@@ -126,12 +110,9 @@ export async function DELETE(request: Request) {
   if (!user) return error("Authentication required.", 401);
   const parsed = removal.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid preference id.");
-  const removed = await db.notificationPreference.deleteMany({
-    where: { id: parsed.data.id, userId: user.id },
-  });
-  const removedWatch = await db.artistWatch.deleteMany({
-    where: { id: parsed.data.id, userId: user.id },
-  });
-  if (!removed.count && !removedWatch.count) return error("Preference not found.", 404);
+  const own = { id: parsed.data.id, userId: user.id };
+  const removed = await NotificationPreference.where(own).deleteAndCount();
+  const removedWatch = await ArtistWatch.where(own).deleteAndCount();
+  if (!removed && !removedWatch) return error("Preference not found.", 404);
   return Response.json({ deleted: true });
 }

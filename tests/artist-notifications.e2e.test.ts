@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
+import { within } from "../lib/transaction-bridge.ts";
 import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import { recordArtistLineupAdditions } from "../lib/catalog/artist-notifications.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
@@ -361,7 +363,7 @@ test("activation, not row age, gates delayed fan-out and queued artist dispatch"
     message: "Fixture",
     occurredAt: cutoff,
   };
-  const delayed = await recordChange(change, db, await stagedCutoff(cutoff));
+  const delayed = await recordChange(change, database, await stagedCutoff(cutoff));
   assert.equal(await db.notificationDelivery.count({ where: { eventId: delayed.id } }), 0);
   // Same active watch still receives future publications after a cadence edit.
   const future = await recordChange({ ...change, dedupeKey: `${prefix}-activation-new` });
@@ -437,7 +439,7 @@ test("initial inserts use insertion time even inside a transaction older than pu
   for (const artistId of [added.id, undefined]) {
     const event = await recordChange(
       { ...change, artistId, dedupeKey: `${prefix}-clock-delayed-${artistId ?? "festival"}` },
-      db,
+      database,
       await stagedCutoff(cutoff),
     );
     assert.equal(await db.notificationDelivery.count({ where: { eventId: event.id, userId } }), 0);
@@ -484,7 +486,7 @@ test("publication cutoffs use insertion time, not an older publication transacti
     assert.ok(rawEvent.createdAt >= watch.activatedAt, "event inserted after active artist opt-in");
     const event = await recordChange(
       { ...payload, dedupeKey: `${prefix}-event-clock`, artistId: added.id },
-      tx,
+      await within(tx),
     );
     assert.ok(event.createdAt >= watch.activatedAt, "event inserted after active artist opt-in");
     assert.equal(
@@ -577,9 +579,13 @@ test("database microsecond cutoffs exclude later opt-ins without a JavaScript Da
     });
     await db.$executeRaw`UPDATE "IngestionNotificationOutbox"
       SET "createdAt" = timestamp '2020-01-01 00:00:00.123100' WHERE id = ${outbox.id}`;
-    const delayed = await recordChange({ ...payload, dedupeKey: `${prefix}-micro-delayed` }, db, {
-      outboxId: outbox.id,
-    });
+    const delayed = await recordChange(
+      { ...payload, dedupeKey: `${prefix}-micro-delayed` },
+      database,
+      {
+        outboxId: outbox.id,
+      },
+    );
     assert.equal(
       await db.notificationDelivery.count({ where: { eventId: delayed.id, userId: late.id } }),
       0,

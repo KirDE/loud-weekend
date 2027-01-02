@@ -1,4 +1,5 @@
 // test-suite: integration
+import { databaseOf } from "../../lib/database.ts";
 import { recordChange } from "../../lib/notifications.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
@@ -350,8 +351,8 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     message: "Artist One",
     occurredAt: new Date(),
   };
-  await recordChange(event, db);
-  await recordChange(event, db);
+  await recordChange(event, databaseOf(db));
+  await recordChange(event, databaseOf(db));
   assert.equal(await db.notificationEvent.count({ where: { dedupeKey: event.dedupeKey } }), 1);
   assert.equal(
     await db.notificationDelivery.count({ where: { event: { dedupeKey: event.dedupeKey } } }),
@@ -373,8 +374,14 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     enabled: true,
   });
   const before = Date.now();
-  await recordChange({ ...event, dedupeKey: "daily", festivalId: "festival-b:2027" }, db);
-  await recordChange({ ...event, dedupeKey: "weekly", festivalId: "festival-c:2027" }, db);
+  await recordChange(
+    { ...event, dedupeKey: "daily", festivalId: "festival-b:2027" },
+    databaseOf(db),
+  );
+  await recordChange(
+    { ...event, dedupeKey: "weekly", festivalId: "festival-c:2027" },
+    databaseOf(db),
+  );
   const daily = await db.notificationDelivery.findFirstOrThrow({
     where: { event: { dedupeKey: "daily" }, frequency: "DAILY" },
   });
@@ -436,7 +443,10 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     frequency: "IMMEDIATE",
     enabled: true,
   });
-  await recordChange({ ...event, dedupeKey: "skip", festivalId: "festival-d:2027" }, db);
+  await recordChange(
+    { ...event, dedupeKey: "skip", festivalId: "festival-d:2027" },
+    databaseOf(db),
+  );
   const callsBeforeSkip = providerCalls.length;
   await internal("/api/notifications/dispatch", { frequency: "IMMEDIATE" });
   const skipped = await db.notificationDelivery.findFirstOrThrow({

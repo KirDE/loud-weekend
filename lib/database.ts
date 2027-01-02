@@ -14,6 +14,9 @@ export type Database = PostgresClient<Contract>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 /** The client or one of its transactions. A transaction runs its queries one after the other. */
 export type DatabaseReader = Pick<Transaction, "orm" | "sql" | "raw" | "query" | "execute">;
+type Enums = Database["nativeEnums"]["public"];
+/** One of the values of a PostgreSQL enum. */
+export type EnumValue<Name extends keyof Enums> = Enums[Name]["values"][number];
 /** The fields of a model inside a condition. */
 export type Fields<Model extends keyof Database["orm"]["public"] & string> = ModelAccessor<
   Contract,

@@ -1,5 +1,6 @@
-import { Prisma, type PrismaClient, NotificationEventType } from "@prisma/client";
-import { recordChange, type DetectedChange } from "../notifications.ts";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { eventTypes, recordChange, type DetectedChange } from "../notifications.ts";
+import { within } from "../transaction-bridge.ts";
 
 // Event, delivery fan-out and acknowledgement share one database commit.
 export async function drainIngestionNotificationOutbox(
@@ -28,7 +29,7 @@ export async function drainIngestionNotificationOutbox(
           event.dedupeKey !== row.dedupeKey ||
           typeof event.dedupeKey !== "string" ||
           typeof event.festivalId !== "string" ||
-          !Object.values(NotificationEventType).includes(event.type as NotificationEventType) ||
+          !eventTypes.some((type) => type === event.type) ||
           typeof event.title !== "string" ||
           typeof event.message !== "string" ||
           typeof event.occurredAt !== "string" ||
@@ -38,7 +39,7 @@ export async function drainIngestionNotificationOutbox(
         }
         await recordChange(
           { ...event, occurredAt: new Date(event.occurredAt) } as DetectedChange,
-          tx,
+          await within(tx),
           { outboxId: row.id },
         );
         await options.afterRecord?.();

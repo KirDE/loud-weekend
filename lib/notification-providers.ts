@@ -1,7 +1,7 @@
-import { NotificationChannel } from "@prisma/client";
+import type { EnumValue } from "./database.ts";
 import { webPushKeys } from "./web-push.ts";
 
-export type NotificationProviderState = Record<NotificationChannel, boolean>;
+export type NotificationProviderState = Record<EnumValue<"NotificationChannel">, boolean>;
 
 /** A relay URL that `fetch` accepts. A malformed URL or one with a user name or password is not usable. */
 export function webhookUrl(value: string | undefined) {
