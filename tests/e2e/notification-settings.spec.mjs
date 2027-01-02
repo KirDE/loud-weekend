@@ -418,6 +418,30 @@ test("push is enabled only after permission, and an old key is replaced", async 
   }
   const user = { email };
   expect(await db.notificationSubscription.count({ where: { user, channel: "WEB_PUSH" } })).toBe(1);
+
+  // All tabs share the subscription, so enabling it waits for a tab that still ends push.
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/about/");
+  const enable = page.getByRole("button", { name: "Включить push в браузере", exact: true });
+  let free;
+  await page.route(/\/api\/notifications\/subscriptions\/?$/, async (route) => {
+    free = await otherTab.evaluate(() =>
+      navigator.locks.request("browser-push", { mode: "shared", ifAvailable: true }, Boolean),
+    );
+    await route.continue();
+  });
+  await page.reload();
+  await page.evaluate(() => (window.pushPermission = "granted"));
+  await enable.click();
+  await expect(status).toContainText("включены в этом браузере");
+  expect(free, "no other tab can end push before it is saved").toBe(false);
+  await otherTab.evaluate(() => {
+    void navigator.locks.request("browser-push", () => new Promise(() => {}));
+  });
+  await enable.click();
+  await expect(status).toContainText("Не удалось выполнить запрос.");
+  expect(await page.evaluate(() => window.pushCalls)).toEqual(["unsubscribe", 65]);
+  await otherTab.close();
 });
 
 test("the only available channel is preselected, and the others say why they are off", async ({

@@ -146,6 +146,29 @@ there is no single one, the announcements.
 `410` remove the subscription. The message is `SENT` when one browser has it and no other needs a retry, and `SKIPPED`
 when no browser is left. The push service keeps a message for up to seven days for a browser that is offline.
 
+**End.** Push in a browser ends when its session is ended on purpose. After the next sign-in, the user enables it again.
+
+- **Sign out** deletes the entry of this browser together with the session. The browser then unsubscribes and closes the
+  alerts that it still shows.
+- **Sign out all other devices** and a new password delete the entries of all other browsers together with their
+  sessions. Telegram stays connected. A message that a push service already has can still arrive.
+- **Delete account** deletes all entries, and this browser unsubscribes.
+
+A browser that does not answer cannot hold back these actions. A sign-out of this or of the other devices and a new
+password wait at most three seconds for the push address of this browser. A sign-out of this device then waits at most
+three more seconds for the browser to unsubscribe. If the address stays unknown:
+
+- A sign-out of this device keeps the entry of this browser. Alerts can go on until the browser unsubscribes.
+- A sign-out of the other devices and a new password delete the entry of this browser too. The user enables push again.
+
+An expired session does not end push, because the user may still want the alerts. A browser without a session, or with
+another account that has no browser of its own, offers **Stop alerts in this browser** in the notification settings.
+The button appears as soon as the browser reports its subscription, also if this takes longer than three seconds.
+It unsubscribes the browser, and the server removes the entry when the push service refuses the next message.
+Without a confirmation from the browser within three seconds, the settings report a failure and keep the button.
+All tabs of a browser share one subscription and a Web Lock for it. Enabling push waits up to three seconds for a late
+end in any tab, which could otherwise remove the new subscription. Ends do not wait for each other.
+
 ## Connect Telegram
 
 1. The user chooses **Connect Telegram** in the notification settings and gets a link to the bot.

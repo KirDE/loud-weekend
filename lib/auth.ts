@@ -3,6 +3,7 @@ import { cache } from "react";
 import { db } from "@/lib/db";
 import { OPERATOR_ID } from "@/lib/admin-operator-identity";
 import { isLanguage, LANGUAGE_KEY } from "@/lib/language-preference";
+import { lockSession } from "@/lib/session-lock";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "@/lib/session-token";
 
 export { SESSION_COOKIE };
@@ -60,9 +61,22 @@ export async function currentUser() {
   };
 }
 
-export async function destroySession() {
+/** Also ends push in the browser with this endpoint, if the account of the session enabled it. */
+export async function destroySession(pushEndpoint?: string) {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (token) await db.session.deleteMany({ where: { tokenHash: sessionTokenHash(token) } });
+  if (token) {
+    const where = { tokenHash: sessionTokenHash(token) };
+    await db.$transaction(async (transaction) => {
+      const session = pushEndpoint && (await transaction.session.findUnique({ where }));
+      if (session) {
+        await lockSession(transaction, session);
+        await transaction.notificationSubscription.deleteMany({
+          where: { channel: "WEB_PUSH", endpoint: pushEndpoint, userId: session.userId },
+        });
+      }
+      await transaction.session.deleteMany({ where });
+    });
+  }
   jar.delete(SESSION_COOKIE);
 }
