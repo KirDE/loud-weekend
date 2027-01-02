@@ -55,6 +55,11 @@ def execute(operation, value):
             )
         except SpotifyPaused as pause:
             return {**progress, "retryAfterSeconds": pause.seconds}
+    if operation == "skips-acts":
+        from festival_playlists import parse_canonical_festivals
+
+        _, festivals, _ = parse_canonical_festivals(value)
+        return not festivals  # An act that the planner accepts would be part of the song report.
     if operation == "apply-spotify":
         from apply_playlist_plan import run_plan
         from spotify_auth import SpotifyPaused

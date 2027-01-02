@@ -188,6 +188,9 @@ Not every rejection ends a run: see
 
 They are logged and stored in the same way, and they do not change the retry delay either.
 
+- `youtube_song_report_incomplete`: the request is only for YouTube Music, and the newest Spotify song report lacks an
+  act of the current line-up. Acts that the planner leaves out do not count. The next published lineup change creates
+  a new report.
 - `youtube_credentials_missing`: one of the two [login files](spotify-playlist-operations.md#credentials-and-rotation)
   is not set, or it is missing, empty or unreadable.
 - `youtube_provider_rejected_404_videoNotFound`: the last song that was left in the plan no longer exists on YouTube.
