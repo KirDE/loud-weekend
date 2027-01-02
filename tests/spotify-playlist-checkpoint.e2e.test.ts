@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -65,7 +66,7 @@ async function fixture(
   });
   try {
     const claim = await leasePlaylistJob(db, job.id);
-    await stagePlaylistPlan(db, claim, {
+    await stagePlaylistPlan(databaseOf(db), claim, {
       edition_year: 2027,
       playlist_url: "",
       playlist_id: "",
@@ -91,9 +92,9 @@ test(
     "the next attempt reuses the same binding and immutable track plan",
   async () =>
     fixture(async ({ editionId, jobId, claim }) => {
-      await spotifyCreationState(db, claim, "reserve", "");
-      await spotifyCreationState(db, claim, "bind", "", "a".repeat(22));
-      const output = await publishSpotifyCheckpoint(db, claim, {
+      await spotifyCreationState(databaseOf(db), claim, "reserve", "");
+      await spotifyCreationState(databaseOf(db), claim, "bind", "", "a".repeat(22));
+      const output = await publishSpotifyCheckpoint(databaseOf(db), claim, {
         url: spotifyUrl,
         expectedUrl: "",
         artists: 1,
@@ -118,7 +119,7 @@ test(
       assert.equal(plan.playlist_url, spotifyUrl);
       assert.deepEqual(plan.track_uris, uris);
       const retry = await leasePlaylistJob(db, jobId);
-      await publishSpotifyCheckpoint(db, retry, {
+      await publishSpotifyCheckpoint(databaseOf(db), retry, {
         url: spotifyUrl,
         expectedUrl: spotifyUrl,
         artists: 1,
@@ -141,7 +142,7 @@ test(
 test("missing creation confirmation or mismatched read-back counts cannot publish", async () =>
   fixture(async ({ editionId, claim }) => {
     await assert.rejects(
-      publishSpotifyCheckpoint(db, claim, {
+      publishSpotifyCheckpoint(databaseOf(db), claim, {
         url: spotifyUrl,
         expectedUrl: "",
         artists: 1,
@@ -149,10 +150,10 @@ test("missing creation confirmation or mismatched read-back counts cannot publis
       }),
       /Unverified/,
     );
-    await spotifyCreationState(db, claim, "reserve", "");
-    await spotifyCreationState(db, claim, "bind", "", "a".repeat(22));
+    await spotifyCreationState(databaseOf(db), claim, "reserve", "");
+    await spotifyCreationState(databaseOf(db), claim, "bind", "", "a".repeat(22));
     await assert.rejects(
-      publishSpotifyCheckpoint(db, claim, {
+      publishSpotifyCheckpoint(databaseOf(db), claim, {
         url: spotifyUrl,
         expectedUrl: "",
         artists: 1,
@@ -164,12 +165,12 @@ test("missing creation confirmation or mismatched read-back counts cannot publis
   }));
 test("concurrent binding insertion is never overwritten", async () =>
   fixture(async ({ editionId, claim }) => {
-    await spotifyCreationState(db, claim, "reserve", "");
-    await spotifyCreationState(db, claim, "bind", "", "a".repeat(22));
+    await spotifyCreationState(databaseOf(db), claim, "reserve", "");
+    await spotifyCreationState(databaseOf(db), claim, "bind", "", "a".repeat(22));
     const other = "https://open.spotify.com/playlist/" + "d".repeat(22);
     await db.festivalPlaylist.create({ data: { editionId, provider: "spotify", url: other } });
     await assert.rejects(
-      publishSpotifyCheckpoint(db, claim, {
+      publishSpotifyCheckpoint(databaseOf(db), claim, {
         url: spotifyUrl,
         expectedUrl: "",
         artists: 1,
@@ -188,12 +189,12 @@ test("concurrent binding insertion is never overwritten", async () =>
   }));
 test("expired lease fences both binding publication and plan normalization", async () =>
   fixture(async ({ editionId, jobId, claim }) => {
-    await spotifyCreationState(db, claim, "reserve", "");
-    await spotifyCreationState(db, claim, "bind", "", "a".repeat(22));
+    await spotifyCreationState(databaseOf(db), claim, "reserve", "");
+    await spotifyCreationState(databaseOf(db), claim, "bind", "", "a".repeat(22));
     await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt"=(clock_timestamp()
 AT TIME ZONE 'UTC')-interval '1 second' WHERE id=${jobId}`;
     await assert.rejects(
-      publishSpotifyCheckpoint(db, claim, {
+      publishSpotifyCheckpoint(databaseOf(db), claim, {
         url: spotifyUrl,
         expectedUrl: "",
         artists: 1,

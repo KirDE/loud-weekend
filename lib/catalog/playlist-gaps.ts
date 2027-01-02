@@ -1,5 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
-import { databaseOf } from "../database.ts";
+import type { Database } from "../database.ts";
 import type { Festival, PlaylistStatus } from "../domain/festival.ts";
 import { hasAnnouncedLineup } from "../festival-lineup.ts";
 import { playlistFailureCause, type PlaylistFailureCause } from "./playlist-failure.ts";
@@ -33,12 +32,13 @@ export type PlaylistGap = Pick<Row, "slug" | "year" | "provider"> & {
 
 /** Current festivals whose artists have been published for more than seven days without a playlist. */
 export async function readPlaylistGaps(
-  db: PrismaClient,
+  database: Database,
   { festivals, playlists }: { festivals: Festival[]; playlists: Record<string, PlaylistStatus> },
 ): Promise<PlaylistGap[]> {
   // Without a line-up publication the date is unknown, and no job can exist either.
-  const rows = await db.$queryRaw<Row[]>`
-    SELECT f.slug, e.year, providers.provider, published."artistsSince", job.status AS "jobStatus",
+  const { sql } = database.raw;
+  const editions = sql`
+    SELECT f.slug, e.year, providers.provider, published."artistsSince", job.status::text AS "jobStatus",
       job."retryAt" AS "jobRetryAt", job."needsSongList", own.payload AS own, spotify.payload AS spotify
     FROM "FestivalEdition" e
     JOIN "Festival" f ON f.id = e."festivalId"
@@ -47,14 +47,28 @@ export async function readPlaylistGaps(
       SELECT min(p."createdAt") AS "artistsSince" FROM "CatalogPublication" p
       WHERE p."festivalSlug" = f.slug AND p."editionYear" = e.year AND p."lineupChanged" = true
     ) published
-    LEFT JOIN LATERAL (${newestPlaylistJob}) job ON true
+    LEFT JOIN LATERAL (${sql(newestPlaylistJob).returns("pg/text@1")}) job ON true
     LEFT JOIN "OperationalState" own
       ON own.key = 'playlist-provider:v1:' || providers.provider || ':' || job.id
     LEFT JOIN "OperationalState" spotify ON spotify.key = 'playlist-provider:v1:spotify:' || job.id
     WHERE e."recordState" = 'CURRENT' AND (published."artistsSince" IS NULL OR
       published."artistsSince" < (clock_timestamp() AT TIME ZONE 'UTC') - interval '7 days')
     ORDER BY f.name, f.slug, providers.provider`;
-  const database = databaseOf(db);
+  const rows = (await database.query(
+    editions
+      .returnsRow({
+        slug: "pg/text@1",
+        year: "pg/int4@1",
+        provider: "pg/text@1",
+        artistsSince: "pg/timestamp-date@1",
+        jobStatus: "pg/text@1",
+        jobRetryAt: "pg/timestamp-date@1",
+        needsSongList: "pg/bool@1",
+        own: "pg/jsonb@1",
+        spotify: "pg/jsonb@1",
+      })
+      .build(),
+  )) as Row[];
   const paused = {
     spotify: await isProviderPaused(database, "spotify"),
     youtube_music: await isProviderPaused(database, "youtube_music"),

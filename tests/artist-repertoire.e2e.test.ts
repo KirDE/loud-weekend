@@ -142,7 +142,7 @@ async function publishSpotify(entries: Entry[]) {
   const plan = spotifyPlan(url, entries);
   const job = await leasedJob(slug, { desiredPlan: plan });
   const publish = () =>
-    publishSpotifyCheckpoint(db, job, {
+    publishSpotifyCheckpoint(databaseOf(db), job, {
       url,
       artists: plan.artists_count,
       tracks: plan.track_count,
@@ -283,7 +283,7 @@ test("a refresh removes the songs from before a reviewed correction", async () =
     { artist: "no rule", errors: ["lookup failed"] },
   ]);
   const refresh = await leasedJob(slug, { desiredPlan: plan });
-  await publishSpotifyCheckpoint(db, refresh, { url, artists: 5, tracks: 3 });
+  await publishSpotifyCheckpoint(databaseOf(db), refresh, { url, artists: 5, tracks: 3 });
   for (const name of ["profile", "scoped profile", "scoped policy", "excluded"])
     assert.deepEqual(await songs(name), { spotify: undefined, youtube: undefined }, name);
   assert.deepEqual(await songs("corrected"), {
@@ -317,7 +317,7 @@ test("YouTube Music keeps its own list and shows a missing match as missing", as
   assert.throws(() => validateYoutubePlan({ ...plan, matches }), /Invalid YouTube plan/);
   const progress = { verifiedTracks: 1, totalTracks: 1, quotaUsed: 1, complete: true };
   const job = await leasedJob(slug, { youtubePlan: plan, youtubeProgress: progress });
-  await publishYoutubeCheckpoint(db, job, { url, artists: 1, tracks: 1 });
+  await publishYoutubeCheckpoint(databaseOf(db), job, { url, artists: 1, tracks: 1 });
   assert.deepEqual(await songs("first"), {
     spotify: undefined,
     youtube: [

@@ -1,8 +1,13 @@
 import type { PlaylistUnmatchedReasons } from "../domain/festival.ts";
 import { parseUnmatchedReasons } from "../playlist-coverage.ts";
-import { requestedProviders } from "./playlist-provider-scope.ts";
-import { Prisma, type PrismaClient } from "@prisma/client";
-import { withPlaylistRefreshLease, type PlaylistLease } from "./playlist-queue.ts";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { Database, DatabaseReader } from "../database.ts";
+import {
+  hasNewerPlan,
+  playlistBinding,
+  withPlaylistRefreshLease,
+  type PlaylistLease,
+} from "./playlist-queue.ts";
 
 export const YOUTUBE_URL =
   /^https:\/\/(?:music|www)\.youtube\.com\/playlist\?list=([A-Za-z0-9_-]{10,100})$/;
@@ -132,47 +137,54 @@ export function availableYoutubePlan(
 
 // The earliest same-edition record owns creation identity and outstanding intents.
 async function editionYoutubeState(
-  tx: Prisma.TransactionClient,
-  claim: PlaylistLease,
+  { orm }: DatabaseReader,
+  { festivalSlug }: PlaylistLease,
   editionYear: number,
 ) {
-  const [row] = await tx.$queryRaw<{ id: string; youtubeState: YoutubeState }[]>`
-      SELECT job.id, job."youtubeState" FROM "CatalogPlaylistRefresh" AS job
-      JOIN "CatalogPublication" AS publication ON publication.id = job."publicationId"
-      WHERE job."festivalSlug" = ${claim.festivalSlug} AND publication."editionYear" = ${editionYear}
-        AND publication."festivalSlug" = ${claim.festivalSlug} AND publication."lineupChanged" = true
-        AND job."youtubeState" IS NOT NULL
-      ORDER BY job."requestedAt", job.id LIMIT 1 FOR UPDATE OF job
-    `;
-  return row;
+  const row = await orm.public.CatalogPlaylistRefresh.where({ festivalSlug })
+    .where((job) => job.youtubeState.isNotNull())
+    .where((job) => job.publication.some({ editionYear, festivalSlug, lineupChanged: true }))
+    .orderBy([(job) => job.requestedAt.asc(), (job) => job.id.asc()])
+    .select("id", "youtubeState")
+    .first();
+  return row && { id: row.id, youtubeState: row.youtubeState as unknown as YoutubeState };
+}
+
+/** Playlists that no job may change any more. */
+async function archivedPlaylists({ orm }: DatabaseReader) {
+  const key = "playlist-provider-archives-v1";
+  const registry = await orm.public.OperationalState.where({ key }).first();
+  if (!registry) return undefined;
+  const archived = (registry.payload as { youtube_music?: unknown } | null)?.youtube_music;
+  if (
+    !Array.isArray(archived) ||
+    archived.some((id) => typeof id !== "string" || !playlistIdPattern.test(id))
+  )
+    throw new Error("Invalid playlist archive registry");
+  return archived as string[];
 }
 
 export async function assertYoutubeScope(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   claim: PlaylistLease,
   expectedUrl: string,
 ) {
   if (!["", "NEW"].includes(expectedUrl) && !YOUTUBE_URL.test(expectedUrl))
     throw new Error("Invalid YouTube binding");
-  const publication = await tx.catalogPublication.findUniqueOrThrow({
-    where: { id: claim.publicationId },
-  });
-  const edition = await tx.festivalEdition.findFirstOrThrow({
-    where: {
-      year: publication.editionYear,
-      recordState: "CURRENT",
-      festival: { slug: claim.festivalSlug },
-    },
-    select: { id: true },
-  });
-  const binding = await tx.festivalPlaylist.findUnique({
-    where: { editionId_provider: { editionId: edition.id, provider: "youtube_music" } },
-  });
-  if ((binding?.url ?? "") !== expectedUrl) {
+  const publication = await tx.orm.public.CatalogPublication.where({
+    id: claim.publicationId,
+  }).firstOrThrow();
+  const { playlist } = await playlistBinding(
+    tx,
+    claim.festivalSlug,
+    publication.editionYear,
+    "youtube_music",
+  );
+  if ((playlist?.url ?? "") !== expectedUrl) {
     // An immutable create plan can outlive publication of its own identity.
     // A public binding alone must never authorize adoption or another create.
     const state = (await editionYoutubeState(tx, claim, publication.editionYear))?.youtubeState;
-    const boundId = YOUTUBE_URL.exec(binding?.url ?? "")?.[1];
+    const boundId = YOUTUBE_URL.exec(playlist?.url ?? "")?.[1];
     if (
       !["", "NEW"].includes(expectedUrl) ||
       !boundId ||
@@ -182,59 +194,31 @@ export async function assertYoutubeScope(
       (state.pendingMetadata && state.pendingMetadata.playlistId !== boundId)
     )
       throw new Error("YouTube binding changed");
-    const registry = await tx.operationalState.findUnique({
-      where: { key: "playlist-provider-archives-v1" },
-    });
-    if (registry) {
-      const archives = (registry.payload as { youtube_music?: unknown } | null)?.youtube_music;
-      if (
-        !Array.isArray(archives) ||
-        archives.some((id) => typeof id !== "string" || !playlistIdPattern.test(id))
-      )
-        throw new Error("Invalid playlist archive registry");
-      if (archives.includes(boundId)) throw new Error("Archived YouTube playlist is immutable");
-    }
+    if ((await archivedPlaylists(tx))?.includes(boundId))
+      throw new Error("Archived YouTube playlist is immutable");
   }
-  const newer = await tx.catalogPlaylistRefresh.findMany({
-    where: {
-      festivalSlug: claim.festivalSlug,
-      youtubePlan: { not: Prisma.DbNull },
-      publication: {
-        editionYear: publication.editionYear,
-        createdAt: { gt: publication.createdAt },
-      },
-    },
-    select: { publication: { select: { evidence: true } } },
-  });
-  if (newer.some((job) => requestedProviders(job.publication.evidence).includes("youtube_music")))
+  if (await hasNewerPlan(tx, claim.festivalSlug, publication, "youtube_music"))
     throw new Error("YouTube plan superseded");
   return publication;
 }
 
 export async function stageYoutubePlan(
-  db: PrismaClient,
+  database: Database,
   claim: PlaylistLease,
   plan: unknown,
 ): Promise<YoutubePlan> {
   validateYoutubePlan(plan);
-  return withPlaylistRefreshLease(db, claim, async (tx) => {
+  return withPlaylistRefreshLease(database, claim, async (tx) => {
     const publication = await assertYoutubeScope(tx, claim, plan.expectedUrl);
     if (plan.slug !== claim.festivalSlug || plan.editionYear !== publication.editionYear)
       throw new Error("YouTube plan scope mismatch");
-    const [row] = await tx.$queryRaw<
-      { youtubePlan: unknown }[]
-    >`SELECT "youtubePlan" FROM "CatalogPlaylistRefresh" WHERE id = ${claim.id}`;
-    if (row.youtubePlan !== null) {
-      validateYoutubePlan(row.youtubePlan);
-      return row.youtubePlan;
+    const job = tx.orm.public.CatalogPlaylistRefresh.where({ id: claim.id });
+    const { youtubePlan } = await job.select("youtubePlan").firstOrThrow();
+    if (youtubePlan !== null) {
+      validateYoutubePlan(youtubePlan);
+      return youtubePlan;
     }
-    await tx.$executeRaw`
-UPDATE "CatalogPlaylistRefresh" SET "youtubePlan" =
-${JSON.stringify(plan)}
-::jsonb WHERE id =
-${claim.id}
-
-`;
+    await job.updateAll({ youtubePlan: plan as JsonValue });
     return plan;
   });
 }
@@ -242,7 +226,7 @@ ${claim.id}
 // One edition owns the creation and outstanding insert intents, even when the
 // next attempt belongs to a different publication. Never overwrite an ambiguity.
 export async function youtubeProviderState(
-  db: PrismaClient,
+  database: Database,
   claim: PlaylistLease,
   expectedUrl: string,
   action:
@@ -275,11 +259,12 @@ export async function youtubeProviderState(
     ].includes(action)
   )
     throw new Error("Invalid YouTube state action");
-  return withPlaylistRefreshLease(db, claim, async (tx) => {
+  return withPlaylistRefreshLease(database, claim, async (tx) => {
     const publication = await assertYoutubeScope(tx, claim, expectedUrl);
-    const [job] = await tx.$queryRaw<
-      { youtubePlan: unknown }[]
-    >`SELECT "youtubePlan" FROM "CatalogPlaylistRefresh" WHERE id = ${claim.id}`;
+    const { CatalogPlaylistRefresh } = tx.orm.public;
+    const job = await CatalogPlaylistRefresh.where({ id: claim.id })
+      .select("youtubePlan")
+      .firstOrThrow();
     validateYoutubePlan(job.youtubePlan);
     const plan = job.youtubePlan;
     if (
@@ -289,7 +274,7 @@ export async function youtubeProviderState(
     )
       throw new Error("YouTube plan binding mismatch");
     const row = await editionYoutubeState(tx, claim, publication.editionYear);
-    const state = row?.youtubeState ?? {
+    const state: YoutubeState = row?.youtubeState ?? {
       marker: `festival-radar:youtube:${claim.id}`,
       sent: false,
       playlistId: null,
@@ -303,18 +288,8 @@ export async function youtubeProviderState(
     const boundId = YOUTUBE_URL.exec(expectedUrl)?.[1] ?? state.playlistId;
     // Provider titles may already have been renamed. An explicit archive by
     // immutable ID must win over both a DB binding and existing adoption.
-    const registry = await tx.operationalState.findUnique({
-      where: { key: "playlist-provider-archives-v1" },
-    });
-    let archivedPlaylistIds: string[] | undefined;
-    if (registry) {
-      const archived = (registry.payload as { youtube_music?: unknown } | null)?.youtube_music;
-      if (
-        !Array.isArray(archived) ||
-        archived.some((id) => typeof id !== "string" || !playlistIdPattern.test(id))
-      )
-        throw new Error("Invalid playlist archive registry");
-      archivedPlaylistIds = archived as string[];
+    const archivedPlaylistIds = await archivedPlaylists(tx);
+    if (archivedPlaylistIds) {
       const candidate =
         action === "bind"
           ? payload
@@ -328,7 +303,7 @@ export async function youtubeProviderState(
           state.pendingInsert?.playlistId,
           state.pendingMetadata?.playlistId,
           candidate,
-        ].some((id) => archived.includes(id))
+        ].some((id) => archivedPlaylistIds.includes(id as string))
       )
         throw new Error("Archived YouTube playlist is immutable");
     }
@@ -529,15 +504,9 @@ export async function youtubeProviderState(
       }
     }
     if (action !== "read")
-      await tx.$executeRaw`
-UPDATE "CatalogPlaylistRefresh" SET "youtubeState" =
-${JSON.stringify(state)}
-::jsonb WHERE id =
-${row?.id ?? claim.id}
- OR id =
-${claim.id}
-
-`;
+      await CatalogPlaylistRefresh.where((stored) =>
+        stored.id.in([row?.id ?? claim.id, claim.id]),
+      ).updateAll({ youtubeState: state as JsonValue });
     // Discovery must not mistake a protected archive (even one renamed into
     // the current year) for a writable existing identity or an unresolved create.
     // Return live policy, never persist it in the edition's creation history.
@@ -546,7 +515,7 @@ ${claim.id}
 }
 
 export async function saveYoutubeProgress(
-  db: PrismaClient,
+  database: Database,
   claim: PlaylistLease,
   expectedUrl: string,
   progress: YoutubeProgress,
@@ -565,20 +534,14 @@ export async function saveYoutubeProgress(
     (progress.complete && progress.verifiedTracks !== progress.totalTracks)
   )
     throw new Error("Invalid YouTube progress");
-  return withPlaylistRefreshLease(db, claim, async (tx) => {
+  return withPlaylistRefreshLease(database, claim, async (tx) => {
     await assertYoutubeScope(tx, claim, expectedUrl);
-    const [row] = await tx.$queryRaw<
-      { youtubePlan: unknown; youtubeState: YoutubeState | null }[]
-    >`SELECT "youtubePlan", "youtubeState" FROM "CatalogPlaylistRefresh" WHERE id = ${claim.id}`;
+    const job = tx.orm.public.CatalogPlaylistRefresh.where({ id: claim.id });
+    const row = await job.select("youtubePlan", "youtubeState").firstOrThrow();
     validateYoutubePlan(row.youtubePlan);
-    const { videoIds } = availableYoutubePlan(row.youtubePlan, row.youtubeState, claim.id);
+    const state = row.youtubeState as YoutubeState | null;
+    const { videoIds } = availableYoutubePlan(row.youtubePlan, state, claim.id);
     if (videoIds.length !== progress.totalTracks) throw new Error("YouTube progress plan mismatch");
-    await tx.$executeRaw`
-UPDATE "CatalogPlaylistRefresh" SET "youtubeProgress" =
-${JSON.stringify(progress)}
-::jsonb WHERE id =
-${claim.id}
-
-`;
+    await job.updateAll({ youtubeProgress: progress });
   });
 }

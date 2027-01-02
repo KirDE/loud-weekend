@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -65,25 +66,25 @@ test("real PostgreSQL existing adoption, exact rejected-write recovery and expir
       artists: 1,
       sourceTracks: 1,
     };
-    await stageYoutubePlan(db, claim, plan);
-    const state = await youtubeProviderState(db, claim, "", "read");
+    await stageYoutubePlan(databaseOf(db), claim, plan);
+    const state = await youtubeProviderState(databaseOf(db), claim, "", "read");
     const metadata = { title: plan.title, description: `${plan.description}\n[${state.marker}]` };
-    await youtubeProviderState(db, claim, "", "reserve", metadata);
+    await youtubeProviderState(databaseOf(db), claim, "", "reserve", metadata);
     const rejection = { status: 403, reason: "quotaExceeded" };
     await assert.rejects(
-      youtubeProviderState(db, claim, "", "adopt", {
+      youtubeProviderState(databaseOf(db), claim, "", "adopt", {
         playlistId: "PLsynthetic001",
         title: plan.title,
         description: plan.description,
       }),
       /Invalid existing/,
     );
-    const rejected = await youtubeProviderState(db, claim, "", "create-rejected", {
+    const rejected = await youtubeProviderState(databaseOf(db), claim, "", "create-rejected", {
       intent: metadata,
       rejection,
     });
     assert.equal(rejected.sent, false);
-    const adopted = await youtubeProviderState(db, claim, "", "adopt", {
+    const adopted = await youtubeProviderState(databaseOf(db), claim, "", "adopt", {
       playlistId: "PLsynthetic001",
       title: plan.title,
       description: plan.description,
@@ -100,24 +101,33 @@ test("real PostgreSQL existing adoption, exact rejected-write recovery and expir
       beforeIds: plan.videoIds.slice(0, -1),
       position: plan.videoIds.length - 1,
     };
-    await youtubeProviderState(db, claim, "", "insert", insert);
+    await youtubeProviderState(databaseOf(db), claim, "", "insert", insert);
     await assert.rejects(
-      youtubeProviderState(db, claim, "", "insert-rejected", {
+      youtubeProviderState(databaseOf(db), claim, "", "insert-rejected", {
         intent: insert,
         rejection: { status: 503, reason: "backendError" },
       }),
       /Invalid YouTube rejection/,
     );
-    assert.deepEqual((await youtubeProviderState(db, claim, "", "read")).pendingInsert, insert);
+    assert.deepEqual(
+      (await youtubeProviderState(databaseOf(db), claim, "", "read")).pendingInsert,
+      insert,
+    );
     // A previously adopted/renamed identity remains protected by immutable ID.
     const archiveKey = "playlist-provider-archives-v1";
     await db.operationalState.create({
       data: { key: archiveKey, payload: { youtube_music: [adopted.playlistId] } },
     });
     try {
-      await assert.rejects(youtubeProviderState(db, claim, "", "read"), /Archived YouTube/);
       await assert.rejects(
-        youtubeProviderState(db, claim, "", "insert-rejected", { intent: insert, rejection }),
+        youtubeProviderState(databaseOf(db), claim, "", "read"),
+        /Archived YouTube/,
+      );
+      await assert.rejects(
+        youtubeProviderState(databaseOf(db), claim, "", "insert-rejected", {
+          intent: insert,
+          rejection,
+        }),
         /Archived YouTube/,
       );
       assert.deepEqual(
@@ -131,7 +141,10 @@ test("real PostgreSQL existing adoption, exact rejected-write recovery and expir
     await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${job.id}`;
     await assert.rejects(
-      youtubeProviderState(db, retry, "", "insert-rejected", { intent: insert, rejection }),
+      youtubeProviderState(databaseOf(db), retry, "", "insert-rejected", {
+        intent: insert,
+        rejection,
+      }),
       PlaylistLeaseLostError,
     );
     const retained = (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: job.id } }))

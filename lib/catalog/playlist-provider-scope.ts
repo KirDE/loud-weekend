@@ -1,11 +1,11 @@
-import type { Prisma } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+
 export const playlistProviders = ["spotify", "youtube_music"] as const;
 export type PlaylistProvider = (typeof playlistProviders)[number];
-export function requestedProviders(evidence: Prisma.JsonValue | null): PlaylistProvider[] {
-  const values =
-    evidence && typeof evidence === "object" && !Array.isArray(evidence)
-      ? evidence.providers
-      : undefined;
+
+/** The providers that a publication asks for. Without a list it asks for both. */
+export function requestedProviders(evidence: JsonValue | null): PlaylistProvider[] {
+  const values = (evidence as { providers?: unknown } | null)?.providers;
   if (values === undefined) return [...playlistProviders];
   if (
     !Array.isArray(values) ||

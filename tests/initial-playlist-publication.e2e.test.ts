@@ -224,7 +224,7 @@ async function operator(edition: Awaited<ReturnType<typeof shell>>) {
   const { slug: festivalSlug } = edition.festival;
   return {
     request: (editionYear = edition.year) =>
-      requestPlaylistRefresh(db, { festivalSlug, editionYear, actor }),
+      requestPlaylistRefresh(databaseOf(db), { festivalSlug, editionYear, actor }),
     receipts: () => db.adminAuditEntry.findMany({ where: { actorId: actor.id } }),
     finish: () =>
       db.catalogPlaylistRefresh.updateMany({

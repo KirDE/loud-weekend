@@ -1,8 +1,7 @@
 import { coverageEvidence } from "../playlist-coverage.ts";
-import { Prisma, type PrismaClient } from "@prisma/client";
-import { within } from "../transaction-bridge.ts";
+import type { Database } from "../database.ts";
 import { publishArtistRepertoires, youtubeChoices } from "./artist-repertoire.ts";
-import { withPlaylistRefreshLease, type PlaylistLease } from "./playlist-queue.ts";
+import { playlistBinding, withPlaylistRefreshLease, type PlaylistLease } from "./playlist-queue.ts";
 import {
   YOUTUBE_URL,
   validateYoutubePlan,
@@ -20,12 +19,15 @@ export type YoutubePlaylistResult = {
 
 /** Publish only the verified result of this generation's YouTube operation. */
 export async function publishYoutubeCheckpoint(
-  db: PrismaClient,
+  database: Database,
   claim: PlaylistLease,
   result: YoutubePlaylistResult,
 ) {
-  return withPlaylistRefreshLease(db, claim, async (tx) => {
-    const row = await tx.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: claim.id } });
+  return withPlaylistRefreshLease(database, claim, async (tx) => {
+    const { CatalogPlaylistRefresh, FestivalPlaylist } = tx.orm.public;
+    const row = await CatalogPlaylistRefresh.where({ id: claim.id })
+      .select("youtubePlan", "youtubeProgress", "youtubeState")
+      .firstOrThrow();
     const plan = row.youtubePlan;
     validateYoutubePlan(plan);
     const expected = result.expectedUrl ?? result.url;
@@ -53,17 +55,14 @@ export async function publishYoutubeCheckpoint(
         result.url !== `https://music.youtube.com/playlist?list=${state.playlistId}`)
     )
       throw Error("Unverified YouTube creation");
-    const edition = await tx.festivalEdition.findFirstOrThrow({
-      where: {
-        festival: { slug: claim.festivalSlug },
-        year: publication.editionYear,
-        recordState: "CURRENT",
-      },
-    });
-    const current = await tx.festivalPlaylist.findUnique({
-      where: { editionId_provider: { editionId: edition.id, provider: "youtube_music" } },
-    });
-    const bindingUrl = current?.url ?? "";
+    const { festivalSlug } = claim;
+    const { editionId, playlist } = await playlistBinding(
+      tx,
+      festivalSlug,
+      publication.editionYear,
+      "youtube_music",
+    );
+    const bindingUrl = playlist?.url ?? "";
     // assertYoutubeScope already proved any create-to-bound transition from
     // the same edition's durable creation identity, under this lease.
     if (bindingUrl !== expected && bindingUrl !== result.url)
@@ -76,7 +75,7 @@ export async function publishYoutubeCheckpoint(
       syncedAt,
       coverageEvidence:
         available.eligibleArtists === undefined
-          ? Prisma.DbNull
+          ? null
           : coverageEvidence(
               {
                 matchedArtists: available.artists,
@@ -86,18 +85,15 @@ export async function publishYoutubeCheckpoint(
               syncedAt,
             ),
     };
-    if (current) {
-      const updated = await tx.festivalPlaylist.updateMany({
-        where: { id: current.id, url: bindingUrl },
-        data,
-      });
-      if (updated.count !== 1) throw Error("YouTube binding changed");
-    } else
-      await tx.festivalPlaylist.create({
-        data: { editionId: edition.id, provider: "youtube_music", ...data },
-      });
-    await publishArtistRepertoires(await within(tx), {
-      edition: { id: edition.id, year: edition.year, festivalSlug: claim.festivalSlug },
+    if (playlist) {
+      const updated = await FestivalPlaylist.where({
+        id: playlist.id,
+        url: bindingUrl,
+      }).updateAndCount(data);
+      if (updated !== 1) throw Error("YouTube binding changed");
+    } else await FestivalPlaylist.create({ editionId, provider: "youtube_music", ...data });
+    await publishArtistRepertoires(tx, {
+      edition: { id: editionId, year: publication.editionYear, festivalSlug },
       provider: "youtube_music",
       choices: youtubeChoices(available),
       checkedAt: syncedAt,

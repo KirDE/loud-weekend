@@ -1,3 +1,4 @@
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { playlistFailure, type PlaylistStage } from "../lib/catalog/playlist-failure.ts";
 import { acquireProviderProcessLock } from "../lib/catalog/playlist-process-lock.ts";
@@ -11,7 +12,7 @@ try {
   if (!["spotify", "youtube_music"].includes(provider))
     throw Error("Explicit playlist provider required");
   release = await acquireProviderProcessLock(provider);
-  const result = await runPlaylistProvider(db, provider, run);
+  const result = await runPlaylistProvider(database, provider, run);
   console.log(JSON.stringify(result));
   // Failed provider state is durable; the other provider has its own unit/timer.
   if (result.status === "FAILED") process.exitCode = 1;

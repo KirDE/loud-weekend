@@ -61,7 +61,7 @@ async function setState(provider: string, jobId: string, status: string, diagnos
   });
 }
 const gaps = async (playlists = {}, festivals = [item]) =>
-  (await readPlaylistGaps(db, { festivals, playlists })).map(
+  (await readPlaylistGaps(databaseOf(db), { festivals, playlists })).map(
     ({ provider, reason, waitsForSpotify, diagnostic, retryAt: next }) => ({
       provider,
       reason,
@@ -106,7 +106,7 @@ test("a festival is listed once its first artists are older than seven days", as
   await publish(7 * day - 3_600_000);
   assert.deepEqual(await gaps(), []);
   await publish(7 * day + 3_600_000);
-  const listed = await readPlaylistGaps(db, { festivals: [item], playlists: {} });
+  const listed = await readPlaylistGaps(databaseOf(db), { festivals: [item], playlists: {} });
   assert.deepEqual(
     listed.map(({ provider, reason }) => [provider, reason]),
     [
@@ -156,7 +156,9 @@ test("the newest job names the reason, and YouTube Music follows Spotify without
     { provider: "spotify", ...tooFewSongs },
     { provider: "youtube_music", waitsForSpotify: true, ...tooFewSongs },
   ]);
-  assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), { spotify: "tooFewSongs" });
+  assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, databaseOf(db)), {
+    spotify: "tooFewSongs",
+  });
 
   await db.catalogPlaylistRefresh.update({
     where: { id },
@@ -177,7 +179,7 @@ test("the newest job names the reason, and YouTube Music follows Spotify without
       diagnostic,
       ...(status === "FAILED" && { retryAt }),
     });
-    const { youtubeMusic } = await getPlaylistRefreshFailures(slug, 2027, db);
+    const { youtubeMusic } = await getPlaylistRefreshFailures(slug, 2027, databaseOf(db));
     assert.equal(youtubeMusic, visible);
   }
 });
@@ -194,7 +196,7 @@ test("a stored pause of the provider explains a job that only waits", async () =
     (await gaps()).map(({ reason }) => reason),
     ["waiting", "waiting"],
   );
-  assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), {});
+  assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, databaseOf(db)), {});
   await pauseProvider(databaseOf(db), "spotify", day);
   assert.deepEqual(
     (await gaps()).map(({ reason }) => reason),

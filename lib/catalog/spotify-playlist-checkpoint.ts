@@ -1,9 +1,10 @@
 import { coverageEvidence, spotifyCoverageCounts } from "../playlist-coverage.ts";
-import { Prisma, type PrismaClient } from "@prisma/client";
-import { within } from "../transaction-bridge.ts";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { Database } from "../database.ts";
 import { publishArtistRepertoires, spotifyChoices } from "./artist-repertoire.ts";
 import {
   assertSpotifyPlanCurrent,
+  playlistBinding,
   withPlaylistRefreshLease,
   type PlaylistLease,
 } from "./playlist-queue.ts";
@@ -20,7 +21,7 @@ export type ProviderPlaylistResult = {
  * This checkpoint never marks the two-provider job complete.
  */
 export async function publishSpotifyCheckpoint(
-  db: PrismaClient,
+  database: Database,
   claim: PlaylistLease,
   result: ProviderPlaylistResult,
 ): Promise<ProviderPlaylistResult> {
@@ -32,28 +33,20 @@ export async function publishSpotifyCheckpoint(
     result.artists < 1
   )
     throw new Error("Invalid Spotify read-back");
-  return withPlaylistRefreshLease(db, claim, async (tx) => {
+  return withPlaylistRefreshLease(database, claim, async (tx) => {
     await assertSpotifyPlanCurrent(tx, claim);
-    const publication = await tx.catalogPublication.findUniqueOrThrow({
-      where: { id: claim.publicationId },
-    });
-    const edition = await tx.festivalEdition.findFirstOrThrow({
-      where: {
-        festival: { slug: claim.festivalSlug },
-        year: publication.editionYear,
-        recordState: "CURRENT",
-      },
-      select: { id: true },
-    });
-    const row = await tx.catalogPlaylistRefresh.findUniqueOrThrow({
-      where: { id: claim.id },
-      select: { desiredPlan: true, spotifyCreation: true },
-    });
-    const plan = row.desiredPlan as Record<string, Prisma.JsonValue> | null;
+    const { CatalogPlaylistRefresh, CatalogPublication, FestivalPlaylist } = tx.orm.public;
+    const { festivalSlug } = claim;
+    const { editionYear } = await CatalogPublication.where({ id: claim.publicationId })
+      .select("editionYear")
+      .firstOrThrow();
+    const job = CatalogPlaylistRefresh.where({ id: claim.id });
+    const row = await job.select("desiredPlan", "spotifyCreation").firstOrThrow();
+    const plan = row.desiredPlan as Record<string, JsonValue> | null;
     const expected = result.expectedUrl ?? result.url;
     if (
       !plan ||
-      plan.edition_year !== publication.editionYear ||
+      plan.edition_year !== editionYear ||
       plan.track_count !== result.tracks ||
       plan.artists_count !== result.artists ||
       !Array.isArray(plan.track_uris) ||
@@ -61,10 +54,8 @@ export async function publishSpotifyCheckpoint(
       plan.playlist_url !== (["", "NEW"].includes(expected) ? "" : expected)
     )
       throw new Error("Spotify checkpoint plan mismatch");
-    const current = await tx.festivalPlaylist.findUnique({
-      where: { editionId_provider: { editionId: edition.id, provider: "spotify" } },
-    });
-    if ((current?.url ?? "") !== expected)
+    const { editionId, playlist } = await playlistBinding(tx, festivalSlug, editionYear, "spotify");
+    if ((playlist?.url ?? "") !== expected)
       throw new Error("Playlist binding changed during checkpoint");
     if (expected !== result.url) {
       const creation = row.spotifyCreation as { sent?: boolean; playlistId?: string } | null;
@@ -82,34 +73,28 @@ export async function publishSpotifyCheckpoint(
       artistCount: result.artists,
       trackCount: result.tracks,
       syncedAt,
-      coverageEvidence: counts ? coverageEvidence(counts, syncedAt) : Prisma.DbNull,
+      coverageEvidence: counts ? coverageEvidence(counts, syncedAt) : null,
     };
-    if (current) {
-      const updated = await tx.festivalPlaylist.updateMany({
-        where: { id: current.id, url: expected },
-        data,
-      });
-      if (updated.count !== 1) throw new Error("Playlist binding changed during checkpoint");
-    } else
-      await tx.festivalPlaylist.create({
-        data: { editionId: edition.id, provider: "spotify", ...data },
-      });
-    await publishArtistRepertoires(await within(tx), {
-      edition: { id: edition.id, year: publication.editionYear, festivalSlug: claim.festivalSlug },
+    if (playlist) {
+      const updated = await FestivalPlaylist.where({
+        id: playlist.id,
+        url: expected,
+      }).updateAndCount(data);
+      if (updated !== 1) throw new Error("Playlist binding changed during checkpoint");
+    } else await FestivalPlaylist.create({ editionId, provider: "spotify", ...data });
+    await publishArtistRepertoires(tx, {
+      edition: { id: editionId, year: editionYear, festivalSlug },
       provider: "spotify",
       choices: spotifyChoices(plan),
       checkedAt: syncedAt,
     });
     // Only normalize binding metadata after the provider read-back. Track URIs,
     // artist choices and the YouTube plan remain exactly as originally staged.
-    await tx.catalogPlaylistRefresh.update({
-      where: { id: claim.id },
-      data: {
-        desiredPlan: {
-          ...plan,
-          playlist_url: result.url,
-          playlist_id: result.url.split("/").at(-1)!,
-        },
+    await job.updateAll({
+      desiredPlan: {
+        ...plan,
+        playlist_url: result.url,
+        playlist_id: result.url.split("/").at(-1)!,
       },
     });
     return { ...result, expectedUrl: result.url };
