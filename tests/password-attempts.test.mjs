@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import * as newPassword from "../lib/new-password.ts";
+import * as databaseErrors from "../lib/database-errors.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const require = createRequire(import.meta.url);
 const [limiter, loginRoute, registerRoute] = await Promise.all(
@@ -39,21 +41,24 @@ function handlers({ compare, beforeLookup = () => {} } = {}) {
         hashing(compare ?? (() => new Promise((done) => setImmediate(done, password === correct)))),
       hash: () => hashing(async () => "new hash"),
     },
-    "@/lib/db": {
-      db: {
-        user: {
-          findUnique: async ({ where: { email } }) => {
-            beforeLookup();
-            if (email.startsWith("member")) return { ...owner, id: email, email };
-            return email === owner.email ? owner : null;
-          },
-          create: async ({ data }) => {
+    "@/lib/database": {
+      database: storedRows({
+        User: {
+          where: ({ email }) => ({
+            first: async () => {
+              beforeLookup();
+              if (email.startsWith("member")) return { ...owner, id: email, email };
+              return email === owner.email ? owner : null;
+            },
+          }),
+          create: async (row) => {
             calls.created += 1;
-            return { id: "created", ...data };
+            return { id: "created", ...row };
           },
         },
-      },
+      }),
     },
+    "@/lib/database-errors": databaseErrors,
     "@/lib/auth": { createSession: async () => void (calls.sessions += 1) },
     "@/lib/api": {
       error: (message, status = 400) => Response.json({ error: message }, { status }),
@@ -62,7 +67,6 @@ function handlers({ compare, beforeLookup = () => {} } = {}) {
     "@/lib/bounded-json": { readSmallJson: (request) => request.json() },
     "@/lib/new-password": newPassword,
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
-    "@prisma/client": require("@prisma/client"),
   };
   const load = (code) => {
     const module = { exports: {} };

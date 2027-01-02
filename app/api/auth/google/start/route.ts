@@ -1,6 +1,6 @@
 import { refuseOldSession } from "@/lib/account-security";
 import { currentSession } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { beginGoogleAttempt, googleAttemptLifetime } from "@/lib/google-attempt";
 import { googleAuthorizationUrl, googleOAuthConfig } from "@/lib/google-authorization";
 import {
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     if ((modes[0] === "link") !== Boolean(session)) return noGoogleResponse(403);
     if (session && refuseOldSession(session))
       return googleRedirect(new URL("/planner/?google=recent", config.callback));
-    const { challenge, browserToken } = await beginGoogleAttempt(db, session?.id ?? null);
+    const { challenge, browserToken } = await beginGoogleAttempt(database, session?.id ?? null);
     const response = googleRedirect(googleAuthorizationUrl(config, challenge));
     response.cookies.set(googleAttemptCookie, browserToken, {
       httpOnly: true,

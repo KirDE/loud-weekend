@@ -9,6 +9,7 @@ import {
   operatorTokenHash,
 } from "../lib/admin-operator-identity.ts";
 import { SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 // The real handlers, guards and session readers run. Only the request cookies and the database are replaced.
 const origin = "https://radar.example";
@@ -17,17 +18,18 @@ const cookies = new Map();
 const audit = [];
 let session = null;
 globalThis.testCookies = { get: (name) => cookies.get(name) };
-globalThis.prisma = {
-  session: {
-    findUnique: async ({ where }) => (session?.tokenHash === where.tokenHash ? session : null),
-  },
-  adminAuditEntry: {
-    create: async ({ data }) => {
-      audit.push(data);
-      return { id: "audit" };
-    },
-  },
+const record = async (data) => {
+  audit.push(data);
+  return { id: "audit" };
 };
+globalThis.prisma = { adminAuditEntry: { create: ({ data }) => record(data) } };
+globalThis.prisma8 = storedRows({
+  Session: {
+    where: ({ tokenHash }) =>
+      storedRows({ Session: session?.tokenHash === tokenHash ? [session] : [] }).orm.public.Session,
+  },
+  AdminAuditEntry: { create: record },
+});
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier !== "next/headers") return nextResolve(specifier, context);

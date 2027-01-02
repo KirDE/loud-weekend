@@ -451,9 +451,9 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
         payload: { attendance: { [slug]: "going", [other.slug]: "maybe" } },
       },
     });
-    const key = await issueCalendarKey(db, user.id);
+    const key = await issueCalendarKey(databaseOf(db), user.id);
     assert.ok(key);
-    const feed = await readCalendarFeed(db, key);
+    const feed = await readCalendarFeed(databaseOf(db), key);
     assert.ok(feed);
     assert.match(feed, /SUMMARY:Calendar Control/);
     assert.doesNotMatch(feed, /Synthetic Pause Festival|DTSTART;VALUE=DATE:20270825/);
@@ -462,7 +462,7 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
     const extra = Array.from({ length: 70_000 }, (_, i) => [`${other.slug}-${i}`, "maybe"]);
     const attendance = Object.fromEntries([[other.slug, "maybe"], ...extra]);
     await db.syncDocument.update({ where: { id: plans.id }, data: { payload: { attendance } } });
-    assert.match((await readCalendarFeed(db, key)) ?? "", /SUMMARY:Calendar Control/);
+    assert.match((await readCalendarFeed(databaseOf(db), key)) ?? "", /SUMMARY:Calendar Control/);
   } finally {
     await db.user.delete({ where: { id: user.id } });
     await db.festival.delete({ where: { id: other.id } });
@@ -571,13 +571,16 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
         where: { year: 2027 },
         data: { recordState: "ARCHIVED" },
       });
-      assert.ok(await issueCalendarKey(tx as typeof db, user.id), "no current 2027 edition");
+      assert.ok(
+        await issueCalendarKey(await databaseWithin(db, tx), user.id),
+        "no current 2027 edition",
+      );
       throw new Error("Undo the archived season");
     });
     await assert.rejects(undone, /Undo the archived season/);
 
-    const key = await issueCalendarKey(db, user.id);
-    const feed = (await readCalendarFeed(db, key)) ?? "";
+    const key = await issueCalendarKey(databaseOf(db), user.id);
+    const feed = (await readCalendarFeed(databaseOf(db), key)) ?? "";
     assert.match(feed, /DTSTART;VALUE=DATE:20280701/);
     assert.equal(feed.match(/BEGIN:VEVENT/g)?.length, 1);
 
@@ -614,7 +617,7 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
     // The 2027 choice for the same festival must not stand in for the declined 2028 edition.
     const declined = { seasonAttendance: { [`2028:${festival.slug}`]: "not-going" } };
     await db.syncDocument.update({ where: { id: seasons.id }, data: { payload: declined } });
-    assert.doesNotMatch((await readCalendarFeed(db, key)) ?? "", /VEVENT/);
+    assert.doesNotMatch((await readCalendarFeed(databaseOf(db), key)) ?? "", /VEVENT/);
   } finally {
     await db.user.delete({ where: { id: user.id } });
     await db.festival.delete({ where: { id: festival.id } });

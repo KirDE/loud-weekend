@@ -1,8 +1,7 @@
-import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { currentSession } from "@/lib/auth";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database, lockInTransaction } from "@/lib/database";
 import { error, requireUser } from "@/lib/api";
 import { channels, maxSubscriptions } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -25,7 +24,9 @@ export async function GET() {
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
   return Response.json({
-    subscriptions: await db.notificationSubscription.findMany({ where: { userId: user.id } }),
+    subscriptions: await database.orm.public.NotificationSubscription.where({
+      userId: user.id,
+    }).all(),
   });
 }
 export async function PUT(request: Request) {
@@ -36,8 +37,7 @@ export async function PUT(request: Request) {
   const { user } = session;
   const parsed = subscription.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid notification subscription.");
-  const metadata = parsed.data.metadata as Prisma.InputJsonValue | undefined;
-  const { channel, endpoint, enabled } = parsed.data;
+  const { channel, endpoint, metadata } = parsed.data;
   if (
     channel === "WEB_PUSH" &&
     !pushSubscription.safeParse({ ...(metadata as object | undefined), endpoint }).success
@@ -48,28 +48,30 @@ export async function PUT(request: Request) {
     `notification-subscriptions:${user.id}:${channel}`,
     `notification-endpoint:${channel}:${endpoint}`,
   ];
-  const saved = await db.$transaction(async (tx) => {
+  const saved = await database.transaction(async (tx) => {
     if (!(await lockSession(tx, session))) return null;
     // Parallel requests wait here. Otherwise one could remove a row that another has just refreshed.
-    for (const lockKey of lockKeys)
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
-    const stored = await tx.notificationSubscription.upsert({
-      where: { userId_channel_endpoint: { userId: user.id, channel, endpoint } },
-      update: { enabled, metadata },
-      create: { userId: user.id, channel, endpoint, enabled, metadata },
+    for (const lockKey of lockKeys) await lockInTransaction(tx, lockKey);
+    const { NotificationSubscription } = tx.orm.public;
+    const change = { enabled: parsed.data.enabled, ...(metadata !== undefined && { metadata }) };
+    const stored = await NotificationSubscription.upsert({
+      create: { userId: user.id, channel, endpoint, ...change },
+      update: change,
+      conflictOn: ["userId", "channel", "endpoint"],
     });
     // A browser belongs to the account that enabled it last, not to an earlier user of the same device.
     if (channel === "WEB_PUSH")
-      await tx.notificationSubscription.deleteMany({
-        where: { channel, endpoint, userId: { not: user.id } },
-      });
-    await tx.$executeRaw`
-      DELETE FROM "NotificationSubscription" WHERE id IN (
-        SELECT id FROM "NotificationSubscription"
-        WHERE "userId" = ${user.id} AND channel = ${channel}::"NotificationChannel"
-        ORDER BY "updatedAt" DESC OFFSET ${maxSubscriptions}
-      )
-    `;
+      await NotificationSubscription.where({ channel, endpoint })
+        .where((row) => row.userId.neq(user.id))
+        .deleteAndCount();
+    const surplus = await NotificationSubscription.where({ userId: user.id, channel })
+      .orderBy((row) => row.updatedAt.desc())
+      .offset(maxSubscriptions)
+      .select("id")
+      .all();
+    await NotificationSubscription.where((row) =>
+      row.id.in(surplus.map(({ id }) => id)),
+    ).deleteAndCount();
     return stored;
   });
   return saved ? Response.json({ subscription: saved }) : error("Authentication required.", 401);
@@ -81,9 +83,10 @@ export async function DELETE(request: Request) {
   if (!user) return error("Authentication required.", 401);
   const parsed = removal.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid subscription id.");
-  const removed = await db.notificationSubscription.deleteMany({
-    where: { id: parsed.data.id, userId: user.id },
-  });
-  if (!removed.count) return error("Subscription not found.", 404);
+  const removed = await database.orm.public.NotificationSubscription.where({
+    id: parsed.data.id,
+    userId: user.id,
+  }).deleteAndCount();
+  if (!removed) return error("Subscription not found.", 404);
   return Response.json({ deleted: true });
 }

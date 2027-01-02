@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { cache } from "react";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { OPERATOR_ID } from "@/lib/admin-operator-identity";
 import { isLanguage, LANGUAGE_KEY } from "@/lib/language-preference";
 import { lockSession } from "@/lib/session-lock";
@@ -15,7 +15,7 @@ export async function createSession(userId: string) {
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
   // The operator command removes its own expired sessions. A plain subquery can run again for every row,
   // and then the limit does not hold.
-  await db.$executeRaw`
+  const expired = database.raw.sql`
     WITH expired AS MATERIALIZED (
       SELECT "id" FROM "Session"
       WHERE "expiresAt" <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AND "userId" <> ${OPERATOR_ID}
@@ -23,12 +23,19 @@ export async function createSession(userId: string) {
     )
     DELETE FROM "Session" WHERE "id" IN (SELECT "id" FROM expired)
   `;
-  await db.session.create({ data: { userId, tokenHash: sessionTokenHash(token), expiresAt } });
+  await database.execute(expired.affectedCount().build());
+  await database.orm.public.Session.create({
+    userId,
+    tokenHash: sessionTokenHash(token),
+    expiresAt,
+  });
   const jar = await cookies();
   const choice = jar.get(LANGUAGE_KEY)?.value;
   // An account without a language setting takes over the choice made in this browser.
   if (isLanguage(choice))
-    await db.user.updateMany({ where: { id: userId, language: null }, data: { language: choice } });
+    await database.orm.public.User.where({ id: userId, language: null }).updateAndCount({
+      language: choice,
+    });
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -42,10 +49,9 @@ export async function createSession(userId: string) {
 export const currentSession = cache(async () => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const session = await db.session.findUnique({
-    where: { tokenHash: sessionTokenHash(token) },
-    include: { user: true },
-  });
+  const session = await database.orm.public.Session.where({ tokenHash: sessionTokenHash(token) })
+    .include("user")
+    .first();
   if (!session || session.expiresAt <= new Date() || session.userId === OPERATOR_ID) return null;
   return session;
 });
@@ -66,16 +72,19 @@ export async function destroySession(pushEndpoint?: string) {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) {
-    const where = { tokenHash: sessionTokenHash(token) };
-    await db.$transaction(async (transaction) => {
-      const session = pushEndpoint && (await transaction.session.findUnique({ where }));
+    await database.transaction(async (transaction) => {
+      const { NotificationSubscription, Session } = transaction.orm.public;
+      const sessions = Session.where({ tokenHash: sessionTokenHash(token) });
+      const session = pushEndpoint && (await sessions.first());
       if (session) {
         await lockSession(transaction, session);
-        await transaction.notificationSubscription.deleteMany({
-          where: { channel: "WEB_PUSH", endpoint: pushEndpoint, userId: session.userId },
-        });
+        await NotificationSubscription.where({
+          channel: "WEB_PUSH",
+          endpoint: pushEndpoint,
+          userId: session.userId,
+        }).deleteAndCount();
       }
-      await transaction.session.deleteMany({ where });
+      await sessions.deleteAndCount();
     });
   }
   jar.delete(SESSION_COOKIE);

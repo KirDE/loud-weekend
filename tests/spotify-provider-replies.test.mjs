@@ -8,6 +8,8 @@ import * as collections from "../lib/collections.ts";
 import * as secrets from "../lib/secrets.ts";
 import * as plannerReturn from "../lib/spotify-planner-return.ts";
 import * as spotify from "../lib/spotify.ts";
+import * as databaseErrors from "../lib/database-errors.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const require = createRequire(import.meta.url);
 Object.assign(process.env, {
@@ -76,7 +78,11 @@ async function finishConnection(t, replies, planner) {
   const { GET } = await route("callback", {
     "next/headers": { cookies: async () => jar },
     "@/lib/auth": { currentUser: async () => user },
-    "@/lib/db": { db: { spotifyConnection: { upsert: async (value) => saved.push(value) } } },
+    "@/lib/database": {
+      database: storedRows({
+        SpotifyConnection: { upsert: async (value) => saved.push(value) },
+      }),
+    },
     "@/lib/secrets": secrets,
     "@/lib/spotify-planner-return": plannerReturn,
   });
@@ -148,32 +154,24 @@ const page = (items) => ({ items, next: null });
 async function importPlaylists(t, replies, connected = true) {
   provider(t, { "/api/token": tokens, ...replies });
   let payload;
-  const tx = {
-    syncDocument: {
-      create: async ({ data }) => {
-        payload = data.payload;
-        return { id: "synthetic-document" };
-      },
-      findUniqueOrThrow: async () => ({ payload }),
-    },
-    spotifyConnection: { updateMany: async () => ({ count: 1 }) },
-  };
+  const connection = { encryptedRefreshToken: secrets.encrypt("synthetic-refresh") };
   const { POST } = await route("sync", {
-    "@prisma/client": {
-      Prisma: { PrismaClientKnownRequestError: class extends Error {} },
-      SyncKind: { COLLECTIONS: "COLLECTIONS" },
-    },
     "@/lib/collections": collections,
-    "@/lib/db": {
-      db: {
-        spotifyConnection: {
-          findUnique: async () =>
-            connected ? { encryptedRefreshToken: secrets.encrypt("synthetic-refresh") } : null,
+    "@/lib/database": {
+      database: storedRows({
+        SpotifyConnection: {
+          rows: connected ? [connection] : [],
+          updateAndCount: async () => 1,
         },
-        syncDocument: { findUnique: async () => null },
-        $transaction: (work) => work(tx),
-      },
+        SyncDocument: {
+          create: async (row) => {
+            payload = row.payload;
+            return row;
+          },
+        },
+      }),
     },
+    "@/lib/database-errors": databaseErrors,
     "@/lib/bounded-json": boundedJson,
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
   });

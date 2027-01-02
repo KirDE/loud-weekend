@@ -3,11 +3,12 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { transform } from "esbuild";
-import { Prisma } from "@prisma/client";
 import * as boundedJson from "../lib/bounded-json.ts";
 import * as newPassword from "../lib/new-password.ts";
 import * as passwordAttempts from "../lib/password-attempts.ts";
+import * as databaseErrors from "../lib/database-errors.ts";
 import { rejectUntrustedOrigin } from "../lib/request-origin.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const require = createRequire(import.meta.url);
 const appOrigin = "https://festival.example.test";
@@ -16,7 +17,7 @@ const body = { email: "visitor@example.test", password: "synthetic account passw
 process.env.APP_URL = appOrigin;
 
 // Run the real handler; only session, database and mail boundaries are replaced.
-async function account(path, createUser = async ({ data }) => ({ id: "synthetic", ...data })) {
+async function account(path, createUser = async (row) => ({ id: "synthetic", ...row })) {
   const calls = [];
   const record = (name, result) => {
     return async (...args) => {
@@ -25,7 +26,6 @@ async function account(path, createUser = async ({ data }) => ({ id: "synthetic"
     };
   };
   const dependencies = {
-    "@prisma/client": { Prisma },
     "@/lib/admin-operator-identity": { isOperatorEmail: () => false },
     "@/lib/api": {
       error: (message, status = 400) => Response.json({ error: message }, { status }),
@@ -33,9 +33,15 @@ async function account(path, createUser = async ({ data }) => ({ id: "synthetic"
     },
     "@/lib/auth": { createSession: record("createSession") },
     "@/lib/bounded-json": boundedJson,
-    "@/lib/db": {
-      db: { user: { findUnique: record("findUser"), create: record("createUser", createUser) } },
+    "@/lib/database": {
+      database: storedRows({
+        User: {
+          rows: record("findUser"),
+          create: record("createUser", createUser),
+        },
+      }),
     },
+    "@/lib/database-errors": databaseErrors,
     "@/lib/email-verification": {},
     "@/lib/new-password": newPassword,
     "@/lib/notification-providers": {},
@@ -84,10 +90,7 @@ for (const [path, ownStatus] of [
 
 test("register reports an address that a parallel request has just taken", async () => {
   const { calls, send } = await account("register", async () => {
-    throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
-      code: "P2002",
-      clientVersion: "test",
-    });
+    throw Object.assign(new Error("duplicate key value"), { sqlState: "23505" });
   });
   const response = await send();
   assert.equal(response.status, 409);

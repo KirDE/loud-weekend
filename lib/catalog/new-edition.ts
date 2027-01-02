@@ -1,4 +1,6 @@
 import { Prisma } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
+import type { Fields } from "../database.ts";
 
 /**
  * The evidence field of a new edition that waits for its first observation. Public pages show a tracking
@@ -10,6 +12,10 @@ export const hiddenEditionWhere = {
   recordState: "TRACKING",
   provenance: { some: { field: hiddenEditionField } },
 } satisfies Prisma.FestivalEditionWhereInput;
+
+/** The same rule for Prisma 8. */
+export const isHiddenEdition = (edition: Fields<"FestivalEdition">) =>
+  and(edition.recordState.eq("TRACKING"), edition.provenance.some({ field: hiddenEditionField }));
 
 /**
  * The editions that a selected recipe may read and publish: the current ones and hidden new ones.

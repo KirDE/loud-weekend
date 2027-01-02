@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { PrismaClient, SyncKind } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { storedSeasonAttendance } from "./catalog/season-attendance.ts";
-import { readApprovedEditionLifecycleInSnapshot } from "./ingestion/edition-lifecycle-proposal-store.ts";
+import type { Database } from "./database.ts";
+import { readApprovedEditionLifecyclesInSnapshot } from "./ingestion/edition-lifecycle-proposal-store.ts";
 import { shareableAttendance } from "./plan-share-policy.ts";
 import { legacyPlannerYear, readEditionAttendance } from "./planner-storage.ts";
 import { calendarFile, isCalendarAttendance } from "./planning.ts";
@@ -15,38 +16,34 @@ export const calendarPrivateHeaders = {
 
 const digestKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
-export async function issueCalendarKey(db: PrismaClient, userId: string) {
+export async function issueCalendarKey(db: Database, userId: string) {
   const key = randomBytes(32).toString("base64url");
   // The feed covers every season. Only earlier releases still read `seasons`, after a rollback.
   const data = { keyDigest: digestKey(key), seasons: [legacyPlannerYear], createdAt: new Date() };
-  await db.calendarSubscription.upsert({
-    where: { userId },
+  await db.orm.public.CalendarSubscription.upsert({
     create: { userId, ...data },
     update: data,
+    conflictOn: ["userId"],
   });
   return key;
 }
 
-const isoDate = (date: Date | null) => date?.toISOString().slice(0, 10);
-
-export async function readCalendarFeed(db: PrismaClient, key: string) {
+export async function readCalendarFeed(db: Database, key: string) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return null;
   // Read authorization, synced choices, dates and lifecycle evidence from the same snapshot.
-  return db.$transaction(
+  return db.transaction(
     async (tx) => {
-      const subscription = await tx.calendarSubscription.findUnique({
-        where: { keyDigest: digestKey(key) },
-        select: { userId: true },
-      });
+      const { CalendarSubscription, FestivalEdition, SyncDocument } = tx.orm.public;
+      const subscription = await CalendarSubscription.where({ keyDigest: digestKey(key) })
+        .select("userId")
+        .first();
       if (!subscription) return null;
-      const documents = await tx.syncDocument.findMany({
-        where: {
-          userId: subscription.userId,
-          kind: { in: ["FESTIVAL_PLANS", "SEASON_ATTENDANCE"] },
-        },
-        select: { kind: true, payload: true },
-      });
-      const synced = (kind: SyncKind) => documents.find((item) => item.kind === kind)?.payload;
+      const documents = await SyncDocument.where({ userId: subscription.userId })
+        .where((row) => row.kind.in(["FESTIVAL_PLANS", "SEASON_ATTENDANCE"]))
+        .select("kind", "payload")
+        .all();
+      const synced = (kind: (typeof documents)[number]["kind"]) =>
+        documents.find((item) => item.kind === kind)?.payload;
       const choices = {
         attendance: shareableAttendance(synced("FESTIVAL_PLANS")),
         seasonAttendance: storedSeasonAttendance(synced("SEASON_ATTENDANCE")),
@@ -57,40 +54,28 @@ export async function readCalendarFeed(db: PrismaClient, key: string) {
       ];
       if (!slugs.length) return calendarFile([]);
 
-      const editions = await tx.festivalEdition.findMany({
-        where: {
-          recordState: "CURRENT",
-          startDate: { not: null },
-          festival: { slug: { in: slugs } },
-        },
-        select: {
-          id: true,
-          year: true,
-          startDate: true,
-          endDate: true,
-          updatedAt: true,
-          _count: { select: { lifecycleProposals: true } },
-          festival: {
-            select: {
-              slug: true,
-              name: true,
-              city: true,
-              country: true,
-              officialUrl: true,
-              updatedAt: true,
-            },
-          },
-        },
-        orderBy: [{ startDate: "asc" }, { id: "asc" }],
-      });
+      const editions = await FestivalEdition.where({ recordState: "CURRENT" })
+        .where((edition) =>
+          and(
+            edition.startDate.isNotNull(),
+            edition.festival.some((festival) => festival.slug.in(slugs)),
+          ),
+        )
+        .orderBy([(edition) => edition.startDate.asc(), (edition) => edition.id.asc()])
+        .select("id", "year", "startDate", "endDate", "updatedAt")
+        .include("festival", (festival) =>
+          festival.select("slug", "name", "city", "country", "officialUrl", "updatedAt"),
+        )
+        .all();
+      const lifecycles = await readApprovedEditionLifecyclesInSnapshot(
+        tx,
+        editions.map(({ id }) => id),
+      );
       const events: Parameters<typeof calendarFile>[0][number][] = [];
       for (const edition of editions) {
-        const { festival } = edition;
+        const festival = edition.festival!;
         if (!isCalendarAttendance(readEditionAttendance(choices, festival.slug, edition.year)))
           continue;
-        const editionLifecycle = edition._count.lifecycleProposals
-          ? await readApprovedEditionLifecycleInSnapshot(tx, edition.id)
-          : null;
         const updatedAt =
           festival.updatedAt > edition.updatedAt ? festival.updatedAt : edition.updatedAt;
         events.push({
@@ -100,11 +85,11 @@ export async function readCalendarFeed(db: PrismaClient, key: string) {
           country: festival.country,
           officialUrl: festival.officialUrl,
           editionYear: edition.year,
-          startDate: isoDate(edition.startDate),
-          endDate: isoDate(edition.endDate),
+          startDate: edition.startDate ?? undefined,
+          endDate: edition.endDate ?? undefined,
           calendarId: edition.id,
           calendarUpdatedAt: updatedAt.toISOString(),
-          editionLifecycle: editionLifecycle ?? undefined,
+          editionLifecycle: lifecycles.get(edition.id),
         });
       }
       return calendarFile(events);

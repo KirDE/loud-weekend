@@ -13,7 +13,7 @@ const contract = contractFromJson<Contract>(contractJson);
 export type Database = PostgresClient<Contract>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 /** The client or one of its transactions. A transaction runs its queries one after the other. */
-export type DatabaseReader = Pick<Transaction, "orm" | "sql" | "raw" | "query">;
+export type DatabaseReader = Pick<Transaction, "orm" | "sql" | "raw" | "query" | "execute">;
 /** The fields of a model inside a condition. */
 export type Fields<Model extends keyof Database["orm"]["public"] & string> = ModelAccessor<
   Contract,
@@ -48,3 +48,9 @@ const globalForPrisma = globalThis as unknown as { prisma8?: Database };
 /** Not in db.ts: loading Prisma 8 takes about half a second, and most scripts do not need it yet. */
 export const database = globalForPrisma.prisma8 ?? databaseOf(db);
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma8 = database;
+
+/** Other transactions with the same key wait until this one ends. */
+export async function lockInTransaction(transaction: DatabaseReader, key: string) {
+  const lock = transaction.raw.sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  await transaction.execute(lock.affectedCount().build());
+}

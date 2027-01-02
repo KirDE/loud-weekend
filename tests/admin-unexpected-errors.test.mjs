@@ -3,6 +3,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
 import { storeEditionLifecycle, storeTicketOffers } from "./support/stored-proposals.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 // The real routes and stores run. Only the session, the database and the source check are replaced.
 const origin = "https://radar.example";
@@ -40,6 +41,7 @@ registerHooks({
 
 const database = {};
 globalThis.prisma = database;
+globalThis.prisma8 = storedRows();
 test.before(() => {
   process.env.APP_URL = origin;
   process.env.ADMIN_EMAILS = admin.email;

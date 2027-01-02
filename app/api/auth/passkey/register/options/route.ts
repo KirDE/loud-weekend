@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
 import { error } from "@/lib/api";
 import { passkeyRegistrationOptions, setPasskeyCeremony } from "@/lib/passkeys";
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   const email = parsed.data.email.trim().toLowerCase();
   if (
     isOperatorEmail(email) ||
-    (await db.user.findUnique({ where: { email }, select: { id: true } }))
+    (await database.orm.public.User.where({ email }).select("id").first())
   ) {
     return error("This email is already registered.", 409);
   }

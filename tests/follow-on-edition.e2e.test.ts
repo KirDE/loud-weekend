@@ -231,8 +231,9 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
       },
     },
   });
-  const calendarKey = (await issueCalendarKey(db, visitor.id))!;
-  const calendar = async () => (await readCalendarFeed(db, calendarKey))!.replace(/\r\n /g, "");
+  const calendarKey = (await issueCalendarKey(databaseOf(db), visitor.id))!;
+  const calendar = async () =>
+    (await readCalendarFeed(databaseOf(db), calendarKey))!.replace(/\r\n /g, "");
   assert.match(await calendar(), /SUMMARY:Sample Festival/);
   const publicLinks = async () =>
     (await sitemap()).flatMap(({ url }) => url.match(`/festivals/${slug}/.*`) ?? []).sort();

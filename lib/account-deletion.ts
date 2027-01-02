@@ -1,5 +1,6 @@
-import { Prisma } from "@prisma/client";
-import { db } from "@/lib/db";
+import { and } from "@prisma/orm-postgres/orm-client";
+import { breaksReference } from "@/lib/database-errors";
+import { database } from "@/lib/database";
 import type { currentSession } from "@/lib/auth";
 import { recentSignInCutoff } from "@/lib/session-token";
 
@@ -17,18 +18,16 @@ export async function deleteOwnAccount(
   try {
     // Cascades clear private product records in the same statement. Restrictive editorial FKs
     // prevent deleting historical actors, including accounts whose role was later downgraded.
-    const { count } = await db.user.deleteMany({
-      where: {
-        id: session.userId,
-        role: "USER",
-        sessions: { some: { id: session.id, createdAt: { gte: cutoff }, expiresAt: { gt: now } } },
-      },
-    });
+    const count = await database.orm.public.User.where({ id: session.userId, role: "USER" })
+      .where((user) =>
+        user.sessions.some((row) =>
+          and(row.id.eq(session.id), row.createdAt.gte(cutoff), row.expiresAt.gt(now)),
+        ),
+      )
+      .deleteAndCount();
     return count === 1 ? "DELETED" : "SESSION_CHANGED";
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
-      return "OPERATOR_REVIEW";
-    }
+    if (breaksReference(error)) return "OPERATOR_REVIEW";
     throw error;
   }
 }

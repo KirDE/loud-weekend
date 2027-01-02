@@ -1,7 +1,7 @@
-import { Prisma } from "@prisma/client";
 import { readSmallJson } from "@/lib/bounded-json";
 import { createSession } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
+import { isDuplicate } from "@/lib/database-errors";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
 import { error } from "@/lib/api";
 import { consumePasskeyCeremony, registrationResponse, verifyNewPasskey } from "@/lib/passkeys";
@@ -20,11 +20,10 @@ export async function POST(request: Request) {
     const passkey = await verifyNewPasskey(parsed.data, ceremony);
     if (!passkey) return error("Passkey registration could not be verified.", 400);
 
-    const user = await db.$transaction(async (transaction) => {
-      const created = await transaction.user.create({
-        data: { email: ceremony.email, passwordHash: null },
-      });
-      await transaction.passkey.create({ data: { ...passkey, userId: created.id } });
+    const user = await database.transaction(async (transaction) => {
+      const { Passkey, User } = transaction.orm.public;
+      const created = await User.create({ email: ceremony.email });
+      await Passkey.create({ ...passkey, userId: created.id });
       return created;
     });
     await createSession(user.id);
@@ -33,7 +32,7 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (reason) {
-    if (reason instanceof Prisma.PrismaClientKnownRequestError && reason.code === "P2002") {
+    if (isDuplicate(reason)) {
       return error("This email or passkey is already registered.", 409);
     }
     return error("Passkey registration could not be verified.", 400);

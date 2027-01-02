@@ -5,7 +5,8 @@ import {
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
 import { createSession } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
+import { listValues } from "@/lib/database-values";
 import { error } from "@/lib/api";
 import { consumePasskeyCeremony, passkeyConfig } from "@/lib/passkeys";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -22,10 +23,8 @@ export async function POST(request: Request) {
 
   try {
     const response = parsed.data as unknown as AuthenticationResponseJSON;
-    const passkey = await db.passkey.findUnique({
-      where: { id: response.id },
-      include: { user: true },
-    });
+    const passkeys = database.orm.public.Passkey.where({ id: response.id });
+    const passkey = await passkeys.include("user").first();
     if (!passkey) return error("Passkey sign-in failed.", 401);
     if (response.response.userHandle && response.response.userHandle !== passkey.userHandle) {
       return error("Passkey sign-in failed.", 401);
@@ -41,19 +40,16 @@ export async function POST(request: Request) {
         id: passkey.id,
         publicKey: new Uint8Array(passkey.publicKey),
         counter: Number(passkey.counter),
-        transports: passkey.transports,
+        transports: listValues(passkey.transports),
       },
     });
     if (!verification.verified) return error("Passkey sign-in failed.", 401);
 
-    await db.passkey.update({
-      where: { id: passkey.id },
-      data: {
-        counter: BigInt(verification.authenticationInfo.newCounter),
-        deviceType: verification.authenticationInfo.credentialDeviceType,
-        backedUp: verification.authenticationInfo.credentialBackedUp,
-        lastUsedAt: new Date(),
-      },
+    await passkeys.updateFirst({
+      counter: BigInt(verification.authenticationInfo.newCounter),
+      deviceType: verification.authenticationInfo.credentialDeviceType,
+      backedUp: verification.authenticationInfo.credentialBackedUp,
+      lastUsedAt: new Date(),
     });
     await createSession(passkey.userId);
     return Response.json({ user: { id: passkey.user.id, email: passkey.user.email } });

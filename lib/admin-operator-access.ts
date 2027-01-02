@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import {
   isOperatorIdentity,
   OPERATOR_COOKIE,
@@ -10,10 +10,9 @@ import {
 export async function currentOperatorAdmin() {
   const token = (await cookies()).get(OPERATOR_COOKIE)?.value;
   if (!token || !/^[\w-]{43}$/.test(token)) return null;
-  const session = await db.session.findUnique({
-    where: { tokenHash: operatorTokenHash(token) },
-    include: { user: true },
-  });
+  const session = await database.orm.public.Session.where({ tokenHash: operatorTokenHash(token) })
+    .include("user")
+    .first();
   if (!session || session.expiresAt <= new Date()) return null;
   if (session.expiresAt.getTime() - session.createdAt.getTime() > OPERATOR_SESSION_MS) return null;
   const { user } = session;

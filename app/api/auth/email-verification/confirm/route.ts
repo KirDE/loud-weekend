@@ -1,10 +1,9 @@
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { error } from "@/lib/api";
 import { readSmallJson } from "@/lib/bounded-json";
 import { verificationTokenHash } from "@/lib/email-verification";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
-import { Prisma } from "@prisma/client";
 
 const input = z.object({ token: z.string().min(20).max(200) });
 
@@ -13,16 +12,16 @@ export async function POST(request: Request) {
   if (originError) return originError;
   const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid verification token.");
-  const verified = await db.$transaction(async (tx) => {
-    const [consumed] = await tx.$queryRaw<Array<{ userId: string }>>(Prisma.sql`
-      DELETE FROM "EmailVerificationToken"
-      WHERE "tokenHash" = ${verificationTokenHash(parsed.data.token)}
-        AND "expiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
-      RETURNING "userId"
-    `);
+  const verified = await database.transaction(async (tx) => {
+    const { EmailVerificationToken, User } = tx.orm.public;
+    const [consumed] = await EmailVerificationToken.where({
+      tokenHash: verificationTokenHash(parsed.data.token),
+    })
+      .where((row) => row.expiresAt.gt(new Date()))
+      .deleteAll();
     if (!consumed) return false;
-    await tx.user.update({ where: { id: consumed.userId }, data: { emailVerifiedAt: new Date() } });
-    await tx.emailVerificationToken.deleteMany({ where: { userId: consumed.userId } });
+    await User.where({ id: consumed.userId }).updateFirst({ emailVerifiedAt: new Date() });
+    await EmailVerificationToken.where({ userId: consumed.userId }).deleteAndCount();
     return true;
   });
   if (!verified) return error("Verification token is invalid or expired.", 410);

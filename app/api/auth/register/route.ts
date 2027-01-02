@@ -1,8 +1,8 @@
-import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
+import { isDuplicate } from "@/lib/database-errors";
 import { createSession } from "@/lib/auth";
 import { error } from "@/lib/api";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
@@ -23,20 +23,19 @@ export async function POST(request: Request) {
   const { retryAfter } = reserveRegistration(request.headers);
   if (retryAfter) return tooManyAttempts(retryAfter);
   const email = parsed.data.email.trim().toLowerCase();
+  const users = database.orm.public.User;
   const alreadyRegistered = () => error("This email is already registered.", 409);
-  if (isOperatorEmail(email) || (await db.user.findUnique({ where: { email } })))
-    return alreadyRegistered();
+  if (isOperatorEmail(email) || (await users.where({ email }).first())) return alreadyRegistered();
   const passwordHash = await hashInTurn(request.headers, () =>
     bcrypt.hash(parsed.data.password, 12),
   );
   if (!passwordHash) return tooManyAttempts();
   let user;
   try {
-    user = await db.user.create({ data: { email, passwordHash } });
+    user = await users.create({ email, passwordHash });
   } catch (cause) {
     // A parallel request can take the address after the lookup above.
-    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002")
-      return alreadyRegistered();
+    if (isDuplicate(cause)) return alreadyRegistered();
     throw cause;
   }
   await createSession(user.id);
