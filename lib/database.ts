@@ -7,7 +7,7 @@ import contractJson from "./contract/contract.json" with { type: "json" };
 import { db } from "./db.ts";
 import { clientPools } from "./prisma-client.mjs";
 
-const contract = contractFromJson<Contract>(contractJson);
+export const contract = contractFromJson<Contract>(contractJson);
 
 /** The Prisma 8 client. Queries move to it step by step, while version 7 owns the migrations (#1524). */
 export type Database = PostgresClient<Contract>;
