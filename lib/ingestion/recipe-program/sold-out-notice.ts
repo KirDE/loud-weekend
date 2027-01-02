@@ -586,8 +586,10 @@ function headingsBefore(html: ReturnType<typeof loadPage>, branch: AnyNode) {
     if (element.is(`${beside},${hidden}`)) continue;
     const title = element.is(headings) ? element : element.find(headings).last();
     const [node] = title.toArray();
-    // A section before the text keeps its headings. A wrapper around the title alone does not.
-    if (!node || !("name" in node) || element.text().trim() !== title.text().trim()) continue;
+    if (!node || !("name" in node)) continue;
+    // A section before the text keeps its headings. A header, or a wrapper around the title alone, does not.
+    const introduces = element.is("header,hgroup") && !element.find(beside).length;
+    if (!introduces && element.text().trim() !== title.text().trim()) continue;
     if (!admissionVisible(html, title)) continue;
     titles.push({ node, level: Number(node.name.slice(1)), text: title.text() });
   }
