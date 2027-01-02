@@ -10,7 +10,7 @@ import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { FestivalEditionContent } from "../components/PublicCatalogPages.tsx";
 import { announcedActs } from "../lib/festival-count.ts";
-import { cancelledNames, isCancelledAct } from "../lib/festival-lineup.ts";
+import { cancelledNames, inBillOrder, isCancelledAct } from "../lib/festival-lineup.ts";
 import { artist, catalogSeed, festival } from "./support/catalog.ts";
 
 const day = (artist, artistSlug, cancelled, dates = []) => ({
@@ -83,6 +83,24 @@ test("two acts of one name keep their own page and cancellation", () => {
     ["Twin Act — Cancelled", "Second Act", "Twin Act"],
   );
   assert.ok(lineup.text().includes(announcedActs("en", 2)));
+});
+
+test("a day keeps the order of the bill, also for acts of one name", () => {
+  const bill = [
+    { name: "Twin Act", slug: "twin-east" },
+    { name: "Act without a page" },
+    { name: "Twin Act", slug: "twin-west" },
+  ];
+  const days = [
+    day("Unlisted Act", "unlisted", true),
+    day("Twin Act", "twin-west", false),
+    day("Act without a page", "no-page", false),
+    day("Twin Act", "twin-east", false),
+  ];
+  assert.deepEqual(
+    inBillOrder(days, bill).map(({ artistSlug }) => artistSlug),
+    ["twin-east", "no-page", "twin-west", "unlisted"],
+  );
 });
 
 test("the cancelled acts stay on the page when no announced act is left", () => {
