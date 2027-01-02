@@ -432,6 +432,8 @@ function applyStyles(html: ReturnType<typeof loadPage>) {
   // A part inside can be visible again, so only the text in between goes.
   const hideText = (part: AnyNode) => {
     if (!("children" in part)) return;
+    // The date of a hidden time element is no date for the visitor either.
+    html(part).removeAttr("datetime");
     for (const child of html(part).contents().toArray())
       if (child.type === "text") html(child).remove();
       else if (!visibility.has(child)) hideText(child);
@@ -539,13 +541,19 @@ const weekdays = locales.flatMap((locale) => {
   return Array.from({ length: 7 }, (_day, index) => plain(format(Date.UTC(2027, 0, 1 + index))));
 });
 const weekday = `(?:${[...new Set(weekdays)].join("|")})`;
+const { format: englishMonth } = new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" });
+const months = Array.from({ length: 12 }, (_month, index) =>
+  plain(englishMonth(Date.UTC(2027, index))),
+).join("|");
+/** The rest of a date such as "Friday 12 March 2027, 10:00", but not of "Friday tickets 2027". */
+const restOfDate = ` (?:(?:den|the|le|${months}) )?\\d{1,2}\\b.*${YEAR}(?: \\d{1,2})*(?: uhr)?$`;
 /** The start of a word for a ticket that is not the ordinary pass: an extra, one day or one price step. */
 const otherTicket = new RegExp(
   "\\b(?:vip|premium|upgrade|early|fruhbucher|phase|tier|resale|glamping|camp(?!us|ag|aig)|caravan|motorhome|" +
     "wohnmobil|zelt|hotel|parking|parken|park(?:t|p|k|eer)|estacionamiento|aparcamiento|parcheggi|parkov|pysakoin|" +
     "shuttle|bus(?:se|es)?\\b|bustick|travel|reise|locker|merch|day|tages|dag|jour(?:nee)?s?\\b|" +
     "dia(?:ri[oa]s?)?\\b|giorn|paiva|jednodn|dzien|" +
-    `${weekday}\\b(?!.*${YEAR}))`,
+    `${weekday}\\b(?!${restOfDate}))`,
 );
 
 const wholePass = new RegExp(
