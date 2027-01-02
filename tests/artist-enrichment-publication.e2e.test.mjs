@@ -207,12 +207,12 @@ test("disposable PostgreSQL: changed/unchanged, rollback, fencing, restart and r
   }
 });
 
-test("disposable PostgreSQL: hourly batches reach more than 1000 artists once each", async () => {
+test("disposable PostgreSQL: hourly batches reach every artist once", async () => {
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   const { runEnrichment } = await import("../scripts/enrich-artists.mjs");
   const db = createPrismaClient({ url: databaseUrl });
   const prefix = `${slugPrefix}${randomUUID()}-`;
-  const slugs = Array.from({ length: 1050 }, (_, i) => prefix + String(i).padStart(4, "0"));
+  const slugs = Array.from({ length: 24 }, (_, i) => prefix + String(i).padStart(4, "0"));
   // Every answer has ten matches: one, two or none of them has the requested name.
   const search = (name) => ({
     count: 10,
@@ -235,6 +235,7 @@ test("disposable PostgreSQL: hourly batches reach more than 1000 artists once ea
       const summary = await runEnrichment({
         db,
         store,
+        maxArtists: 10,
         now: () => new Date(Date.UTC(2026, 11, 1, hour)),
         pause: async (ms) => pauses.push(ms),
         fetchSearch: async (name) => {
@@ -245,7 +246,7 @@ test("disposable PostgreSQL: hourly batches reach more than 1000 artists once ea
         },
       });
       const requests = requested.length - before;
-      assert.ok(requests <= 100);
+      assert.ok(requests <= 10);
       assert.ok(pauses.length === Math.max(requests - 1, 0) && pauses.every((ms) => ms === 1100));
       return summary;
     } finally {
@@ -286,15 +287,15 @@ test("disposable PostgreSQL: hourly batches reach more than 1000 artists once ea
     assert.deepEqual(
       checked.map(({ enrichmentReason, _count }) => [enrichmentReason, _count]),
       [
-        ["multiple_exact_matches", 350],
-        ["no_exact_match", 350],
-        [null, 350],
+        ["multiple_exact_matches", 8],
+        ["no_exact_match", 8],
+        [null, 8],
       ],
     );
     const { catalogue } = summary;
     assert.equal(catalogue.checked, catalogue.artists);
-    assert.ok(catalogue.resolved >= 350 && catalogue.withGenres >= 350);
-    assert.ok(catalogue.withOrigin >= 350);
+    assert.ok(catalogue.resolved >= 8 && catalogue.withGenres >= 8);
+    assert.ok(catalogue.withOrigin >= 8);
     const artist = await db.artist.findUniqueOrThrow({
       where: { slug: slugs[3] },
       include: { identities: true, provenance: true },

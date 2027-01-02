@@ -17,9 +17,8 @@ import { seedCatalog } from "./support/seed-catalog.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const operator = createPrismaClient();
-// By default Prisma gives up on a transaction that needs two seconds to start or five seconds to finish.
-const pastDefaultStartLimit = 2_500;
-const pastDefaultRunLimit = 5_500;
+/** By default Prisma gives up on a transaction that needs this long to start or to finish. */
+const prismaDefaults = { maxWait: 2_000, timeout: 5_000 };
 
 test.before(() => seedCatalog(operator, catalogSeed));
 test.after(() => Promise.all([db.$disconnect(), operator.$disconnect()]));
@@ -62,14 +61,45 @@ async function waitForBlockedRead(count = 1) {
   while ((await blockedReads()) < count) await delay(20);
 }
 
-test("a burst of page requests outlasts a slow read on one connection", async () => {
+test("public reads may wait and run longer than Prisma's defaults", async (t) => {
+  const reads = {
+    catalogue: read,
+    sitemap: readSitemap,
+    offline: readOffline,
+    trip: () => readPublishedOfflineTrip(festival.slug, 2027).then(isSeeded),
+    preview: () => readSocialPreview("festivals", festival.slug, "en", 2027).then(isSeeded),
+    plan: () =>
+      readSharedPlanFestivals(db, [festival.slug]).then((shared) => shared.some(isSeeded)),
+  };
+  // The client is a proxy, which `t.mock.method` cannot replace.
+  const start = db.$transaction;
+  const used: Partial<typeof prismaDefaults>[] = [];
+  const recording = (work: never, limits = {}) => {
+    used.push(limits);
+    return start.call(db, work, limits);
+  };
+  Object.assign(db, { $transaction: recording });
+  t.after(() => Object.assign(db, { $transaction: start }));
+  for (const [name, request] of Object.entries(reads)) {
+    used.length = 0;
+    assert.ok(await request(), name);
+    assert.ok(used.length, name);
+    for (const limits of used) {
+      assert.ok(limits.maxWait! > prismaDefaults.maxWait, name);
+      // The whole catalogue takes longest. The others read a few rows.
+      if (["catalogue", "sitemap", "offline"].includes(name))
+        assert.ok(limits.timeout! > prismaDefaults.timeout, name);
+    }
+  }
+});
+
+test("a burst of page requests shares a slow read on one connection", async () => {
   const release = await blockReads();
   const pages = Array.from({ length: 60 }, (_, index) =>
     read({ includeFreshness: index % 2 === 1 }),
   );
   const requests = Promise.allSettled(pages);
   await waitForBlockedRead();
-  await delay(pastDefaultRunLimit);
   const connections = await blockedReads();
   await release();
   const results = await requests;
@@ -92,18 +122,17 @@ test("a read waits while other work holds every connection", async () => {
     readSocialPreview("festivals", festival.slug, "en", 2027).then(isSeeded),
     readSharedPlanFestivals(db, [festival.slug]).then((shared) => shared.some(isSeeded)),
   ]);
-  await delay(pastDefaultStartLimit);
+  await delay(50);
   released.resolve();
   await Promise.all(holders);
   assert.deepEqual((await request)?.headliners, festival.headliners);
   assert.deepEqual(await otherRequests, seededResults(5));
 });
 
-test("the sitemap and the offline catalogue outlast a slow read", async () => {
+test("the sitemap and the offline catalogue wait for a slow read", async () => {
   const release = await blockReads();
   const requests = Promise.allSettled([readSitemap(), readOffline()]);
   await waitForBlockedRead(2);
-  await delay(pastDefaultRunLimit);
   await release();
   assert.deepEqual(await requests, seededResults(2));
 });

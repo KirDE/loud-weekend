@@ -19,6 +19,7 @@ export const databaseTestFiles = () =>
     .filter((file) => !elsewhere.includes(basename(file).split(".")[0]))
     .sort();
 
+/** @param {{ file: string, name: string }} test */
 const inFile = ({ file, name }) => `${basename(file)}: ${name}`;
 const preloads = [
   "tsx",
@@ -27,7 +28,12 @@ const preloads = [
 ];
 const execArgv = preloads.flatMap((name) => ["--import", name]);
 
-/** Every file works in its own copy of the database, so the files run at the same time. */
+/**
+ * Every file works in its own copy of the database, so the files run at the same time.
+ * @param {string[]} files
+ * @param {{ concurrency?: boolean | number, timeZone?: string }} options
+ * @returns {Promise<Map<string, { file: string, ms: number }>>}
+ */
 async function runFiles(files, { concurrency = true, timeZone = "" } = {}) {
   process.env.TEST_DB_TIMEZONE = timeZone;
   const times = new Map();
@@ -43,8 +49,10 @@ async function runFiles(files, { concurrency = true, timeZone = "" } = {}) {
   await new Promise((resolve, reject) => report.on("end", resolve).on("error", reject));
   return times;
 }
+/** @param {Map<string, { file: string, ms: number }>} times */
 const tooLong = (times) => [...times].filter(([, { ms }]) => ms > budgetMs);
 
+/** @param {string[]} named */
 async function main(named) {
   const files = named.length ? named : databaseTestFiles();
   const times = await runFiles(files);
