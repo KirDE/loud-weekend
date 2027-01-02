@@ -32,7 +32,7 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     const artist = await db.artist.create({
       data: {
         slug,
-        name: "Example Artist",
+        name: "Первая группа",
         aliases: [],
         genres: [],
         identityState: "UNRESOLVED",
@@ -101,7 +101,7 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
       track_uris: ["spotify:track:" + "b".repeat(22)],
       track_count: 1,
       artists_count: 1,
-      report: [{ artist: "Example Artist" }],
+      report: [{ artist: "Первая группа" }],
     };
     const youtubePlan = {
       slug,
@@ -178,6 +178,16 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     const youtubeJob = await db.catalogPlaylistRefresh.create({
       data: { publicationId: youtubePublication.id, festivalSlug: slug, youtubePlan },
     });
+    // The song report lacks this act. Only the letters of its own script show that.
+    await db.artist.update({ where: { id: artist.id }, data: { name: "Вторая группа" } });
+    await assert.rejects(runWorker("youtube_music"), (error: { stdout?: string }) => {
+      const { status, jobId } = JSON.parse(error.stdout!);
+      assert.deepEqual({ status, jobId }, { status: "FAILED", jobId: youtubeJob.id });
+      return true;
+    });
+    await db.artist.update({ where: { id: artist.id }, data: { name: artist.name } });
+    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+      WHERE key = ${"playlist-provider:v1:youtube_music:" + youtubeJob.id}`;
     assert.equal((await runWorker("youtube_music")).status, "SUCCEEDED");
     assert.equal(
       (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: youtubeJob.id } }))

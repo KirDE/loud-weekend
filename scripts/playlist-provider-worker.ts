@@ -18,6 +18,7 @@ import {
 } from "../lib/catalog/youtube-playlist-queue.ts";
 import { executePlaylistJson } from "../lib/catalog/python-playlist-rpc.ts";
 import { festivalSpotifyArtists } from "../lib/catalog/selection-artists.ts";
+import { artistWords } from "../lib/catalog/artist-slug.ts";
 import {
   runProviderWorker,
   requestedProviders,
@@ -133,7 +134,7 @@ try {
           });
           plan = sibling?.desiredPlan as Record<string, any> | null;
           if (!plan) throw Error("Spotify song report not staged yet");
-          const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const norm = (n: string) => artistWords(n).replaceAll("-", "");
           const names = new Set((plan.report ?? []).map((r: { artist: string }) => norm(r.artist)));
           const missing = [...festival.headliners, ...festival.lineup].filter(
             (n) => !names.has(norm(n)),
