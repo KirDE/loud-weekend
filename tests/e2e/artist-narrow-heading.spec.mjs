@@ -8,7 +8,7 @@ import { chooseLanguage } from "../support/browser-language.mjs";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const fixtures = [
-  { slug: "layout-monogram-fixture", name: "UnbrokenSyntheticArtistHeading", portrait: false },
+  { slug: "layout-plain-fixture", name: "UnbrokenSyntheticArtistHeading", portrait: false },
   {
     slug: "layout-portrait-fixture",
     name: "AnotherUnbrokenSyntheticArtistHeading",
@@ -83,8 +83,8 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
-async function measure(hero) {
-  return hero.evaluate((section) => {
+async function measure(header) {
+  return header.evaluate((section) => {
     const textBounds = (selector) => {
       const element = section.querySelector(selector);
       const range = document.createRange();
@@ -97,9 +97,10 @@ async function measure(hero) {
       left,
       right,
       name: textBounds("h1"),
-      alias: textBounds("small"),
+      alias: textBounds("p"),
+      picture: section.querySelector(".artistPicture")?.getBoundingClientRect().toJSON(),
+      actions: section.querySelector(".pageActions").getBoundingClientRect().toJSON(),
       fontSize: parseFloat(getComputedStyle(section.querySelector("h1")).fontSize),
-      flow: getComputedStyle(section).flexDirection,
       viewport: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth,
     };
@@ -155,30 +156,33 @@ for (const lang of ["en", "de", "ru"]) {
   });
 
   for (const { slug, name, portrait } of fixtures) {
-    test(`${lang} unbroken artist name and alias fit with ${portrait ? "portrait" : "monogram"}`, async ({
+    test(`${lang} unbroken artist name and alias fit ${portrait ? "beside" : "without"} a picture`, async ({
       page,
     }, info) => {
       await page.setViewportSize({ width: 340, height: 850 });
       await chooseLanguage(page, lang);
       await page.goto(`/artists/${slug}/`);
       await expect(page.locator("html")).toHaveAttribute("lang", lang);
-      const hero = page.locator(".artistHero");
-      await expect(hero.getByRole("heading", { name, exact: true })).toBeVisible();
-      await expect(hero.locator("small")).toContainText(alias);
-      await expect(hero.locator(portrait ? ".artistPicture" : ".artistMonogram")).toBeVisible();
+      const header = page.locator(".festivalHeader");
+      await expect(header.getByRole("heading", { name, exact: true })).toBeVisible();
+      await expect(header.getByText(alias)).toBeVisible();
+      await expect(header.getByRole("img")).toHaveCount(portrait ? 1 : 0);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await page.screenshot({ path: info.outputPath("340px.png") });
       for (const width of [340, 320, 375, 390, 1280]) {
         await page.setViewportSize({ width, height: 850 });
-        const layout = await measure(hero);
+        const layout = await measure(header);
         const detail = `${width}px: ${JSON.stringify(layout)}`;
         expect(layout.scrollWidth, detail).toBeLessThanOrEqual(layout.viewport + 1);
         for (const bounds of [layout.name, layout.alias]) {
           expect(bounds.left, detail).toBeGreaterThanOrEqual(layout.left - 1);
           expect(bounds.right, detail).toBeLessThanOrEqual(layout.right + 1);
         }
-        expect(layout.flow).toBe(width === 1280 ? "row" : "column");
-        expect(layout.fontSize).toBe(width === 1280 ? 89.6 : 45);
+        expect(layout.fontSize, detail).toBeGreaterThanOrEqual(28);
+        if (width === 1280 && portrait)
+          expect(layout.picture.left, detail).toBeGreaterThanOrEqual(layout.name.right);
+        else if (portrait)
+          expect(layout.picture.top, detail).toBeGreaterThanOrEqual(layout.actions.bottom);
       }
       await page.screenshot({ path: info.outputPath("1280px.png") });
     });

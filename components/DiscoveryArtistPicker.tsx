@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { maxSelectedArtists, type ArtistMatchMode } from "@/lib/discovery-artists";
 import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import { useLanguage } from "./LanguageProvider";
@@ -20,7 +20,6 @@ export function DiscoveryArtistPicker({
 }) {
   const { t, locale } = useLanguage();
   const [query, setQuery] = useState("");
-  const searchId = useId();
   const search = useRef<HTMLInputElement>(null);
   const summary = useRef<HTMLElement>(null);
   const searching = query.trim() !== "";
@@ -37,10 +36,7 @@ export function DiscoveryArtistPicker({
     .slice(0, 8);
 
   return (
-    <details
-      className="discoveryDates discoveryArtistPicker"
-      open={selected.length > 0 || undefined}
-    >
+    <details className="discoveryArtistPicker" open={selected.length > 0 || undefined}>
       <summary ref={summary}>{t("matchArtists")}</summary>
       {selected.length > 0 && (
         <ul className="discoveryArtistChoices">
@@ -74,14 +70,15 @@ export function DiscoveryArtistPicker({
           <option value="any">{t("matchAnyArtist")}</option>
         </select>
       </label>
-      <label htmlFor={searchId}>{t("findMatchArtist")}</label>
-      <input
-        ref={search}
-        id={searchId}
-        type="search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      <label>
+        {t("findMatchArtist")}
+        <input
+          ref={search}
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
       {selected.length >= maxSelectedArtists ? (
         <p role="status">{t("artistMatchLimit", { count: maxSelectedArtists })}</p>
       ) : suggestions.length > 0 ? (

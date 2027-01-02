@@ -29,7 +29,7 @@ export async function readSitemapPublications(
         'name', 'city', 'country', 'countryCode', 'genres', 'officialUrl',
         'startDate', 'endDate', 'dateLabel', 'status', 'completeness', 'ticketStatus',
         'ticketsUrl', 'lineup', 'headliners', 'finalLineup', 'lineupDays', 'timetable', 'recordState',
-        'arrival', 'overview', 'camping', 'organizer', 'setlistUrl'
+        'arrival', 'overview', 'camping', 'saleStart', 'organizer', 'setlistUrl'
       ]) AS festival,
       MAX("createdAt") FILTER (WHERE 'venue' = ANY(fields)) AS "venue",
       MAX("createdAt") FILTER (WHERE fields && ARRAY[
@@ -38,7 +38,7 @@ export async function readSitemapPublications(
       ]) AS directory,
       MAX("createdAt") FILTER (WHERE fields && ARRAY[
         'startDate', 'endDate', 'status', 'completeness', 'lineup', 'headliners', 'recordState',
-        'arrival', 'overview', 'camping', 'organizer'
+        'arrival', 'overview', 'camping', 'saleStart', 'organizer'
       ] OR (
         source = 'ADMIN'
         AND evidence->>'reviewPolicy' = 'openclaw-import-conflicts-v1'

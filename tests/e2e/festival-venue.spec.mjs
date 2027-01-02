@@ -4,6 +4,7 @@ import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { hydrated } from "../support/hydrated.mjs";
 
 const festivalSlug = "venue-fixture";
 const sourceUrl = "https://venue-fixture.example/about";
@@ -71,7 +72,10 @@ test("the public map shows only an approved venue of the selected edition", asyn
 
     const venueInMapList = async (page, lang) => {
       await chooseLanguage(page, lang);
-      await page.goto("/planner/");
+      await page.goto("/planner/calendar/");
+      const show = page.locator(".festivalLocationMap > button");
+      await hydrated(show);
+      await show.click();
       const list = page.locator(".mapTextList");
       await list.locator("summary").click();
       return list

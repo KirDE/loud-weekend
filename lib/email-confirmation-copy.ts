@@ -1,5 +1,7 @@
 export const emailConfirmationCopy = {
   en: {
+    mailSubject: "Verify your Loud Weekend email",
+    mailText: "Verify this address within 30 minutes:",
     title: "Confirm your email address",
     intro:
       "Loud Weekend sends email alerts only to confirmed addresses. If you did not request this, close this page.",
@@ -11,6 +13,8 @@ export const emailConfirmationCopy = {
     settings: "Open notification settings",
   },
   de: {
+    mailSubject: "Bestätige deine E-Mail-Adresse für Loud Weekend",
+    mailText: "Bestätige diese Adresse innerhalb von 30 Minuten:",
     title: "E-Mail-Adresse bestätigen",
     intro:
       "Loud Weekend schickt E-Mails nur an bestätigte Adressen. " +
@@ -24,6 +28,8 @@ export const emailConfirmationCopy = {
     settings: "Benachrichtigungen öffnen",
   },
   ru: {
+    mailSubject: "Подтвердите адрес почты для Loud Weekend",
+    mailText: "Подтвердите этот адрес в течение 30 минут:",
     title: "Подтвердите адрес почты",
     intro:
       "Loud Weekend отправляет письма только на подтверждённые адреса. " +

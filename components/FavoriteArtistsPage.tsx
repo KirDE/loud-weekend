@@ -6,8 +6,9 @@ import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import type { Festival } from "@/lib/domain/festival";
 import { artistLabels, namedFavorites } from "@/lib/favorite-artists";
-import { ArtistFavoriteButton, UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
+import { ArtistFavoriteButton, useLocalPlanner } from "./LocalPlanner";
 import { useLanguage } from "./LanguageProvider";
+import { PlannerHeading } from "./PlannerHeading";
 
 type Artist = { slug: string; name: string };
 type Appearance = Pick<
@@ -17,8 +18,6 @@ type Appearance = Pick<
 
 const labels = {
   en: {
-    title: "My artists",
-    plan: "Back to my plan",
     heading: "Current festival appearances",
     search: "Find an artist to save",
     noMatches: "No matching artists.",
@@ -29,8 +28,6 @@ const labels = {
     dates: "No confirmed dates yet",
   },
   de: {
-    title: "Meine Künstler",
-    plan: "Zurück zu meinem Plan",
     heading: "Aktuelle Festivalauftritte",
     search: "Künstler zum Speichern suchen",
     noMatches: "Keine passenden Künstler.",
@@ -41,8 +38,6 @@ const labels = {
     dates: "Termine offen",
   },
   ru: {
-    title: "Мои артисты",
-    plan: "Назад к моему плану",
     heading: "Актуальные выступления на фестивалях",
     search: "Найти артиста для сохранения",
     noMatches: "Нет подходящих артистов.",
@@ -96,18 +91,10 @@ export function FavoriteArtistsPage({
 
   return (
     <div className="plannerPage favoriteArtistsPage">
-      <div className="plannerHero">
-        <div>
-          <Link className="back" href="/planner/">
-            {copy.plan}
-          </Link>
-          <h1>{copy.title}</h1>
-          <UnsavedPlanNotice />
-        </div>
-      </div>
+      <PlannerHeading view="artists" />
       {planner.ready && (
         <>
-          <section className="plannerSection" aria-labelledby="favorite-appearances">
+          <section className="plannerView" aria-labelledby="favorite-appearances">
             <h2 id="favorite-appearances">{copy.heading}</h2>
             {favorites.length === 0 && <p>{copy.empty}</p>}
             <div className="favoriteArtistList">
@@ -171,7 +158,7 @@ export function FavoriteArtistsPage({
               ))}
             </div>
           </section>
-          <section className="plannerSection" aria-labelledby="favorite-search-label">
+          <section className="plannerView" aria-labelledby="favorite-search-label">
             <h2>
               <label id="favorite-search-label" htmlFor="favorite-search">
                 {copy.search}

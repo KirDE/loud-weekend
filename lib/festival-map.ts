@@ -1,6 +1,6 @@
 import type { Festival } from "./domain/festival";
 
-export function festivalMapPoint(festival: Festival) {
+export function festivalMapPoint(festival: Pick<Festival, "coordinates" | "venue">) {
   const { venue } = festival;
   const point = venue ?? festival.coordinates;
   if (!point) return;

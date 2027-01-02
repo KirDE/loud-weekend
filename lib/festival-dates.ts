@@ -17,6 +17,22 @@ export function festivalDateInterval(item: Dates): { start: Date; end: Date } | 
   return { start: new Date(start + "T00:00:00Z"), end: new Date(end + "T00:00:00Z") };
 }
 
+/** The first and the last day with their weekdays. */
+export function formatFestivalDays(
+  { start, end }: NonNullable<ReturnType<typeof festivalDateInterval>>,
+  locale: string,
+) {
+  const format = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  // Node puts thin spaces around the dash and browsers do not, but both must render the same text.
+  return format.formatRange(start, end).replaceAll("\u2009", " ");
+}
+
 /** Over on `today` (YYYY-MM-DD): the last day still counts, and a paused edition has no valid dates. */
 export function festivalEnded(item: Dates, today: string): boolean {
   const interval = editionOnHiatus(item) ? null : festivalDateInterval(item);
@@ -53,6 +69,25 @@ export function availableFestivalMonths(items: readonly Dates[]): number[] {
   return Array.from({ length: 12 }, (_, index) => index + 1).filter((month) =>
     items.some((item) => festivalOverlapsMonth(item, month)),
   );
+}
+
+/** The parts of a short date, for example "Jun 10 – 12" and "Thu–Sat · 2027". Null without dates. */
+export function shortFestivalDates(item: Dates, locale: string) {
+  const interval = editionOnHiatus(item) ? null : festivalDateInterval(item);
+  if (!interval) return null;
+  // Browsers disagree about the kind of space around the dash, and React compares it with the server's.
+  const range = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" })
+      .formatRange(interval.start, interval.end)
+      .replace(/\s/g, " ");
+  const year = interval.start.getUTCFullYear();
+  return {
+    // Two different years are already part of this text.
+    days: range({ day: "numeric", month: "short" }),
+    details:
+      range({ weekday: "short" }).replace(" – ", "–") +
+      (year === interval.end.getUTCFullYear() ? ` · ${year}` : ""),
+  };
 }
 
 export function formatFestivalDateRange(

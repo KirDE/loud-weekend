@@ -1,15 +1,12 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CatalogFreshness } from "@/lib/domain/freshness";
 import { presentArtistSlugs } from "@/lib/favorite-artists";
-import { formatFreshnessDate } from "@/lib/freshness-date";
 import type { Festival } from "@/lib/domain/festival";
 import { FestivalLocationMap } from "./FestivalLocationMap";
-import { FestivalLogo } from "./FestivalLogo";
+import { FestivalCard } from "./FestivalCard";
 import { useLanguage, type Language } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import {
@@ -18,21 +15,20 @@ import {
   type DiscoveryLineups,
   type DiscoverySort,
 } from "@/lib/discovery-sort";
-import { OriginSearch } from "./OriginSearch";
 import { DiscoveryShare } from "./DiscoveryShare";
 import {
   discoveryFromQuery,
   removeDiscoveryQuery,
   shareableFavoriteSlugs,
 } from "@/lib/discovery-share";
-import { DiscoveryDateFilters } from "./DiscoveryDateFilters";
 import { DiscoveryEmptyState } from "./DiscoveryEmptyState";
+import { DiscoveryFilterPanel } from "./DiscoveryFilterPanel";
 import { FilterResultStatus } from "./FilterResultStatus";
 import { datesFromQuery, matchesDiscoveryDates, removeDateQuery } from "@/lib/discovery-dates";
 import { FestivalComparison } from "./FestivalComparison";
-import { useLocalPlanner } from "./LocalPlanner";
+import { UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
 import { hasAvailableTickets } from "@/lib/tickets";
-import { announcedActs, festivalNoun } from "@/lib/festival-count";
+import { festivalNoun } from "@/lib/festival-count";
 import {
   distanceKm,
   festivalGenres,
@@ -42,20 +38,12 @@ import {
   availableFestivalMonths,
   festivalEnded,
   festivalOverlapsMonth,
-  formatFestivalDateRange,
 } from "@/lib/festival-dates";
-import {
-  announcedArtists,
-  hasAnnouncedLineup,
-  lineupPresentation,
-  lineupPreviewArtists,
-} from "@/lib/festival-lineup";
-
+import { hasAnnouncedLineup } from "@/lib/festival-lineup";
 import { festivalArtistMatch, matchesArtistMode } from "@/lib/discovery-artists";
 import { DiscoveryArtistPicker } from "./DiscoveryArtistPicker";
 import { DiscoverySearch } from "./DiscoverySearch";
 import { OmittedFestivals } from "./OmittedFestivals";
-import { useOversizedBar } from "./useOversizedBar";
 import { useKeptResults } from "./useKeptResults";
 import { useToday } from "./Today";
 import {
@@ -65,8 +53,8 @@ import {
 } from "@/lib/discovery-suggestions";
 import {
   defaultDiscoveryPreferences,
-  discoveryDistances,
   discoveryOrigins as origins,
+  isDefaultDiscovery,
   readDiscoveryPreferences,
   type DiscoveryPreferences,
 } from "@/lib/discovery-preferences";
@@ -75,13 +63,11 @@ const RESULT_BATCH_SIZE = 48;
 
 export function FestivalExplorer({
   festivals,
-  freshness,
   discoveryLineups,
   matchingArtists,
   suggestionArtists,
 }: {
   festivals: Festival[];
-  freshness?: CatalogFreshness;
   discoveryLineups?: DiscoveryLineups;
   matchingArtists?: readonly SuggestionArtist[];
   suggestionArtists?: readonly SuggestionArtist[];
@@ -134,6 +120,7 @@ export function FestivalExplorer({
     [matchingArtists, activeFilters.artistSelection, discoveryLineups],
   );
   const artistMatch = activeFilters.artistMatch ?? "all";
+  const shownFilters = { ...activeFilters, artistSelection };
   // Filled after hydration: screen readers announce changes to a live region, not its first content.
   const missingArtists =
     filtersReady && matchingArtists && shared ? shared.missingArtists.length : 0;
@@ -157,7 +144,6 @@ export function FestivalExplorer({
     }));
   };
   const searchRef = useRef<HTMLInputElement>(null);
-  const filterBarRef = useOversizedBar();
   const gridRef = useRef<HTMLDivElement>(null);
   const nextFocusIndex = useRef<number | null>(null);
   const resultMetaRef = useRef<HTMLDivElement>(null);
@@ -202,6 +188,13 @@ export function FestivalExplorer({
     ? `${customOrigin.name}, ${displayNames.of(customOrigin.countryCode)}`
     : t(`origin_${origin}`);
   const distanceActive = maxDistance !== "all" || sort === "distance";
+  const distanceLabel = ({ coordinates }: Festival) =>
+    coordinates
+      ? t("straightLineDistance", {
+          distance: distanceKm(originCoordinates, coordinates).toLocaleString(locale),
+          origin: originLabel,
+        })
+      : t("distanceUnavailable");
   const searchIndex = useMemo(
     () => discoveryFestivalSearchIndex(festivals, suggestionArtists ?? [], discoveryLineups),
     [festivals, suggestionArtists, discoveryLineups],
@@ -366,7 +359,7 @@ export function FestivalExplorer({
 
   return (
     <section className="explorer">
-      <div className="filterBar" ref={filterBarRef}>
+      <div className="filterBar">
         <DiscoverySearch
           query={query}
           ready={filtersReady}
@@ -376,21 +369,6 @@ export function FestivalExplorer({
           onChange={(query) => updateFilters({ query })}
           onSubmit={() => sendProductEvent("SEARCH_SUBMIT", language)}
         />
-        <select
-          aria-label={t("filterCountry")}
-          value={country}
-          onChange={(event) => {
-            updateFilters({ country: event.target.value });
-            sendProductEvent("FILTER_USED", language);
-          }}
-        >
-          <option value="all">{t("allCountries")}</option>
-          {countries.map((value) => (
-            <option value={value} key={value}>
-              {displayNames.of(value) || value}
-            </option>
-          ))}
-        </select>
         <select
           aria-label={t("filterMonth")}
           value={month}
@@ -409,6 +387,21 @@ export function FestivalExplorer({
           ))}
         </select>
         <select
+          aria-label={t("filterCountry")}
+          value={country}
+          onChange={(event) => {
+            updateFilters({ country: event.target.value });
+            sendProductEvent("FILTER_USED", language);
+          }}
+        >
+          <option value="all">{t("allCountries")}</option>
+          {countries.map((value) => (
+            <option value={value} key={value}>
+              {displayNames.of(value) || value}
+            </option>
+          ))}
+        </select>
+        <select
           aria-label={t("filterGenre")}
           value={genre}
           onChange={(event) => {
@@ -423,103 +416,42 @@ export function FestivalExplorer({
             </option>
           ))}
         </select>
-        <select
-          aria-label={t("filterOrigin")}
-          title={t("fromOrigin", { origin: originLabel })}
-          value={customOrigin ? "custom" : origin}
-          onChange={(event) => {
-            if (event.target.value !== "custom") {
-              updateFilters({
-                origin: event.target.value as DiscoveryPreferences["origin"],
-                customOrigin: undefined,
-              });
-              sendProductEvent("FILTER_USED", language);
-            }
-          }}
+        <DiscoveryFilterPanel
+          filters={shownFilters}
+          originLabel={originLabel}
+          change={filterChange}
+          count={visible.length}
+          onChange={updateFilters}
+          onClear={clearFilters}
         >
-          {customOrigin && (
-            <option value="custom">{t("fromOrigin", { origin: originLabel })}</option>
+          {matchingArtists && (
+            <DiscoveryArtistPicker
+              artists={matchingArtists}
+              selected={artistSelection}
+              mode={artistMatch}
+              favorites={new Set(shareableFavoriteSlugs(planner.favoriteArtists, discoveryLineups))}
+              onChange={(artistSelection, artistMatch) =>
+                updateFilters({ artistSelection, artistMatch })
+              }
+            />
           )}
-          {(Object.keys(origins) as DiscoveryPreferences["origin"][]).map((value) => (
-            <option key={value} value={value}>
-              {t("fromOrigin", { origin: t(`origin_${value}`) })}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t("filterDistance")}
-          value={maxDistance}
-          onChange={(event) => {
-            updateFilters({ maxDistance: event.target.value });
-            sendProductEvent("FILTER_USED", language);
-          }}
-        >
-          <option value="all">{t("anyDistance")}</option>
-          {discoveryDistances.map((value) => (
-            <option key={value} value={value}>
-              {t("withinDistance", { distance: Number(value).toLocaleString(locale) })}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="outlineButton clearFilters"
-          onClick={clearFilters}
-          disabled={!filtersReady}
-        >
-          {t("clearAllFilters")}
-        </button>
-        <DiscoveryDateFilters filters={dateFilters} onChange={updateFilters} />
-        {matchingArtists && (
-          <DiscoveryArtistPicker
-            artists={matchingArtists}
-            selected={artistSelection}
-            mode={artistMatch}
-            favorites={new Set(shareableFavoriteSlugs(planner.favoriteArtists, discoveryLineups))}
-            onChange={(artistSelection, artistMatch) =>
-              updateFilters({ artistSelection, artistMatch })
-            }
-          />
+          <DiscoveryShare filters={shownFilters} favorites={shareFavorites} />
+        </DiscoveryFilterPanel>
+        {(isLinked || !isDefaultDiscovery(shownFilters)) && (
+          <button
+            type="button"
+            className="clearFilters"
+            onClick={clearFilters}
+            disabled={!filtersReady}
+          >
+            {t("clearAllFilters")}
+          </button>
         )}
-        <DiscoveryShare
-          filters={{ ...activeFilters, artistSelection }}
-          favorites={shareFavorites}
-        />
-        <div className="filterToggles">
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={announcedOnly}
-              onChange={(event) => {
-                updateFilters({ announcedOnly: event.target.checked });
-                sendProductEvent("FILTER_USED", language);
-              }}
-            />
-            <span />
-            {t("onlyAnnouncedActs")}
-          </label>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={ticketsOnly}
-              onChange={(event) => {
-                updateFilters({ ticketsOnly: event.target.checked });
-                sendProductEvent("FILTER_USED", language);
-              }}
-            />
-            <span aria-hidden="true" />
-            {t("officialTicketsOnly")}
-          </label>
-        </div>
         <FilterResultStatus change={filterChange} count={visible.length} />
       </div>
       <p className="srOnly" role="status" aria-live="polite" aria-atomic="true">
         {comparisonStatus && t(comparisonStatus.key, comparisonStatus.values)}
       </p>
-      <OriginSearch
-        activeCustomOriginLabel={customOrigin ? originLabel : undefined}
-        onPick={(customOrigin) => updateFilters({ customOrigin })}
-      />
       {compared.length > 0 && (
         <div className="compareTray">
           <div className="compareHeading">
@@ -549,9 +481,15 @@ export function FestivalExplorer({
           )}
         </div>
       )}
-      <div className="discoveryOrder">
-        <label>
-          {t("discoverySort")}{" "}
+      <div className="resultTools">
+        <div className="resultMeta" ref={resultMetaRef} tabIndex={-1}>
+          <span>
+            {shownCount < visible.length && `${shownCount} / `}
+            {visible.length} {festivalNoun(language, visible.length)}
+          </span>
+        </div>
+        <label className="discoveryOrder">
+          <span className="srOnly">{t("discoverySort")}</span>
           <select
             value={sort}
             disabled={!filtersReady}
@@ -564,37 +502,9 @@ export function FestivalExplorer({
             ))}
           </select>
         </label>
+        <FestivalLocationMap festivals={visible} optIn />
+        <UnsavedPlanNotice />
       </div>
-      <div className="resultMeta" ref={resultMetaRef} tabIndex={-1}>
-        <span>
-          {shownCount < visible.length && `${shownCount} / `}
-          {visible.length} {festivalNoun(language, visible.length)}
-        </span>
-        {freshness && (
-          <span>
-            {freshness.checkedAt ? (
-              <>
-                {t("latestSourceCheck")} ·{" "}
-                <time dateTime={freshness.checkedAt}>
-                  {formatFreshnessDate(freshness.checkedAt, locale)}
-                </time>
-              </>
-            ) : (
-              t("sourceCheckUnavailable")
-            )}
-            {freshness.lastPublishedAt && (
-              <>
-                {" "}
-                · {t("latestCatalogPublication")} ·{" "}
-                <time dateTime={freshness.lastPublishedAt}>
-                  {formatFreshnessDate(freshness.lastPublishedAt, locale)}
-                </time>
-              </>
-            )}
-          </span>
-        )}
-      </div>
-      <FestivalLocationMap festivals={visible} optIn />
       <div aria-live="polite">
         {missingArtists > 0 && (
           <p className="compareHint">{t("sharedArtistsMissing", { count: missingArtists })}</p>
@@ -607,92 +517,23 @@ export function FestivalExplorer({
       <OmittedFestivals reason="distanceUnknown" festivals={withoutDistance} />
       <div className="festivalGrid" ref={gridRef}>
         {visible.slice(0, shownCount).map((item) => {
-          const hiatus = editionOnHiatus(item);
-          const ended = festivalEnded(item, today);
           const isSelected = selected.includes(item.slug);
-          const previewArtists = lineupPreviewArtists(item);
-          const artistCount = announcedArtists(item).length;
-          const lineupStatus = lineupPresentation(item);
           return (
-            <article className="festivalCard" key={item.slug}>
-              <button
-                type="button"
-                className={`compareButton ${isSelected ? "active" : ""}`}
-                aria-pressed={isSelected}
-                aria-label={t("compareFestival", { festival: item.name })}
-                onClick={() => toggleSelected(item)}
-                disabled={!isSelected && selected.length >= 3}
-              >
-                <span aria-hidden="true">{isSelected ? "✓ " : "+ "}</span>
-                {t("compare")}
-              </button>
-              <Link href={`/festivals/${item.slug}/`}>
-                {artistSelection.length > 0 && (
-                  <p className="artistMatchSummary">
-                    {t("artistMatchSummary", {
-                      count: artistMatches.get(item.slug)!.matched.length,
-                    })}
-                    :{" "}
-                    {artistMatches
+            <FestivalCard
+              key={item.slug}
+              item={item}
+              distance={distanceActive ? distanceLabel(item) : undefined}
+              matchedArtists={
+                artistSelection.length
+                  ? artistMatches
                       .get(item.slug)!
                       .matched.map((slug) => artistNames.get(slug) ?? slug)
-                      .join(", ")}
-                  </p>
-                )}
-                <div className="cardTop">
-                  <FestivalLogo
-                    slug={item.slug}
-                    name={item.name}
-                    hasLogo={item.hasLogo}
-                    language={language}
-                  />
-                  <span
-                    className={`status ${hiatus ? "hiatus" : ended ? "ended" : lineupStatus.tone}`}
-                  >
-                    {t(hiatus ? "editionHiatus" : ended ? "editionEnded" : lineupStatus.label)}
-                  </span>
-                </div>
-                {item.sourceDeprecated && (
-                  <span className="status deprecated">{t("sourceDeprecated")}</span>
-                )}
-                <div className="date">
-                  {formatFestivalDateRange(item, locale, t("datesTba"), t("editionHiatus"))}
-                </div>
-                <h2>{item.name}</h2>
-                <div className="location">
-                  {item.countryCode} ·{" "}
-                  {item.city || displayNames.of(item.countryCode) || item.country}
-                  {distanceActive && (
-                    <div>
-                      {item.coordinates
-                        ? t("straightLineDistance", {
-                            distance: distanceKm(
-                              originCoordinates,
-                              item.coordinates,
-                            ).toLocaleString(locale),
-                            origin: originLabel,
-                          })
-                        : t("distanceUnavailable")}
-                    </div>
-                  )}
-                </div>
-                <div className="artists">
-                  {previewArtists.length
-                    ? previewArtists.slice(0, 4).map((artist) => <span key={artist}>{artist}</span>)
-                    : null}
-                </div>
-                <div className="cardFoot">
-                  <span>
-                    {hiatus
-                      ? t("editionHiatus")
-                      : artistCount
-                        ? announcedActs(language, artistCount)
-                        : null}
-                  </span>
-                  <b>{t("explore")} →</b>
-                </div>
-              </Link>
-            </article>
+                  : undefined
+              }
+              compared={isSelected}
+              compareDisabled={!isSelected && selected.length >= 3}
+              onCompare={() => toggleSelected(item)}
+            />
           );
         })}
       </div>
@@ -705,7 +546,7 @@ export function FestivalExplorer({
       )}
       {!visible.length && (
         <DiscoveryEmptyState
-          filters={{ ...activeFilters, artistSelection }}
+          filters={shownFilters}
           searchMissed={textMatches.size === 0}
           comparing={compared.length > 0}
           onChange={(patch) => {

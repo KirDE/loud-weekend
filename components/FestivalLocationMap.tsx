@@ -11,8 +11,8 @@ import { useLanguage } from "./LanguageProvider";
 
 const festivalMapLabels = {
   en: {
-    show: "Show festival map",
-    hide: "Hide festival map",
+    show: "Show map",
+    hide: "Hide map",
     loading: "Loading map…",
     unavailable: "Map unavailable. Use the festival list below.",
     empty: "No coordinates for these festivals.",
@@ -34,8 +34,8 @@ const festivalMapLabels = {
     attribution: "Map data: Natural Earth",
   },
   de: {
-    show: "Festivalkarte anzeigen",
-    hide: "Festivalkarte ausblenden",
+    show: "Karte anzeigen",
+    hide: "Karte ausblenden",
     loading: "Karte wird geladen…",
     unavailable: "Karte nicht verfügbar. Nutze die Festivalliste unten.",
     empty: "Für diese Festivals fehlen Koordinaten.",
@@ -57,8 +57,8 @@ const festivalMapLabels = {
     attribution: "Kartendaten: Natural Earth",
   },
   ru: {
-    show: "Показать карту фестивалей",
-    hide: "Скрыть карту фестивалей",
+    show: "Показать карту",
+    hide: "Скрыть карту",
     loading: "Загрузка карты…",
     unavailable: "Карта недоступна. Используйте список фестивалей ниже.",
     empty: "Координаты этих фестивалей неизвестны.",
@@ -82,6 +82,10 @@ const festivalMapLabels = {
 };
 
 type MapLabels = typeof festivalMapLabels.en;
+type MapFestival = Pick<
+  Festival,
+  "slug" | "name" | "city" | "country" | "countryCode" | "editionYear" | "coordinates" | "venue"
+>;
 type Marker = { id: string; x: number; y: number } & (
   { slug: string } | { clusterId: number; count: number }
 );
@@ -96,11 +100,11 @@ const panControls = [
   { label: "panDown", arrow: "↓", offset: [0, -panStep] },
 ] satisfies { label: keyof MapLabels; arrow: string; offset: [number, number] }[];
 
-function mapFestivalHref({ slug, editionYear }: Festival) {
+function mapFestivalHref({ slug, editionYear }: MapFestival) {
   return editionYear ? `/festivals/${slug}/${editionYear}/` : `/festivals/${slug}/`;
 }
 
-function FestivalMapViewport({ festivals, t }: { festivals: Festival[]; t: MapLabels }) {
+function FestivalMapViewport({ festivals, t }: { festivals: MapFestival[]; t: MapLabels }) {
   const host = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -112,7 +116,7 @@ function FestivalMapViewport({ festivals, t }: { festivals: Festival[]; t: MapLa
   const [selection, setSelection] = useState<{
     id: string;
     slugs: string[];
-    festivals: Festival[];
+    festivals: MapFestival[];
   }>();
   const open = selection?.festivals === festivals ? selection : undefined;
   const { points, index, bySlug, bounds } = useMemo(() => {
@@ -358,7 +362,7 @@ export function FestivalLocationMap({
   festivals,
   optIn = false,
 }: {
-  festivals: Festival[];
+  festivals: MapFestival[];
   optIn?: boolean;
 }) {
   const { language, locale } = useLanguage();
@@ -371,7 +375,7 @@ export function FestivalLocationMap({
   }, [optIn, enabled]);
   const groups = useMemo(() => {
     const names = new Intl.DisplayNames([locale], { type: "region", fallback: "none" });
-    const countries = new Map<string, { name: string; festivals: Festival[] }>();
+    const countries = new Map<string, { name: string; festivals: MapFestival[] }>();
     for (const festival of festivals) {
       const code = festival.countryCode;
       const name = /^[A-Z]{2}$/.test(code)

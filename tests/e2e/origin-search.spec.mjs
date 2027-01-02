@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";
+import { openFilters } from "../support/open-filters.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -93,6 +94,7 @@ for (const [lang, labels] of Object.entries({
     await page.setViewportSize({ width: 320, height: 760 });
     await chooseLanguage(page, lang);
     await page.goto("/");
+    await openFilters(page);
     await page.getByText(labels[0], { exact: true }).click();
     const input = page.getByRole("searchbox", { name: labels[1] });
     await expect
@@ -106,8 +108,7 @@ for (const [lang, labels] of Object.entries({
     await input.press("Enter");
     const city = page.getByRole("button", { name: /Stuttgart/ });
     await expect(city).toBeVisible();
-    await page.locator(".themeToggle").click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.locator("html").evaluate((html) => (html.dataset.theme = "dark"));
     const metadataContrast = () =>
       city.locator(".originSearchPlaceMeta").evaluate((meta) => {
         function luminance(color) {
@@ -152,6 +153,7 @@ for (const [lang, labels] of Object.entries({
     await expect(page.locator('.filterBar select option[value="custom"]')).toContainText(
       "Münsingen",
     );
+    await openFilters(page);
     await page.getByText(labels[0], { exact: true }).click();
     await input.fill("no-match");
     await input.press("Enter");
@@ -201,6 +203,7 @@ test("editing a pending search keeps keyboard focus and ignores the superseded r
     await route.fulfill({ response });
   });
   await page.goto("/");
+  await openFilters(page);
   const panel = page.locator(".originSearch");
   await panel.getByText("Find another origin", { exact: true }).click();
   const input = panel.getByRole("searchbox", { name: "City or postal code" });
@@ -243,7 +246,7 @@ for (const [lang, countryLabel] of Object.entries({
       await page.setViewportSize({ width, height: 850 });
       await chooseLanguage(page, lang);
       await page.goto("/");
-      await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+      await openFilters(page);
       const panel = page.locator(".originSearch");
       await panel.locator("summary").click();
       const input = panel.getByRole("searchbox");
@@ -315,7 +318,7 @@ test("country metadata is query-free, bounded and retryable without blocking glo
     return route.continue();
   });
   await page.goto("/");
-  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+  await openFilters(page);
   const panel = page.locator(".originSearch");
   await panel.locator("summary").click();
   await expect(panel.getByRole("alert")).toContainText("Country choices are unavailable");
@@ -345,7 +348,7 @@ test("changing country cancels pending results and preserves keyboard focus", as
     await route.fulfill({ response });
   });
   await page.goto("/");
-  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+  await openFilters(page);
   const panel = page.locator(".originSearch");
   await panel.locator("summary").click();
   const country = panel.getByRole("combobox", { name: "Country (optional)" });
@@ -397,10 +400,11 @@ for (const [lang, prefix] of Object.entries({
       await expect(origin).toHaveValue("custom");
       await expect(status).toContainText(prefix + " Stuttgart");
     };
+    await openFilters(page);
     await summary.press("Enter");
     await pick();
     await page.reload();
-    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+    await openFilters(page);
     await summary.press("Enter");
     await expect(origin).toHaveValue("custom");
     await expect(status).toContainText(prefix + " Stuttgart");
@@ -418,7 +422,7 @@ for (const [lang, prefix] of Object.entries({
     await page.goBack();
     await expect(origin).toHaveValue("custom");
 
-    await page.locator(".clearFilters").press("Enter");
+    await page.locator(".filterPanel footer button").first().press("Enter");
     await expect(origin).toHaveValue("berlin");
     await expect(status).toBeEmpty();
     await summary.press("Enter");

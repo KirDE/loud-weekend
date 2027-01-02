@@ -184,13 +184,19 @@ test("local reset waits for explicit account synchronization to finish", async (
   expect(await state(page)).toEqual(saved);
 });
 
-test("undo merges the backup without removing selections made after reset", async ({ page }) => {
+test("undo merges the backup without removing selections made after reset", async ({
+  context,
+  page,
+}) => {
   await setup(page, false);
   await page.goto("/planner/");
   await page.getByRole("button", { name: copy.en.clear, exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: copy.en.reset, exact: true }).click();
   await expect.poll(() => state(page)).toEqual(empty);
-  const south = page
+  // The undo button is gone once this tab opens another page.
+  const builder = await context.newPage();
+  await builder.goto("/planner/playlist/");
+  const south = builder
     .locator(".playlistFestivalGrid label")
     .filter({ hasText: "Synthetic South" })
     .getByRole("checkbox");

@@ -72,6 +72,31 @@ export const defaultDiscoveryPreferences: DiscoveryPreferences = {
   sort: "date",
 };
 
+/** How many filters of the panel narrow the list. The origin only acts through the distance. */
+export function activePanelFilters(filters: DiscoveryPreferences) {
+  return [
+    filters.dateFrom || filters.dateTo,
+    filters.maxDays !== "all",
+    filters.weekendOnly,
+    filters.announcedOnly,
+    filters.ticketsOnly,
+    filters.maxDistance !== "all",
+    filters.artistSelection?.length,
+  ].filter(Boolean).length;
+}
+
+/** Whether "Clear all" changes anything: also the origin and the order go back to their default. */
+export function isDefaultDiscovery(filters: DiscoveryPreferences) {
+  const { origin, sort, query, country, month, genre } = defaultDiscoveryPreferences;
+  return (
+    !activePanelFilters(filters) &&
+    !filters.customOrigin &&
+    Object.entries({ origin, sort, query, country, month, genre }).every(
+      ([key, value]) => filters[key as keyof DiscoveryPreferences] === value,
+    )
+  );
+}
+
 export function readDiscoveryPreferences(value: unknown): DiscoveryPreferences {
   const fields = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const customOrigin = readCustomOrigin(fields.customOrigin);

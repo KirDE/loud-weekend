@@ -78,10 +78,11 @@ test("a pass sellout names the pass and mentions day tickets only in their own s
           ),
         ),
       );
-      const tile = html.split("<a ").find((part) => part.includes("data-ticket-status"));
-      assert.ok(tile.startsWith(`href="${item.officialUrl}"`));
-      assert.ok(tile.includes(`<small>${expected[index]}</small>`));
-      assert.ok(tile.includes(`<strong>${translate(language, "festivalWebsite")}</strong>`));
+      const [, link] = html.match(/<a ([^>]*data-ticket-status="[^"]*"[^>]*>[^<]*)</);
+      assert.ok(link.startsWith(`href="${item.officialUrl}"`));
+      assert.ok(link.endsWith(`>${translate(language, "festivalWebsite")}`));
+      const state = `<p data-ticket-status="${ticketStatus}"><strong>${expected[index]}</strong>`;
+      assert.ok(html.includes(state));
     }
 });
 

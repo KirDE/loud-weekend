@@ -22,11 +22,7 @@ export function EditionHistory({
     timeZone: "UTC",
   });
   return (
-    <CollapsibleSection
-      id="edition-history"
-      title={copy.title}
-      className="detailPage editionHistory"
-    >
+    <CollapsibleSection id="edition-history" title={copy.title} className="editionHistory">
       {entries.length ? (
         <>
           <ol>

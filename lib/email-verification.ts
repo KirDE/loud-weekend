@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "./db.ts";
+import { emailConfirmationCopy } from "./email-confirmation-copy.ts";
+import type { Language } from "./language-preference.ts";
 
 const tokenLifetimeMs = 30 * 60 * 1000;
 const resendDelayMs = 60 * 1000;
@@ -35,6 +37,7 @@ export async function sendEmailVerification(
   user: { email: string },
   token: string,
   idempotencyKey: string,
+  language: Language,
 ) {
   const provider = process.env.EMAIL_WEBHOOK_URL;
   const appUrl = process.env.APP_URL;
@@ -42,6 +45,7 @@ export async function sendEmailVerification(
   const confirmation = new URL("/notifications/confirm-email/", appUrl);
   // Browsers do not send the fragment, so the token stays out of access logs.
   confirmation.hash = `token=${token}`;
+  const { mailSubject, mailText } = emailConfirmationCopy[language];
   const response = await fetch(provider, {
     method: "POST",
     headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
@@ -49,8 +53,8 @@ export async function sendEmailVerification(
     body: JSON.stringify({
       kind: "email-verification",
       to: user.email,
-      subject: "Verify your Loud Weekend email",
-      text: `Verify this address within 30 minutes: ${confirmation}`,
+      subject: mailSubject,
+      text: `${mailText} ${confirmation}`,
     }),
   });
   if (!response.ok) throw new Error(`Email provider returned ${response.status}`);

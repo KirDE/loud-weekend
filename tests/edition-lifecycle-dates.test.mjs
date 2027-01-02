@@ -11,11 +11,12 @@ import {
   festivalOverlapsMonth,
   formatFestivalDateRange,
 } from "../lib/festival-dates.ts";
-import { countedNoun, festivalNoun } from "../lib/festival-count.ts";
+import { festivalNoun } from "../lib/festival-count.ts";
 import { FestivalDetail } from "../components/FestivalDetail.tsx";
 import { FestivalExplorer } from "../components/FestivalExplorer.tsx";
 import { EditionLifecycleNotice } from "../components/EditionLifecycleNotice.tsx";
 import { LanguageProvider, translate } from "../components/LanguageProvider.tsx";
+import { announcedActs } from "../lib/festival-count.ts";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { festival } from "./support/catalog.ts";
 
@@ -81,6 +82,7 @@ function explorerWithState(
       if (id === "./useKeptResults") return { useKeptResults: () => ({ selected }) };
       if (id === "./LocalPlanner")
         return {
+          ...dependencies[id],
           useLocalPlanner: () => ({
             ready: true,
             favoriteArtists: [],
@@ -145,7 +147,7 @@ for (const locale of ["en", "de", "ru"]) {
       );
       // Static markup has not restored the saved plan yet. The browser hiatus
       // test verifies the control is enabled after hydration and can clear a plan.
-      const attendance = html.match(/<section class="localActions"[^>]*>.*?(<select[^>]*>)/)?.[1];
+      const attendance = html.match(/<div class="pageActions"[^>]*>.*?(<select[^>]*>)/)?.[1];
       assert.ok(attendance);
       assert.match(attendance, / disabled=""/);
       assert.match(html, /<option value="going" disabled=""/);
@@ -156,7 +158,7 @@ for (const locale of ["en", "de", "ru"]) {
         h(FestivalDetail, props({ ...paused, editionLifecycle: undefined })),
       );
       assert.match(normal, /lineupSection/);
-      assert.ok(normal.includes(translate(locale, "actsAnnounced")));
+      assert.ok(normal.includes(announcedActs(locale, 1)));
       assert.deepEqual(paused, before);
     },
   );
@@ -167,7 +169,9 @@ for (const locale of ["en", "de", "ru"]) {
       assert.ok(html.includes(translate(locale, "editionHiatus")));
       assert.doesNotMatch(html, /Sample Artist|2027-08-25|2027-09-01|status confirmed/);
       // A hiatus has no selectable month derived from its old dates.
-      assert.doesNotMatch(html.match(/<select[^]*?<\/select>/g)[1] || "", /value="08"|value="09"/);
+      const month = html.match(/<select[^]*?<\/select>/)[0];
+      assert.ok(month.includes(translate(locale, "allMonths")));
+      assert.doesNotMatch(month, /value="08"|value="09"/);
       const compared = explorerWithState(locale);
       const table = compared.match(/<table[^]*?<\/table>/)[0];
       assert.ok(table.includes(translate(locale, "editionHiatus")));
@@ -188,8 +192,7 @@ for (const locale of ["en", "de", "ru"]) {
 const { HomeContent } = await import("../components/HomeContent.tsx");
 const { ArtistDetail } = await import("../components/ArtistDetail.tsx");
 const { artist } = await import("./support/catalog.ts");
-const { announcedArtists, hasAnnouncedLineup, lineupPreviewArtists } =
-  await import("../lib/festival-lineup.ts");
+const { announcedArtists, hasAnnouncedLineup } = await import("../lib/festival-lineup.ts");
 const { festivalArtists, similarFestivals, lineupOverlap } = await import("../lib/planning.ts");
 const { festivalDescription } = await import("../lib/seo.ts");
 
@@ -197,7 +200,6 @@ test("hiatus has no advertised roster or shared-act recommendation; stored facts
   const before = structuredClone(paused);
   assert.deepEqual(announcedArtists(paused), []);
   assert.equal(hasAnnouncedLineup(paused), false);
-  assert.deepEqual(lineupPreviewArtists(paused), []);
   assert.equal(festivalArtists(paused).size, 0);
   const options = {
     locale: "en",
@@ -223,7 +225,6 @@ test("hiatus has no advertised roster or shared-act recommendation; stored facts
     for (const read of [
       announcedArtists,
       hasAnnouncedLineup,
-      lineupPreviewArtists,
       festivalArtists,
       festivalDescription,
     ]) {
@@ -243,7 +244,7 @@ for (const locale of ["en", "de", "ru"]) {
     const detail = render(locale, h(ArtistDetail, { artist, appearances: [paused, active] }));
     assert.match(detail, /Active Festival/);
     assert.doesNotMatch(detail, /Rock en Seine/);
-    assert.ok(detail.includes(`1 ${countedNoun(locale, 1, "europeanFestival")}`));
+    assert.ok(detail.includes(`<span>1 ${festivalNoun(locale, 1)}</span>`));
     const allPaused = render(locale, h(ArtistDetail, { artist, appearances: [paused] }));
     assert.doesNotMatch(allPaused, /href="\/festivals\//);
     const description = festivalDescription(paused, locale);

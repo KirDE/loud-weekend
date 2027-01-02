@@ -22,6 +22,9 @@ export const plainPages = [
   "notifications/confirm-email",
   "planner",
   "planner/artists",
+  "planner/budget",
+  "planner/calendar",
+  "planner/playlist",
   "privacy",
   "submit",
 ];

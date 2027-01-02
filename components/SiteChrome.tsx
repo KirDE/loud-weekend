@@ -13,15 +13,18 @@ import { followEarlyClick } from "./followEarlyClick";
 import { legalLabels } from "@/lib/privacy-copy";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 
+/** Each link with the pages of its section. */
+const headerLinks = [
+  ["/", "festivals", /^\/festivals\//],
+  ["/planner/", "myPlan", /^\/planner\//],
+  ["/notifications/", "notifications", /^\/notifications\//],
+  ["/browse/", "browseCatalogue", /^\/(?:countries|months|editions|archive|artists)\//],
+  ["/about/", "aboutData", /^\/about\//],
+] as const;
+
 export function SiteHeader() {
   const { t } = useLanguage();
-  const pathname = usePathname() ?? "";
-  const browseSection = /^\/(?:countries|months|editions|archive|artists)(?:\/|$)/.test(pathname);
-  const browseCurrent = /^\/browse\/?$/.test(pathname)
-    ? "page"
-    : browseSection
-      ? "location"
-      : undefined;
+  const pathname = `${usePathname() ?? ""}/`.replace("//", "/");
   return (
     <header className="siteHeader" onClickCapture={followEarlyClick}>
       <Link className="brand" href="/">
@@ -29,13 +32,23 @@ export function SiteHeader() {
         <span>Loud Weekend</span>
       </Link>
       <nav>
-        <Link href="/">{t("festivals")}</Link>
-        <Link href="/planner/">{t("myPlan")}</Link>
-        <Link href="/notifications/">{t("notifications")}</Link>
-        <Link href="/browse/" aria-current={browseCurrent}>
-          {t("browseCatalogue")}
-        </Link>
-        <Link href="/about/">{t("aboutData")}</Link>
+        {headerLinks.map(([href, label, section]) => (
+          <Link
+            key={href}
+            href={href}
+            aria-current={
+              pathname === href ? "page" : section.test(pathname) ? "location" : undefined
+            }
+          >
+            {/* Phones show this instead of the longest name, so that all links fit in one row. */}
+            {label === "notifications" && (
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M10 1a6 6 0 0 0-6 6v5l-2 3h16l-2-3V7a6 6 0 0 0-6-6M7 16a3 3 0 0 0 6 0z" />
+              </svg>
+            )}
+            <span>{t(label)}</span>
+          </Link>
+        ))}
       </nav>
       <AccountMenu />
     </header>

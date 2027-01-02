@@ -43,7 +43,7 @@ function textRight(element) {
 }
 
 for (const [path, selectors] of [
-  ["planner", [".plannerHero h1", ".viewHeading h2"]],
+  ["planner/calendar", [".plannerHeading h1", ".viewHeading h2"]],
   ["submit", [".directoryPage > h1"]],
   ["notifications", [".notificationPage h1"]],
 ]) {

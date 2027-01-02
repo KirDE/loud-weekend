@@ -18,7 +18,8 @@ The track count comes from Spotify's `items.total`, or from the older `tracks.to
 either is saved with an unknown (`null`) count, and the panel shows no number for it. Missing cover images
 are accepted. Every request of the connection, token refresh and import has a ten-second deadline.
 A connection callback that meets a network error, a late or an incomplete reply stores nothing. It returns
-to the planner with `?spotify=failed`, or answers 502 when the connection did not start in the planner.
+with `?spotify=failed` to the planner page that started the connection, the plan or the playlist page, or answers
+502 when it did not start in the planner.
 An import without a Spotify connection, or with one that Spotify no longer accepts, answers 409 with the code
 `spotify_connection_required`. Only then does the panel advise to connect Spotify. After any other failed import
 it advises to try again later.

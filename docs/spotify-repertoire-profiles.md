@@ -65,7 +65,10 @@ The artist page shows the songs that the worker chose for a festival playlist. T
 `lib/catalog/artist-repertoire.ts` writes it from the frozen plan, in the transaction that publishes the
 playlist after its read-back. If an artist plays at several festivals, the playlist read back last wins.
 
-- A YouTube Music song without a verified match stays in the list without an ID, and the page says so.
+- A YouTube Music song without a verified match stays in the list without an ID, and the page says so. The page
+  leaves out a provider without any verified song, and the whole section if there is none.
+- Every song with an ID has a player. If YouTube Music has at least two of them, one more player plays them all
+  in list order. Spotify offers no such player without a playlist.
 - An act without songs loses its lists only if the search was complete and found nothing eligible. After a
   failed lookup, or if another act in that Spotify playlist already used the song, the previous list stays.
 - An act with an edition-scoped profile or track policy is left out, because that evidence covers one festival only.

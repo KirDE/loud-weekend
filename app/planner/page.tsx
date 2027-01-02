@@ -1,26 +1,34 @@
 import { PlannerPage } from "@/components/PlannerPage";
+import { PlaylistReturn } from "@/components/PlaylistReturn";
 import { getCatalog } from "@/lib/catalog/repository";
 import { publicSeasonEditions, seasonYears } from "@/lib/catalog/seasons";
 import { notificationDeliveryReady } from "@/lib/notification-providers";
+import { planFestivals } from "@/lib/planner-payload";
+import { plannerViews } from "@/lib/planner-views";
 import { requestLanguage } from "@/lib/request-language";
+
 export const dynamic = "force-dynamic";
-const title = {
-  en: "My festival plan",
-  de: "Mein Festivalplan",
-  ru: "Мой фестивальный план",
-};
+const { path, title } = plannerViews.plan;
+
 export async function generateMetadata() {
-  return { title: title[await requestLanguage()], alternates: { canonical: "/planner/" } };
+  return { title: title[await requestLanguage()], alternates: { canonical: path } };
 }
-export default async function Planner() {
-  const { festivals, editions, artists, discoveryLineups } = await getCatalog();
+
+export default async function Planner({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { google } = await searchParams;
+  const { festivals, editions } = await getCatalog();
   return (
-    <PlannerPage
-      festivals={festivals}
-      years={seasonYears(publicSeasonEditions(editions))}
-      catalogueArtists={artists.map(({ name, slug }) => ({ name, slug }))}
-      lineups={discoveryLineups}
-      alertsAvailable={notificationDeliveryReady()}
-    />
+    <>
+      {typeof google === "string" && <PlaylistReturn google={google} />}
+      <PlannerPage
+        festivals={planFestivals(festivals)}
+        years={seasonYears(publicSeasonEditions(editions))}
+        alertsAvailable={notificationDeliveryReady()}
+      />
+    </>
   );
 }

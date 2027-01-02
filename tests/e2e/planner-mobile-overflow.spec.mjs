@@ -4,10 +4,8 @@ import { chooseLanguage } from "../support/browser-language.mjs";
 for (const width of [320, 375, 390]) {
   test(`lineup builder stays inside the mobile page at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/planner/");
-
-    const heading = page.getByRole("heading", { level: 2, name: "Build your lineup" });
-    await expect(heading).toBeVisible();
+    await page.goto("/planner/playlist/");
+    await expect(page.locator(".playlistFestivalGrid label").first()).toBeVisible();
 
     const geometry = await page.evaluate(() => {
       const grid = document.querySelector(".playlistFestivalGrid");
@@ -40,7 +38,7 @@ for (const width of [320, 375, 390]) {
 test("the German calendar heading is readable as a whole on narrow phones", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await chooseLanguage(page, "de");
-  await page.goto("/planner/");
+  await page.goto("/planner/calendar/");
   const heading = page.getByRole("heading", { level: 2, name: "Festivalkalender" });
   await expect(heading).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => null));
@@ -82,7 +80,7 @@ for (const [locale, widths] of [
       const attendance = row.getByRole("combobox");
       await expect(attendance).toBeEnabled();
       await row.evaluate((element) => {
-        element.querySelector("strong").textContent = "VeryLongFestivalNameWithoutSpaces".repeat(3);
+        element.querySelector("h3 a").textContent = "VeryLongFestivalNameWithoutSpaces".repeat(3);
         element.querySelector("span").textContent = "Сверхдлинноеназваниегорода".repeat(3);
       });
       await row.scrollIntoViewIfNeeded();
@@ -98,7 +96,7 @@ for (const [locale, widths] of [
           control.x + control.width / 2,
           control.y + control.height / 2,
         );
-        const fields = [...element.querySelectorAll("small, a, strong, span, select")].map(
+        const fields = [...element.querySelectorAll("strong, a, span, select, button")].map(
           (field) => {
             const box = field.getBoundingClientRect();
             return (
@@ -112,10 +110,11 @@ for (const [locale, widths] of [
           fields,
           pointerReachesSelect: hit === select,
           controlFollowsText:
-            control.top >= element.querySelector("div").getBoundingClientRect().bottom,
+            control.top >= element.querySelector("span").getBoundingClientRect().bottom,
         };
       });
-      expect(geometry.fields).toEqual([true, true, true, true, true]);
+      // Dates, name, place, budget, attendance and removal.
+      expect(geometry.fields).toEqual([true, true, true, true, true, true]);
       expect(geometry.pointerReachesSelect).toBe(true);
       expect(geometry.controlFollowsText).toBe(width <= 454);
 

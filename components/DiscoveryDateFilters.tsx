@@ -19,26 +19,13 @@ export function DiscoveryDateFilters({
 }) {
   const { t } = useLanguage();
   const hintId = useId();
-  const active = hasDiscoveryDates(filters);
-  const [open, setOpen] = useState(active);
-  const [wasActive, setWasActive] = useState(active);
-  // Dates from a link or saved filters open the panel. Clearing them does not close it: it may be in use.
-  if (active !== wasActive) {
-    setWasActive(active);
-    if (active) setOpen(true);
-  }
   const reversed = reversedDiscoveryDates(filters);
   const shareQuery = dateShareQuery(filters);
 
   return (
-    <details
-      className="discoveryDates"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>{t("dateFilters")}</summary>
+    <div className="discoveryDates">
       <fieldset aria-describedby={hintId}>
-        <legend className="srOnly">{t("dateFilters")}</legend>
+        <legend>{t("dateFilters")}</legend>
         <label>
           {t("dateFrom")}
           <input
@@ -76,7 +63,7 @@ export function DiscoveryDateFilters({
             }
           />
         </label>
-        <label className="discoveryWeekend">
+        <label>
           <input
             type="checkbox"
             checked={filters.weekendOnly}
@@ -86,8 +73,10 @@ export function DiscoveryDateFilters({
         </label>
       </fieldset>
       <p id={hintId}>{reversed ? t("dateReversed") : t("dateUnknownExcluded")}</p>
-      {active && !reversed && <DateShareControls key={shareQuery} query={shareQuery} />}
-    </details>
+      {hasDiscoveryDates(filters) && !reversed && (
+        <DateShareControls key={shareQuery} query={shareQuery} />
+      )}
+    </div>
   );
 }
 

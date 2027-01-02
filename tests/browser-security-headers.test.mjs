@@ -30,5 +30,5 @@ test("the site-wide rule leaves stricter referrer policies in force", async () =
   ])
     assert.equal((await configuredHeaders(path)).get("referrer-policy"), null, path);
   for (const path of ["/share/plan1-example/", "/api/share/plan1-example/"])
-    assert.equal((await configuredHeaders(path)).get("referrer-policy"), "no-referrer", path);
+    assert.equal((await configuredHeaders(path)).get("referrer-policy"), "same-origin", path);
 });

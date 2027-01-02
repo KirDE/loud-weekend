@@ -229,7 +229,7 @@ test("arrival details come from reviewed rows for the exact edition and organize
       await expect(
         page.getByRole("heading", { name: "Arrival fixture", exact: true }),
       ).toBeVisible();
-      await expect(page.getByRole("region", { name: headings.en })).toHaveCount(0);
+      await expect(page.getByRole("region", { name: headings.en }).locator("dd")).toHaveCount(0);
       await expect(venueMap).toHaveCount(0);
       await expect(page.locator('a[href*="google.com/maps/dir/"]')).toHaveCount(0);
       await expect(page.getByRole("link", { name: mapLabels.en.city })).toBeVisible();
@@ -240,7 +240,7 @@ test("arrival details come from reviewed rows for the exact edition and organize
         data: { year: 2032 },
       });
       await page.reload();
-      await expect(page.getByRole("region", { name: headings.en })).toHaveCount(0);
+      await expect(page.getByRole("region", { name: headings.en }).locator("dd")).toHaveCount(0);
       await expect(venueMap).toHaveCount(0);
       await expect(page.locator('a[href*="google.com/maps/dir/"]')).toHaveCount(0);
       await expect(page.getByRole("link", { name: mapLabels.en.city })).toBeVisible();

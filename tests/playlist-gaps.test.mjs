@@ -13,45 +13,38 @@ const lines = (language, element) =>
     .split(/<[^>]*>/)
     .map((line) => line.trim())
     .filter(Boolean);
-const missing = (language, playlistRefreshFailures, item = festival) =>
+const missing = (language, playlistRefreshFailures) =>
   lines(
     language,
-    createElement(FestivalPlaylistActions, {
-      item,
-      playlistRefreshFailures,
-      showPlaceholder: true,
-    }),
+    createElement(FestivalPlaylistActions, { item: festival, playlistRefreshFailures }),
   );
 
-for (const [language, listen, soon, preparing, tooFewSongs] of [
+for (const [language, heading, titles, tooFewSongs] of [
   [
     "en",
-    "Listen",
-    "Playlist coming soon",
-    "Playlist is being prepared",
+    "Playlist",
+    ["Spotify playlist", "YouTube Music playlist"],
     "Not available yet: too few verified songs",
   ],
   [
     "de",
-    "Anhören",
-    "Playlist folgt",
-    "Playlist wird vorbereitet",
+    "Playlist",
+    ["Spotify-Playlist", "YouTube-Music-Playlist"],
     "Noch nicht verfügbar: zu wenige bestätigte Titel",
   ],
   [
     "ru",
-    "Слушать",
-    "Плейлист скоро появится",
-    "Плейлист готовится",
+    "Плейлист",
+    ["Плейлист Spotify", "Плейлист YouTube Music"],
     "Пока недоступен: подтверждено слишком мало треков",
   ],
 ])
-  test(`a missing playlist names its state in ${language}`, () => {
-    assert.deepEqual(missing(language), [listen, preparing]);
-    assert.deepEqual(missing(language, {}, { ...festival, headliners: [] }), [listen, soon]);
-    const both = missing(language, { spotify: "tooFewSongs", youtubeMusic: "tooFewSongs" });
-    assert.equal(both.filter((line) => line === tooFewSongs).length, 2);
-    assert.ok(!both.includes(preparing));
+  test(`a missing playlist is only mentioned with a known reason in ${language}`, () => {
+    assert.deepEqual(missing(language), []);
+    assert.deepEqual(missing(language, { spotify: "tooFewSongs", youtubeMusic: "tooFewSongs" }), [
+      heading,
+      ...titles.flatMap((title) => [title, tooFewSongs]),
+    ]);
   });
 
 const gap = {

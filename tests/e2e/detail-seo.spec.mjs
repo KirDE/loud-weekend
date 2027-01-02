@@ -53,7 +53,8 @@ for (const [language, phrase] of Object.entries(expected)) {
     expect(event["@type"]).toBe("MusicEvent");
     const locality = event.location.address.addressLocality;
     expect(locality).toMatch(/^Sample(?: E2E)? City$/);
-    await expect(page.locator(".detailHero .eyebrow")).toHaveText(`DE · ${locality}`);
+    const country = new Intl.DisplayNames([language], { type: "region" }).of("DE");
+    await expect(page.locator(".festivalFacts")).toContainText(`${locality}, ${country}`);
     expect(event.performer).toContainEqual({ "@type": "MusicGroup", name: "Sample Artist" });
     expect(event.offers).toBeUndefined();
     const festivalDescription = page.locator('meta[name="description"]');

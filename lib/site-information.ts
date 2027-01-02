@@ -60,8 +60,9 @@ export const siteInformation: Record<Language, Information> = {
         question: "How do playlists work?",
         text:
           "Festival pages link to playlists when the catalogue has one. A playlist does not necessarily " +
-          "cover every artist. In the planner you can download an artist list without connecting a music " +
-          "account.",
+          "cover every artist. On the playlist page of the planner you can choose festivals and download " +
+          "their artists as a list, without connecting a music account.",
+        action: { label: "Open the playlist page", path: "/planner/playlist/" },
       },
       {
         question: "Will I receive notifications?",
@@ -128,8 +129,9 @@ export const siteInformation: Record<Language, Information> = {
         question: "Wie funktionieren Playlists?",
         text:
           "Festivalseiten verlinken Playlists, wenn eine im Katalog hinterlegt ist. Eine Playlist enthält " +
-          "nicht unbedingt alle auftretenden Acts. Im Planer kannst du eine Künstlerliste herunterladen, " +
-          "ohne ein Musikkonto zu verbinden.",
+          "nicht unbedingt alle auftretenden Acts. Auf der Playlist-Seite des Planers kannst du Festivals " +
+          "auswählen und ihre Künstler als Liste herunterladen, ohne ein Musikkonto zu verbinden.",
+        action: { label: "Playlist-Seite öffnen", path: "/planner/playlist/" },
       },
       {
         question: "Erhalte ich Benachrichtigungen?",
@@ -194,8 +196,9 @@ export const siteInformation: Record<Language, Information> = {
         question: "Как работают плейлисты?",
         text:
           "На странице фестиваля есть ссылки на плейлисты, если они внесены в каталог. В плейлисте могут " +
-          "быть не все артисты. Из планировщика можно скачать список артистов без подключения музыкального " +
-          "аккаунта.",
+          "быть не все артисты. На странице «Плейлист» в планировщике можно выбрать фестивали и скачать " +
+          "список их артистов без подключения музыкального аккаунта.",
+        action: { label: "Открыть страницу «Плейлист»", path: "/planner/playlist/" },
       },
       {
         question: "Будут ли приходить уведомления?",

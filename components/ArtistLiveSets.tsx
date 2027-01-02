@@ -16,10 +16,8 @@ export function MostPlayedLive({
   const from = dateFormat(locale).format(new Date(mostPlayed.from));
   const to = dateFormat(locale).format(new Date(mostPlayed.to));
   return (
-    <section className="artistMostPlayed" aria-labelledby="most-played-live-heading">
-      <div className="eyebrow" id="most-played-live-heading">
-        {t("mostPlayedLive")}
-      </div>
+    <section className="artistTracks" aria-labelledby="most-played-live-heading">
+      <h2 id="most-played-live-heading">{t("mostPlayedLive")}</h2>
       <p>{t("mostPlayedBasis", { shows, from, to })}</p>
       <ol>
         {songs.map((song) => (

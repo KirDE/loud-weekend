@@ -201,8 +201,7 @@ with `select` and `target: null`. Then select the corrected recipe with a scope 
 ## Logo
 
 Send the logo as soon as the festival is stored, also while it is hidden: see
-[Publish a logo](db-logo-serving.md#publish-a-logo). Without one the pages show the initials, and the playlists
-keep the cover of the provider.
+[Publish a logo](db-logo-serving.md#publish-a-logo). Without one the playlists keep the cover of the provider.
 
 ## Refusals
 

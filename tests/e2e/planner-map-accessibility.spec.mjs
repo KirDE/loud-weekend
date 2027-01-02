@@ -1,5 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { hydrated } from "../support/hydrated.mjs";
 import { mapLoad } from "../support/map-load.mjs";
 import { chooseLanguage } from "../support/browser-language.mjs";
 
@@ -19,7 +20,10 @@ for (const [lang, t] of Object.entries(labels))
     });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await chooseLanguage(page, lang);
-    await page.goto("/planner/");
+    await page.goto("/planner/calendar/");
+    const show = page.locator(".festivalLocationMap > button");
+    await hydrated(show);
+    await show.click();
     const region = page.getByRole("region", { name: t.region });
     const map = region.getByRole("group", { name: /Europe|Europa|Европы/i });
     const marker = map.locator(".festivalLocationMarker").first();
@@ -91,6 +95,7 @@ for (const [lang, [left, right, up, down, fit]] of Object.entries(panLabels)) {
     await page.setViewportSize({ width: 320, height: 844 });
     await chooseLanguage(page, lang);
     await page.goto("/");
+    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     const countryFilter = page
       .locator("select")
       .filter({ has: page.locator('option[value="AT"]') });

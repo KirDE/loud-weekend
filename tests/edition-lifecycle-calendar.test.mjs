@@ -12,9 +12,11 @@ import * as planning from "../lib/planning.ts";
 import * as lifecycle from "../lib/edition-lifecycle.ts";
 import * as language from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
+import { FestivalLocationMap } from "../components/FestivalLocationMap.tsx";
 import { FestivalViews } from "../components/FestivalViews.tsx";
 import { PlaylistRosterNotice } from "../components/PlaylistRosterNotice.tsx";
-import { PlanningTools } from "../components/PlanningTools.tsx";
+import { FestivalSections } from "../components/FestivalSections.tsx";
+import { FestivalCalendar } from "../components/PlanningTools.tsx";
 import { festival } from "./support/catalog.ts";
 
 const notice = {
@@ -96,19 +98,23 @@ test("bad dates and malformed or transferred lifecycle never advertise calendar 
   }
 });
 
-// Exercise the real PlannerPage JSX with a ready saved plan (SSR provider is not hydrated).
+// Exercise the real JSX of the planner pages with a ready saved plan (SSR provider is not hydrated).
 const require = createRequire(import.meta.url);
-const { code } = await transform(
-  await readFile(new URL("../components/PlannerPage.tsx", import.meta.url), "utf8"),
-  { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" },
-);
-function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
+const component = async (name) => {
+  const source = await readFile(new URL(`../components/${name}.tsx`, import.meta.url), "utf8");
+  const options = { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" };
+  return (await transform(source, options)).code;
+};
+const plannerPage = await component("PlannerPage");
+const playlistBuilder = await component("PlaylistBuilder");
+function readyPage(code, name, items, locale, overrides, props) {
   const preferences = {
     ready: true,
     favoriteFestivals: [paused.slug, active.slug],
     attendance: { [paused.slug]: "going", [active.slug]: "maybe" },
     playlistFestivals: items.map((f) => f.slug),
     favoriteArtists: [],
+    tripBudgets: {},
     ...overrides,
   };
   const planner = {
@@ -128,18 +134,24 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "@/lib/product-events": { sendProductEvent: () => undefined },
     "@/lib/discovery-sort": require("../lib/discovery-sort.ts"),
     "@/lib/favorite-artists": require("../lib/favorite-artists.ts"),
-    "./PersonalCalendar": { PersonalCalendar: () => null },
+    "@/lib/planner-return": {},
+    "@/lib/home-payload": {},
     "@/lib/playlist-depth": require("../lib/playlist-depth.ts"),
     "@/lib/playlist-selection": require("../lib/playlist-selection.ts"),
-    "./TripBudget": { TripBudget: () => null },
     "@/lib/edition-lifecycle": lifecycle,
     "@/lib/festival-count": require("../lib/festival-count.ts"),
+    "@/lib/festival-dates": require("../lib/festival-dates.ts"),
+    "@/lib/festival-place": require("../lib/festival-place.ts"),
+    "@/lib/personal-calendar": require("../lib/personal-calendar.ts"),
+    "@/lib/planner-views": require("../lib/planner-views.ts"),
+    "@/lib/trip-budget": require("../lib/trip-budget.ts"),
     "./LanguageProvider": language,
-    "./LocalPlanner": { useLocalPlanner: () => planner },
+    "./LocalPlanner": { useLocalPlanner: () => planner, UnsavedPlanNotice: () => null },
+    "./PlannerHeading": { PlannerHeading: () => null },
     "./PlannerReset": { PlannerReset: () => null },
     "./AccountSyncPanel": { AccountSyncPanel: () => null },
+    "./SearchableChoices": require("../components/SearchableChoices.tsx"),
     "./SeasonNavigation": { SeasonNavigation: () => null },
-    "./FestivalViews": { FestivalViews: () => null },
     "./PlaylistRosterNotice": { PlaylistRosterNotice },
   };
   const module = { exports: {} };
@@ -151,25 +163,24 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     module,
     module.exports,
   );
-  const html = render(
-    locale,
-    h(module.exports.PlannerPage, {
-      festivals: items,
-      years: [],
-      catalogueArtists: [
-        { slug: "sample-artist", name: "Sample Artist" },
-        { slug: "paused-only", name: "Paused Only Headliner" },
-      ],
-      lineups: {
-        artistSlugsByFestival: { [active.slug]: ["sample-artist"], [paused.slug]: ["paused-only"] },
-        legacyFavoriteSlugs: {},
-      },
-      ...catalogOverrides,
-    }),
-  );
+  const html = render(locale, h(module.exports[name], { festivals: items, ...props }));
   assert.deepEqual(preferences, before);
   return html;
 }
+const readyPlanner = (items, locale, overrides) =>
+  readyPage(plannerPage, "PlannerPage", items, locale, overrides, { years: [] });
+const readyPlaylist = (items, locale, overrides, catalogOverrides) =>
+  readyPage(playlistBuilder, "PlaylistBuilder", items, locale, overrides, {
+    artists: [
+      { slug: "sample-artist", name: "Sample Artist" },
+      { slug: "paused-only", name: "Paused Only Headliner" },
+    ],
+    lineups: {
+      artistSlugsByFestival: { [active.slug]: ["sample-artist"], [paused.slug]: ["paused-only"] },
+      legacyFavoriteSlugs: {},
+    },
+    ...catalogOverrides,
+  });
 for (const locale of ["en", "de", "ru"]) {
   test(`saved festivals link to the confirmed edition or fall back to the series in ${locale}`, () => {
     const items = [
@@ -177,11 +188,11 @@ for (const locale of ["en", "de", "ru"]) {
       { ...active, editionYear: 2028, startDate: undefined, endDate: undefined },
     ];
     const html = readyPlanner(items, locale);
-    assert.match(html, /href="\/festivals\/rock-en-seine\/2027\/?"[^>]*><strong>Rock en Seine/);
-    assert.match(html, /href="\/festivals\/other-event\/2028\/?"[^>]*><strong>Other Event/);
+    assert.match(html, /href="\/festivals\/rock-en-seine\/2027\/?"[^>]*>Rock en Seine</);
+    assert.match(html, /href="\/festivals\/other-event\/2028\/?"[^>]*>Other Event</);
 
     const unknown = readyPlanner([{ ...active, editionYear: undefined }], locale);
-    assert.match(unknown, /href="\/festivals\/other-event\/?"[^>]*><strong>Other Event/);
+    assert.match(unknown, /href="\/festivals\/other-event\/?"[^>]*>Other Event</);
   });
 }
 
@@ -204,20 +215,19 @@ for (const [locale, expected] of Object.entries(plannerCounts)) {
   test(`the planner counts saved festivals and selected artists grammatically in ${locale}`, () => {
     const rendered = Object.keys(expected).map((count) => {
       const slugs = Array.from({ length: Number(count) }, (_, index) => `counted-${index}`);
-      const html = readyPlanner(
-        slugs.map((slug) => ({ ...active, slug })),
-        locale,
-        { favoriteFestivals: slugs, attendance: {} },
-        {
-          catalogueArtists: slugs.map((slug) => ({ slug, name: slug })),
+      const items = slugs.map((slug) => ({ ...active, slug }));
+      const saved = { favoriteFestivals: slugs, attendance: {} };
+      const pages = [
+        readyPlanner(items, locale, saved),
+        readyPlaylist(items, locale, saved, {
+          artists: slugs.map((slug) => ({ slug, name: slug })),
           lineups: {
             artistSlugsByFestival: Object.fromEntries(slugs.map((slug) => [slug, [slug]])),
             legacyFavoriteSlugs: {},
           },
-        },
-      );
-      const heading = html.match(/<h2>(\d[^<]*)<\/h2>/)[1];
-      return [count, [heading, html.match(/<\/h2><\/div><span>(\d[^<]*)<\/span>/)[1]]];
+        }),
+      ];
+      return [count, pages.map((html) => html.match(/<(?:h2 id[^>]*|small)>(\d+ [^<]*)</)[1])];
     });
     assert.deepEqual(Object.fromEntries(rendered), expected);
   });
@@ -230,20 +240,22 @@ for (const locale of ["en", "de", "ru"]) {
     assert.doesNotMatch(grid, /Rock en Seine|2027-08-25/);
     assert.match(grid, /Other Event/);
     assert.doesNotMatch(payload(html), /Rock en Seine/);
-    assert.match(html, /Rock en Seine/); // Map remains a geographic link, not a schedule assertion.
+    // The map remains a geographic link, not a schedule assertion.
+    const map = render(locale, h(FestivalLocationMap, { festivals: [paused, active] }));
+    assert.match(map, /Rock en Seine/);
     const empty = render(locale, h(FestivalViews, { festivals: [paused] }));
     assert.doesNotMatch(empty, /dateTime="2027-08-25"/);
     assert.doesNotMatch(empty, /class="monthNav"|download="loud-weekend-festivals\.ics"/);
   });
   test(`planning downloads use the edition year rather than the current season in ${locale}`, () => {
     const item = { ...active, editionYear: 2028, startDate: "2028-07-03", endDate: "2028-07-05" };
-    const html = render(locale, h(PlanningTools, { item, festivals: [] }));
+    const html = render(locale, h(FestivalCalendar, { item }));
     assert.match(html, /download="other-event-2028\.ics"/);
     assert.match(html, /download="other-event-apple-calendar-2028\.ics"/);
     assert.match(payload(html), /UID:other-event-2028@festival-radar/);
     const withoutYear = render(
       locale,
-      h(PlanningTools, { item: { ...item, editionYear: undefined }, festivals: [] }),
+      h(FestivalCalendar, { item: { ...item, editionYear: undefined } }),
     );
     assert.match(withoutYear, /download="other-event\.ics"/);
     assert.match(payload(withoutYear), /UID:other-event-unknown-edition@festival-radar/);
@@ -257,8 +269,6 @@ for (const locale of ["en", "de", "ru"]) {
     };
     const seasonAttendance = { ["2028:" + otherYear.slug]: "maybe" };
     const single = readyPlanner([paused, otherYear], locale, { seasonAttendance });
-    assert.match(single, /<h1>[^<]+<\/h1>/);
-    assert.doesNotMatch(single, /<h1>[^<]*2027/);
     assert.match(single, /download="loud-weekend-2028\.ics"/);
     assert.match(payload(single), /UID:other-event-2028@festival-radar/);
     assert.doesNotMatch(payload(single), /rock-en-seine/);
@@ -281,7 +291,7 @@ for (const locale of ["en", "de", "ru"]) {
       artistSlugsByFestival: Object.fromEntries(items.map(({ slug }) => [slug, ["sample-artist"]])),
       legacyFavoriteSlugs: {},
     };
-    const [, grid] = readyPlanner(items, locale, {}, { lineups }).match(
+    const [, grid] = readyPlaylist(items, locale, {}, { lineups }).match(
       /<div class="playlistFestivalGrid">(.*?)<\/div>/,
     );
     assert.deepEqual(
@@ -311,22 +321,48 @@ for (const locale of ["en", "de", "ru"]) {
     const attendance = { "zeta-fest": "going", "ärger-fest": "going" };
     const html = readyPlanner(items, locale, { favoriteFestivals, attendance, seasonAttendance });
     assert.deepEqual(
-      [...html.matchAll(/<article>.*?<strong>(.*?)<\/strong>/g)].map(([, name]) => name),
-      ["Ärger Fest", "Zeta Fest", "Late Fest", "Alpha Undated", "Rock en Seine", "Zulu Undated"],
+      [...html.matchAll(/<h2>(\d+)|<h3><a[^>]*>(.*?)<\/a>/g)].map(([, year, name]) => year ?? name),
+      [
+        "2027",
+        "Ärger Fest",
+        "Zeta Fest",
+        "Alpha Undated",
+        "Rock en Seine",
+        "Zulu Undated",
+        "2028",
+        "Late Fest",
+      ],
     );
     assert.deepEqual(
       [...payload(html).matchAll(/^UID:(.*)-\d{4}@/gm)].map(([, slug]) => slug),
       ["ärger-fest", "zeta-fest", "late-fest"],
     );
   });
-  test(`actual planning tools suppress calendar/timetable and do not promise a pending date in ${locale}`, () => {
-    const html = render(locale, h(PlanningTools, { item: paused, festivals: [paused, active] }));
-    assert.ok(html.includes(language.translate(locale, "editionHiatus")));
-    assert.doesNotMatch(html, /data:text\/calendar|calendar.google.com|timetable/);
-    const normal = render(
-      locale,
-      h(PlanningTools, { item: { ...paused, editionLifecycle: undefined }, festivals: [active] }),
-    );
+  test(`the festival page suppresses calendar and timetable during a hiatus in ${locale}`, () => {
+    const timetable = [
+      {
+        date: paused.startDate,
+        stage: "Stage",
+        start: "18:00",
+        artist: "Sample Artist",
+        timeZone: "Europe/Paris",
+        status: "scheduled",
+        sourceUrl: notice.sourceUrl,
+        observedAt: notice.observedAt,
+      },
+    ];
+    const sections = (item) =>
+      render(
+        locale,
+        h(FestivalSections, {
+          item: { ...item, timetable },
+          artistSlugs: {},
+          arrivalFacts: [],
+          campingFacts: [],
+        }),
+      );
+    assert.doesNotMatch(sections(paused), /data:text\/calendar|calendar.google.com|timetable/);
+    const normal = sections({ ...paused, editionLifecycle: undefined });
     assert.match(normal, /data:text\/calendar/);
     assert.match(normal, /timetable/);
   });
@@ -349,17 +385,55 @@ for (const locale of ["en", "de", "ru"]) {
 }
 
 for (const locale of ["en", "de", "ru"])
+  test(`the plan names overlaps and costs, and explains the calendar file in ${locale}`, () => {
+    const first = { ...active, startDate: "2027-06-02", endDate: "2027-06-05" };
+    const second = { ...first, slug: "second", name: "Second Event", startDate: "2027-06-05" };
+    const undated = { ...active, slug: "undated", startDate: undefined, endDate: undefined };
+    const items = [first, second, undated];
+    const saved = {
+      favoriteFestivals: items.map(({ slug }) => slug),
+      attendance: {},
+      tripBudgets: {
+        "second:2027": { currency: "EUR", people: 2, nights: 0, days: 0, ticket: 10000 },
+      },
+    };
+    const paragraphs = (html) =>
+      [...html.matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map(([, text]) => text);
+
+    const unmarked = readyPlanner(items, locale, saved);
+    assert.doesNotMatch(unmarked, /class="risk"|data:text\/calendar/);
+    // The hint names the choices as the control does.
+    const hint = paragraphs(unmarked).at(-1);
+    for (const value of ["going", "maybe"])
+      assert.ok(hint.includes(unmarked.match(`<option value="${value}">([^<]+)`)[1]), hint);
+    assert.match(unmarked, /href="\/planner\/budget\/?\?edition=second%3A2027"[^>]*>[^<]*200/);
+
+    const attendance = { [first.slug]: "going", second: "maybe", undated: "going" };
+    const marked = readyPlanner(items, locale, { ...saved, attendance });
+    const [overlap] = marked.match(/<p class="risk">[^<]*<\/p>/);
+    assert.match(overlap, /Other Event: .*5/);
+    assert.ok(marked.indexOf(">Second Event<") < marked.indexOf(overlap));
+    assert.notEqual(paragraphs(marked).at(-1), hint);
+    assert.equal(payload(marked).match(/BEGIN:VEVENT/g).length, 2);
+
+    // Without any dates there is no file, and the same sentence says why.
+    const noDates = readyPlanner(items, locale, { ...saved, attendance: { undated: "maybe" } });
+    assert.doesNotMatch(noDates, /data:text\/calendar/);
+    assert.equal(paragraphs(noDates).at(-1), paragraphs(marked).at(-1));
+  });
+
+for (const locale of ["en", "de", "ru"])
   test(`planner playlist disables paused rosters and preserves active selection in ${locale}`, () => {
     const stale = {
       ...paused,
       headliners: ["Paused Only Headliner"],
       lineup: ["Paused Only Support"],
     };
-    const empty = readyPlanner([stale], locale);
+    const empty = readyPlaylist([stale], locale);
     assert.doesNotMatch(empty, /data:text\/plain|Paused Only|selection-playlist/);
     assert.match(empty, /type="checkbox" disabled=""\/>/);
     assert.doesNotMatch(empty, /checked=""/);
-    const mixed = readyPlanner([stale, active], locale);
+    const mixed = readyPlaylist([stale, active], locale);
     const exported = decodeURIComponent(
       mixed.match(/href="data:text\/plain;charset=utf-8,([^"]+)"/)[1],
     );
@@ -380,7 +454,8 @@ for (const [locale, noEdition, noArtists] of [
   test(`planner tells an empty roster from a hiatus and a missing edition in ${locale}`, () => {
     const missing = { ...active, slug: "missing", name: "Missing Edition", editionYear: undefined };
     const empty = { ...active, slug: "empty", name: "Empty Roster" };
-    const html = readyPlanner([empty, missing, paused], locale);
+    const nothingSaved = { favoriteFestivals: [], attendance: {} };
+    const html = readyPlaylist([empty, missing, paused], locale, nothingSaved);
     const notes = [...html.matchAll(/<span>([^<]+ — [^<]+)<\/span>/g)].map(([, note]) => note);
     assert.equal(notes.length, 3);
     assert.deepEqual(notes.slice(0, 2), [
@@ -401,14 +476,14 @@ for (const locale of ["en", "de", "ru"]) {
       { slug: "echo-b", name: "Echo" },
     ];
     const catalog = {
-      catalogueArtists: homonyms,
+      artists: homonyms,
       lineups: {
         artistSlugsByFestival: { [active.slug]: homonyms.map(({ slug }) => slug) },
         legacyFavoriteSlugs: {},
       },
     };
     for (const excluded of [[], ["echo-a"]]) {
-      const html = readyPlanner([active], locale, { playlistExcludedArtists: excluded }, catalog);
+      const html = readyPlaylist([active], locale, { playlistExcludedArtists: excluded }, catalog);
       assert.match(html, /Echo \(echo-a\)/);
       assert.match(html, /Echo \(echo-b\)/);
       const json = html.match(/href="data:application\/json;charset=utf-8,([^"]+)"/)[1];
@@ -452,13 +527,10 @@ for (const locale of ["en", "de", "ru"]) {
       favoriteFestivals: [],
       attendance: { [active.slug]: "going" },
     };
-    assert.doesNotMatch(
-      readyPlanner([upcoming], locale, legacyOnly),
-      /<strong>Other Event<\/strong>/,
-    );
+    assert.doesNotMatch(readyPlanner([upcoming], locale, legacyOnly), />Other Event<\/a>/);
     assert.doesNotMatch(
       readyPlanner([{ ...upcoming, editionYear: undefined }], locale, legacyOnly),
-      /<strong>Other Event<\/strong>/,
+      />Other Event<\/a>/,
     );
     const current = readyPlanner([active], locale, legacyOnly);
     assert.match(current, /<option value="going" selected=""/);
@@ -488,8 +560,8 @@ for (const locale of ["en", "de", "ru"]) {
     assert.match(ics, /UID:maybe-event-2027@festival-radar/);
     assert.match(ics, /DTSTART;VALUE=DATE:20270827\r\nDTEND;VALUE=DATE:20270829/);
     assert.doesNotMatch(ics, /declined-event|favorite-only|rock-en-seine/);
-    assert.match(html, /<strong>Declined Event<\/strong>/);
-    assert.match(html, /<strong>Favorite Only<\/strong>/);
+    assert.match(html, />Declined Event<\/a>/);
+    assert.match(html, />Favorite Only<\/a>/);
     assert.doesNotMatch(
       readyPlanner([declined, favorite], locale, {
         favoriteFestivals: [declined.slug, favorite.slug],

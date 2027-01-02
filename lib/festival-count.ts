@@ -8,16 +8,6 @@ const nounForms = {
     de: { one: "Festival", other: "Festivals" },
     ru: { one: "фестиваль", few: "фестиваля", many: "фестивалей", other: "фестиваля" },
   },
-  europeanFestival: {
-    en: { one: "European festival", other: "European festivals" },
-    de: { one: "europäisches Festival", other: "europäische Festivals" },
-    ru: {
-      one: "европейский фестиваль",
-      few: "европейских фестиваля",
-      many: "европейских фестивалей",
-      other: "европейских фестиваля",
-    },
-  },
   savedFestival: {
     en: { one: "saved festival", other: "saved festivals" },
     de: { one: "gespeichertes Festival", other: "gespeicherte Festivals" },
@@ -32,6 +22,17 @@ const nounForms = {
     en: { one: "artist", other: "artists" },
     de: { other: "Künstler" },
     ru: { one: "артист", few: "артиста", many: "артистов", other: "артиста" },
+  },
+  // After "73/74", which reads "73 of 74".
+  artistOfTotal: {
+    en: { one: "artist", other: "artists" },
+    de: { other: "Künstler" },
+    ru: { one: "артиста", other: "артистов" },
+  },
+  track: {
+    en: { one: "track", other: "tracks" },
+    de: { other: "Titel" },
+    ru: { one: "трек", few: "трека", many: "треков", other: "трека" },
   },
   country: {
     en: { one: "country", other: "countries" },

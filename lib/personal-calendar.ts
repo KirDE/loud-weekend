@@ -3,12 +3,40 @@ import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { festivalDateInterval } from "./festival-dates.ts";
 import { calendarEligible, isCalendarAttendance } from "./planning.ts";
 
-export function personalCalendar(
-  festivals: Festival[],
+type Dates = Pick<
+  Festival,
+  | "slug"
+  | "name"
+  | "city"
+  | "country"
+  | "startDate"
+  | "endDate"
+  | "editionYear"
+  | "editionLifecycle"
+  | "officialUrl"
+>;
+
+/** Saved, or marked Going or Maybe. */
+export function chosenFestival(
+  planner: {
+    favoriteFestivals: readonly string[];
+    editionAttendance: (slug: string, year?: number) => unknown;
+  },
+  slug: string,
+  editionYear?: number,
+) {
+  return (
+    planner.favoriteFestivals.includes(slug) ||
+    isCalendarAttendance(planner.editionAttendance(slug, editionYear))
+  );
+}
+
+export function personalCalendar<T extends Dates>(
+  festivals: readonly T[],
   attendanceFor: (slug: string, year?: number) => string | undefined,
 ) {
-  const dated: { festival: Festival; start: Date; end: Date }[] = [];
-  const undated: Festival[] = [];
+  const dated: { festival: T; start: Date; end: Date }[] = [];
+  const undated: T[] = [];
   for (const festival of festivals) {
     const attendance = attendanceFor(festival.slug, festival.editionYear);
     if (!isCalendarAttendance(attendance)) continue;

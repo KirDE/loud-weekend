@@ -6,7 +6,6 @@ import { useLanguage } from "./LanguageProvider";
 
 const labels = {
   en: {
-    title: "Venue and arrival",
     venue: "Festival venue",
     station: "Nearest station",
     shuttle: "Shuttles",
@@ -17,7 +16,6 @@ const labels = {
     checked: "Sources checked",
   },
   de: {
-    title: "Veranstaltungsort und Anreise",
     venue: "Festivalgelände",
     station: "Nächster Bahnhof",
     shuttle: "Shuttles",
@@ -28,7 +26,6 @@ const labels = {
     checked: "Quellen geprüft",
   },
   ru: {
-    title: "Место проведения и проезд",
     venue: "Площадка фестиваля",
     station: "Ближайшая станция",
     shuttle: "Шаттлы",
@@ -40,20 +37,14 @@ const labels = {
   },
 } as const;
 
-export function FestivalArrival({
-  facts,
-  compact = false,
-}: {
-  facts: readonly PublicArrivalFact[];
-  compact?: boolean;
-}) {
+export function FestivalArrival({ facts }: { facts: readonly PublicArrivalFact[] }) {
   const { language, locale } = useLanguage();
   const titleId = useId();
   if (!facts.length) return null;
   const t = labels[language];
   const formatDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
 
-  const content = (
+  return (
     <dl>
       {facts.map((fact, index) => {
         const labelId = `${titleId}-fact-${index}`;
@@ -85,13 +76,5 @@ export function FestivalArrival({
         );
       })}
     </dl>
-  );
-  return compact ? (
-    content
-  ) : (
-    <section className="sourceNote" aria-labelledby={titleId}>
-      <h2 id={titleId}>{t.title}</h2>
-      {content}
-    </section>
   );
 }

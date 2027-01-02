@@ -1,6 +1,7 @@
 import { error, requireUser } from "@/lib/api";
 import { webhookUrl } from "@/lib/notification-providers";
 import { createEmailVerification, sendEmailVerification } from "@/lib/email-verification";
+import { requestLanguage } from "@/lib/request-language";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 export async function POST(request: Request) {
@@ -15,7 +16,12 @@ export async function POST(request: Request) {
   if (created.status === "rate_limited")
     return error("A verification email was requested recently. Try again later.", 429);
   try {
-    await sendEmailVerification(sessionUser, created.token, created.record.id);
+    await sendEmailVerification(
+      sessionUser,
+      created.token,
+      created.record.id,
+      await requestLanguage(),
+    );
   } catch {
     // The relay may still send this mail, so its link stays valid until it expires.
     return error(

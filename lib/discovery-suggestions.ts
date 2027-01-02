@@ -130,6 +130,15 @@ export function discoveryArtistChoices<T extends SuggestionArtist>(
     .map(({ entry }) => entry);
 }
 
+/** The records whose name fits the search, in their own order. An empty search keeps all. */
+export function recordsByName<T extends { name: string }>(query: string, records: readonly T[]) {
+  if (!query.trim()) return records;
+  const needle = normalized(query);
+  if (!needle) return [];
+  const entries = records.map((record) => ({ record, terms: [normalized(record.name)] }));
+  return rankedMatches(needle, entries).map(({ entry }) => entry.record);
+}
+
 /** The records whose slug, name or alias is close to an address that does not exist. */
 export function closeToAddress<
   T extends { slug: string; name: string; aliases?: readonly string[] },

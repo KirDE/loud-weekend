@@ -540,6 +540,58 @@ test("the edition facts decision covers its own event and returns only a consist
     [point],
   ])
     assert.throws(() => inspect(overview(...facts)), JSON.stringify(facts));
+
+  const sale = (...facts) => ({
+    ...venue(...facts),
+    factKind: "saleStart",
+    evidence: { ...ready.evidence, field: "saleStart", adapter: "saleStart-guidance-v1" },
+  });
+  for (const fact of [{ opensOn: "2027-03-24" }, { opensOn: "2027-03-24", opensAt: "12:00" }])
+    assert.deepEqual(inspect(sale(fact)), sale(fact));
+  for (const fact of [
+    { opensOn: "24 March" },
+    { opensOn: "2028-01-01" },
+    { opensOn: "2027-03-24", opensAt: "24:00" },
+    { opensAt: "12:00" },
+    point,
+  ])
+    assert.throws(() => inspect(sale(fact)), JSON.stringify(fact));
+
+  const tickets = (...facts) => ({
+    ...venue(...facts),
+    factKind: "ticketCategories",
+    evidence: {
+      ...ready.evidence,
+      field: "ticketCategories",
+      adapter: "ticketCategories-guidance-v1",
+    },
+  });
+  const pass = {
+    key: "regular",
+    kind: "full_pass",
+    label: "Festival pass",
+    status: "unknown",
+    price: { amountMinor: 19900, currency: "EUR" },
+    excerpt: "Festival pass 199 EUR",
+  };
+  const open = { ...pass, status: "available", stockText: "199 EUR" };
+  const friday = { ...pass, key: "friday", kind: "day_pass" };
+  assert.deepEqual(inspect(tickets(pass, friday)), tickets(pass, friday));
+  const inclusive = { ...open, price: { ...pass.price, fees: "included" } };
+  for (const fact of [open, inclusive]) assert.deepEqual(inspect(tickets(fact)), tickets(fact));
+  for (const facts of [
+    [pass, pass],
+    [{ ...pass, status: "available" }],
+    [{ ...open, stockText: "on sale" }],
+    [{ ...pass, stockText: "199 EUR" }],
+    [{ ...pass, price: { amountMinor: 199.5, currency: "EUR" } }],
+    [{ ...pass, price: { amountMinor: 19900 } }],
+    [{ ...pass, price: { ...pass.price, fees: "none" } }],
+    [{ ...friday, days: 1 }],
+    [{ ...pass, kind: "parking" }],
+    Array.from({ length: 21 }, (_, index) => ({ ...pass, key: "pass-" + index })),
+  ])
+    assert.throws(() => inspect(tickets(...facts)), JSON.stringify(facts));
 });
 
 test("the roster decision crosses only the existing exact candidate capability", () => {

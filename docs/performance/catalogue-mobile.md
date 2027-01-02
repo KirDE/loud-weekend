@@ -57,6 +57,8 @@ Next.js writes the props of client components into the HTML, so everything a pag
 - Country and month pages send the line-ups, artist names and favourite names of the listed festivals only.
   `lineupsOfFestivals()` cuts them from the complete line-ups, for the related festivals too. It keeps no name
   that several artists of the whole catalogue share, even if only one of them plays at a listed festival.
+- Each planner page gets only what it shows ([planner-payload.ts](../../lib/planner-payload.ts)). Only the playlist
+  page gets line-ups, packed like those of the home page.
 
 `tests/page-size.e2e.test.mjs` fails when a page of the large fixture exceeds its limit. The `release-tests` job
 runs it with the production build. To run it locally, create and migrate the database of step 1 above, run
@@ -70,8 +72,17 @@ the sizes of December 24:
 | `/festivals/mobile-fest-100/`, every festival      | 1,192,168 B | 475,176 B | 530,000 B |
 | `/countries/de/`, 92 festivals                     |     ~617 KB |   ~260 KB | 290,000 B |
 | `/months/07/`, 92 festivals                        |     ~617 KB |   ~260 KB | 290,000 B |
+| `/planner/`, before with all views on one page     | 1,670,926 B | 189,794 B | 210,000 B |
+| `/planner/calendar/`                               |           — | 469,896 B | 520,000 B |
+| `/planner/budget/`                                 |           — |  82,693 B |  92,000 B |
+| `/planner/playlist/`                               |           — | 309,360 B | 345,000 B |
 
 The sizes with `~` are calculated from the page data and the rendered content, not measured with a build.
+The planner was measured on December 31.
+
+The same test limits the linked style sheets of the home page to 52,500 B without compression. In a production build
+of December 31 the global styles and fonts had 51,318 B, or about 11.0 KB with gzip. All pages share this style sheet.
+The planner and the festival page each brought about 2 KB of it.
 
 Find out what grew before you raise a limit. The target for the production catalogue is 200 KB per page.
 
