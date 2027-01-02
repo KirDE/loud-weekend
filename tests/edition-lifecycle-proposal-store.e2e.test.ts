@@ -200,9 +200,10 @@ test("persisted evidence drift fails every read without older healthy fallback",
   const shift = (hours: number) => db.$executeRaw`
     UPDATE "EditionLifecycleProposalSnapshot" SET "observedAt" = "observedAt" + ${hours} * interval '1 hour'`;
   const known = await read(db, editionId);
-  await shift(-1);
-  assert.deepEqual((await read(db, editionId))!.proposal, known!.proposal);
-  await shift(1);
+  await shift(-2);
+  // The age counts from the exact time, so an early column does not expire the review.
+  assert.deepEqual(await read(db, editionId), known);
+  await shift(2);
 });
 test("source and edition rebinding cannot authorize evidence", async () => {
   for (const patch of [{ slug: `${prefix}other` }, { officialUrl: "https://other.invalid/" }]) {
