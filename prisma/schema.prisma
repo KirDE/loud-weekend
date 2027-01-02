@@ -363,6 +363,7 @@ model FestivalEdition {
   venue           EditionVenue?
   campingFacts    EditionCampingFact[]
   overview        EditionOverview?
+  saleStart       EditionSaleStart?
   organizer       EditionOrganizer?
   archivedFestival EditionArchivedFestival?
 
@@ -444,6 +445,21 @@ model EditionCampingFact {
   edition       FestivalEdition     @relation(fields: [editionId], references: [id], onDelete: Cascade)
 
   @@id([editionId, field])
+}
+
+model EditionSaleStart {
+  editionId     String          @id
+  editionYear   Int
+  countryCode   String          @db.Char(2)
+  organizerHost String
+  city          String
+  sourceUrl     String
+  checkedOn     DateTime        @db.Date
+  /// The day in the festival's own time zone
+  opensOn       DateTime        @db.Date
+  /// The local time as HH:MM, only when the organizer names it
+  opensAt       String?
+  edition       FestivalEdition @relation(fields: [editionId], references: [id], onDelete: Cascade)
 }
 
 model EditionOverview {

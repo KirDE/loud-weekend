@@ -79,6 +79,7 @@ import {
 import { reviewProgramRosterEvent } from "../lib/ingestion/recipes/program-roster-review.ts";
 import { reviewProgramFactsEvent } from "../lib/ingestion/recipes/program-facts-review.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
+import { readSaleStart } from "../lib/catalog/sale-start.ts";
 import { readFestivalOverview } from "../lib/catalog/festival-overviews.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
 import { publicFestivalVenue } from "../lib/catalog/festival-venues.ts";
@@ -108,6 +109,11 @@ import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { ticketOfferProposalSchema } from "../lib/domain/ticket-offer-review.ts";
+import {
+  readApprovedTicketOffers,
+  ticketOffersDigest,
+} from "../lib/ingestion/ticket-offer-proposal-store.ts";
 import { missingFactReason, sourceCheckedAt } from "./support/source-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -302,6 +308,49 @@ function parse({documents:[doc],editionYear}) {
  const day=doc.body.match(/>(\\d+ July)</)?.[1];
  if(!day || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
  return {status:"parsed",editionYear,facts:[{summary:{en:"Opens on "+day,de:"Beginn: "+day,ru:"Начало: "+day}}]};
+}`,
+  },
+  saleStart: {
+    source: `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ const opensOn=html("time").attr("data-sale");
+ if(!opensOn) return {status:"withheld"};
+ return {candidate:{status:"parsed",facts:[{opensOn,opensAt:"12:00"}]}};
+}`,
+    verification: `
+function parse({documents:[doc],editionYear}) {
+ const opensOn=doc.body.match(/data-sale="([\\d-]+)"/)?.[1];
+ if(!opensOn || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
+ return {status:"parsed",editionYear,facts:[{opensOn,opensAt:"12:00"}]};
+}`,
+  },
+  ticketCategories: {
+    source: `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ const price=html("time").attr("data-pass");
+ if(!price) return {status:"withheld"};
+ const pass={kind:"full_pass",excerpt:"Festival pass "+price+" EUR",
+  price:{amountMinor:Number(price)*100,currency:"EUR"}};
+ return {candidate:{status:"parsed",facts:[
+  {key:"regular",label:"Festival pass",status:"available",days:3,...pass,
+   excerpt:pass.excerpt+", on sale now",stockText:"on sale now"},
+  {key:"early",label:"Early pass",status:"sold_out",kind:"full_pass",excerpt:"Early pass sold out"},
+  {key:"regular",label:"Camping",status:"unknown",kind:"camping",excerpt:"Camping ticket"},
+ ]}};
+}`,
+    verification: `
+function parse({documents:[doc],editionYear}) {
+ const price=doc.body.match(/data-pass="(\\d+)"/)?.[1];
+ if(!price || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
+ return {status:"parsed",editionYear,facts:[
+  {key:"regular",kind:"full_pass",label:"Festival pass",status:"available",days:3,
+   price:{amountMinor:Number(price+"00"),currency:"EUR"},
+   excerpt:"Festival pass "+price+" EUR, on sale now",stockText:"on sale now"},
+  {key:"early",kind:"full_pass",label:"Early pass",status:"sold_out",excerpt:"Early pass sold out"},
+  {key:"regular",kind:"camping",label:"Camping",status:"unknown",excerpt:"Camping ticket"},
+ ]};
 }`,
   },
 };
@@ -770,7 +819,8 @@ async function fixture(
     if (factKind) {
       const tag = movedDateLocator ? "span" : "time";
       const year = contradictoryEdition ? 2026 : editionYear;
-      const venue = 'data-venue="Fixture Fortress;50.25;15.75"';
+      const venue =
+        'data-venue="Fixture Fortress;50.25;15.75" data-sale="2027-03-24" data-pass="199"';
       const shown = `<${tag} datetime="2027-07-06" ${venue}>6 July</${tag}>`;
       // Official guidance pages pass 512 KiB, where the database checks the approval again.
       return `<main><h1>Guidance ${year}</h1>${shown}</main>`.padEnd(600 * 1024);
@@ -1361,8 +1411,41 @@ async function fixture(
 }
 
 for (const kind of editionFactKinds)
-  test(`${kind} stays review-only through signed approval, unchanged replay and parser repair`, (t) =>
+  test(`${kind} needs signed approval for each change, renews itself unchanged and survives a parser repair`, (t) =>
     reviewsEditionFacts(t, kind));
+
+/** The approved categories as the page shows them, in the shape that the other kinds share. */
+async function readTicketCategories(editionId: string) {
+  return (await readApprovedTicketOffers(db, [editionId])).map(({ proposal }) => ({
+    offers: proposal.offers.map(({ key, status, price }) => [key, status, price?.amountMinor]),
+    sourceUrl: proposal.sourceUrl,
+    checkedOn: proposal.observedAt.slice(0, 10),
+  }));
+}
+
+/** Change the last approved categories as if an earlier check had found this price. */
+async function storeTicketPrice(editionId: string, amountMinor: number, checkedOn: Date) {
+  const { id, proposal } = await db.ticketOfferProposalSnapshot.findFirstOrThrow({
+    where: { editionId, decision: { is: { decision: "approve" } } },
+    orderBy: { observedAt: "desc" },
+  });
+  const observedAt = checkedOn.toISOString();
+  const { offers, ...batch } = ticketOfferProposalSchema.parse(proposal);
+  const changed = ticketOfferProposalSchema.parse({
+    ...batch,
+    observedAt,
+    offers: offers.map((offer) => ({
+      ...offer,
+      observedAt,
+      price: offer.price && { ...offer.price, amountMinor },
+    })),
+  });
+  const contentHash = ticketOffersDigest(changed);
+  await db.ticketOfferProposalSnapshot.update({
+    where: { id },
+    data: { observedAt, proposal: changed, contentHash, decision: { update: { contentHash } } },
+  });
+}
 
 async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const camping = kind === "camping";
@@ -1391,8 +1474,19 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     arrival: readArrivalFacts,
     venue: readVenue,
     overview: readOverview,
+    saleStart: async () =>
+      [
+        await readSaleStart(
+          db,
+          { ...edition, ticketStatus: "not_on_sale" },
+          new Date("2027-03-24T12:00:00Z"),
+        ),
+      ].filter(Boolean),
+    ticketCategories: () => readTicketCategories(f.edition.id),
   };
-  const read = () => readers[kind](db, edition);
+  const read = (): Promise<({ checkedOn: string } | undefined)[]> => readers[kind](db, edition);
+  // Another suite of this database counts the stored categories.
+  t.after(() => db.ticketOfferProposalSnapshot.deleteMany({ where }));
   const before = await f.lineup();
   const first = await f.observe();
   assert.deepEqual(first.result, { status: "reviewPending" });
@@ -1494,12 +1588,22 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     overview: {
       summary: { en: "Opens on 6 July", de: "Beginn: 6 July", ru: "Начало: 6 July" },
     },
+    saleStart: { opensOn: "2027-03-24", opensAt: "12:00" },
+    ticketCategories: {
+      offers: [
+        [`${f.slug}-${editionYear}-full_pass-regular`, "available", 19900],
+        [`${f.slug}-${editionYear}-full_pass-early`, "sold_out", undefined],
+        [`${f.slug}-${editionYear}-camping-regular`, "unknown", undefined],
+      ],
+    },
   };
   const shownSource = {
     camping: { sourceUrl: f.url },
     arrival: { sourceUrl: f.url },
     venue: { source: f.url },
     overview: { sources: [f.url] },
+    saleStart: { sourceUrl: f.url },
+    ticketCategories: { sourceUrl: f.url },
   };
   assert.deepEqual(await read(), [
     {
@@ -1510,18 +1614,6 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   ]);
   const firstEnd = first.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
-  const next = await f.observe();
-  assert(next.event?.profile === "candidate" && next.event.decision === decision);
-  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
-  const replay = {
-    ...input,
-    event: programCandidateReviewEvent.parse(
-      (await prepareRecipeImportEvent(db, next.event)).event,
-    ),
-  };
-  const same = await reviewProgramFactsEvent(db, replay);
-  assert(same.status === "ready", JSON.stringify(same));
-  const confirm = { ...replay, decisionSha256: same.intent.decisionSha256 };
   const checkedOn = new Date(observation.checkedOn);
   const store = (guidance: { day: number; checkedOn: Date }) =>
     camping
@@ -1545,30 +1637,69 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
               where,
               data: { latitude: 44.25 + guidance.day, checkedOn: guidance.checkedOn },
             })
-          : db.editionOverview.updateMany({
-              where,
-              data: {
-                summaryEn: `Opens on ${guidance.day} July`,
-                checkedOn: guidance.checkedOn,
-              },
-            });
+          : kind === "overview"
+            ? db.editionOverview.updateMany({
+                where,
+                data: {
+                  summaryEn: `Opens on ${guidance.day} July`,
+                  checkedOn: guidance.checkedOn,
+                },
+              })
+            : kind === "ticketCategories"
+              ? storeTicketPrice(f.edition.id, 19300 + guidance.day * 100, guidance.checkedOn)
+              : db.editionSaleStart.updateMany({
+                  where,
+                  data: {
+                    opensOn: new Date("2027-03-" + (18 + guidance.day)),
+                    checkedOn: guidance.checkedOn,
+                  },
+                });
+  // The same facts need no new decision. Only their check date moves.
+  await store({ day: 6, checkedOn: new Date(checkedOn.getTime() - 3 * 86_400_000) });
+  const renewed = await f.observe();
+  assert.deepEqual(renewed.result, { status: "unchanged" });
+  assert.equal(renewed.event, null);
+  assert.deepEqual(
+    (await read()).map((fact) => fact?.checkedOn),
+    [observation.checkedOn],
+  );
+  const renewedEnd = renewed.capture.stagedAttempt?.endedAt;
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), renewedEnd);
+  assert.equal((await f.publications()).length, 1);
+  // Any difference from the approved facts waits for a decision and publishes nothing.
+  await store({ day: 5, checkedOn });
+  const approvedBefore = await read();
+  const next = await f.observe();
+  assert.deepEqual(next.result, { status: "reviewPending" });
+  assert(next.event?.profile === "candidate" && next.event.decision === decision);
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), renewedEnd);
+  assert.deepEqual(await read(), approvedBefore);
+  const replay = {
+    ...input,
+    event: programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, next.event)).event,
+    ),
+  };
+  const same = await reviewProgramFactsEvent(db, replay);
+  assert(same.status === "ready", JSON.stringify(same));
+  const confirm = { ...replay, decisionSha256: same.intent.decisionSha256 };
   for (const [guidance, reason] of [
-    [{ day: 5, checkedOn }, "intentMismatch"],
+    [{ day: 4, checkedOn }, "intentMismatch"],
     [
-      { day: 6, checkedOn: new Date(checkedOn.getTime() + 2 * 86_400_000) },
+      { day: 5, checkedOn: new Date(checkedOn.getTime() + 2 * 86_400_000) },
       "candidateDecisionUnproven",
     ],
   ] as const) {
     await store(guidance);
     assert.deepEqual(await reviewProgramFactsEvent(db, confirm), { status: "blocked", reason });
   }
-  await store({ day: 6, checkedOn });
-  const unchanged = await reviewProgramFactsEvent(db, confirm);
-  assert(unchanged.status === "approved");
-  assert.equal(unchanged.publicationId, null);
+  await store({ day: 5, checkedOn });
+  const corrected = await reviewProgramFactsEvent(db, confirm);
+  assert(corrected.status === "approved");
+  assert(corrected.publicationId);
   const nextEnd = next.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), nextEnd);
-  assert.deepEqual(await reviewProgramFactsEvent(db, confirm), unchanged);
+  assert.deepEqual(await reviewProgramFactsEvent(db, confirm), corrected);
   assert.equal(
     (
       await inspectStagedRecipeReview(db, {
@@ -1599,7 +1730,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
   const fixed = await f.observe({ movedDateLocator: true });
-  assert.deepEqual(fixed.result, { status: "reviewPending" });
+  assert.deepEqual(fixed.result, { status: "unchanged" });
   const contradictory = await f.observe({ contradictoryEdition: true });
   assert.deepEqual(contradictory.result, { status: "failed", reason: "parser_error" });
   assert.equal(contradictory.capture.stagedAttempt, null);
@@ -1620,13 +1751,15 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const restored = await f.observe();
   assert.equal(restored.lease.pin.revision, 1);
   assert.equal(restored.lease.pin.generation, 3);
-  assert.equal(restored.event?.profile, "candidate");
+  assert.deepEqual(restored.result, { status: "unchanged" });
   assert.deepEqual(await reviewProgramFactsEvent(db, { ...input, decisionSha256 }), approved);
   const publications = await f.publications();
-  assert.equal(publications.length, 1);
-  assert.deepEqual(publications[0].fields, [kind]);
-  assert.equal(publications[0].playlistRefresh, null);
-  assert.deepEqual(publications[0].notificationOutbox, []);
+  assert.equal(publications.length, 2);
+  for (const publication of publications) {
+    assert.deepEqual(publication.fields, [kind]);
+    assert.equal(publication.playlistRefresh, null);
+    assert.deepEqual(publication.notificationOutbox, []);
+  }
   assert.deepEqual(await f.lineup(), before);
 }
 

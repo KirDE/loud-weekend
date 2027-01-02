@@ -18,6 +18,7 @@ import { parseSeasonYear, publicSeasonEditions } from "@/lib/catalog/seasons";
 import { requestLanguage } from "@/lib/request-language";
 import { canonicalPath, festivalDescription, festivalMusicEvent } from "@/lib/seo";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
+import { readSaleStart } from "@/lib/catalog/sale-start";
 import { lineupDayProfileSlugs, lineupProfiles } from "@/lib/festival-lineup";
 
 type Params = Promise<{ slug: string; year: string }>;
@@ -50,17 +51,25 @@ export default async function FestivalEditionPage({ params }: { params: Params }
   );
   if (!item || !publicSeasonEditions([item]).length) notFound();
   const publishable = item.recordState === "current" && !editionOnHiatus(item);
-  const [history, fieldChanges, arrivalFacts, campingFacts, overview, playlistRefreshFailures] =
-    await Promise.all([
-      item.editionYear === undefined
-        ? []
-        : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
-      readFieldChanges(db, item.slug, item.editionYear),
-      readArrivalFacts(db, item),
-      publishable ? readCampingFacts(db, item) : [],
-      publishable ? readFestivalOverview(db, item) : undefined,
-      publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
-    ]);
+  const [
+    history,
+    fieldChanges,
+    arrivalFacts,
+    campingFacts,
+    overview,
+    saleStart,
+    playlistRefreshFailures,
+  ] = await Promise.all([
+    item.editionYear === undefined
+      ? []
+      : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
+    readFieldChanges(db, item.slug, item.editionYear),
+    readArrivalFacts(db, item),
+    publishable ? readCampingFacts(db, item) : [],
+    publishable ? readFestivalOverview(db, item) : undefined,
+    publishable ? readSaleStart(db, item) : undefined,
+    publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
+  ]);
   const event = festivalMusicEvent(
     item,
     await requestLanguage(),
@@ -87,6 +96,7 @@ export default async function FestivalEditionPage({ params }: { params: Params }
           Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => acts.has(slug)),
         )}
         overview={overview}
+        saleStart={saleStart}
         playlist={editionPlaylists[editionKey(item.slug, item.editionYear)]}
         playlistRefreshFailures={playlistRefreshFailures}
         lineupDayArtistSlugs={lineupDayProfileSlugs(item.lineupDays, artists)}

@@ -5,6 +5,8 @@ import { arrivalObservation } from "../../catalog/arrival-import.ts";
 import { campingObservation } from "../../catalog/camping-import.ts";
 import { overviewObservation } from "../../catalog/overview-import.ts";
 import { reviewedEditionShape } from "../../catalog/reviewed-edition.ts";
+import { saleStartObservation } from "../../catalog/sale-start-import.ts";
+import { ticketCategoriesObservation } from "../../catalog/ticket-categories-import.ts";
 import { venueObservation } from "../../catalog/venue-import.ts";
 import { editionFactsCandidate, type EditionFactKind } from "../edition-facts.ts";
 import { programPage } from "../recipes/capture.ts";
@@ -25,6 +27,8 @@ const factSchemas = {
   arrival: arrivalObservation.shape.facts,
   venue: venueObservation.shape.facts,
   overview: overviewObservation.shape.facts,
+  saleStart: saleStartObservation.shape.facts,
+  ticketCategories: ticketCategoriesObservation.shape.facts,
 };
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
 
@@ -63,9 +67,10 @@ export function verifyEditionFactsEvidence(
   )
     return blocked;
   const { facts } = parser.data;
-  const names = facts.map((fact) =>
-    "kind" in fact ? fact.kind : "field" in fact ? fact.field : kind,
-  );
+  const names = facts.map((fact) => {
+    if ("key" in fact) return `${fact.kind} ${fact.key}`;
+    return "kind" in fact ? fact.kind : "field" in fact ? fact.field : kind;
+  });
   if (
     new Set(names).size !== facts.length ||
     facts.some(
@@ -73,6 +78,13 @@ export function verifyEditionFactsEvidence(
         "earliestDate" in fact &&
         (!fact.earliestDate.startsWith(editionYear + "-") ||
           (baseline.endDate && fact.earliestDate > baseline.endDate)),
+    ) ||
+    // A sale of this edition cannot open after it.
+    facts.some(
+      (fact) =>
+        "opensOn" in fact &&
+        (fact.opensOn > editionYear + "-12-31" ||
+          (baseline.endDate && fact.opensOn > baseline.endDate)),
     )
   )
     return blocked;
