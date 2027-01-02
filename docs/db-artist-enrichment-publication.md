@@ -125,8 +125,9 @@ and this item must state exactly this MusicBrainz ID. An artist that loses this 
   biography of the editors, else the English text with a note.
 
 Everybody can edit these sources. Therefore nothing younger than 24 hours is copied: a changed Wikidata item or
-file waits, and an article gives its newest revision that stood for a day and was not reverted. A failed request
-changes nothing.
+file waits, and an article gives its newest revision that stood for a day and was not reverted. The German
+Wikipedia shows an edit of a new or unregistered author only after a review, so only the reviewed revisions of a
+German article count. A failed request changes nothing.
 
 Each change has the audit entry `ARTIST_MEDIA_PUBLICATION`. After a complaint, take the picture and the texts of an
 artist off the site with the command below. The job then leaves this artist alone until somebody runs it with
