@@ -54,6 +54,8 @@ function controls(page) {
     synchronized,
     pull: button("Use account data on this device"),
     merge: button("Merge this device into my account"),
+    send: button("Sync now"),
+    notStored: panel.getByText("Changes could not be saved.", { exact: false }),
     keepDevice: button("Keep this device"),
     useOther: button("Use other device"),
     importPlaylists: button("Import playlists"),
@@ -62,6 +64,31 @@ function controls(page) {
       await button("Sync now").click();
       await expect(question.or(synchronized)).toBeVisible();
     },
+  };
+}
+/** Lets the plan writes of the page wait, as another tab does while it writes the plan. */
+async function holdStorage(page) {
+  await page.evaluate(
+    (name) =>
+      new Promise((held) => {
+        void navigator.locks.request(name, () => {
+          held();
+          return new Promise((release) => (window.releaseStorage = release));
+        });
+      }),
+    key,
+  );
+  return {
+    /** Resolves when this number of writes waits and the page has shown their result. */
+    async waiting(count) {
+      const writes = async (name) => {
+        const { pending } = await navigator.locks.query();
+        for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+        return pending.filter((lock) => lock.name === name).length;
+      };
+      await expect.poll(() => page.evaluate(writes, key)).toBe(count);
+    },
+    release: () => page.evaluate(() => window.releaseStorage()),
   };
 }
 const saved = (page) => page.evaluate((name) => JSON.parse(localStorage.getItem(name)), key);
@@ -357,4 +384,105 @@ test("a merge asks which filters to keep when the device and the account have th
   await expect(panel.question.or(panel.synchronized)).toBeVisible();
   expect(await query()).toBe("edited");
   await expect(panel.synchronized).toBeVisible();
+});
+
+test("the panel reports success and unlocks only after the browser has stored the plan", async ({
+  page,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  await account.write("plans", { attendance: { [fest]: "going" } });
+  await account.openPlanner(page);
+  const panel = controls(page);
+  await page.route("**/api/spotify/sync*", async (route) => {
+    await account.write("collections", (await account.read("collections")).payload);
+    await route.fulfill({ json: { document: await account.read("collections") } });
+  });
+  const expectWait = async (button, writes, success) => {
+    await expect(button).toBeEnabled();
+    const storage = await holdStorage(page);
+    await button.click();
+    await storage.waiting(writes);
+    await expect(success).toHaveCount(0);
+    await expect(panel.send).toBeDisabled();
+    await storage.release();
+    await expect(success).toBeVisible();
+    await expect(panel.send).toBeEnabled();
+  };
+  await expectWait(panel.pull, 1, panel.synchronized);
+  expect((await saved(page)).attendance).toEqual({ [fest]: "going" });
+  await expectWait(panel.merge, 4, panel.synchronized);
+  await expectWait(panel.send, 4, panel.synchronized);
+  await expectWait(panel.importPlaylists, 1, panel.synchronized);
+
+  await account.write("plans", { attendance: { [alpine]: "maybe" } });
+  await page.reload();
+  await panel.sync();
+  await expectWait(panel.useOther, 1, panel.resolved);
+  expect((await saved(page)).attendance).toEqual({ [alpine]: "maybe" });
+});
+
+test("the panel says when the browser could not store the account data", async ({
+  page,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  await account.write("plans", { attendance: { [fest]: "going" } });
+  await account.openPlanner(page);
+  const panel = controls(page);
+  await page.evaluate((name) => {
+    const setItem = Storage.prototype.setItem;
+    window.rejectPlanWrites = true;
+    Storage.prototype.setItem = function (item, value) {
+      if (window.rejectPlanWrites && item === name)
+        throw new DOMException("Test quota", "QuotaExceededError");
+      return setItem.call(this, item, value);
+    };
+  }, key);
+  const attendance = page.locator(".planList select");
+  for (const button of [panel.pull, panel.merge, panel.send]) {
+    await button.click();
+    await expect(panel.notStored).toBeVisible();
+    await expect(panel.synchronized).toHaveCount(0);
+    await expect(button).toBeEnabled();
+    await expect(attendance).toHaveValue("going");
+    expect((await saved(page))?.attendance).toBeUndefined();
+  }
+
+  // The warning follows the language. A text kept from before the change would never disappear.
+  const language = page.locator(".languagePicker select");
+  await language.selectOption("de");
+  await expect(
+    page.locator(".accountSync").getByText("Änderungen konnten nicht gespeichert werden."),
+  ).toBeVisible();
+  await language.selectOption("en");
+  await expect(panel.notStored).toBeVisible();
+
+  await page.evaluate(() => (window.rejectPlanWrites = false));
+  await attendance.selectOption("maybe");
+  await expect.poll(async () => (await saved(page))?.attendance).toEqual({ [fest]: "maybe" });
+  await expect(panel.notStored).toHaveCount(0);
+  await panel.sync();
+  await expect(panel.synchronized).toBeVisible();
+});
+
+test("an action that waits for the storage reports nothing to the next session", async ({
+  page,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  await account.write("plans", { attendance: { [fest]: "going" } });
+  await account.openPlanner(page);
+  const panel = controls(page);
+  await expect(panel.pull).toBeEnabled();
+  const storage = await holdStorage(page);
+  await panel.pull.click();
+  await storage.waiting(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("loud-weekend-authenticated")));
+  await expect(panel.pull).toBeEnabled();
+  await storage.release();
+  await expect(page.locator(".planList select")).toHaveValue("going");
+  await storage.waiting(0);
+  await expect(panel.synchronized).toHaveCount(0);
+  await expect(panel.pull).toBeEnabled();
 });
