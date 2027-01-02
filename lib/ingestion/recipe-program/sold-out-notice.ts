@@ -352,8 +352,11 @@ function selectorWeight(selector: string) {
   );
 }
 
-/** The parts that a property hides, by the precedence of a browser: !important, style attribute, selector, order. */
-function partsHiddenBy(
+/**
+ * Whether a property hides a part, for each part that declares it. The order is that of a browser: !important,
+ * style attribute, selector, order. For display, only the parts that some declaration hides are of interest.
+ */
+function resolvedBy(
   html: ReturnType<typeof loadPage>,
   rules: ReturnType<typeof styleRules>,
   property: "display" | "visibility",
@@ -379,30 +382,48 @@ function partsHiddenBy(
       return [];
     }
   };
+  const styled = html(`[style*=${property} i]`).toArray();
   const hiding = declarations.filter(({ hides }) => hides);
-  const candidates = [...new Set(hiding.flatMap(({ selector }) => matches(selector)))];
+  const parts = new Set([...styled, ...hiding.flatMap(({ selector }) => matches(selector))]);
   const winners = new Map<AnyNode, { hides: boolean; weight: number }>();
   const apply = (part: AnyNode, declaration: { hides: boolean; weight: number }) => {
     if (declaration.weight >= (winners.get(part)?.weight ?? 0)) winners.set(part, declaration);
   };
-  if (candidates.length)
+  if (parts.size)
     for (const declaration of declarations)
-      for (const part of matches(declaration.selector, candidates)) apply(part, declaration);
-  for (const part of candidates)
-    for (const { hides, weight } of declared(html(part).attr("style") ?? ""))
+      for (const part of matches(
+        declaration.selector,
+        property === "display" ? [...parts] : undefined,
+      ))
+        apply(part, declaration);
+  for (const part of styled)
+    for (const { hides, weight } of declared(html(part).attr("style")!))
       apply(part, { hides, weight: weight + 1e8 });
-  return candidates.filter((part) => winners.get(part)?.hides);
+  return winners;
 }
 
-/** Take away what the stylesheets inside the page hide. */
-function removeHiddenByStyle(html: ReturnType<typeof loadPage>) {
+/** Take away what the styles inside the page hide. What they show stays, also if another style would hide it. */
+function applyStyles(html: ReturnType<typeof loadPage>) {
   const css = html("style:not([media]),style[media=all],style[media=screen]")
     .toArray()
     .map((style) => html(style).text())
     .join("\n");
   const rules = styleRules(css);
-  for (const property of ["display", "visibility"] as const)
-    html(partsHiddenBy(html, rules, property)).remove();
+  for (const [part, { hides }] of resolvedBy(html, rules, "display"))
+    if (hides) html(part).remove();
+  const visibility = resolvedBy(html, rules, "visibility");
+  // A part inside can be visible again, so only the text in between goes.
+  const hideText = (part: AnyNode) => {
+    if (!("children" in part)) return;
+    for (const child of html(part).contents().toArray())
+      if (child.type === "text") html(child).remove();
+      else if (!visibility.has(child)) hideText(child);
+  };
+  for (const [part, { hides }] of visibility) if (hides) hideText(part);
+  for (const part of html("[style]").toArray()) {
+    const style = html(part).attr("style")!;
+    html(part).attr("style", style.replace(/(?<=^|;)\s*(?:display|visibility)\s*:[^;]*/giu, ""));
+  }
 }
 
 /** The visible text of each block, read once and in the order of the page. */
@@ -630,7 +651,7 @@ function soldOutSentence(
   { festivalSlug, editionYear }: { festivalSlug: string; editionYear: number },
 ) {
   const html = loadPage(document.body);
-  removeHiddenByStyle(html);
+  applyStyles(html);
   const name = festivalName(festivalSlug);
   const year = new RegExp(`\\b${editionYear}\\b`, "g");
   const read = (text: string) => plain(text).replace(year, YEAR).replace(name, NAME);
@@ -651,7 +672,7 @@ function soldOutSentence(
             !rule.condition.test(whole) &&
             statements(sentence, read).some((statement) => rule.notice.test(statement)) &&
             // An exception can stand on the next line.
-            !rule.part.test(words) &&
+            !rule.part.test(plain(sentence + goesOn)) &&
             !leavesPass(wrapped.slice(start, start + 1000), rule),
         );
         if (!found || underOtherTitle(wrapped.slice(0, start), read)) continue;

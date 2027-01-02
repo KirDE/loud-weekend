@@ -134,6 +134,10 @@ test("years and headings beside the notice do not hide it", () => {
     "<style>@media print{@media all{p{display:none}}}</style><p>All tickets are sold out.</p>",
     "<style>@media screen and (max-width:9px){p{display:none}}</style><p>All tickets are sold out.</p>",
     "<p>Thanks for a great festival<br>All tickets are sold out.</p>",
+    "<style>.box{visibility:hidden}.new{visibility:visible}</style>" +
+      "<div class=box>Old text <p class=new>All tickets are sold out.</p></div>",
+    "<div style='visibility:hidden'><p style='visibility:visible'>All tickets are sold out.</p></div>",
+    "<style>.new{display:block!important}</style><p class=new style='display:none'>All tickets are sold out.</p>",
     "<style media=print>p{display:none}</style><p>All tickets are sold out.</p>",
   ])
     assert.equal(notice(markup), "All tickets are sold out.", markup);
@@ -171,6 +175,11 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<p>Another Fest 2027 is sold out.</p>",
     "<p>Another Fest 2027<br>All tickets are sold out.</p>",
     "<p>All tickets are sold out, for Friday only.</p>",
+    "<p>All tickets are sold out,<br>for Friday only.</p>",
+    "<p>All tickets are sold out,<br>at our reseller only.</p>",
+    "<style>.box{visibility:hidden}</style><div class=box><p>All tickets are sold out.</p></div>",
+    "<div style='visibility:hidden'><div><p>All tickets are sold out.</p></div></div>",
+    "<p style='color:red;display:none'>All tickets are sold out.</p>",
     "<p>All tickets are sold out, at our reseller only.</p>",
     "<p>All tickets are sold out, only for Friday.</p>",
     "<p>Alle Tickets sind ausverkauft, nur bei unserem Partner.</p>",
