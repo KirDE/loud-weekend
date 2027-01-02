@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -54,7 +55,7 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     const claim = await leasePlaylistJob(db, j.id);
     const checkpoint = { followers: { Alpha: 1 }, report: [], uris: [], songKeys: [] };
     await assert.rejects(
-      discoverPlaylistChunk(db, "spotify", claim, { season: 2027 }, async () => ({
+      discoverPlaylistChunk(databaseOf(db), "spotify", claim, { season: 2027 }, async () => ({
         discoveryCheckpoint: checkpoint,
       })),
       { code: "SPOTIFY_DISCOVERY_CHECKPOINT" },
@@ -65,13 +66,13 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     );
     const reordered = { season: 2027, profiles: { Beta: { b: 2, a: 1 }, Alpha: { a: 3 } } };
     await assert.rejects(
-      discoverPlaylistChunk(db, "spotify", claim, reordered, async () => ({
+      discoverPlaylistChunk(databaseOf(db), "spotify", claim, reordered, async () => ({
         discoveryCheckpoint: checkpoint,
       })),
       { code: "SPOTIFY_DISCOVERY_CHECKPOINT" },
     );
     await discoverPlaylistChunk(
-      db,
+      databaseOf(db),
       "spotify",
       claim,
       { profiles: { Alpha: { a: 3 }, Beta: { a: 1, b: 2 } }, season: 2027 },
@@ -81,14 +82,14 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
       },
     );
     await assert.rejects(
-      discoverPlaylistChunk(db, "spotify", claim, { season: 2027 }, async () => ({
+      discoverPlaylistChunk(databaseOf(db), "spotify", claim, { season: 2027 }, async () => ({
         discoveryCheckpoint: { report: "界".repeat(1500000) },
       })),
       /Invalid discovery checkpoint/,
     );
     await assert.rejects(
       discoverPlaylistChunk(
-        db,
+        databaseOf(db),
         "spotify",
         claim,
         { text: "a".repeat(6 * 1024 * 1024) },
@@ -100,7 +101,7 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     );
     assert.ok(await db.operationalState.findUnique({ where: { key } }));
     await assert.rejects(
-      discoverPlaylistChunk(db, "spotify", claim, { season: 2027 }, async () => ({
+      discoverPlaylistChunk(databaseOf(db), "spotify", claim, { season: 2027 }, async () => ({
         track_count: 0,
         track_uris: [],
       })),
@@ -109,25 +110,37 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     // The next attempt must search again, not resume the same empty result.
     assert.equal(await db.operationalState.findUnique({ where: { key } }), null);
     await assert.rejects(
-      discoverPlaylistChunk(db, "spotify", claim, { season: 2027 }, async () => ({
+      discoverPlaylistChunk(databaseOf(db), "spotify", claim, { season: 2027 }, async () => ({
         discoveryCheckpoint: checkpoint,
       })),
       { code: "SPOTIFY_DISCOVERY_CHECKPOINT" },
     );
     const complete = { track_uris: ["synthetic"], report: [] };
     assert.deepEqual(
-      await discoverPlaylistChunk(db, "spotify", claim, { season: 2027 }, async (input) => {
-        assert.deepEqual((input as any).discoveryCheckpoint, checkpoint);
-        return complete;
-      }),
+      await discoverPlaylistChunk(
+        databaseOf(db),
+        "spotify",
+        claim,
+        { season: 2027 },
+        async (input) => {
+          assert.deepEqual((input as any).discoveryCheckpoint, checkpoint);
+          return complete;
+        },
+      ),
       complete,
     );
-    await discoverPlaylistChunk(db, "spotify", claim, { season: 2028 }, async (input) => {
-      assert.equal((input as any).discoveryCheckpoint, undefined);
-      return complete;
-    });
+    await discoverPlaylistChunk(
+      databaseOf(db),
+      "spotify",
+      claim,
+      { season: 2028 },
+      async (input) => {
+        assert.equal((input as any).discoveryCheckpoint, undefined);
+        return complete;
+      },
+    );
     await assert.rejects(
-      clearPlaylistDiscovery(db, "spotify", claim),
+      clearPlaylistDiscovery(databaseOf(db), "spotify", claim),
       /Durable playlist plan required/,
     );
     await db.catalogPlaylistRefresh.update({
@@ -139,7 +152,7 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     const songs = { "Alpha - One": "00000000001", "Alpha - Two": null };
     const youtube = (artist: string, received: unknown, reply: () => unknown) =>
       discoverPlaylistChunk(
-        db,
+        databaseOf(db),
         "youtube_music",
         claim,
         { sourceReport: { report: [{ artist }] } },
@@ -160,22 +173,22 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     // Without any song the next run searches everything again.
     assert.equal(await db.operationalState.findUnique({ where: { key: youtubeKey } }), null);
     await assert.rejects(youtube("Beta", undefined, save), saved);
-    await clearPlaylistDiscovery(db, "spotify", claim);
+    await clearPlaylistDiscovery(databaseOf(db), "spotify", claim);
     assert.equal(await db.operationalState.findUnique({ where: { key } }), null);
     assert.ok(await db.operationalState.findUnique({ where: { key: youtubeKey } }));
     await assert.rejects(
-      clearPlaylistDiscovery(db, "youtube_music", claim),
+      clearPlaylistDiscovery(databaseOf(db), "youtube_music", claim),
       /Durable playlist plan required/,
     );
     await db.catalogPlaylistRefresh.update({ where: { id: j.id }, data: { youtubePlan: {} } });
-    await clearPlaylistDiscovery(db, "youtube_music", claim);
+    await clearPlaylistDiscovery(databaseOf(db), "youtube_music", claim);
     assert.equal(await db.operationalState.findUnique({ where: { key: youtubeKey } }), null);
     await db.catalogPlaylistRefresh.update({
       where: { id: j.id },
       data: { leaseExpiresAt: new Date("1900-01-01") },
     });
     await assert.rejects(
-      discoverPlaylistChunk(db, "spotify", claim, { season: 2027 }, async () => {
+      discoverPlaylistChunk(databaseOf(db), "spotify", claim, { season: 2027 }, async () => {
         throw Error("must not run");
       }),
     );
@@ -195,16 +208,16 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
         { key: unrelated, payload: checkpoint, updatedAt: stale },
       ],
     });
-    await prunePlaylistDiscovery(db, "spotify");
+    await prunePlaylistDiscovery(databaseOf(db), "spotify");
     assert.ok(await db.operationalState.findUnique({ where: { key } })); // RUNNING, even expired: recovery owns it
     await db.catalogPlaylistRefresh.update({
       where: { id: j.id },
       data: { status: "PENDING", leaseOwner: null, leaseExpiresAt: null },
     });
-    await prunePlaylistDiscovery(db, "spotify");
+    await prunePlaylistDiscovery(databaseOf(db), "spotify");
     assert.equal(await db.operationalState.findUnique({ where: { key } }), null);
     assert.ok(await db.operationalState.findUnique({ where: { key: youtubeKey } }));
-    await prunePlaylistDiscovery(db, "youtube_music");
+    await prunePlaylistDiscovery(databaseOf(db), "youtube_music");
     assert.equal(await db.operationalState.findUnique({ where: { key: youtubeKey } }), null);
     assert.ok(await db.operationalState.findUnique({ where: { key: freshKey } }));
     assert.ok(await db.operationalState.findUnique({ where: { key: unrelated } }));

@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -114,7 +115,11 @@ async function youtubeFestival(t: TestContext, change: Partial<YoutubePlan> = {}
         },
       },
     );
-    await publishYoutubeCheckpoint(db, lease, JSON.parse(stdout) as YoutubePlaylistResult);
+    await publishYoutubeCheckpoint(
+      databaseOf(db),
+      lease,
+      JSON.parse(stdout) as YoutubePlaylistResult,
+    );
   };
   let jobs = 0;
   /** A newer publication of the same edition with its own job, which runs at once. */
@@ -145,7 +150,7 @@ TIME ZONE 'UTC') + interval '1 day' WHERE "festivalSlug" = ${slug} AND status = 
         },
       },
     });
-    const { status } = await runProviderWorker(db, "youtube_music", async (lease) => {
+    const { status } = await runProviderWorker(databaseOf(db), "youtube_music", async (lease) => {
       assert.equal(lease.id, id);
       await work(lease);
     });
@@ -174,8 +179,8 @@ TIME ZONE 'UTC') + interval '1 day' WHERE "festivalSlug" = ${slug} AND status = 
   /** An earlier run, in which the provider carried out every request up to `last`. Its answer never arrived. */
   const earlierRun = async (lease: PlaylistLease, last: "create" | "insert" | "confirm") => {
     const change = (action: "reserve" | "bind" | "insert" | "confirm", payload: unknown) =>
-      youtubeProviderState(db, lease, "", action, payload);
-    const { marker } = await youtubeProviderState(db, lease, "", "read");
+      youtubeProviderState(databaseOf(db), lease, "", action, payload);
+    const { marker } = await youtubeProviderState(databaseOf(db), lease, "", "read");
     const snippet = { title: plan.title, description: `${plan.description}\n[${marker}]` };
     await change("reserve", snippet);
     const items = [];
@@ -202,7 +207,7 @@ for (const unknown of ["create", "insert"] as const)
   test(`the next job finishes a playlist after an unknown ${unknown} without duplicates`, async (t) => {
     const { plan, earlierRun, publish, runJob, binding, remote } = await youtubeFestival(t);
     const lost = await runJob(async (lease) => {
-      await stageYoutubePlan(db, lease, plan);
+      await stageYoutubePlan(databaseOf(db), lease, plan);
       await earlierRun(lease, unknown);
       throw new Error("The answer was lost");
     });
@@ -216,7 +221,7 @@ for (const unknown of ["create", "insert"] as const)
     assert.equal(await binding(), null);
 
     const next = await runJob(async (lease) => {
-      await stageYoutubePlan(db, lease, plan);
+      await stageYoutubePlan(databaseOf(db), lease, plan);
       await publish(lease);
     });
     assert.equal(next.status, "SUCCEEDED");
@@ -230,7 +235,7 @@ for (const unknown of ["create", "insert"] as const)
 test("a publication leaves out a video that is gone and records its coverage", async (t) => {
   const { editionId, plan, publish, runJob, binding, remote } = await youtubeFestival(t, gaps);
   const { status } = await runJob(async (lease) => {
-    await stageYoutubePlan(db, lease, plan);
+    await stageYoutubePlan(databaseOf(db), lease, plan);
     await publish(lease);
   });
   assert.equal(status, "SUCCEEDED");
@@ -255,16 +260,16 @@ test("a publication leaves out a video that is gone and records its coverage", a
 test("a repeated run after the publication keeps the staged plan and the playlist", async (t) => {
   const { plan, earlierRun, publish, runJob, remote } = await youtubeFestival(t);
   const { status, job } = await runJob(async (lease) => {
-    await stageYoutubePlan(db, lease, plan);
+    await stageYoutubePlan(databaseOf(db), lease, plan);
     const other = { ...plan, videoIds: ["00000000003"], matches: undefined };
-    assert.deepEqual(await stageYoutubePlan(db, lease, other), plan);
+    assert.deepEqual(await stageYoutubePlan(databaseOf(db), lease, other), plan);
     await earlierRun(lease, "confirm");
     const result = { url: youtubeUrl, expectedUrl: "", artists: 1, tracks: 1 };
     const progress = { verifiedTracks: 1, totalTracks: 1, quotaUsed: 1, complete: true };
-    await saveYoutubeProgress(db, lease, "", progress);
-    await publishYoutubeCheckpoint(db, lease, result);
+    await saveYoutubeProgress(databaseOf(db), lease, "", progress);
+    await publishYoutubeCheckpoint(databaseOf(db), lease, result);
     // The plan names no playlist. The repeated run must use the one that the first run created.
-    const { playlistId } = await youtubeProviderState(db, lease, "", "read");
+    const { playlistId } = await youtubeProviderState(databaseOf(db), lease, "", "read");
     assert.equal(playlistId, "PLsynthetic001");
     await publish(lease);
   });
@@ -280,11 +285,11 @@ test("a job without its lease cannot change the provider state", async (t) => {
   });
   await assert.rejects(
     runJob(async (lease) => {
-      await stageYoutubePlan(db, lease, { ...plan, expectedUrl: youtubeUrl });
+      await stageYoutubePlan(databaseOf(db), lease, { ...plan, expectedUrl: youtubeUrl });
       await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${lease.id}`;
       await assert.rejects(
-        youtubeProviderState(db, lease, youtubeUrl, "insert", {
+        youtubeProviderState(databaseOf(db), lease, youtubeUrl, "insert", {
           playlistId: "PLsynthetic001",
           expectedIds: ["00000000001"],
           beforeIds: [],
@@ -293,7 +298,7 @@ AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${lease.id}`;
         PlaylistLeaseLostError,
       );
       await assert.rejects(
-        saveYoutubeProgress(db, lease, youtubeUrl, {
+        saveYoutubeProgress(databaseOf(db), lease, youtubeUrl, {
           verifiedTracks: 2,
           totalTracks: 2,
           quotaUsed: 1,

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { Database, DatabaseReader } from "../database.ts";
 import { playlistFailure } from "./playlist-failure.ts";
 import type { PlaylistProvider } from "./playlist-provider-scope.ts";
 import {
@@ -30,7 +31,7 @@ const scratchPrefix = (provider: PlaylistProvider) => `playlist-discovery:${prov
 
 /** Staging a YouTube plan checks for newer publications itself. */
 async function assertPlanCurrent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   provider: PlaylistProvider,
   claim: PlaylistLease,
 ) {
@@ -38,54 +39,58 @@ async function assertPlanCurrent(
 }
 
 export async function clearPlaylistDiscovery(
-  db: PrismaClient,
+  database: Database,
   provider: PlaylistProvider,
   claim: PlaylistLease,
 ) {
-  await withPlaylistRefreshLease(db, claim, async (tx) => {
+  await withPlaylistRefreshLease(database, claim, async (tx) => {
     await assertPlanCurrent(tx, provider, claim);
-    const job = await tx.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: claim.id } });
+    const { CatalogPlaylistRefresh, OperationalState } = tx.orm.public;
+    const job = await CatalogPlaylistRefresh.where({ id: claim.id })
+      .select("desiredPlan", "youtubePlan")
+      .firstOrThrow();
     if (!(provider === "spotify" ? job.desiredPlan : job.youtubePlan))
       throw Error("Durable playlist plan required before scratch cleanup");
-    await tx.operationalState.deleteMany({ where: { key: scratchPrefix(provider) + claim.id } });
+    await OperationalState.where({ key: scratchPrefix(provider) + claim.id }).deleteAll();
   });
 }
 
 /** Scratch is disposable; bound retention even when a newer publication means the
  * old job is never claimed again. Run from the existing provider timers, also idle.
  * Never touch plans/intents or a live job; CAS protects refreshed scratch. */
-export async function prunePlaylistDiscovery(db: PrismaClient, provider: PlaylistProvider) {
+export async function prunePlaylistDiscovery(database: Database, provider: PlaylistProvider) {
   const prefix = scratchPrefix(provider);
   const cutoff = new Date(Date.now() - 7 * 86_400_000);
-  const rows = await db.$queryRaw<{ key: string }[]>`
+  const abandoned = database.raw.sql`
     SELECT scratch.key FROM "OperationalState" scratch
     LEFT JOIN "CatalogPlaylistRefresh" job ON scratch.key = ${prefix} || job.id
-    WHERE scratch.key LIKE ${prefix + "%"} AND scratch."updatedAt" < ${cutoff}
+    WHERE starts_with(scratch.key, ${prefix})
+      AND scratch."updatedAt" < ${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC'
       AND (job.id IS NULL OR (job.status <> 'RUNNING' AND job."leaseOwner" IS NULL))
     ORDER BY scratch."updatedAt", scratch.key LIMIT 64`;
-  for (const row of rows)
-    await db.$transaction(async (tx) => {
-      const id = row.key.slice(prefix.length);
-      const job = await tx.catalogPlaylistRefresh.findUnique({
-        where: { id },
-        select: { festivalSlug: true },
-      });
+  for (const { key } of await database.query(abandoned.returnsRow({ key: "pg/text@1" }).build()))
+    await database.transaction(async (tx) => {
+      const { CatalogPlaylistRefresh, OperationalState } = tx.orm.public;
+      const jobs = CatalogPlaylistRefresh.where({ id: key.slice(prefix.length) });
+      const job = await jobs.select("festivalSlug").first();
       if (job) {
-        const [{ locked }] = await tx.$queryRaw<
-          { locked: boolean }[]
-        >`SELECT pg_try_advisory_xact_lock(210,hashtext(${job.festivalSlug})) AS locked`;
+        const lock = tx.raw.sql`
+          SELECT pg_try_advisory_xact_lock(210, hashtext(${job.festivalSlug})) AS locked`;
+        const [{ locked }] = await tx.query(lock.returnsRow({ locked: "pg/bool@1" }).build());
         if (!locked) return;
-        const current = await tx.catalogPlaylistRefresh.findUnique({ where: { id } });
+        const current = await jobs.select("status", "leaseOwner").first();
         if (current?.status === "RUNNING" || current?.leaseOwner) return;
       }
-      await tx.operationalState.deleteMany({ where: { key: row.key, updatedAt: { lt: cutoff } } });
+      await OperationalState.where({ key })
+        .where((scratch) => scratch.updatedAt.lt(cutoff))
+        .deleteAll();
     });
 }
 
 /** Read-only discovery scratch, never a plan or write intent. Bound to exact inputs
  * and job; all durable changes use the existing edition/lease fence. */
 export async function discoverPlaylistChunk(
-  db: PrismaClient,
+  database: Database,
   provider: PlaylistProvider,
   claim: PlaylistLease,
   input: Record<string, unknown>,
@@ -95,15 +100,16 @@ export async function discoverPlaylistChunk(
   const fingerprint = createHash("sha256")
     .update(JSON.stringify(canonical(input)))
     .digest("hex");
-  const prior = await withPlaylistRefreshLease(db, claim, async (tx) => {
+  const prior = await withPlaylistRefreshLease(database, claim, async (tx) => {
     await assertPlanCurrent(tx, provider, claim);
-    return tx.operationalState.findUnique({ where: { key } });
+    return tx.orm.public.OperationalState.where({ key }).first();
   });
   // A stored plan is never replaced and an empty one can never be applied. The next run starts anew.
   const forget = () =>
-    withPlaylistRefreshLease(db, claim, (tx) => tx.operationalState.deleteMany({ where: { key } }));
-  const saved = prior?.payload as
-    { fingerprint?: string; checkpoint?: Prisma.JsonValue } | undefined;
+    withPlaylistRefreshLease(database, claim, async (tx) => {
+      await tx.orm.public.OperationalState.where({ key }).deleteAll();
+    });
+  const saved = prior?.payload as { fingerprint?: string; checkpoint?: JsonValue } | undefined;
   if (
     requestBytes(input, saved?.fingerprint === fingerprint ? saved.checkpoint : undefined) >
     8 * 1024 * 1024
@@ -116,7 +122,7 @@ export async function discoverPlaylistChunk(
     if (playlistFailure("youtube_discovery", error).endsWith("=youtube_discovery_empty"))
       await forget();
     throw error;
-  })) as Record<string, Prisma.JsonValue>;
+  })) as Record<string, JsonValue>;
   if (!result || typeof result !== "object") throw Error("Invalid discovery reply");
   if (!("discoveryCheckpoint" in result)) {
     if (result.track_count !== 0) return result;
@@ -131,16 +137,13 @@ export async function discoverPlaylistChunk(
     requestBytes(input, result.discoveryCheckpoint) > 8 * 1024 * 1024
   )
     throw Error("Invalid discovery checkpoint");
-  await withPlaylistRefreshLease(db, claim, async (tx) => {
+  await withPlaylistRefreshLease(database, claim, async (tx) => {
     await assertPlanCurrent(tx, provider, claim);
-    const payload = {
-      fingerprint,
-      checkpoint: result.discoveryCheckpoint,
-    } as Prisma.InputJsonValue;
-    await tx.operationalState.upsert({
-      where: { key },
+    const payload = { fingerprint, checkpoint: result.discoveryCheckpoint };
+    await tx.orm.public.OperationalState.upsert({
       create: { key, payload },
       update: { payload },
+      conflictOn: ["key"],
     });
   });
   throw Object.assign(new Error("Playlist discovery checkpoint saved"), {

@@ -36,7 +36,7 @@ export default async function AdminPage({
     lineupPageDiagnostics(db),
   ]);
   const { festivals, editions, artists } = catalog;
-  const playlistGaps = await readPlaylistGaps(db, catalog);
+  const playlistGaps = await readPlaylistGaps(database, catalog);
   const missingFacts = await missingFactDiagnostics(db);
   const missingActs = await missingActDiagnostics(db);
   const festivalSearch = await readLastFestivalSearch(database);

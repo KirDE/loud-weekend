@@ -104,13 +104,17 @@ async function pass(
 ) {
   const uploads: { url: string; image: string; before?: string[] }[] = [];
   let reads = 0;
-  const result = await applyDuePlaylistCover(db, provider, async ({ url, image, before }) => {
-    const answer = image ? reply : images;
-    if (image) uploads.push({ url, image, before });
-    else reads++;
-    if (answer instanceof Error) throw answer;
-    return Array.isArray(answer) ? { images: answer } : answer;
-  });
+  const result = await applyDuePlaylistCover(
+    databaseOf(db),
+    provider,
+    async ({ url, image, before }) => {
+      const answer = image ? reply : images;
+      if (image) uploads.push({ url, image, before });
+      else reads++;
+      if (answer instanceof Error) throw answer;
+      return Array.isArray(answer) ? { images: answer } : answer;
+    },
+  );
   return { result, uploads, reads };
 }
 const nothing = { result: null, uploads: [], reads: 0 };
@@ -236,7 +240,7 @@ test("a playlist that belongs to another edition by now keeps its artwork", asyn
   const { url } = await playlist({ logo: await logo("#336699"), provider: "youtube_music" });
   const requests: object[] = [];
   const run = () =>
-    applyDuePlaylistCover(db, "youtube_music", async (value) => {
+    applyDuePlaylistCover(databaseOf(db), "youtube_music", async (value) => {
       requests.push(value);
       return { reason: "youtube_playlist_edition_mismatch", unclear: false };
     });
@@ -250,7 +254,7 @@ test("a playlist that belongs to another edition by now keeps its artwork", asyn
 test("the upload is stored before it is sent", async () => {
   const { url } = await playlist({ logo: await logo("#336699") });
   let stored: State | undefined;
-  await applyDuePlaylistCover(db, "spotify", async ({ image }) => {
+  await applyDuePlaylistCover(databaseOf(db), "spotify", async ({ image }) => {
     if (!image) return { images: ["mosaic"] };
     stored = await readState();
     return {};
@@ -263,7 +267,7 @@ test("the upload is stored before it is sent", async () => {
 test("an edition that closes before the upload keeps its playlist as it is", async () => {
   const { slug, url } = await playlist({ logo: await logo("#336699") });
   const calls: boolean[] = [];
-  const result = await applyDuePlaylistCover(db, "spotify", async ({ image }) => {
+  const result = await applyDuePlaylistCover(databaseOf(db), "spotify", async ({ image }) => {
     calls.push(image !== undefined);
     await db.festivalEdition.updateMany({
       where: { festival: { slug } },
@@ -307,7 +311,7 @@ test("an exhausted YouTube quota also stops the playlist jobs", async () => {
   const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: pauseKeys[1] } });
   const reset = new Date((payload as { resetAt: string }).resetAt);
   assert.equal(reset.toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" }), "00:00:00");
-  const job = await runProviderWorker(db, "youtube_music", async () => {
+  const job = await runProviderWorker(databaseOf(db), "youtube_music", async () => {
     throw Error("No job may start");
   });
   assert.equal(job.status, "IDLE");

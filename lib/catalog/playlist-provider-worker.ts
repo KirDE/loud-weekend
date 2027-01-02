@@ -4,15 +4,16 @@
  */
 import { prunePlaylistDiscovery } from "./playlist-discovery.ts";
 import { randomUUID } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
-import { databaseOf } from "../database.ts";
-import { within } from "../transaction-bridge.ts";
+import type { Database, DatabaseReader, Row } from "../database.ts";
 import {
   assertPlaylistRefreshLease,
+  databaseTime,
   isSpotifyPlanSuperseded,
+  lockFestivalPlaylists,
   renewPlaylistRefreshLease,
   type PlaylistLease,
 } from "./playlist-queue.ts";
+import { readStates } from "./operational-state.ts";
 import {
   isPlaylistRefreshFailure,
   isSavedProgress,
@@ -20,9 +21,18 @@ import {
   youtubeHoldReasons,
   type PlaylistStage,
 } from "./playlist-failure.ts";
-import { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
+import {
+  playlistProviders,
+  requestedProviders,
+  type PlaylistProvider,
+} from "./playlist-provider-scope.ts";
 import { isProviderPaused, pauseProvider, pauseUntilQuotaReset } from "./provider-pause.ts";
 export { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
+/** The columns of a job that a provider changes while it holds the job. */
+type Schedule = Pick<
+  Row<"CatalogPlaylistRefresh">,
+  "status" | "retryAt" | "startedAt" | "completedAt" | "lastError"
+>;
 type ParentSchedule = {
   status: string;
   retryAt: string | null;
@@ -62,13 +72,7 @@ export function providerRetryDelay(attempt: number, error: unknown) {
     return 60_000;
   return Math.min(86_400_000, 60_000 * 2 ** Math.min(attempt - 1, 11));
 }
-function schedule(row: {
-  status: string;
-  retryAt: Date | null;
-  startedAt: Date | null;
-  completedAt: Date | null;
-  lastError: string | null;
-}): ParentSchedule {
+function schedule(row: Schedule): ParentSchedule {
   return {
     status: row.status,
     retryAt: row.retryAt?.toISOString() ?? null,
@@ -92,15 +96,16 @@ function restore(before: ParentSchedule) {
  * from the before-image of the provider that held it: an older job is never a candidate again,
  * but would hold back all newer ones. The caller owns the festival lock.
  */
-async function recoverExpiredLeases(tx: Prisma.TransactionClient, festivalSlug: string, now: Date) {
-  const expired = await tx.catalogPlaylistRefresh.findMany({
-    where: { festivalSlug, status: "RUNNING", leaseExpiresAt: { lte: now } },
-  });
+async function recoverExpiredLeases(tx: DatabaseReader, festivalSlug: string, now: Date) {
+  const { CatalogPlaylistRefresh, OperationalState } = tx.orm.public;
+  const expired = await CatalogPlaylistRefresh.where({ festivalSlug, status: "RUNNING" })
+    .where((job) => job.leaseExpiresAt.lte(now))
+    .select("id", "leaseOwner")
+    .all();
   for (const job of expired)
-    for (const provider of ["spotify", "youtube_music"] as const) {
-      const key = stateKey(provider, job.id);
-      const record = await tx.operationalState.findUnique({ where: { key } });
-      const state = record?.payload as unknown as ProviderState | undefined;
+    for (const provider of playlistProviders) {
+      const record = OperationalState.where({ key: stateKey(provider, job.id) });
+      const state = (await record.first())?.payload as ProviderState | undefined;
       if (state?.status !== "RUNNING" || !state.parent || state.leaseOwner !== job.leaseOwner)
         continue;
       const failed: ProviderState = {
@@ -109,52 +114,53 @@ async function recoverExpiredLeases(tx: Prisma.TransactionClient, festivalSlug: 
         retryAt: now.toISOString(),
         diagnostic: "provider_lease_expired",
       };
-      await tx.operationalState.update({
-        where: { key },
-        data: { payload: failed as unknown as Prisma.InputJsonValue },
-      });
-      await tx.catalogPlaylistRefresh.update({
-        where: { id: job.id },
-        data: restore(state.parent),
-      });
+      await record.updateAll({ payload: failed });
+      await CatalogPlaylistRefresh.where({ id: job.id }).updateAll(restore(state.parent));
     }
 }
-async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
+async function claimProvider(database: Database, provider: PlaylistProvider) {
   // Select newest requested-provider publication BEFORE checking eligibility. Old generations must
   // never overwrite a newer one just because its other provider is blocked.
   // Do not limit this list (at most one row per current edition): most reasons to skip a job are
   // checked under the festival lock below, so a limit would let such jobs hide a newer one.
-  if (await isProviderPaused(databaseOf(db), provider)) return null;
-  const candidates = await db.$queryRaw<{ id: string; festivalSlug: string }[]>`
-  SELECT latest.id, latest."festivalSlug" FROM (
-   SELECT DISTINCT ON (j."festivalSlug",p."editionYear") j.id,j."festivalSlug",j.status,j."requestedAt"
-   FROM "CatalogPlaylistRefresh" j JOIN "CatalogPublication" p ON p.id=j."publicationId"
-   JOIN "Festival" f ON f.slug=j."festivalSlug"
-   JOIN "FestivalEdition" e ON e."festivalId"=f.id AND e.year=p."editionYear" AND e."recordState"='CURRENT'
-   WHERE p."lineupChanged"=true AND (
-    p.evidence IS NULL OR NOT (p.evidence ? 'providers')
-    OR (jsonb_typeof(p.evidence->'providers')='array' AND (p.evidence->'providers') ? ${provider})
-   )
-   ORDER BY j."festivalSlug",p."editionYear",p."createdAt" DESC,j.id DESC
-  ) latest WHERE latest.status<>'SUCCEEDED' AND NOT EXISTS (SELECT 1 FROM "OperationalState" held
-   WHERE held.key='playlist-provider:v1:' || ${provider} || ':' || latest.id AND held.payload->>'status'='BLOCKED')
-   ORDER BY latest."requestedAt"`;
+  if (await isProviderPaused(database, provider)) return null;
+  const due = database.raw.sql`
+    SELECT latest.id, latest."festivalSlug" FROM (
+      SELECT DISTINCT ON (j."festivalSlug", p."editionYear") j.id, j."festivalSlug", j.status, j."requestedAt"
+      FROM "CatalogPlaylistRefresh" j JOIN "CatalogPublication" p ON p.id = j."publicationId"
+      JOIN "Festival" f ON f.slug = j."festivalSlug"
+      JOIN "FestivalEdition" e ON e."festivalId" = f.id AND e.year = p."editionYear" AND e."recordState" = 'CURRENT'
+      WHERE p."lineupChanged" = true AND (
+        p.evidence IS NULL OR NOT (p.evidence ? 'providers')
+        OR (jsonb_typeof(p.evidence->'providers') = 'array' AND (p.evidence->'providers') ? ${provider}::text)
+      )
+      ORDER BY j."festivalSlug", p."editionYear", p."createdAt" DESC, j.id DESC
+    ) latest
+    WHERE latest.status <> 'SUCCEEDED' AND NOT EXISTS (
+      SELECT 1 FROM "OperationalState" held
+      WHERE held.key = 'playlist-provider:v1:' || ${provider}::text || ':' || latest.id
+        AND held.payload->>'status' = 'BLOCKED'
+    )
+    ORDER BY latest."requestedAt"`;
+  const candidates = await database.query(
+    due.returnsRow({ id: "pg/text@1", festivalSlug: "pg/text@1" }).build(),
+  );
   for (const candidate of candidates) {
-    const result = await db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(210,hashtext(${candidate.festivalSlug}))`;
-      await tx.$queryRaw`SELECT id FROM "CatalogPlaylistRefresh" WHERE id=${candidate.id} FOR UPDATE`;
-      const [{ now }] = await tx.$queryRaw<
-        { now: Date }[]
-      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+    const result = await database.transaction(async (tx) => {
+      const { CatalogPlaylistRefresh, OperationalState } = tx.orm.public;
+      await lockFestivalPlaylists(tx, candidate.festivalSlug);
+      const row = CatalogPlaylistRefresh.where({ id: candidate.id });
+      await row.select("id").forUpdate().first();
+      const now = await databaseTime(tx);
       await recoverExpiredLeases(tx, candidate.festivalSlug, now);
-      const job = await tx.catalogPlaylistRefresh.findUniqueOrThrow({
-        where: { id: candidate.id },
-        include: { publication: true },
-      });
-      if (!requestedProviders(job.publication.evidence).includes(provider)) return null;
+      const { publication, ...job } = await row
+        .include("publication", (stored) => stored.select("evidence"))
+        .firstOrThrow();
+      const providers = requestedProviders(publication!.evidence);
+      if (!providers.includes(provider)) return null;
       const key = stateKey(provider, job.id);
-      const record = await tx.operationalState.findUnique({ where: { key } });
-      let state = record?.payload as unknown as ProviderState | undefined;
+      const record = await OperationalState.where({ key }).first();
+      let state = record?.payload as ProviderState | undefined;
       if (
         state &&
         (state.version !== 1 ||
@@ -169,9 +175,10 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
       // or ambiguous task. Never infer cancellation from text or clear that hold.
       if (job.status === "FAILED" && !job.retryAt) return null;
       if (
-        await tx.catalogPlaylistRefresh.count({
-          where: { festivalSlug: job.festivalSlug, id: { not: job.id }, status: "RUNNING" },
-        })
+        await CatalogPlaylistRefresh.where({ festivalSlug: job.festivalSlug, status: "RUNNING" })
+          .where((other) => other.id.neq(job.id))
+          .select("id")
+          .first()
       )
         return null;
       if (!state)
@@ -194,7 +201,7 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
       if (
         provider === "youtube_music" &&
         job.desiredPlan === null &&
-        requestedProviders(job.publication.evidence).includes("spotify") &&
+        providers.includes("spotify") &&
         !(await isSpotifyPlanSuperseded(tx, job))
       )
         return null;
@@ -207,47 +214,33 @@ async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
         parent: before,
         leaseOwner: owner,
       };
-      await tx.operationalState.upsert({
-        where: { key },
-        create: { key, payload: running as unknown as Prisma.InputJsonValue },
-        update: { payload: running as unknown as Prisma.InputJsonValue },
+      await OperationalState.upsert({
+        create: { key, payload: running },
+        update: { payload: running },
+        conflictOn: ["key"],
       });
-      const active = await tx.catalogPlaylistRefresh.update({
-        where: { id: job.id },
-        data: {
-          status: "RUNNING",
-          attempts: { increment: 1 },
-          startedAt: now,
-          leaseOwner: owner,
-          leaseExpiresAt: new Date(now.getTime() + 120_000),
-        },
-      });
-      return {
-        claim: {
-          id: active.id,
-          publicationId: active.publicationId,
-          festivalSlug: active.festivalSlug,
-          attempts: active.attempts,
-          leaseOwner: owner,
-          leaseExpiresAt: active.leaseExpiresAt!,
-        } satisfies PlaylistLease,
-        state: running,
-        key,
-        providers: requestedProviders(job.publication.evidence),
+      const lease = {
+        attempts: job.attempts + 1,
+        leaseOwner: owner,
+        leaseExpiresAt: new Date(now.getTime() + 120_000),
       };
+      await row.updateAll({ ...lease, status: "RUNNING", startedAt: now });
+      const { id, publicationId, festivalSlug } = job;
+      const claim: PlaylistLease = { id, publicationId, festivalSlug, ...lease };
+      return { claim, state: running, key, providers };
     });
     if (result) return result;
   }
   return null;
 }
 export async function runProviderWorker(
-  db: PrismaClient,
+  database: Database,
   provider: PlaylistProvider,
   execute: (claim: PlaylistLease, guard: () => Promise<void>, signal: AbortSignal) => Promise<void>,
   stage: () => PlaylistStage = () => "setup",
 ) {
-  await prunePlaylistDiscovery(db, provider);
-  const selected = await claimProvider(db, provider);
+  await prunePlaylistDiscovery(database, provider);
+  const selected = await claimProvider(database, provider);
   if (!selected) return { status: "IDLE", provider };
   const { claim, state, key, providers } = selected,
     abort = new AbortController();
@@ -256,7 +249,7 @@ export async function runProviderWorker(
   const timer = setInterval(() => {
     renewal = renewal.then(async () => {
       try {
-        await renewPlaylistRefreshLease(db, claim, 120_000);
+        await renewPlaylistRefreshLease(database, claim, 120_000);
       } catch (e) {
         lost = e;
         abort.abort();
@@ -265,7 +258,7 @@ export async function runProviderWorker(
   }, 30_000);
   const guard = async () => {
     if (lost) throw lost;
-    await assertPlaylistRefreshLease(db, claim);
+    await assertPlaylistRefreshLease(database, claim);
   };
   let error: unknown;
   try {
@@ -280,22 +273,18 @@ export async function runProviderWorker(
     await renewal;
   }
   const { retryAfterSeconds } = (error ?? {}) as { retryAfterSeconds?: number };
-  if (retryAfterSeconds) await pauseProvider(databaseOf(db), provider, retryAfterSeconds * 1000);
-  await db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(210,hashtext(${claim.festivalSlug}))`;
-    const rows = await tx.$queryRaw<{ id: string }[]>`
-SELECT id FROM "CatalogPlaylistRefresh" WHERE id=
-${claim.id}
- AND status='RUNNING' AND "leaseOwner"=
-${claim.leaseOwner}
- AND attempts=
-${claim.attempts}
- AND "leaseExpiresAt">(clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE
-`;
+  if (retryAfterSeconds) await pauseProvider(database, provider, retryAfterSeconds * 1000);
+  await database.transaction(async (tx) => {
+    const { CatalogPlaylistRefresh, OperationalState } = tx.orm.public;
+    await lockFestivalPlaylists(tx, claim.festivalSlug);
+    const held = tx.raw.sql`
+      SELECT id FROM "CatalogPlaylistRefresh"
+      WHERE id = ${claim.id} AND status = 'RUNNING' AND "leaseOwner" = ${claim.leaseOwner}
+        AND attempts = ${claim.attempts}::int
+        AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
+    const rows = await tx.query(held.returnsRow({ id: "pg/text@1" }).build());
     if (rows.length !== 1) throw Error("Provider lease lost; durable recovery required");
-    const [{ now }] = await tx.$queryRaw<
-      { now: Date }[]
-    >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+    const now = await databaseTime(tx);
     let retryAt = error
       ? new Date(now.getTime() + providerRetryDelay(state.attempts, error)).toISOString()
       : null;
@@ -311,7 +300,7 @@ ${claim.attempts}
         ),
       )
     )
-      retryAt = await pauseUntilQuotaReset(await within(tx), claim.id);
+      retryAt = await pauseUntilQuotaReset(tx, claim.id);
     // Only explicit identity/write ambiguity needs a permanent hold. Generic
     // reconciliation errors also cover transient read-only pagination anomalies.
     const blocked =
@@ -333,20 +322,16 @@ ${claim.attempts}
         ? { diagnostic: playlistFailure(stage(), error) }
         : { completedAt: now.toISOString() }),
     };
-    await tx.operationalState.update({
-      where: { key },
-      data: { payload: done as unknown as Prisma.InputJsonValue },
-    });
-    let complete = true;
-    for (const wanted of providers) {
-      const row = await tx.operationalState.findUnique({
-        where: { key: stateKey(wanted, claim.id) },
-      });
-      if ((row?.payload as unknown as ProviderState)?.status !== "SUCCEEDED") complete = false;
-    }
-    await tx.catalogPlaylistRefresh.update({
-      where: { id: claim.id },
-      data: complete
+    await OperationalState.where({ key }).updateAll({ payload: done });
+    const states = await readStates(
+      tx,
+      providers.map((wanted) => stateKey(wanted, claim.id)),
+    );
+    const finished = states.filter(
+      ({ payload }) => (payload as ProviderState).status === "SUCCEEDED",
+    );
+    await CatalogPlaylistRefresh.where({ id: claim.id }).updateAll(
+      finished.length === providers.length
         ? {
             status: "SUCCEEDED",
             retryAt: null,
@@ -356,7 +341,7 @@ ${claim.attempts}
             lastError: null,
           }
         : restore(state.parent!),
-    });
+    );
   });
   if (!error) return { status: "SUCCEEDED", provider, jobId: claim.id };
   const diagnostic = playlistFailure(stage(), error);

@@ -1,7 +1,8 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
-import { databaseOf } from "../database.ts";
+import { and } from "@prisma/orm-postgres/orm-client";
+import type { Database, DatabaseReader } from "../database.ts";
 import { renderPlaylistCover } from "../render-playlist-cover.ts";
 import type { PlaylistProvider } from "./playlist-provider-scope.ts";
+import { lockFestivalPlaylists } from "./playlist-queue.ts";
 import { isProviderPaused, pauseProvider, pauseUntilQuotaReset } from "./provider-pause.ts";
 
 /** Increase this after a visible change of the design: every playlist then gets a new cover. */
@@ -54,42 +55,39 @@ function settle(provider: PlaylistProvider, before: string[], images: string[]):
  * The caller holds the process lock of the provider, so no other run writes this state.
  */
 export async function applyDuePlaylistCover(
-  db: PrismaClient,
+  database: Database,
   provider: PlaylistProvider,
   send: (value: CoverRequest) => Promise<CoverReply>,
 ) {
-  const database = databaseOf(db);
+  const { AssetBlob, FestivalPlaylist, OperationalState } = database.orm.public;
   if (await isProviderPaused(database, provider)) return null;
   const now = new Date();
   const checkedAt = now.toISOString();
-  const read = async (key: string) =>
-    (await db.operationalState.findUnique({ where: { key } }))?.payload;
+  const read = async (key: string) => (await OperationalState.where({ key }).first())?.payload;
   const key = `playlist-covers:v1:${provider}`;
   const stored = (await read(key)) as CoverState | undefined;
   const archives = (await read("playlist-provider-archives-v1")) as Record<string, string[]>;
-  const bindings = await db.festivalPlaylist.findMany({
-    where: {
-      provider,
-      // Set by the worker only, after it has read the playlist back from its own account.
-      syncedAt: { not: null },
-      edition: { recordState: "CURRENT", year: { gte: now.getUTCFullYear() } },
-    },
-    select: {
-      url: true,
-      edition: {
-        select: {
-          year: true,
-          festival: { select: { slug: true, name: true, logo: { select: { assetHash: true } } } },
-        },
-      },
-    },
-  });
+  // Set by the worker only, after it has read the playlist back from its own account.
+  const bindings = await FestivalPlaylist.where({ provider })
+    .where((playlist) => playlist.syncedAt.isNotNull())
+    .where((playlist) =>
+      playlist.edition.some((edition) =>
+        and(edition.recordState.eq("CURRENT"), edition.year.gte(now.getUTCFullYear())),
+      ),
+    )
+    .select("url")
+    .include("edition", (edition) =>
+      edition.select("year").include("festival", (festival) => festival.include("logo")),
+    )
+    .all();
 
   const state: CoverState = { playlists: {} };
   const due = [];
   for (const { url, edition } of bindings) {
+    const { year } = edition!;
+    const { logo, ...festival } = edition!.festival!;
     if (archives?.[provider]?.includes(url.split(/[/=]/).at(-1)!)) continue;
-    const sha256 = edition.festival.logo?.assetHash;
+    const sha256 = logo?.assetHash;
     const cover = sha256 && `${design}:${sha256}`;
     const last = stored?.playlists[url];
     if (last) state.playlists[url] = last;
@@ -97,7 +95,7 @@ export async function applyDuePlaylistCover(
       if (last?.reason !== "logo_missing")
         state.playlists[url] = { status: "KEPT", reason: "logo_missing", checkedAt };
     } else if (last?.cover !== cover || last?.status === "FAILED" || last?.status === "SENT")
-      due.push({ url, sha256, cover, edition, last });
+      due.push({ url, sha256, cover, festival, year, last });
   }
 
   const waiting = stored?.retryAt && new Date(stored.retryAt) > now;
@@ -106,12 +104,11 @@ export async function applyDuePlaylistCover(
   const [next] = waiting
     ? []
     : due.sort((a, b) => (a.last?.checkedAt ?? "").localeCompare(b.last?.checkedAt ?? ""));
-  const save = async (tx: Prisma.TransactionClient = db) => {
-    const payload = state as unknown as Prisma.InputJsonValue;
-    await tx.operationalState.upsert({
-      where: { key },
-      create: { key, payload },
-      update: { payload },
+  const save = async (reader: DatabaseReader) => {
+    await reader.orm.public.OperationalState.upsert({
+      create: { key, payload: state },
+      update: { payload: state },
+      conflictOn: ["key"],
     });
   };
   const request = async (value: CoverRequest) => {
@@ -123,7 +120,7 @@ export async function applyDuePlaylistCover(
   };
   let result: (Outcome & { festivalSlug: string }) | null = null;
   if (next) {
-    const { url, sha256, cover, edition, last } = next;
+    const { url, sha256, cover, festival, year, last } = next;
     let outcome: Outcome = { status: "FAILED", reason: "cover_failed" };
     let before: string[] | undefined;
     const record = () => {
@@ -140,9 +137,8 @@ export async function applyDuePlaylistCover(
         if (images) outcome = settle(provider, before, images);
         else if (reason) outcome.reason = reason;
       } else {
-        const { bytes } = await db.assetBlob.findUniqueOrThrow({ where: { sha256 } });
-        const image = await renderPlaylistCover(Buffer.from(bytes), edition.year);
-        const { festival, year } = edition;
+        const { bytes } = await AssetBlob.where({ sha256 }).select("bytes").firstOrThrow();
+        const image = await renderPlaylistCover(Buffer.from(bytes), year);
         const shown = image && (await request({ url, edition: { festival: festival.name, year } }));
         if (!shown) outcome = { status: "KEPT", reason: "logo_too_small" };
         else if (shown.reason === "youtube_playlist_edition_mismatch")
@@ -150,12 +146,13 @@ export async function applyDuePlaylistCover(
         else if (!shown.images) outcome.reason = shown.reason ?? "cover_failed";
         else {
           const images = shown.images;
-          await db.$transaction(async (tx) => {
-            // The lock that a playlist job and the change to the next edition take as well.
-            const { slug } = edition.festival;
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
-            const where = { provider, url, edition: { recordState: "CURRENT" as const } };
-            if (!(await tx.festivalPlaylist.count({ where }))) throw Error("Edition was archived");
+          await database.transaction(async (tx) => {
+            // A playlist job and the change to the next edition take this lock as well.
+            await lockFestivalPlaylists(tx, festival.slug);
+            const current = await tx.orm.public.FestivalPlaylist.where({ provider, url })
+              .where((playlist) => playlist.edition.some({ recordState: "CURRENT" }))
+              .first();
+            if (!current) throw Error("Edition was archived");
             // Stored before the upload: if its answer is lost, the next run reads and does not send again.
             before = images;
             outcome = { status: "SENT", reason: "cover_unclear" };
@@ -176,8 +173,8 @@ export async function applyDuePlaylistCover(
     }
     if (outcome.status !== "SENT") before = undefined;
     record();
-    result = { festivalSlug: edition.festival.slug, ...outcome };
+    result = { festivalSlug: festival.slug, ...outcome };
   }
-  await save();
+  await save(database);
   return result;
 }

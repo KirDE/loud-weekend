@@ -1,7 +1,9 @@
+import { databaseOf, type DatabaseReader } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import {
   enqueuePlaylistRefresh,
   assertPlaylistRefreshLease,
@@ -9,8 +11,14 @@ import {
   PlaylistLeaseLostError,
   renewPlaylistRefreshLease,
   withPlaylistRefreshLease,
+  spotifyCreationState,
+  type PlaylistLease,
 } from "../lib/catalog/playlist-queue.ts";
-import { leasePlaylistJob, removePlaylistFixtures } from "./support/playlist-fixtures.ts";
+import {
+  leasePlaylistJob,
+  removePlaylistFixtures,
+  whileWritesEndLeases,
+} from "./support/playlist-fixtures.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url || !/(?:test|integration)/i.test(new URL(url).pathname))
@@ -57,13 +65,19 @@ test("newer staged Spotify plan fences the old plan while both YouTube jobs rema
     where: { publicationId: otherYear.id },
     data: { desiredPlan: { edition_year: 2028 } },
   });
-  await assertSpotifyPlanCurrent(first, claim); // no plan in newer current-year job
+  await assertSpotifyPlanCurrent(databaseOf(first), claim); // no plan in newer current-year job
   await first.catalogPlaylistRefresh.update({
     where: { publicationId: newer.id },
     data: { desiredPlan: { edition_year: 2027, track_count: 110 } },
   });
-  await assert.rejects(assertSpotifyPlanCurrent(first, claim), /Spotify plan superseded/);
-  await assertSpotifyPlanCurrent(second, { festivalSlug: slug, publicationId: newer.id });
+  await assert.rejects(
+    assertSpotifyPlanCurrent(databaseOf(first), claim),
+    /Spotify plan superseded/,
+  );
+  await assertSpotifyPlanCurrent(databaseOf(second), {
+    festivalSlug: slug,
+    publicationId: newer.id,
+  });
   const jobs = await first.catalogPlaylistRefresh.findMany({ where: { festivalSlug: slug } });
   assert.ok(jobs.every((job) => job.status === "FAILED" && job.leaseOwner === null));
 });
@@ -81,7 +95,7 @@ test.before(async () => {
     },
   });
   publicationId = publication.id;
-  const job = await enqueuePlaylistRefresh(first, publicationId);
+  const job = await enqueuePlaylistRefresh(databaseOf(first), publicationId);
   jobId = job.id;
 });
 // Publications are append-only; this suite runs only against a disposable database.
@@ -92,8 +106,8 @@ test.after(async () => {
 
 test("publication enqueue dedupes across clients and rejects non-lineup publications", async () => {
   const [a, b] = await Promise.all([
-    enqueuePlaylistRefresh(first, publicationId),
-    enqueuePlaylistRefresh(second, publicationId),
+    enqueuePlaylistRefresh(databaseOf(first), publicationId),
+    enqueuePlaylistRefresh(databaseOf(second), publicationId),
   ]);
   assert.equal(a.id, jobId);
   assert.equal(b.id, jobId);
@@ -109,7 +123,10 @@ test("publication enqueue dedupes across clients and rejects non-lineup publicat
       lineupChanged: false,
     },
   });
-  await assert.rejects(enqueuePlaylistRefresh(first, noLineup.id), /lineup publication/);
+  await assert.rejects(
+    enqueuePlaylistRefresh(databaseOf(first), noLineup.id),
+    /lineup publication/,
+  );
   const racePublication = await first.catalogPublication.create({
     data: {
       source: "INGESTION",
@@ -122,8 +139,8 @@ test("publication enqueue dedupes across clients and rejects non-lineup publicat
     },
   });
   const [one, two] = await Promise.all([
-    enqueuePlaylistRefresh(first, racePublication.id),
-    enqueuePlaylistRefresh(second, racePublication.id),
+    enqueuePlaylistRefresh(databaseOf(first), racePublication.id),
+    enqueuePlaylistRefresh(databaseOf(second), racePublication.id),
   ]);
   assert.equal(one.id, two.id);
   assert.equal(
@@ -167,18 +184,18 @@ async function fencedFixture(ttlMs = 60_000) {
       lineupChanged: true,
     },
   });
-  const job = await enqueuePlaylistRefresh(first, publication.id);
+  const job = await enqueuePlaylistRefresh(databaseOf(first), publication.id);
   const claim = await leasePlaylistJob(first, job.id, ttlMs);
   return { claim, editionId: festival.editions[0].id, slug };
 }
 
 const playlistWrite =
   (editionId: string, url: string) =>
-  async (tx: import("@prisma/client").Prisma.TransactionClient) => {
-    await tx.festivalPlaylist.upsert({
-      where: { editionId_provider: { editionId, provider: "spotify" } },
+  async ({ orm }: DatabaseReader) => {
+    await orm.public.FestivalPlaylist.upsert({
       create: { editionId, provider: "spotify", url },
       update: { url },
+      conflictOn: ["editionId", "provider"],
     });
     return url;
   };
@@ -193,30 +210,49 @@ test("DB fence rejects wrong identities, expiry and reclaimed owners; the new ow
     { attempts: claim.attempts + 1 },
   ]) {
     const wrong = { ...claim, ...changed };
-    await assert.rejects(assertPlaylistRefreshLease(first, wrong), PlaylistLeaseLostError);
-    await assert.rejects(withPlaylistRefreshLease(first, wrong, write), PlaylistLeaseLostError);
+    await assert.rejects(
+      assertPlaylistRefreshLease(databaseOf(first), wrong),
+      PlaylistLeaseLostError,
+    );
+    await assert.rejects(
+      withPlaylistRefreshLease(databaseOf(first), wrong, write),
+      PlaylistLeaseLostError,
+    );
   }
-  await assertPlaylistRefreshLease(first, claim);
+  await assertPlaylistRefreshLease(databaseOf(first), claim);
   // A forged future expiry cannot bypass DB time.
   await first.catalogPlaylistRefresh.update({
     where: { id: claim.id },
     data: { leaseExpiresAt: new Date(0) },
   });
   await assert.rejects(
-    assertPlaylistRefreshLease(first, { ...claim, leaseExpiresAt: new Date("2099-01-01") }),
+    assertPlaylistRefreshLease(databaseOf(first), {
+      ...claim,
+      leaseExpiresAt: new Date("2099-01-01"),
+    }),
     PlaylistLeaseLostError,
   );
-  await assert.rejects(withPlaylistRefreshLease(first, claim, write), PlaylistLeaseLostError);
+  await assert.rejects(
+    withPlaylistRefreshLease(databaseOf(first), claim, write),
+    PlaylistLeaseLostError,
+  );
   // A new owner can write; the old owner and old attempt cannot.
   const reclaimed = await leasePlaylistJob(second, claim.id);
-  await assert.rejects(withPlaylistRefreshLease(first, claim, write), PlaylistLeaseLostError);
+  await assert.rejects(
+    withPlaylistRefreshLease(databaseOf(first), claim, write),
+    PlaylistLeaseLostError,
+  );
   // Matching the new owner alone cannot authorize the original attempt.
   await assert.rejects(
-    withPlaylistRefreshLease(first, { ...claim, leaseOwner: reclaimed.leaseOwner }, write),
+    withPlaylistRefreshLease(
+      databaseOf(first),
+      { ...claim, leaseOwner: reclaimed.leaseOwner },
+      write,
+    ),
     PlaylistLeaseLostError,
   );
   assert.equal(await first.festivalPlaylist.count({ where: { editionId } }), 0);
-  const result = await withPlaylistRefreshLease(second, reclaimed, write);
+  const result = await withPlaylistRefreshLease(databaseOf(second), reclaimed, write);
   assert.equal(
     (
       await first.festivalPlaylist.findUniqueOrThrow({
@@ -231,7 +267,7 @@ test("DB fence rolls back catalog writes on callback error and expiry during tra
   const { claim, editionId } = await fencedFixture();
   const write = playlistWrite(editionId, `https://example.test/${randomUUID()}`);
   await assert.rejects(
-    withPlaylistRefreshLease(first, claim, async (tx) => {
+    withPlaylistRefreshLease(databaseOf(first), claim, async (tx) => {
       await write(tx);
       throw new Error("write failed");
     }),
@@ -246,9 +282,9 @@ test("DB fence rolls back catalog writes on callback error and expiry during tra
   await first.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') + interval '0.3 seconds' WHERE id = ${claim.id}`;
   await assert.rejects(
-    withPlaylistRefreshLease(first, claim, async (tx) => {
+    withPlaylistRefreshLease(databaseOf(first), claim, async (tx) => {
       await write(tx);
-      await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.4)`;
+      await pause(400);
     }),
     PlaylistLeaseLostError,
   );
@@ -272,16 +308,22 @@ test("DB fence refuses unleased existing RUNNING and any RUNNING sibling", async
       lineupChanged: true,
     },
   });
-  const existing = await enqueuePlaylistRefresh(first, existingPublication.id);
+  const existing = await enqueuePlaylistRefresh(databaseOf(first), existingPublication.id);
   await first.catalogPlaylistRefresh.update({
     where: { id: existing.id },
     data: { status: "RUNNING", attempts: 1 },
   });
-  await assert.rejects(assertPlaylistRefreshLease(first, claim), PlaylistLeaseLostError);
-  await assert.rejects(renewPlaylistRefreshLease(first, claim, 60_000), PlaylistLeaseLostError);
+  await assert.rejects(
+    assertPlaylistRefreshLease(databaseOf(first), claim),
+    PlaylistLeaseLostError,
+  );
+  await assert.rejects(
+    renewPlaylistRefreshLease(databaseOf(first), claim, 60_000),
+    PlaylistLeaseLostError,
+  );
   await assert.rejects(
     withPlaylistRefreshLease(
-      first,
+      databaseOf(first),
       claim,
       playlistWrite(editionId, "https://example.test/existing"),
     ),
@@ -292,8 +334,14 @@ test("DB fence refuses unleased existing RUNNING and any RUNNING sibling", async
     data: { status: "SUCCEEDED" },
   });
   const forged = { ...claim, id: existing.id, publicationId: existing.publicationId };
-  await assert.rejects(assertPlaylistRefreshLease(first, forged), PlaylistLeaseLostError);
-  await assert.rejects(renewPlaylistRefreshLease(first, forged, 60_000), PlaylistLeaseLostError);
+  await assert.rejects(
+    assertPlaylistRefreshLease(databaseOf(first), forged),
+    PlaylistLeaseLostError,
+  );
+  await assert.rejects(
+    renewPlaylistRefreshLease(databaseOf(first), forged, 60_000),
+    PlaylistLeaseLostError,
+  );
   assert.equal(await first.festivalPlaylist.count({ where: { editionId } }), 0);
 });
 
@@ -307,13 +355,13 @@ test("renewal preserves attempt identity, extends from DB time, and serializes c
     { festivalSlug: "wrong" },
   ]) {
     await assert.rejects(
-      renewPlaylistRefreshLease(second, { ...claim, ...change }, 60_000),
+      renewPlaylistRefreshLease(databaseOf(second), { ...claim, ...change }, 60_000),
       PlaylistLeaseLostError,
     );
   }
   const renewals = await Promise.all([
-    renewPlaylistRefreshLease(first, claim, 60_000),
-    renewPlaylistRefreshLease(second, claim, 120_000),
+    renewPlaylistRefreshLease(databaseOf(first), claim, 60_000),
+    renewPlaylistRefreshLease(databaseOf(second), claim, 120_000),
   ]);
   assert.ok(renewals.every((renewed) => renewed.leaseExpiresAt > claim.leaseExpiresAt));
   const row = await first.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: claim.id } });
@@ -327,11 +375,17 @@ test("renewal preserves attempt identity, extends from DB time, and serializes c
   assert.equal(row.attempts, initial.attempts);
   assert.equal(row.leaseOwner, initial.leaseOwner);
   // The original handle remains valid: caller expiry is not authoritative.
-  await assertPlaylistRefreshLease(first, claim);
+  await assertPlaylistRefreshLease(databaseOf(first), claim);
   await expireLease(claim.id);
-  await assert.rejects(renewPlaylistRefreshLease(first, claim, 60_000), PlaylistLeaseLostError);
+  await assert.rejects(
+    renewPlaylistRefreshLease(databaseOf(first), claim, 60_000),
+    PlaylistLeaseLostError,
+  );
   await leasePlaylistJob(second, claim.id);
-  await assert.rejects(renewPlaylistRefreshLease(first, claim, 60_000), PlaylistLeaseLostError);
+  await assert.rejects(
+    renewPlaylistRefreshLease(databaseOf(first), claim, 60_000),
+    PlaylistLeaseLostError,
+  );
 });
 
 test("renewal checks live DB expiry after waiting for the festival and row locks", async () => {
@@ -342,7 +396,7 @@ test("renewal checks live DB expiry after waiting for the festival and row locks
     await tx.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') + interval '100 milliseconds' WHERE id = ${claim.id}`;
     pending = assert.rejects(
-      renewPlaylistRefreshLease(second, claim, 60_000),
+      renewPlaylistRefreshLease(databaseOf(second), claim, 60_000),
       PlaylistLeaseLostError,
     );
     await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.2)`;
@@ -355,18 +409,24 @@ test("renewal caps expiry at two hours from startedAt and cannot restart that li
   await first.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "startedAt" = (clock_timestamp() AT
 TIME ZONE 'UTC') - interval '119 minutes' WHERE id = ${claim.id}`;
   const aged = await first.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: claim.id } });
-  const renewed = await renewPlaylistRefreshLease(first, claim, 3_600_000);
+  const renewed = await renewPlaylistRefreshLease(databaseOf(first), claim, 3_600_000);
   assert.equal(renewed.leaseExpiresAt.getTime(), aged.startedAt!.getTime() + 7_200_000);
-  const again = await renewPlaylistRefreshLease(second, claim, 3_600_000);
+  const again = await renewPlaylistRefreshLease(databaseOf(second), claim, 3_600_000);
   assert.equal(again.leaseExpiresAt.getTime(), renewed.leaseExpiresAt.getTime());
   // Even a future leaseExpiresAt cannot bypass the absolute lifetime.
   await first.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "startedAt" = (clock_timestamp() AT
 TIME ZONE 'UTC') - interval '2 hours', "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') + interval '1 hour' WHERE id = ${claim.id}`;
-  await assert.rejects(renewPlaylistRefreshLease(first, claim, 1_000), PlaylistLeaseLostError);
-  await assert.rejects(assertPlaylistRefreshLease(first, claim), PlaylistLeaseLostError);
   await assert.rejects(
-    withPlaylistRefreshLease(first, claim, async () => {
+    renewPlaylistRefreshLease(databaseOf(first), claim, 1_000),
+    PlaylistLeaseLostError,
+  );
+  await assert.rejects(
+    assertPlaylistRefreshLease(databaseOf(first), claim),
+    PlaylistLeaseLostError,
+  );
+  await assert.rejects(
+    withPlaylistRefreshLease(databaseOf(first), claim, async () => {
       assert.fail("max lifetime must fence callback");
     }),
     PlaylistLeaseLostError,
@@ -379,9 +439,9 @@ test("maximum lifetime during callback rolls back catalog writes", async () => {
 TIME ZONE 'UTC') - interval '2 hours' + interval '0.3 seconds' WHERE id =
 ${claim.id}`;
   await assert.rejects(
-    withPlaylistRefreshLease(first, claim, async (tx) => {
+    withPlaylistRefreshLease(databaseOf(first), claim, async (tx) => {
       await playlistWrite(editionId, "https://example.test/lifetime")(tx);
-      await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.4)`;
+      await pause(400);
     }),
     PlaylistLeaseLostError,
   );
@@ -401,13 +461,51 @@ test("persisted publication/festival mismatch blocks renewal and writes", async 
   });
   const mismatched = { ...claim, festivalSlug: slug };
   await assert.rejects(
-    renewPlaylistRefreshLease(first, mismatched, 60_000),
+    renewPlaylistRefreshLease(databaseOf(first), mismatched, 60_000),
     PlaylistLeaseLostError,
   );
   await assert.rejects(
-    withPlaylistRefreshLease(first, mismatched, async () => {
+    withPlaylistRefreshLease(databaseOf(first), mismatched, async () => {
       assert.fail("mismatch must fence writes");
     }),
     PlaylistLeaseLostError,
   );
+});
+
+test("a creation intent is shared by the jobs of an edition and is not stored without a lease", async () => {
+  const { claim, slug } = await fencedFixture();
+  const database = databaseOf(first);
+  const creation = (
+    lease: PlaylistLease,
+    action: "read" | "reserve" | "bind",
+    playlistId?: string,
+  ) => spotifyCreationState(database, lease, action, "", playlistId);
+  await assert.rejects(
+    whileWritesEndLeases(first, () => creation(claim, "reserve")),
+    PlaylistLeaseLostError,
+  );
+  const intent = await creation(claim, "read");
+  assert.equal(intent.sent, false);
+  assert.deepEqual(await creation(claim, "reserve"), { ...intent, sent: true });
+  await first.catalogPlaylistRefresh.update({
+    where: { id: claim.id },
+    data: { status: "FAILED", leaseOwner: null, leaseExpiresAt: null },
+  });
+  const publication = await first.catalogPublication.create({
+    data: {
+      source: "INGESTION",
+      sourceId: `playlist-fence:${randomUUID()}`,
+      festivalSlug: slug,
+      editionYear: 2027,
+      actorLabel: "test",
+      fields: ["lineup"],
+      lineupChanged: true,
+    },
+  });
+  const { id } = await enqueuePlaylistRefresh(database, publication.id);
+  const newer = await leasePlaylistJob(first, id);
+  await assert.rejects(creation(newer, "reserve"), /already sent/);
+  const bound = await creation(newer, "bind", "a".repeat(22));
+  assert.deepEqual(bound, { ...intent, sent: true, playlistId: "a".repeat(22) });
+  await assert.rejects(creation(newer, "bind", "b".repeat(22)), /identity mismatch/);
 });

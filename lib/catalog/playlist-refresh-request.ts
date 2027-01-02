@@ -1,47 +1,46 @@
-import { AdminResourceKind, Prisma, type PrismaClient } from "@prisma/client";
 import { AdminRequestError, catalogueConflict } from "../admin-request-error.ts";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { playlistProviders, requestedProviders } from "./playlist-provider-scope.ts";
-import { enqueuePlaylistRefresh } from "./playlist-queue.ts";
+import { enqueuePlaylistRefresh, lockFestivalPlaylists } from "./playlist-queue.ts";
 import { createPlaylistRequest } from "./publication-effects.ts";
-import { within } from "../transaction-bridge.ts";
 
 /**
  * Queue the playlists of a line-up that is already published. Each provider works on the newest job of an
  * edition only, so a second job would drop an unfinished one together with its lease, hold and waiting period.
  */
 export function requestPlaylistRefresh(
-  db: PrismaClient,
+  database: Database,
   {
     festivalSlug,
     editionYear,
     actor,
   }: { festivalSlug: string; editionYear: number; actor: { id: string; email: string } },
 ) {
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      // The workers claim jobs under the same lock. The queries below see what its last owner committed.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${festivalSlug}))`;
-      const announced = await tx.festivalEdition.count({
-        where: {
-          year: editionYear,
-          recordState: "CURRENT",
-          festival: { slug: festivalSlug },
-          lineup: { some: { status: "ANNOUNCED" } },
-        },
-      });
+      const { AdminAuditEntry, CatalogPublication, FestivalEdition } = tx.orm.public;
+      await lockFestivalPlaylists(tx, festivalSlug);
+      const announced = await FestivalEdition.where({ year: editionYear, recordState: "CURRENT" })
+        .where((edition) => edition.festival.some({ slug: festivalSlug }))
+        .where((edition) => edition.lineup.some({ status: "ANNOUNCED" }))
+        .select("id")
+        .first();
       if (!announced)
         throw new AdminRequestError("not_found", "No current edition with announced artists");
 
-      const lineup = { festivalSlug, editionYear, lineupChanged: true };
-      const jobs = await tx.catalogPlaylistRefresh.findMany({
-        where: { festivalSlug, publication: lineup },
-        orderBy: [{ publication: { createdAt: "desc" } }, { id: "desc" }],
-        select: {
-          id: true,
-          status: true,
-          publication: { select: { evidence: true, createdAt: true } },
-        },
-      });
+      const publications = await CatalogPublication.where({
+        festivalSlug,
+        editionYear,
+        lineupChanged: true,
+      })
+        .orderBy([(row) => row.createdAt.desc(), (row) => row.id.desc()])
+        .select("id", "fields", "evidence", "createdAt")
+        .include("playlistRefresh", (job) => job.select("id", "status"))
+        .all();
+      const jobs = publications.flatMap(({ playlistRefresh: job, ...publication }) =>
+        job ? [{ ...job, publication }] : [],
+      );
       const unfinished = playlistProviders
         .map((provider) =>
           jobs.find(({ publication }) =>
@@ -51,12 +50,8 @@ export function requestPlaylistRefresh(
         .find((job) => job && job.status !== "SUCCEEDED");
       if (unfinished) return { status: "waiting" as const, jobId: unfinished.id };
 
-      const newest = await tx.catalogPublication.findFirst({
-        // A request for one provider has a receipt without fields. It is not a line-up.
-        where: { ...lineup, fields: { isEmpty: false } },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: { id: true, createdAt: true, playlistRefresh: { select: { id: true } } },
-      });
+      // A request for one provider has a receipt without fields. It is not a line-up.
+      const newest = publications.find(({ fields }) => listValues(fields).length);
       if (!newest) throw catalogueConflict("This edition has no published line-up");
       const requested = jobs
         .filter(({ publication }) => publication.createdAt >= newest.createdAt)
@@ -66,7 +61,7 @@ export function requestPlaylistRefresh(
         return { status: "finished" as const, jobId: newest.playlistRefresh.id };
 
       const job = newest.playlistRefresh
-        ? await createPlaylistRequest(await within(tx), {
+        ? await createPlaylistRequest(tx, {
             lineupPublicationId: newest.id,
             festivalSlug,
             editionYear,
@@ -74,18 +69,16 @@ export function requestPlaylistRefresh(
             providers: missing,
           })
         : await enqueuePlaylistRefresh(tx, newest.id);
-      await tx.adminAuditEntry.create({
-        data: {
-          actorId: actor.id,
-          actorLabel: actor.email,
-          action: "PLAYLIST_REFRESH_QUEUED",
-          resourceKind: AdminResourceKind.FESTIVAL,
-          resourceKey: festivalSlug,
-          metadata: { editionYear, publicationId: job.publicationId, jobId: job.id },
-        },
+      await AdminAuditEntry.create({
+        actorId: actor.id,
+        actorLabel: actor.email,
+        action: "PLAYLIST_REFRESH_QUEUED",
+        resourceKind: "FESTIVAL",
+        resourceKey: festivalSlug,
+        metadata: { editionYear, publicationId: job.publicationId, jobId: job.id },
       });
       return { status: "queued" as const, jobId: job.id };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    { isolationLevel: "ReadCommitted" },
   );
 }

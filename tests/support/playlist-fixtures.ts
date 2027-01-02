@@ -28,3 +28,17 @@ export async function removePlaylistFixtures(db: PrismaClient, slugPrefix: strin
   });
   await db.festival.deleteMany({ where: { slug: { startsWith: slugPrefix } } });
 }
+
+/** In this step, a lease ends at the moment when its job stores a plan or a provider state. */
+export async function whileWritesEndLeases<T>(db: PrismaClient, step: () => Promise<T>) {
+  await db.$executeRawUnsafe(`CREATE FUNCTION fixture_expiry() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN NEW."leaseExpiresAt" = NEW."startedAt"; RETURN NEW; END; $$`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER fixture_expiry BEFORE UPDATE OF
+    "desiredPlan", "spotifyCreation", "youtubePlan", "youtubeState", "youtubeProgress"
+    ON "CatalogPlaylistRefresh" FOR EACH ROW EXECUTE FUNCTION fixture_expiry()`);
+  try {
+    return await step();
+  } finally {
+    await db.$executeRawUnsafe("DROP FUNCTION fixture_expiry() CASCADE");
+  }
+}

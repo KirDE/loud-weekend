@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { databaseOf } from "../../lib/database.ts";
 import type { PlaylistStage } from "../../lib/catalog/playlist-failure.ts";
 import { runPlaylistProvider } from "../../lib/catalog/playlist-provider-run.ts";
 import type { PlaylistProvider } from "../../lib/catalog/playlist-provider-worker.ts";
@@ -10,7 +11,7 @@ import { executePlaylistJson } from "../../lib/catalog/python-playlist-rpc.ts";
  */
 export function runPlaylistJob(db: PrismaClient, provider: PlaylistProvider, program: string) {
   const run: { stage: PlaylistStage } = { stage: "setup" };
-  return runPlaylistProvider(db, provider, run, (executable, args, value, options) =>
+  return runPlaylistProvider(databaseOf(db), provider, run, (executable, args, value, options) =>
     executePlaylistJson(executable, [program, ...args], value, options),
   );
 }

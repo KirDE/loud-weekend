@@ -93,7 +93,7 @@ test("only an administrator can request playlists, for an explicit edition year"
         return answer;
       },
     },
-    "@/lib/db": { db: database },
+    "@/lib/database": { database },
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
   });
   const post = (query) =>

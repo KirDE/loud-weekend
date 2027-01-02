@@ -211,7 +211,10 @@ for (const provider of ["spotify", "youtube_music"] as const)
       assert.equal(Boolean(binding.syncedAt), binding.provider === provider);
       assert.equal(binding.trackCount, binding.provider === provider ? 1 : null);
     }
-    await assertSpotifyPlanCurrent(db, { festivalSlug: slug, publicationId: job.publicationId });
+    await assertSpotifyPlanCurrent(databaseOf(db), {
+      festivalSlug: slug,
+      publicationId: job.publicationId,
+    });
   });
 
 for (const [name, status] of [
@@ -303,7 +306,7 @@ for (const [line, missing, outcome] of [
     await addJob(["spotify"], { desiredPlan, status: "SUCCEEDED" });
     const actor = await db.user.create({ data: { email: `${slug}@example.test`, role: "ADMIN" } });
     const edition = { festivalSlug: slug, editionYear: 2027 };
-    const { status, jobId } = await requestPlaylistRefresh(db, { ...edition, actor });
+    const { status, jobId } = await requestPlaylistRefresh(databaseOf(db), { ...edition, actor });
     assert.equal(status, "queued");
     await db.catalogPlaylistRefresh.update({
       where: { id: jobId },
