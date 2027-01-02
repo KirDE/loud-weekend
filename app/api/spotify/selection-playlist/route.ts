@@ -5,7 +5,7 @@ import {
   NoRecentSetlistTracks,
 } from "@/lib/catalog/recent-setlists";
 import { readBoundedJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { error, requireUser } from "@/lib/api";
 import {
   spotifyAccessToken,
@@ -79,7 +79,7 @@ export async function POST(request: Request) {
   if (!user) return error("Sign in before creating a playlist.", 401);
   const parsed = payload.safeParse((await readBoundedJson(request, maxBodyBytes)).value);
   if (!parsed.success) return error("Select at least one valid festival lineup.", 400);
-  const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
+  const connection = await database.orm.public.SpotifyConnection.where({ userId: user.id }).first();
   const needsSpotify = () =>
     Response.json(
       { error: "Connect Spotify before creating a playlist.", code: "spotify_connection_required" },
@@ -94,9 +94,9 @@ export async function POST(request: Request) {
       : input.festivals;
     if (!festivals) return error("Refresh the planner and select a current festival lineup.", 400);
     const artists = slugs ?? ("artists" in input ? input.artists : []);
-    const resolved = await selectionArtists(db, slugs ? { slugs } : artists);
+    const resolved = await selectionArtists(database, slugs ? { slugs } : artists);
     const canonicalArtists =
-      input.depth === "recent" ? await withRecentSetlists(db, resolved) : resolved;
+      input.depth === "recent" ? await withRecentSetlists(database, resolved) : resolved;
     const token = await spotifyAccessToken(connection.encryptedRefreshToken);
     return Response.json(
       await createSelectionPlaylist({

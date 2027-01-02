@@ -1,5 +1,6 @@
 import { coverageEvidence, spotifyCoverageCounts } from "../playlist-coverage.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { within } from "../transaction-bridge.ts";
 import { publishArtistRepertoires, spotifyChoices } from "./artist-repertoire.ts";
 import {
   assertSpotifyPlanCurrent,
@@ -93,7 +94,7 @@ export async function publishSpotifyCheckpoint(
       await tx.festivalPlaylist.create({
         data: { editionId: edition.id, provider: "spotify", ...data },
       });
-    await publishArtistRepertoires(tx, {
+    await publishArtistRepertoires(await within(tx), {
       edition: { id: edition.id, year: publication.editionYear, festivalSlug: claim.festivalSlug },
       provider: "spotify",
       choices: spotifyChoices(plan),

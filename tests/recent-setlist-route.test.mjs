@@ -8,6 +8,7 @@ import { NoRecentSetlistTracks, RecentSetlistRateLimit } from "../lib/catalog/re
 import { repertoireEditionSchema } from "../lib/catalog/spotify-repertoire.ts";
 import * as selectionLimits from "../lib/playlist-selection.ts";
 import { editionOnHiatus } from "../lib/edition-lifecycle.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 const require = createRequire(import.meta.url);
 const edition = { festivalSlug: "synthetic", editionYear: 2027 };
 const catalogue = {
@@ -22,12 +23,10 @@ async function handler({ error, signedIn = true, connected = true, tokenError } 
   const calls = [];
   const dependencies = {
     zod: require("zod"),
-    "@/lib/db": {
-      db: {
-        spotifyConnection: {
-          findUnique: async () => (connected ? { spotifyUserId: "synthetic" } : null),
-        },
-      },
+    "@/lib/database": {
+      database: storedRows({
+        SpotifyConnection: connected ? [{ spotifyUserId: "synthetic" }] : [],
+      }),
     },
     "@/lib/api": {
       requireUser: async () => (signedIn ? { id: "synthetic" } : null),

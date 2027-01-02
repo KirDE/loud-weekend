@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -2457,7 +2458,7 @@ test("a refused page roster decision names its cause, and a name conflict shows 
     nameConflictCount: 1,
     nameConflicts: [{ name: act, artists: [{ id: early.id, name: rivalName }] }],
   });
-  const separate = await addSeparateArtist(db, {
+  const separate = await addSeparateArtist(databaseOf(db), {
     name: act,
     separateFrom: [early.slug],
     actorLabel: "operator",

@@ -42,8 +42,5 @@
   "lineup-days.e2e.test.ts: a source check publishes the days that two programs read from its pages",
   "official-logo.e2e.test.ts: a logo that one theme would swallow gets the ground of the other theme",
   "origin-import-mode.e2e.test.ts: city-only application preserves postal/other-country data and rolls back malformed refreshes",
-  "prisma-adapter.e2e.test.mjs: every form of a write conflict between parallel transactions is recognized",
-  "spotify-repertoire.e2e.test.mjs: audited edition configuration rejects unannounced/archive scope and cannot leak to another edition",
-  "spotify-repertoire.e2e.test.mjs: single=false: configuration preview/apply, DB worker transport and idempotency do not alter identities, plans or providers",
-  "spotify-repertoire.e2e.test.mjs: single=true: configuration preview/apply, DB worker transport and idempotency do not alter identities, plans or providers"
+  "prisma-adapter.e2e.test.mjs: every form of a write conflict between parallel transactions is recognized"
 ]

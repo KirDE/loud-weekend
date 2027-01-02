@@ -4,6 +4,10 @@ import type { Database, DatabaseReader } from "../database.ts";
 export type Lease = { key: string; owner: string };
 const leaseLost = () => new Error("Operational state lease lost");
 
+/** The stored states with these keys. A missing key has no row. */
+export const readStates = ({ orm }: Pick<DatabaseReader, "orm">, keys: string[]) =>
+  orm.public.OperationalState.where((state) => state.key.in(keys)).all();
+
 export async function claimOperationalState(database: Database, key: string) {
   if (!/^[a-z][a-z0-9-]{1,80}$/.test(key)) throw new Error("Invalid operational key");
   const { sql } = database.raw;

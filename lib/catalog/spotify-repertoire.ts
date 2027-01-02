@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { PrismaClient } from "@prisma/client";
+import type { DatabaseReader } from "../database.ts";
+import { readStates } from "./operational-state.ts";
+
+/** Needs only the stored states, so a test can replace them. */
+type StateReader = Pick<DatabaseReader, "orm">;
 
 export const REPERTOIRE_PROFILE_PREFIX = "spotify-repertoire-profile:";
 export const REPERTOIRE_BINDING_PREFIX = "spotify-repertoire-binding:";
@@ -63,21 +67,18 @@ export type SpotifyRepertoireProfile = z.infer<typeof spotifyRepertoireSchema>;
 
 /** Provider selection policy is not an equivalence between artist identities. */
 export async function spotifyRepertoiresForArtists(
-  db: Pick<PrismaClient, "operationalState">,
+  reader: StateReader,
   artists: { slug: string; name: string }[],
   edition?: RepertoireEdition,
 ): Promise<Record<string, SpotifyRepertoireProfile>> {
   if (!artists.length) return {};
-  const rowsByBinding = await db.operationalState.findMany({
-    where: {
-      key: {
-        in: artists.flatMap((a) => [
-          repertoireBindingKey(a.slug),
-          ...(edition ? [repertoireBindingKey(a.slug, edition)] : []),
-        ]),
-      },
-    },
-  });
+  const rowsByBinding = await readStates(
+    reader,
+    artists.flatMap((a) => [
+      repertoireBindingKey(a.slug),
+      ...(edition ? [repertoireBindingKey(a.slug, edition)] : []),
+    ]),
+  );
   // Only the explicit edition can override its global policy; never leak it to
   // another edition or a context-free personal selection. Broken overrides fail closed.
   const bindings = artists.flatMap((artist) => {
@@ -95,7 +96,7 @@ export async function spotifyRepertoiresForArtists(
     return REPERTOIRE_PROFILE_PREFIX + binding.profileKey;
   });
   if (!keys.length) return {};
-  const rows = await db.operationalState.findMany({ where: { key: { in: [...new Set(keys)] } } });
+  const rows = await readStates(reader, [...new Set(keys)]);
   const profiles = new Map(
     rows.map((row) => {
       const profile = spotifyRepertoireSchema.parse(row.payload);
@@ -135,21 +136,18 @@ export function trackPolicyKey(slug: string, edition?: RepertoireEdition) {
     : "spotify-track-policy:" + slug;
 }
 export async function spotifyTrackPoliciesForArtists(
-  db: Pick<PrismaClient, "operationalState">,
+  reader: StateReader,
   artists: { slug: string; name: string }[],
   edition?: RepertoireEdition,
 ): Promise<Record<string, SpotifyTrackPolicy>> {
   if (!artists.length) return {};
-  const rows = await db.operationalState.findMany({
-    where: {
-      key: {
-        in: artists.flatMap((a) => [
-          trackPolicyKey(a.slug),
-          ...(edition ? [trackPolicyKey(a.slug, edition)] : []),
-        ]),
-      },
-    },
-  });
+  const rows = await readStates(
+    reader,
+    artists.flatMap((a) => [
+      trackPolicyKey(a.slug),
+      ...(edition ? [trackPolicyKey(a.slug, edition)] : []),
+    ]),
+  );
   const result: Record<string, SpotifyTrackPolicy> = {};
   for (const artist of artists) {
     const row =
@@ -167,9 +165,8 @@ export const TRACK_POLICY_MIGRATION_KEY = "spotify-track-policy-migration:v1";
 export const trackPolicyMigrationSchema = z
   .object({ schemaVersion: z.literal(1), ready: z.literal(true) })
   .strict();
-export async function requireTrackPolicyMigration(db: Pick<PrismaClient, "operationalState">) {
-  const rows = await db.operationalState.findMany({ where: { key: TRACK_POLICY_MIGRATION_KEY } });
-  const row = rows.find((value) => value.key === TRACK_POLICY_MIGRATION_KEY);
+export async function requireTrackPolicyMigration(reader: StateReader) {
+  const [row] = await readStates(reader, [TRACK_POLICY_MIGRATION_KEY]);
   if (!row || !trackPolicyMigrationSchema.safeParse(row.payload).success)
     throw new Error(
       "Artist track policy migration has not been verified; new discovery is blocked",

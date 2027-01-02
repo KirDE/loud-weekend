@@ -5,11 +5,27 @@ const nativeEnums = Object.fromEntries(
   Object.entries(enums).map(([name, { members }]) => [name, { values: members }]),
 );
 
+/** The values of a condition like `(row) => row.key.in(keys)`. Any other condition counts as met. */
+function listed(condition) {
+  const values = {};
+  const field = (name) =>
+    new Proxy(
+      { in: (list) => (values[name] = list) },
+      { get: (own, key) => own[key] ?? (() => ({})) },
+    );
+  try {
+    condition(new Proxy({}, { get: (_row, name) => field(name) }));
+  } catch {
+    // For example a comparison of related rows.
+  }
+  return values;
+}
+
 /**
  * A Prisma 8 client without a database. Every query of a model finds the given rows, whatever its conditions:
- * the tests with a database check those. A model can also be a function that receives the plain conditions and
- * returns its rows at each read, or an object of `rows` and of the methods that the test checks itself, such as
- * `create`.
+ * the tests with a database check those. A model can also be a function that receives the plain conditions, and
+ * for `in` the list of a field, and returns its rows at each read, or an object of `rows` and of the methods
+ * that the test checks itself, such as `create`.
  * `raw` answers the raw queries and receives the bound values.
  */
 export function storedRows(models = {}, raw = () => []) {
@@ -29,7 +45,7 @@ export function storedRows(models = {}, raw = () => []) {
         },
         groupBy: () => ({ aggregate: all }),
         where: (more) =>
-          typeof more === "function" ? chain : query(model, { ...conditions, ...more }),
+          query(model, { ...conditions, ...(typeof more === "function" ? listed(more) : more) }),
         ...methods,
       },
       // Without the exception for "then", a test that awaits an unfinished query would hang.

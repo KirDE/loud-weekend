@@ -1,6 +1,8 @@
 import { z } from "zod";
-import type { PrismaClient } from "@prisma/client";
+import { or } from "@prisma/orm-postgres/orm-client";
+import type { DatabaseReader } from "../database.ts";
 import type { SelectionArtist } from "../selection-playlist.ts";
+import { readStates } from "./operational-state.ts";
 
 const dayMs = 86_400_000;
 const uuid = z.string().uuid();
@@ -86,23 +88,21 @@ export class RecentSetlistUnavailable extends Error {}
 export class InvalidRecentSetlists extends Error {}
 export class NoRecentSetlistTracks extends Error {}
 
-type CacheDb = Pick<PrismaClient, "operationalState">;
+type Cache = Pick<DatabaseReader, "orm">;
 // This provider budget is independent from Spotify's request/artist limits.
 // Atomic reservation coordinates web processes; a busy slot is not loop-polled.
-export async function reserveRecentSetlistRead(db: CacheDb, now: Date) {
-  await db.operationalState.createMany({
-    data: [{ key: quotaKey, payload: {} }],
-    skipDuplicates: true,
-  });
-  const result = await db.operationalState.updateMany({
-    where: { key: quotaKey, OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: now } }] },
-    data: {
+export async function reserveRecentSetlistRead({ orm }: Cache, now: Date) {
+  const { OperationalState } = orm.public;
+  await OperationalState.createAndCount([{ key: quotaKey, payload: {} }], { onConflict: "skip" });
+  const slot = OperationalState.where({ key: quotaKey });
+  const reserved = await slot
+    .where(({ leaseExpiresAt }) => or(leaseExpiresAt.isNull(), leaseExpiresAt.lte(now)))
+    .updateAndCount({
       leaseOwner: "recent-setlists-window",
       leaseExpiresAt: new Date(now.getTime() + paceMs),
-    },
-  });
-  if (result.count === 1) return true;
-  const current = await db.operationalState.findUnique({ where: { key: quotaKey } });
+    });
+  if (reserved === 1) return true;
+  const current = await slot.first();
   if (
     current?.leaseOwner === "recent-setlists-backoff" &&
     current.leaseExpiresAt &&
@@ -200,7 +200,7 @@ function providerEvidence(raw: unknown, artist: SetlistArtist, now: Date): Recen
 
 /** One provider read. The caller takes the shared slot first and stores the result. */
 export async function fetchRecentSetlists(
-  db: CacheDb,
+  { orm }: Cache,
   artist: SetlistArtist,
   { request, apiKey, now }: { request: typeof fetch; apiKey: string; now: () => Date },
 ): Promise<RecentSetlistEvidence> {
@@ -229,13 +229,9 @@ export async function fetchRecentSetlists(
         : now().getTime() + dayMs;
     const retryAt = new Date(Math.max(now().getTime() + 60_000, safeRetry));
     await response.body?.cancel();
-    await db.operationalState.updateMany({
-      where: {
-        key: quotaKey,
-        OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: retryAt } }],
-      },
-      data: { leaseOwner: "recent-setlists-backoff", leaseExpiresAt: retryAt },
-    });
+    await orm.public.OperationalState.where({ key: quotaKey })
+      .where(({ leaseExpiresAt }) => or(leaseExpiresAt.isNull(), leaseExpiresAt.lt(retryAt)))
+      .updateAll({ leaseOwner: "recent-setlists-backoff", leaseExpiresAt: retryAt });
     throw new RecentSetlistRateLimit("Setlist provider request limit");
   }
   if (
@@ -260,7 +256,7 @@ export async function fetchRecentSetlists(
 
 /** Authenticated request only: bounded reads/cache, never catalogue or provider writes. */
 export async function withRecentSetlists(
-  db: CacheDb,
+  cache: Cache,
   artists: SelectionArtist[],
   options: {
     request?: typeof fetch;
@@ -279,9 +275,7 @@ export async function withRecentSetlists(
       (a.spotifyId || a.repertoire),
   );
   const keys = [...new Set(eligible.map(cacheKey))];
-  const rows = keys.length
-    ? await db.operationalState.findMany({ where: { key: { in: keys } } })
-    : [];
+  const rows = keys.length ? await readStates(cache, keys) : [];
   const cached = new Map(rows.map((r) => [r.key, r.payload]));
   const result = new Map<string, RecentSetlistEvidence>();
   const apiKey = options.apiKey ?? process.env.SETLIST_API_KEY;
@@ -306,16 +300,16 @@ export async function withRecentSetlists(
     if (reads)
       await (options.wait ?? (() => new Promise((resolve) => setTimeout(resolve, paceMs))))();
     if (now().getTime() - started >= 15_000) continue;
-    if (!(await reserveRecentSetlistRead(db, now()))) {
+    if (!(await reserveRecentSetlistRead(cache, now()))) {
       blocked = true;
       continue;
     }
     reads++;
-    const evidence = await fetchRecentSetlists(db, artist, { request, apiKey, now });
-    await db.operationalState.upsert({
-      where: { key },
+    const evidence = await fetchRecentSetlists(cache, artist, { request, apiKey, now });
+    await cache.orm.public.OperationalState.upsert({
       create: { key, payload: evidence },
       update: { payload: evidence },
+      conflictOn: ["key"],
     });
     result.set(key, evidence);
   }

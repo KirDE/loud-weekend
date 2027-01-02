@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { readNearArtists } from "../lib/catalog/artist-near-names.ts";
 import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
@@ -18,13 +18,13 @@ if (args.length && (!name || !actorLabel || !evidence))
   );
 try {
   const result = args.length
-    ? await addSeparateArtist(db, {
+    ? await addSeparateArtist(database, {
         name,
         separateFrom: all("separate-from"),
         actorLabel,
         evidence,
       })
-    : await readNearArtists(databaseOf(db));
+    : await readNearArtists(database);
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await db.$disconnect();

@@ -20,15 +20,15 @@ const quotaKey = "recent-setlists-api-v1";
 const dayMs = 86_400_000;
 const start = Date.parse("2026-12-20T12:00:00Z");
 const client = createPrismaClient();
+const everything = databaseOf(client);
+const { Artist, FestivalEdition, OperationalState } = everything.orm.public;
 // Other suites can leave artists behind; the job must see only the artists of this test.
-const db = client.$extends({
-  query: {
-    artist: {
-      findMany: ({ args, query }) =>
-        query({ ...args, where: { ...args.where, slug: { startsWith: prefix } } }),
-    },
-  },
-}) as unknown as typeof client;
+const ownArtists = Artist.where((row) => row.slug.like(`${prefix}%`));
+const database = {
+  raw: everything.raw,
+  query: everything.query,
+  orm: { public: { Artist: ownArtists, FestivalEdition, OperationalState } },
+} as unknown as typeof everything;
 
 async function removeFixtures() {
   await client.festival.deleteMany({ where: { slug: { startsWith: prefix } } });
@@ -119,7 +119,7 @@ async function run(
   const lease = await claimOperationalState(databaseOf(client), "artist-setlists");
   try {
     const summary = await refreshArtistSetlists({
-      db,
+      database,
       lease,
       apiKey,
       now: () => new Date(clock),
@@ -132,7 +132,7 @@ async function run(
       },
       ...options,
     });
-    const saved = await db.operationalState.findMany({
+    const saved = await client.operationalState.findMany({
       where: { OR: [{ key: "artist-setlists" }, { key: { startsWith: setlistKeyPrefix } }] },
     });
     assert.ok(!JSON.stringify([summary, saved]).includes(apiKey));
@@ -216,7 +216,7 @@ test("an error keeps the last good set lists with their true date", async () => 
   assert.deepEqual(await page(broken.id, 29), good);
   assert.equal(await page(broken.id, 31), undefined);
   await run(31, foreign);
-  assert.equal(await db.operationalState.count({ where: { key: broken.key } }), 0);
+  assert.equal(await client.operationalState.count({ where: { key: broken.key } }), 0);
 });
 
 test("a rate limit or an outage ends the run, and Retry-After blocks later runs", async () => {

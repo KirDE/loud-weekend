@@ -1,8 +1,9 @@
 /** The songs that the festival playlists use, as one list per artist and provider for the artist page. */
-import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import type { Database, DatabaseReader } from "../database.ts";
 import type { ArtistRepertoire, RepertoireSong } from "../domain/artist.ts";
 import { spotifyCoverageCounts, spotifyUnmatchedReason } from "../playlist-coverage.ts";
+import { readStates } from "./operational-state.ts";
 import type { PlaylistProvider } from "./playlist-provider-scope.ts";
 import {
   repertoireBindingKey,
@@ -71,7 +72,7 @@ const ruleKeys = (slug: string, scope?: RepertoireEdition) => [
 
 /** Call it in the transaction that publishes the read-back playlist. A newer list is never replaced. */
 export async function publishArtistRepertoires(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     edition: { id: string; year: number; festivalSlug: string };
     provider: PlaylistProvider;
@@ -82,26 +83,26 @@ export async function publishArtistRepertoires(
   const { edition, provider, choices, checkedAt } = input;
   const scope = { festivalSlug: edition.festivalSlug, editionYear: edition.year };
   const allRuleKeys = (slug: string) => [...ruleKeys(slug), ...ruleKeys(slug, scope)];
-  const lineup = await tx.lineupEntry.findMany({
-    where: { editionId: edition.id },
-    select: { artist: { select: { id: true, slug: true, name: true } } },
-  });
-  const rules = await tx.operationalState.findMany({
-    where: { key: { in: lineup.flatMap(({ artist }) => allRuleKeys(artist.slug)) } },
-    select: { key: true, payload: true, updatedAt: true },
-  });
+  const { Artist, ArtistRepertoire } = tx.orm.public;
+  const lineup = await Artist.where((artist) => artist.appearances.some({ editionId: edition.id }))
+    .select("id", "slug", "name")
+    .all();
+  const rules = await readStates(
+    tx,
+    lineup.flatMap(({ slug }) => allRuleKeys(slug)),
+  );
   const lists = choices.flatMap((choice) => {
-    const acts = lineup.filter(({ artist }) => artist.name === choice.artist);
+    const acts = lineup.filter(({ name }) => name === choice.artist);
     const songs = songList.safeParse(choice.songs);
     if (acts.length !== 1 || !songs.success) return [];
-    const { id, slug } = acts[0].artist;
+    const { id, slug } = acts[0];
     // Evidence for one festival edition does not say who the act is on the artist page.
     if (rules.some(({ key }) => ruleKeys(slug, scope).includes(key))) return [];
     // YouTube Music is searched only for the Spotify songs: without them, its list is outdated too.
     const providers = songs.data.length ? [provider] : ["spotify", "youtube_music"];
     return providers.map((name) => ({ artistId: id, provider: name, songs: songs.data }));
   });
-  await tx.$executeRaw`
+  const save = tx.raw.sql`
     INSERT INTO "ArtistRepertoire" ("artistId", "provider", "songs", "checkedAt")
     SELECT list."artistId", list."provider", list."songs", ${checkedAt.toISOString()}::timestamp(3)
     FROM jsonb_to_recordset(${JSON.stringify(lists)}::jsonb)
@@ -110,29 +111,26 @@ export async function publishArtistRepertoires(
     ON CONFLICT ("artistId", "provider") DO UPDATE
       SET "songs" = EXCLUDED."songs", "checkedAt" = EXCLUDED."checkedAt"
       WHERE "ArtistRepertoire"."checkedAt" < EXCLUDED."checkedAt"`;
+  await tx.execute(save.affectedCount().build());
   // A list from before a reviewed rule may show the wrong artist. An excluded act has no list at all.
-  await tx.artistRepertoire.deleteMany({
-    where: {
-      OR: lineup.flatMap(({ artist: { id, slug } }) =>
-        rules
-          .filter(({ key }) => allRuleKeys(slug).includes(key))
-          .map(({ key, payload, updatedAt }) => {
-            const excluded = (payload as { excluded?: boolean } | null)?.excluded !== false;
-            return key === trackPolicyKey(slug) && excluded
-              ? { artistId: id }
-              : { artistId: id, checkedAt: { lt: updatedAt } };
-          }),
-      ),
-    },
-  });
+  for (const { key, payload, updatedAt } of rules) {
+    const { id, slug } = lineup.find((artist) => allRuleKeys(artist.slug).includes(key))!;
+    const excluded =
+      key === trackPolicyKey(slug) &&
+      (payload as { excluded?: boolean } | null)?.excluded !== false;
+    const stored = ArtistRepertoire.where({ artistId: id });
+    await (excluded
+      ? stored.deleteAll()
+      : stored.where((list) => list.checkedAt.lt(updatedAt)).deleteAll());
+  }
 }
 
 export async function readArtistRepertoire(
   slug: string,
-  database?: PrismaClient,
+  stored?: Database,
 ): Promise<ArtistRepertoire> {
-  const client = database ?? (await import("../db.ts")).db;
-  const rows = await client.artistRepertoire.findMany({ where: { artist: { slug } } });
+  const { orm } = stored ?? (await import("../database.ts")).database;
+  const rows = await orm.public.ArtistRepertoire.where((list) => list.artist.some({ slug })).all();
   return Object.fromEntries(
     rows.flatMap(({ provider, songs, checkedAt }) => {
       const parsed = songList.safeParse(songs);
@@ -145,11 +143,9 @@ export async function readArtistRepertoire(
 
 /** Adds the songs of playlists that Spotify finished before this list existed. A repeat changes nothing.
  * YouTube plans from that time do not say which video belongs to which artist. */
-export async function backfillSpotifyRepertoires(db: PrismaClient) {
-  const finished = await db.$queryRaw<
-    { jobId: string; id: string; year: number; festivalSlug: string }[]
-  >`
-    SELECT latest.* FROM (
+export async function backfillSpotifyRepertoires(database: Database) {
+  const finished = database.raw.sql`
+    SELECT latest."jobId", latest.id, latest.year, latest."festivalSlug" FROM (
       SELECT DISTINCT ON (edition.id) job.id AS "jobId", edition.id, edition.year,
         festival.slug AS "festivalSlug", playlist."syncedAt"
       FROM "FestivalPlaylist" playlist
@@ -162,14 +158,21 @@ export async function backfillSpotifyRepertoires(db: PrismaClient) {
       WHERE playlist.provider = 'spotify' AND playlist."syncedAt" IS NOT NULL
         AND (job.status = 'SUCCEEDED' OR state.payload->>'status' = 'SUCCEEDED')
       ORDER BY edition.id, publication."createdAt" DESC, job.id DESC
-    ) latest ORDER BY latest."syncedAt", latest.id`;
+    ) latest ORDER BY latest."syncedAt", latest.id`
+    .returnsRow({
+      jobId: "pg/text@1",
+      id: "pg/text@1",
+      year: "pg/int4@1",
+      festivalSlug: "pg/text@1",
+    })
+    .build();
   let playlists = 0;
-  for (const { jobId, ...edition } of finished)
-    await db.$transaction(async (tx) => {
-      const playlist = await tx.festivalPlaylist.findUniqueOrThrow({
-        where: { editionId_provider: { editionId: edition.id, provider: "spotify" } },
-      });
-      const job = await tx.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: jobId } });
+  for (const { jobId, ...edition } of await database.query(finished))
+    await database.transaction(async (tx) => {
+      const { CatalogPlaylistRefresh, FestivalPlaylist } = tx.orm.public;
+      const binding = { editionId: edition.id, provider: "spotify" };
+      const playlist = await FestivalPlaylist.where(binding).firstOrThrow();
+      const job = await CatalogPlaylistRefresh.where({ id: jobId }).firstOrThrow();
       const plan = job.desiredPlan as Record<string, unknown>;
       if (plan.playlist_url !== playlist.url || plan.track_count !== playlist.trackCount) return;
       await publishArtistRepertoires(tx, {
@@ -183,9 +186,10 @@ export async function backfillSpotifyRepertoires(db: PrismaClient) {
   return playlists;
 }
 
-export async function countArtistRepertoires(db: PrismaClient) {
-  return db.$queryRaw<{ provider: string; artists: number }[]>`
+export async function countArtistRepertoires(database: Database) {
+  const count = database.raw.sql`
     SELECT provider, count(*)::int AS artists FROM "ArtistRepertoire"
     WHERE jsonb_path_exists(songs, '$[*] ? (@.trackId != null)')
     GROUP BY provider ORDER BY provider`;
+  return database.query(count.returnsRow({ provider: "pg/text@1", artists: "pg/int4@1" }).build());
 }

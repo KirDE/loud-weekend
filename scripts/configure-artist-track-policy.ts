@@ -1,3 +1,4 @@
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import {
   activateArtistTrackPolicyMigration,
@@ -22,7 +23,7 @@ try {
   const publish = args.includes("--activate")
     ? activateArtistTrackPolicyMigration
     : publishArtistTrackPolicy;
-  console.log(JSON.stringify(await publish(db, value, args.includes("--apply"))));
+  console.log(JSON.stringify(await publish(database, value, args.includes("--apply"))));
 } finally {
   await db.$disconnect();
 }

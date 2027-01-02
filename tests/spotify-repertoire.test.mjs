@@ -7,6 +7,7 @@ import {
   REPERTOIRE_BINDING_PREFIX as B,
   repertoireBindingKey,
 } from "../lib/catalog/spotify-repertoire.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 export const profile = {
   schemaVersion: 1,
@@ -88,17 +89,11 @@ test("edition overrides stay out of other years, festivals and context-free sele
 
 function fixture(rows) {
   const requests = [];
-  return {
-    requests,
-    db: {
-      operationalState: {
-        findMany: async ({ where }) => {
-          requests.push(where.key.in);
-          return rows.filter((row) => where.key.in.includes(row.key));
-        },
-      },
-    },
+  const OperationalState = ({ key: keys }) => {
+    requests.push(keys);
+    return rows.filter(({ key }) => keys.includes(key));
   };
+  return { requests, db: storedRows({ OperationalState }) };
 }
 
 test(

@@ -11,7 +11,9 @@ import {
   matchSelectionArtists,
   selectionArtists,
 } from "../lib/catalog/selection-artists.ts";
+import { TRACK_POLICY_MIGRATION_KEY } from "../lib/catalog/spotify-repertoire.ts";
 import { parsePlannerState, serializePlannerState } from "../lib/planner-storage.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const id = (letter) => letter.repeat(22);
 const artist = (name, letter, extra = {}) => ({
@@ -334,6 +336,16 @@ test("Spotify quota before creation is distinct from an uncertain track write", 
   assert.equal(writes(select).length, 2);
 });
 
+/** A catalogue with these artists, whose reviewed track rules are in the database. */
+const catalogue = (artists) =>
+  storedRows({
+    Artist: artists,
+    OperationalState: ({ key: [key] }) =>
+      key === TRACK_POLICY_MIGRATION_KEY
+        ? [{ key, payload: { schemaVersion: 1, ready: true } }]
+        : [],
+  });
+
 test("festival export preserves canonical aliases and only verified agreeing provider IDs", async () => {
   const mbid = "11111111-2222-4333-8444-555555555555";
   const row = {
@@ -350,20 +362,7 @@ test("festival export preserves canonical aliases and only verified agreeing pro
       { source: "spotify", verified: true, url: "https://open.spotify.com/artist/" + id("A") },
     ],
   };
-  const db = {
-    artist: { findMany: async () => [row] },
-    operationalState: {
-      findMany: async ({ where }) =>
-        typeof where.key === "string"
-          ? [
-              {
-                key: "spotify-track-policy-migration:v1",
-                payload: { schemaVersion: 1, ready: true },
-              },
-            ]
-          : [],
-    },
-  };
+  const db = catalogue([row]);
   assert.deepEqual(await festivalSpotifyArtists(db, ["Billing Alias"]), {
     aliases: { "Billing Alias": "Canonical" },
     acceptedPrimaryNames: { "Billing Alias": ["Canonical", "Billing Alias"] },
@@ -385,73 +384,43 @@ test("festival export preserves canonical aliases and only verified agreeing pro
 });
 
 test("canonical festival names retain accepted aliases without a provider pin", async () => {
-  const db = {
-    artist: {
-      findMany: async () => [
-        {
-          id: "x",
-          slug: "x",
-          name: "Canonical",
-          aliases: ["Accepted Alias"],
-          identityState: "UNRESOLVED",
-          identities: [],
-          links: [],
-        },
-      ],
+  const db = catalogue([
+    {
+      id: "x",
+      slug: "x",
+      name: "Canonical",
+      aliases: ["Accepted Alias"],
+      identityState: "UNRESOLVED",
+      identities: [],
+      links: [],
     },
-    operationalState: {
-      findMany: async ({ where }) =>
-        typeof where.key === "string"
-          ? [
-              {
-                key: "spotify-track-policy-migration:v1",
-                payload: { schemaVersion: 1, ready: true },
-              },
-            ]
-          : [],
-    },
-  };
+  ]);
   const exported = await festivalSpotifyArtists(db, ["Canonical"]);
   assert.deepEqual(exported.acceptedPrimaryNames, { Canonical: ["Canonical", "Accepted Alias"] });
   assert.deepEqual(exported.spotifyArtistIds, {});
 });
 
 test("festival accepted labels exclude names owned by another canonical or archived row", async () => {
-  const db = {
-    artist: {
-      findMany: async () => [
-        {
-          id: "one",
-          slug: "one",
-          name: "Ghost",
-          aliases: ["Old Ghost", "Ghost Alias"],
-          identityState: "UNRESOLVED",
-          identities: [],
-          links: [],
-        },
-        {
-          id: "two",
-          slug: "two",
-          name: "Other",
-          aliases: ["Ghost"],
-          identityState: "UNRESOLVED",
-          identities: [],
-          links: [],
-        },
-      ],
+  const db = catalogue([
+    {
+      id: "one",
+      slug: "one",
+      name: "Ghost",
+      aliases: ["Old Ghost", "Ghost Alias"],
+      identityState: "UNRESOLVED",
+      identities: [],
+      links: [],
     },
-    operationalState: {
-      findMany: async ({ where }) =>
-        typeof where.key === "string"
-          ? [
-              {
-                key: "spotify-track-policy-migration:v1",
-                payload: { schemaVersion: 1, ready: true },
-              },
-            ]
-          : [],
+    {
+      id: "two",
+      slug: "two",
+      name: "Other",
+      aliases: ["Ghost"],
+      identityState: "UNRESOLVED",
+      identities: [],
+      links: [],
     },
-  };
+  ]);
   const exported = await festivalSpotifyArtists(db, ["Ghost Alias"]);
   assert.deepEqual(exported.acceptedPrimaryNames, { "Ghost Alias": ["Old Ghost", "Ghost Alias"] });
   assert.deepEqual(exported.aliases, { "Ghost Alias": "Ghost Alias" });
@@ -621,15 +590,7 @@ test("same-name canonical slugs resolve and produce independent tracks", async (
       { source: "spotify", verified: true, url: "https://open.spotify.com/artist/" + id(letter) },
     ],
   }));
-  const db = {
-    artist: { findMany: async () => rows },
-    operationalState: {
-      findMany: async ({ where }) =>
-        typeof where.key === "string"
-          ? [{ key: where.key, payload: { schemaVersion: 1, ready: true } }]
-          : [],
-    },
-  };
+  const db = catalogue(rows);
 
   assert.equal((await selectionArtists(db, ["Echo"]))[0].spotifyId, null);
   for (const selected of [[rows[0]], [rows[1]], rows]) {

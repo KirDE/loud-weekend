@@ -217,11 +217,11 @@ test("two records of one act become one, and nothing that names the old one is l
   ];
   const [before, unchanged] = [await effects(), await stored()];
 
-  const preview = await joinArtists(db, input);
+  const preview = await joinArtists(databaseOf(db), input);
   assert.equal(preview.status, "preview");
   assert.equal(await stored(), unchanged);
 
-  const joined = await joinArtists(db, input, true);
+  const joined = await joinArtists(databaseOf(db), input, true);
   assert.deepEqual(joined, {
     status: "joined",
     slug: into.slug,
@@ -331,10 +331,14 @@ test("two records of one act become one, and nothing that names the old one is l
 
   // Repeated, the command has nothing left to do. The old address is not given to another act.
   const after = await stored();
-  assert.equal((await joinArtists(db, input, true)).status, "finished");
+  assert.equal((await joinArtists(databaseOf(db), input, true)).status, "finished");
   assert.equal(await stored(), after);
   await db.artist.update({ where: { id: into.id }, data: { aliases: [] } });
-  const separate = await addSeparateArtist(db, { name: from.name, separateFrom: [], ...review });
+  const separate = await addSeparateArtist(databaseOf(db), {
+    name: from.name,
+    separateFrom: [],
+    ...review,
+  });
   assert.equal(separate.slug, `${from.slug}-2`);
 });
 
@@ -364,7 +368,7 @@ test("of two links to one site or network, a join keeps a working one, then a re
       });
     await withSite("old", old);
     const { id } = await withSite("new", present);
-    await joinArtists(db, input, true);
+    await joinArtists(databaseOf(db), input, true);
     const links = await db.artistLink.findMany({ where: { artistId: id } });
     assert.deepEqual(
       links.map(({ url, automatic }) => [url, automatic]),
@@ -399,7 +403,7 @@ test("a song list survives a join only if it was made under all rules", async ()
     await db.operationalState.create({
       data: { key: trackPolicyKey(from.slug, scope), payload: rule(excluded), updatedAt: ruledAt },
     });
-    await joinArtists(db, input, true);
+    await joinArtists(databaseOf(db), input, true);
     const moved = await db.operationalState.findUniqueOrThrow({
       where: { key: trackPolicyKey(into.slug, scope) },
     });
@@ -416,9 +420,9 @@ test("a song list survives a join only if it was made under all rules", async ()
 test("an import does not give the address of a joined record to a new act", async () => {
   await createArtist("old");
   await createArtist("new");
-  await joinArtists(db, input, true);
+  await joinArtists(databaseOf(db), input, true);
   const freeSlug = async (address: string) =>
-    freeArtistSlug(db, address, await db.artist.findMany({ select: { slug: true } }));
+    freeArtistSlug(databaseOf(db), address, await db.artist.findMany({ select: { slug: true } }));
   assert.equal(await freeSlug(input.from), `${input.from}-2`);
   assert.equal(await freeSlug(slug("other")), slug("other"));
   // The next number can already belong to a living record.
@@ -435,8 +439,8 @@ test("a join chain leads every old address to the last record", async () => {
   await db.lineupEntry.create({
     data: { editionId, artistId: last.id, billing: "LINEUP", position: 904 },
   });
-  await joinArtists(db, { ...input, into: slug("middle") }, true);
-  await joinArtists(db, { ...input, from: slug("middle") }, true);
+  await joinArtists(databaseOf(db), { ...input, into: slug("middle") }, true);
+  await joinArtists(databaseOf(db), { ...input, from: slug("middle") }, true);
   for (const name of ["old", "middle"])
     assert.equal(await joinedArtistPath(slug(name)), `/artists/${last.slug}/`);
 });
@@ -451,7 +455,7 @@ test("doubtful joins are refused and change nothing", async () => {
   const refuse = async (reason: RegExp, change: Partial<typeof input> = {}) => {
     const before = await stored();
     for (const apply of [false, true])
-      await assert.rejects(joinArtists(db, { ...input, ...change }, apply), reason);
+      await assert.rejects(joinArtists(databaseOf(db), { ...input, ...change }, apply), reason);
     assert.equal(await stored(), before);
   };
   await refuse(/Both artists have an own spotify ID/);

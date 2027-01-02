@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -446,7 +447,7 @@ test("a confirmed separate act waits for its line-up entry before the other addi
   const event = await fixture.stage();
   const blocked = { status: "blocked", reason: "rosterIdentityNotEstablished" };
   assert.deepEqual(await fixture.inspect(event), blocked);
-  const separate = await addSeparateArtist(db, {
+  const separate = await addSeparateArtist(databaseOf(db), {
     name: near.name,
     separateFrom: [known.slug],
     actorLabel: "operator",

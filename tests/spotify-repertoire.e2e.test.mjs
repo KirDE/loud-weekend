@@ -1,152 +1,66 @@
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+// Reviewed rules for the songs of an artist: the profile of a repertoire and the restrictions of its tracks.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { text } from "node:stream/consumers";
 import test from "node:test";
-import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
-  spotifyRepertoiresForArtists,
+  activateArtistTrackPolicyMigration,
+  publishArtistTrackPolicy,
+} from "../lib/catalog/artist-track-policy-repository.ts";
+import { festivalSpotifyArtists, selectionArtists } from "../lib/catalog/selection-artists.ts";
+import {
+  configureSpotifyRepertoire,
+  repertoireOptions,
+} from "../lib/catalog/spotify-repertoire-repository.ts";
+import {
   repertoireBindingKey,
+  spotifyRepertoiresForArtists,
+  TRACK_POLICY_MIGRATION_KEY,
+  trackPolicyKey,
 } from "../lib/catalog/spotify-repertoire.ts";
-import { festivalSpotifyArtists } from "../lib/catalog/selection-artists.ts";
+import { databaseOf } from "../lib/database.ts";
+import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
-// Shared disposable DB fixture: this is not a production cutover.
+const database = databaseOf(db);
+const stateOf = (key) => db.operationalState.findUnique({ where: { key } });
+const statesAbout = (slug) => db.operationalState.count({ where: { key: { contains: slug } } });
+const auditsOf = (resourceKey) => db.adminAuditEntry.count({ where: { resourceKey } });
+
+// This is not a production cutover.
 test.before(async () => {
-  await db.operationalState.upsert({
-    where: { key: "spotify-track-policy-migration:v1" },
-    create: {
-      key: "spotify-track-policy-migration:v1",
-      payload: { schemaVersion: 1, ready: true },
-    },
-    update: {},
-  });
+  const key = TRACK_POLICY_MIGRATION_KEY;
+  const create = { key, payload: { schemaVersion: 1, ready: true } };
+  await db.operationalState.upsert({ where: { key }, create, update: {} });
 });
-
 test.after(() => db.$disconnect());
-for (const single of [false, true])
-  test(
-    "single=" +
-      single +
-      ": configuration preview/apply, DB worker transport and idempot" +
-      "ency do not alter identities, plans or providers",
-    async () => {
-      const slug = "test-repertoire-" + randomUUID();
-      await db.artist.create({
-        data: {
-          slug,
-          name: slug,
-          aliases: [],
-          genres: [],
-          topTracks: [],
-          recentSetlists: [],
-          freshness: {},
-          identityState: "UNRESOLVED",
-        },
-      });
-      const profile = {
-        schemaVersion: 1,
-        key: slug + ":v1",
-        artistSlugs: [slug],
-        setlistArtist: "Anchor",
-        searchArtists: [
-          { id: "a".repeat(22), name: "Anchor" },
-          { id: "b".repeat(22), name: "Singer" },
-          { id: "c".repeat(22), name: "Singer & Band" },
-        ],
-        anchorArtistIds: ["a".repeat(22)],
-        collaborationArtistIds: ["b".repeat(22), "c".repeat(22)],
-        albumIds: ["d".repeat(22)],
-        sourceUrls: ["https://open.spotify.com/album/" + "d".repeat(22)],
-      };
-      if (single) {
-        profile.searchArtists = profile.searchArtists.slice(0, 1);
-        profile.collaborationArtistIds = [];
-      }
-      const invoke = (value, apply = false) =>
-        spawnSync(
-          process.execPath,
-          [
-            "--import",
-            "tsx",
-            "scripts/configure-spotify-repertoire.ts",
-            ...(apply ? ["--apply"] : []),
-          ],
-          { input: JSON.stringify(value), encoding: "utf8", timeout: 20000, env: process.env },
-        );
-      const before = {
-        identities: await db.artistIdentity.count(),
-        lineup: await db.lineupEntry.count(),
-        jobs: await db.catalogPlaylistRefresh.count(),
-      };
-      const keys = [
-        "spotify-repertoire-profile:" + profile.key,
-        "spotify-repertoire-binding:" + slug,
-        "spotify-repertoire-audit:" + profile.key,
-      ];
-      const preview = invoke(profile);
-      assert.equal(preview.status, 0, preview.stderr);
-      assert.equal(JSON.parse(preview.stdout).apply, false);
-      assert.equal(await db.operationalState.count({ where: { key: { in: keys } } }), 0);
-      const applied = invoke(profile, true);
-      assert.equal(applied.status, 0, applied.stderr);
-      assert.equal(await db.operationalState.count({ where: { key: { in: keys } } }), 3);
-      const transported = await spotifyRepertoiresForArtists(db, [{ slug, name: slug }]);
-      assert.deepEqual(transported[slug], profile);
-      const replay = invoke(profile, true);
-      assert.equal(replay.status, 0, replay.stderr);
-      assert.equal(JSON.parse(replay.stdout).existing, true);
-      assert.equal(await db.operationalState.count({ where: { key: { in: keys } } }), 3);
-      assert.notEqual(invoke({ ...profile, setlistArtist: "Different" }, true).status, 0);
-      assert.notEqual(invoke({ ...profile, key: slug + ":v2" }, true).status, 0);
-      assert.equal(
-        await db.operationalState.count({
-          where: { key: "spotify-repertoire-profile:" + slug + ":v2" },
-        }),
-        0,
-      );
-      assert.notEqual(
-        invoke({ ...profile, artistSlugs: ["nonexistent-" + randomUUID()] }, true).status,
-        0,
-      );
-      assert.deepEqual(
-        {
-          identities: await db.artistIdentity.count(),
-          lineup: await db.lineupEntry.count(),
-          jobs: await db.catalogPlaylistRefresh.count(),
-        },
-        before,
-      );
-      assert.deepEqual(
-        (await spotifyRepertoiresForArtists(db, [{ slug, name: slug }]))[slug],
-        profile,
-      );
-    },
-  );
 
-test("audited edition configuration rejects unannounced/archive scope and cannot leak to another edition", async () => {
-  const slug = "scope-" + randomUUID();
-  const artist = await db.artist.create({
+async function addArtist() {
+  const slug = `synthetic-repertoire-${randomUUID()}`;
+  return db.artist.create({
     data: {
       slug,
       name: slug,
-      aliases: [],
-      genres: [],
-      topTracks: [],
+      aliases: [`${slug} billing`],
       recentSetlists: [],
       freshness: {},
       identityState: "UNRESOLVED",
     },
   });
-  const festival = await db.festival.create({
+}
+/** A festival with a current edition of 2027 and an archived one of 2028. Returns the announcement of an artist. */
+async function addFestival(slug) {
+  const { editions } = await db.festival.create({
     data: {
       slug,
       name: slug,
       country: "Synthetic",
       countryCode: "XX",
       officialUrl: "https://example.com",
-      genres: [],
       editions: {
         create: [2027, 2028].map((year) => ({
           year,
@@ -160,231 +74,204 @@ test("audited edition configuration rejects unannounced/archive scope and cannot
     },
     include: { editions: true },
   });
-  const current = festival.editions.find((e) => e.year === 2027);
-  const profile = {
-    schemaVersion: 1,
-    key: slug + ":v1",
-    artistSlugs: [slug],
-    setlistArtist: slug,
-    searchArtists: [{ id: "a".repeat(22), name: slug }],
-    anchorArtistIds: ["a".repeat(22)],
-    collaborationArtistIds: [],
-    albumIds: ["b".repeat(22)],
-    sourceUrls: ["https://example.com/evidence"],
-  };
-  const context = { festivalSlug: slug, editionYear: 2027 };
-  const invoke = (options = [], value = profile) =>
-    spawnSync(
-      process.execPath,
-      ["--import", "tsx", "scripts/configure-spotify-repertoire.ts", ...options],
-      { input: JSON.stringify(value), encoding: "utf8", timeout: 20000, env: process.env },
-    );
-  const args = ["--festival", slug, "--year", "2027"];
-  try {
-    const before = await db.artist.findUniqueOrThrow({ where: { id: artist.id } });
-    assert.notEqual(invoke([...args, "--apply"]).status, 0);
-    assert.equal(await db.operationalState.count({ where: { key: { contains: slug } } }), 0);
-    await db.lineupEntry.create({
-      data: { editionId: current.id, artistId: artist.id, billing: "LINEUP", position: 0 },
-    });
-    assert.equal(invoke(args).status, 0);
-    assert.equal(await db.operationalState.count({ where: { key: { contains: slug } } }), 0);
-    const applied = invoke([...args, "--apply"]);
-    assert.equal(applied.status, 0, applied.stderr);
-    assert.deepEqual(JSON.parse(applied.stdout).edition, context);
-    assert.equal(await db.operationalState.count({ where: { key: { contains: slug } } }), 3);
-    assert.equal(
-      await db.operationalState.count({ where: { key: "spotify-repertoire-binding:" + slug } }),
-      0,
-    );
-    assert.equal(invoke(["--apply", ...args]).status, 0);
-    assert.equal(await db.operationalState.count({ where: { key: { contains: slug } } }), 3);
-    const audit = await db.operationalState.findUniqueOrThrow({
-      where: {
-        key: "spotify-repertoire-edition-audit:" + slug + ":2027:" + profile.key,
-      },
-    });
-    assert.deepEqual(audit.payload.edition, context);
+  const { id: editionId } = editions.find(({ year }) => year === 2027);
+  return ({ id: artistId }) =>
+    db.lineupEntry.create({ data: { editionId, artistId, billing: "LINEUP", position: 0 } });
+}
+
+const [anchor, singer, duo, album] = ["a", "b", "c", "d"].map((letter) => letter.repeat(22));
+const profileOf = ({ slug }, extra = {}) => ({
+  schemaVersion: 1,
+  key: `${slug}:v1`,
+  artistSlugs: [slug],
+  setlistArtist: "Anchor",
+  searchArtists: [
+    { id: anchor, name: "Anchor" },
+    { id: singer, name: "Singer" },
+    { id: duo, name: "Singer & Band" },
+  ],
+  anchorArtistIds: [anchor],
+  collaborationArtistIds: [singer, duo],
+  albumIds: [album],
+  sourceUrls: [`https://open.spotify.com/album/${album}`],
+  ...extra,
+});
+const alone = { searchArtists: [{ id: anchor, name: "Anchor" }], collaborationArtistIds: [] };
+const apply = { apply: true };
+
+for (const [name, extra] of [
+  ["with collaborations", {}],
+  ["of one artist", alone],
+])
+  test(`a repertoire ${name} is stored once after a preview`, async () => {
+    const artist = await addArtist();
+    const profile = profileOf(artist, extra);
+    const read = async () => (await spotifyRepertoiresForArtists(database, [artist]))[artist.slug];
+    const preview = await configureSpotifyRepertoire(database, profile);
+    assert.deepEqual([preview.apply, preview.existing], [false, false]);
+    assert.equal(await statesAbout(artist.slug), 0);
+    await configureSpotifyRepertoire(database, profile, apply);
+    assert.deepEqual(await read(), profile);
+    const audit = await stateOf(`spotify-repertoire-audit:${profile.key}`);
     assert.equal(audit.payload.providerWrites, 0);
-    assert.deepEqual(
-      (await festivalSpotifyArtists(db, [slug], context)).spotifyRepertoireProfiles[slug],
-      profile,
-    );
-    for (const context of [
-      undefined,
-      { festivalSlug: slug, editionYear: 2028 },
-      { festivalSlug: "other", editionYear: 2027 },
-    ])
-      assert.deepEqual(
-        (await festivalSpotifyArtists(db, [slug], context)).spotifyRepertoireProfiles,
-        {},
-      );
-    for (const invalid of [
-      ["--festival", slug],
-      ["--year", "2027"],
-      ["--festival", slug, "--year", "2028"],
-      [...args, "--year", "2027"],
-    ])
-      assert.notEqual(invoke([...invalid, "--apply"]).status, 0);
-    assert.notEqual(invoke([...args, "--apply"], { ...profile, key: slug + ":v2" }).status, 0);
-    assert.deepEqual(await db.artist.findUniqueOrThrow({ where: { id: artist.id } }), before);
-    assert.equal(await db.lineupEntry.count({ where: { editionId: current.id } }), 1);
-    // A corrupted scoped binding rejects discovery instead of falling back to a fuzzy search.
-    await db.operationalState.update({
-      where: { key: repertoireBindingKey(slug, context) },
-      data: { payload: { profileKey: "nonexistent:v1" } },
-    });
-    await assert.rejects(festivalSpotifyArtists(db, [slug], context));
-  } finally {
-    await db.operationalState.deleteMany({ where: { key: { contains: slug } } });
-    await db.festival.delete({ where: { id: festival.id } });
-    await db.artist.delete({ where: { id: artist.id } });
-  }
-});
-
-test("DB-owned restrictions publish atomically and reach both canonical entrypoints", async () => {
-  const { publishArtistTrackPolicy } =
-    await import("../lib/catalog/artist-track-policy-repository.ts");
-  const { selectionArtists } = await import("../lib/catalog/selection-artists.ts");
-  const { trackPolicyKey } = await import("../lib/catalog/spotify-repertoire.ts");
-  const slug = "test-track-policy-" + randomUUID();
-  const artist = await db.artist.create({
-    data: {
-      slug,
-      name: slug,
-      aliases: [slug + " billing"],
-      genres: [],
-      topTracks: [],
-      recentSetlists: [],
-      freshness: {},
-      identityState: "UNRESOLVED",
-    },
+    const repeated = await configureSpotifyRepertoire(database, profile, apply);
+    assert.equal(repeated.existing, true);
+    assert.equal(await statesAbout(artist.slug), 3);
+    assert.deepEqual(await stateOf(audit.key), audit);
+    assert.deepEqual(await db.artist.findUnique({ where: { id: artist.id } }), artist);
   });
-  const policy = {
-    schemaVersion: 1,
-    excluded: true,
-    reviewedOriginal: false,
-    strictPrimary: true,
-    blockedPrimaryNames: [],
-    blockedVersionHints: [],
-  };
-  const input = {
-    slug,
-    policy,
-    actorLabel: "test",
-    evidence: "Synthetic verification",
-    sourceUrls: ["https://example.test/evidence"],
-  };
-  const audits = () => db.adminAuditEntry.count({ where: { resourceKey: slug } });
-  try {
-    await publishArtistTrackPolicy(db, input);
-    assert.equal(
-      await db.operationalState.findUnique({ where: { key: trackPolicyKey(slug) } }),
-      null,
-    );
-    assert.equal(await audits(), 0);
-    // Fail inside the real serializable transaction after insertion: it must roll back.
-    const broken = {
-      $transaction: (fn, options) =>
-        db.$transaction(
-          (tx) =>
-            fn({
-              artist: tx.artist,
-              operationalState: tx.operationalState,
-              adminAuditEntry: {
-                create: () => {
-                  throw new Error("synthetic audit failure");
-                },
-              },
-            }),
-          options,
-        ),
-    };
-    await assert.rejects(publishArtistTrackPolicy(broken, input, true), /synthetic audit failure/);
-    assert.equal(
-      await db.operationalState.findUnique({ where: { key: trackPolicyKey(slug) } }),
-      null,
-    );
-    assert.equal(await audits(), 0);
-    await publishArtistTrackPolicy(db, input, true);
-    const stored = await db.operationalState.findUniqueOrThrow({
-      where: { key: trackPolicyKey(slug) },
-    });
-    assert.deepEqual(stored.payload, policy);
-    assert.equal(await audits(), 1);
-    await publishArtistTrackPolicy(db, input, true);
-    assert.deepEqual(await db.operationalState.findUnique({ where: { key: stored.key } }), stored);
-    assert.equal(await audits(), 1);
+
+test("a stored repertoire is not overwritten, and its artists must exist", async () => {
+  const artist = await addArtist();
+  const profile = profileOf(artist);
+  await configureSpotifyRepertoire(database, profile, apply);
+  for (const [change, reason] of [
+    [{ setlistArtist: "Different" }, /Existing profile differs/],
+    [{ key: `${artist.slug}:v2` }, /different repertoire binding/],
+    [{ artistSlugs: [`nonexistent-${randomUUID()}`] }, /must already exist/],
+  ])
     await assert.rejects(
-      publishArtistTrackPolicy(
-        db,
-        {
-          ...input,
-          policy: { ...policy, excluded: false },
-        },
-        true,
-      ),
-      /conflict/,
+      configureSpotifyRepertoire(database, { ...profile, ...change }, apply),
+      reason,
     );
-    assert.deepEqual((await selectionArtists(db, [slug + " billing"]))[0].trackPolicy, policy);
-    assert.deepEqual((await festivalSpotifyArtists(db, [slug])).spotifyTrackPolicies[slug], policy);
-    assert.deepEqual(await db.artist.findUniqueOrThrow({ where: { id: artist.id } }), artist);
-    await assert.rejects(
-      publishArtistTrackPolicy(
-        db,
-        {
-          ...input,
-          edition: { festivalSlug: slug, editionYear: 2027 },
-        },
-        true,
-      ),
-      /current edition/,
-    );
-  } finally {
-    await db.operationalState.deleteMany({ where: { key: { contains: slug } } });
-    await db.artist.delete({ where: { id: artist.id } });
-    // Append-only audit remains in the disposable DB, removed with its container.
-  }
+  assert.equal(await statesAbout(artist.slug), 3);
 });
 
-test("real cutover blocks discovery and rolls activation back when audit fails", async () => {
-  const { activateArtistTrackPolicyMigration } =
-    await import("../lib/catalog/artist-track-policy-repository.ts");
-  const { TRACK_POLICY_MIGRATION_KEY: key } = await import("../lib/catalog/spotify-repertoire.ts");
+test("a repertoire for one edition needs the announced artist and stays in that edition", async () => {
+  const artist = await addArtist();
+  const { slug } = artist;
+  const announce = await addFestival(slug);
+  const profile = profileOf(artist);
+  const edition = { festivalSlug: slug, editionYear: 2027 };
+  const configure = (scope) =>
+    configureSpotifyRepertoire(database, profile, { edition: scope, apply: true });
+  await assert.rejects(configure(edition), /announced acts/);
+  await announce(artist);
+  await assert.rejects(configure({ ...edition, editionYear: 2028 }), /announced acts/);
+  assert.equal(await statesAbout(slug), 0);
+  assert.deepEqual((await configure(edition)).edition, edition);
+  await configure(edition);
+  assert.equal(await statesAbout(slug), 3);
+  const audit = await stateOf(`spotify-repertoire-edition-audit:${slug}:2027:${profile.key}`);
+  assert.deepEqual(audit.payload.edition, edition);
+
+  const profiles = async (scope) =>
+    (await festivalSpotifyArtists(database, [slug], scope)).spotifyRepertoireProfiles;
+  assert.deepEqual(await profiles(edition), { [slug]: profile });
+  for (const scope of [
+    undefined,
+    { ...edition, editionYear: 2028 },
+    { ...edition, festivalSlug: "other" },
+  ])
+    assert.deepEqual(await profiles(scope), {});
+  // A corrupted binding rejects the discovery instead of falling back to a fuzzy search.
+  await db.operationalState.update({
+    where: { key: repertoireBindingKey(slug, edition) },
+    data: { payload: { profileKey: "nonexistent:v1" } },
+  });
+  await assert.rejects(profiles(edition), /Missing or mismatched/);
+});
+
+test("the command line needs both parts of an edition, each once", () => {
+  const scope = ["--festival", "synthetic", "--year", "2027"];
+  const edition = { festivalSlug: "synthetic", editionYear: 2027 };
+  assert.deepEqual(repertoireOptions(["--apply", ...scope]), { edition, apply: true });
+  assert.deepEqual(repertoireOptions([]), { edition: undefined, apply: false });
+  for (const args of [
+    scope.slice(0, 2),
+    scope.slice(2),
+    scope.slice(0, 3),
+    [...scope, "--year", "2027"],
+    ["--unknown"],
+  ])
+    assert.throws(() => repertoireOptions(args));
+});
+
+test("the script reads the profile from its input", async () => {
+  const artist = await addArtist();
+  const child = spawn(process.execPath, ["scripts/configure-spotify-repertoire.ts"]);
+  child.stdin.end(JSON.stringify(profileOf(artist)));
+  const [stdout, stderr] = await Promise.all([text(child.stdout), text(child.stderr)]);
+  assert.ok(stdout, stderr);
+  const { apply: applied, artists } = JSON.parse(stdout);
+  assert.deepEqual([applied, artists.map(({ id }) => id)], [false, [artist.id]]);
+});
+
+const policy = {
+  schemaVersion: 1,
+  excluded: true,
+  reviewedOriginal: false,
+  strictPrimary: true,
+  blockedPrimaryNames: [],
+  blockedVersionHints: [],
+};
+const review = {
+  actorLabel: "test",
+  evidence: "Synthetic verification",
+  sourceUrls: ["https://example.test/evidence"],
+};
+const refusedAudit = (step) => withRefusedInserts(db, "AdminAuditEntry", step);
+
+test("a track rule is stored with its audit or not at all, and never overwritten", async () => {
+  const artist = await addArtist();
+  const { slug } = artist;
+  const input = { slug, policy, ...review };
+  const publish = (change) => publishArtistTrackPolicy(database, { ...input, ...change }, true);
+  const stored = () => stateOf(trackPolicyKey(slug));
+  assert.equal((await publishArtistTrackPolicy(database, input)).applied, false);
+  await assert.rejects(refusedAudit(publish));
+  assert.deepEqual([await stored(), await auditsOf(slug)], [null, 0]);
+
+  assert.equal((await publish()).applied, true);
+  const rule = await stored();
+  assert.deepEqual([rule.payload, await auditsOf(slug)], [policy, 1]);
+  assert.equal((await publish()).existing, true);
+  await assert.rejects(publish({ policy: { ...policy, excluded: false } }), /conflict/);
+  assert.deepEqual([await stored(), await auditsOf(slug)], [rule, 1]);
+
+  const [selected] = await selectionArtists(database, [`${slug} billing`]);
+  assert.deepEqual(selected.trackPolicy, policy);
+  const { spotifyTrackPolicies } = await festivalSpotifyArtists(database, [slug]);
+  assert.deepEqual(spotifyTrackPolicies[slug], policy);
+  assert.deepEqual(await db.artist.findUnique({ where: { id: artist.id } }), artist);
+});
+
+test("a track rule for one edition needs the announced artist", async () => {
+  const artist = await addArtist();
+  const { slug } = artist;
+  const announce = await addFestival(slug);
+  const edition = { festivalSlug: slug, editionYear: 2027 };
+  const publish = () =>
+    publishArtistTrackPolicy(database, { slug, policy, edition, ...review }, true);
+  await assert.rejects(publish(), /current edition/);
+  assert.equal(await statesAbout(slug), 0);
+  await announce(artist);
+  assert.equal((await publish()).key, trackPolicyKey(slug, edition));
+  const policies = async (scope) =>
+    (await festivalSpotifyArtists(database, [slug], scope)).spotifyTrackPolicies;
+  assert.deepEqual([await policies(edition), await policies()], [{ [slug]: policy }, {}]);
+});
+
+test("the discovery waits for the reviewed track rules, which are activated once", async () => {
+  const { slug } = await addArtist();
+  const key = TRACK_POLICY_MIGRATION_KEY;
   await db.operationalState.deleteMany({ where: { key } });
-  const input = {
-    actorLabel: "test",
-    evidence: "Synthetic legacy disposition review",
-    sourceUrls: ["https://example.test/review"],
-    requiredPolicies: [],
-  };
-  await assert.rejects(
-    festivalSpotifyArtists(db, ["Synthetic"]),
-    /migration has not been verified/,
-  );
-  const broken = {
-    $transaction: (fn, options) =>
-      db.$transaction(
-        (tx) =>
-          fn({
-            operationalState: tx.operationalState,
-            adminAuditEntry: {
-              create: () => {
-                throw new Error("synthetic cutover audit failure");
-              },
-            },
-          }),
-        options,
-      ),
-  };
-  await assert.rejects(
-    activateArtistTrackPolicyMigration(broken, input, true),
-    /cutover audit failure/,
-  );
-  assert.equal(await db.operationalState.findUnique({ where: { key } }), null);
-  assert.equal((await activateArtistTrackPolicyMigration(db, input)).applied, false);
-  assert.equal(await db.operationalState.findUnique({ where: { key } }), null);
-  assert.equal((await activateArtistTrackPolicyMigration(db, input, true)).applied, true);
-  assert.equal((await activateArtistTrackPolicyMigration(db, input, true)).applied, false);
-  assert.deepEqual((await festivalSpotifyArtists(db, ["Unknown"])).spotifyTrackPolicies, {});
+  const activate = (apply = true) =>
+    activateArtistTrackPolicyMigration(
+      database,
+      { ...review, requiredPolicies: [{ key: trackPolicyKey(slug), policy }] },
+      apply,
+    );
+  await assert.rejects(festivalSpotifyArtists(database, [slug]), /has not been verified/);
+  const audits = await auditsOf(key);
+  await assert.rejects(activate(), /missing or conflicting/);
+  await publishArtistTrackPolicy(database, { slug, policy, ...review }, true);
+  await assert.rejects(refusedAudit(activate));
+  assert.equal((await activate(false)).applied, false);
+  assert.equal(await stateOf(key), null);
+  assert.equal((await activate()).applied, true);
+  assert.equal((await activate()).applied, false);
+  assert.equal(await auditsOf(key), audits + 1);
+  const { spotifyTrackPolicies } = await festivalSpotifyArtists(database, ["Unknown"]);
+  assert.deepEqual(spotifyTrackPolicies, {});
 });

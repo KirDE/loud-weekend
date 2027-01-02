@@ -239,7 +239,7 @@ test("withheld media stay away until they are allowed again, also in a joined re
   await db.artistIdentity.deleteMany({ where: { artistId: into.id } });
   await db.artistLink.deleteMany({ where: { artistId: into.id } });
   const names = { from: slug, into: into.slug, actorLabel: "test", evidence: "test" };
-  await joinArtists(db, names, true);
+  await joinArtists(databaseOf(db), names, true);
   assert.equal((await checkOnDay(2)).checked, 0);
   assert.equal(await readArtistMedia(into.slug, databaseOf(db)), undefined);
   assert.equal((await request(other.url)).status, 404);

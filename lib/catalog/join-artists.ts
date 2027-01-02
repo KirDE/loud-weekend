@@ -1,49 +1,61 @@
 import { isDeepStrictEqual } from "node:util";
-import { type ArtistIdentityState, Prisma, type PrismaClient } from "@prisma/client";
-import { within } from "../transaction-bridge.ts";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { Database, DatabaseReader, Row } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { setlistKeyPrefix } from "./artist-setlists.ts";
 import { deleteUnusedPicture } from "./artist-media-publication.ts";
 import { linkKind } from "./artist-link-publication.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
+import { readStates } from "./operational-state.ts";
 import {
   repertoireBindingKey,
   spotifyRepertoiresForArtists,
   trackPolicyKey,
 } from "./spotify-repertoire.ts";
 
-const records = {
-  identities: { orderBy: { position: "asc" } },
-  links: { orderBy: { position: "asc" } },
-  provenance: { orderBy: { position: "asc" } },
-  repertoires: true,
-  picture: { select: { assetHash: true } },
-  formerArtists: true,
-  lineupDays: {
-    include: {
-      edition: {
-        select: {
-          startDate: true,
-          endDate: true,
-          year: true,
-          festival: { select: { slug: true } },
-        },
-      },
-    },
-  },
-  artistWatches: true,
-  appearances: {
-    include: {
-      edition: {
-        include: {
-          festival: { select: { slug: true } },
-          lineup: { select: { artistId: true, billing: true, status: true } },
-        },
-      },
-    },
-  },
-} satisfies Prisma.ArtistInclude;
-type StoredArtist = Prisma.ArtistGetPayload<{ include: typeof records }>;
+/** A record with everything that refers to it. */
+async function readArtist({ orm }: DatabaseReader, slug: string) {
+  const artist = await orm.public.Artist.where({ slug })
+    .include("identities", (rows) => rows.orderBy((row) => row.position.asc()))
+    .include("links", (rows) => rows.orderBy((row) => row.position.asc()))
+    .include("provenance", (rows) => rows.orderBy((row) => row.position.asc()))
+    .include("repertoires")
+    .include("picture", (picture) => picture.select("assetHash"))
+    .include("formerArtists")
+    .include("lineupDays", (day) =>
+      day.include("edition", (edition) =>
+        edition
+          .select("startDate", "endDate", "year")
+          .include("festival", (festival) => festival.select("slug")),
+      ),
+    )
+    .include("artistWatches")
+    .include("appearances", (entry) =>
+      entry.include("edition", (edition) =>
+        edition
+          .include("festival", (festival) => festival.select("slug"))
+          .include("lineup", (other) => other.select("artistId", "billing", "status")),
+      ),
+    )
+    .first();
+  if (!artist) return null;
+  // Every entry has its edition, and every edition its festival. The types of Prisma 8 do not say so.
+  const bound = <Edition extends { festival: { slug: string } | null }>(
+    edition: Edition | null,
+  ) => ({
+    ...edition!,
+    festival: edition!.festival!,
+  });
+  return {
+    ...artist,
+    aliases: listValues(artist.aliases),
+    genres: listValues(artist.genres),
+    lineupDays: artist.lineupDays.map((day) => ({ ...day, edition: bound(day.edition) })),
+    appearances: artist.appearances.map((entry) => ({ ...entry, edition: bound(entry.edition) })),
+  };
+}
+type StoredArtist = NonNullable<Awaited<ReturnType<typeof readArtist>>>;
 
 const nextPosition = (rows: { position: number }[]) =>
   rows.reduce((next, { position }) => Math.max(next, position + 1), 0);
@@ -60,12 +72,12 @@ function auditValue(artist: StoredArtist) {
   const value = { ...artist, appearances, artistWatches: artist.artistWatches.length };
   return JSON.parse(
     JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? item.toString() : item)),
-  ) as Prisma.InputJsonObject;
+  ) as JsonValue;
 }
 
 /** Fields that belong together move together, with their provenance, and only into an empty place. */
 function profileOf(from: StoredArtist, into: StoredArtist) {
-  const data: Prisma.ArtistUpdateInput = {};
+  const data: Partial<Row<"Artist">> = {};
   const fields: string[] = [];
   if (into.origin === null && from.origin !== null) {
     data.origin = from.origin;
@@ -99,36 +111,33 @@ function better(a: StoredArtist["appearances"][number], b: typeof a) {
   return a.position <= b.position ? a : b;
 }
 
-async function moveAppearances(
-  tx: Prisma.TransactionClient,
-  from: StoredArtist,
-  into: StoredArtist,
-) {
+async function moveAppearances(tx: DatabaseReader, from: StoredArtist, into: StoredArtist) {
+  const { FestivalEdition, LineupEntry } = tx.orm.public;
   const present = keyed(into.appearances, ({ editionId }) => editionId);
   for (const entry of from.appearances) {
     const { edition, editionId } = entry;
     const other = present.get(editionId);
     const kept = other ? better(other, entry) : entry;
-    if (other) await tx.lineupEntry.delete({ where: { id: kept === other ? entry.id : other.id } });
-    await tx.lineupEntry.update({ where: { id: kept.id }, data: { artistId: into.id } });
+    if (other) await LineupEntry.where({ id: kept === other ? entry.id : other.id }).deleteAll();
+    await LineupEntry.where({ id: kept.id }).updateAll({ artistId: into.id });
     // The final mark is bound to the artist IDs. The bill is the same, so the mark stays.
     if (edition.finalLineupFingerprint !== rosterFingerprint(editionId, edition.lineup)) continue;
-    const lineup = await tx.lineupEntry.findMany({ where: { editionId } });
-    await tx.festivalEdition.update({
-      where: { id: editionId },
-      data: { finalLineupFingerprint: rosterFingerprint(editionId, lineup) },
+    const lineup = await LineupEntry.where({ editionId }).all();
+    await FestivalEdition.where({ id: editionId }).updateAll({
+      finalLineupFingerprint: rosterFingerprint(editionId, lineup),
     });
   }
 }
 
 /** Reviewed song rules are stored under the address of the artist. A rule for one edition outlives the bill. */
-async function moveSongRules(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
-  const editions = await tx.festivalEdition.findMany({
-    select: { year: true, festival: { select: { slug: true } } },
-  });
+async function moveSongRules(tx: DatabaseReader, from: StoredArtist, into: StoredArtist) {
+  const { FestivalEdition, OperationalState } = tx.orm.public;
+  const editions = await FestivalEdition.select("year")
+    .include("festival", (festival) => festival.select("slug"))
+    .all();
   const scopes = [
     undefined,
-    ...editions.map(({ year, festival }) => ({ festivalSlug: festival.slug, editionYear: year })),
+    ...editions.map(({ year, festival }) => ({ festivalSlug: festival!.slug, editionYear: year })),
   ];
   const places = scopes.flatMap((scope) =>
     [repertoireBindingKey, trackPolicyKey].map((keyOf) => ({
@@ -137,16 +146,17 @@ async function moveSongRules(tx: Prisma.TransactionClient, from: StoredArtist, i
       scope,
     })),
   );
-  const rows = await tx.operationalState.findMany({
-    where: { key: { in: places.flatMap(({ old, key }) => [old, key]) } },
-  });
+  const rows = await readStates(
+    tx,
+    places.flatMap(({ old, key }) => [old, key]),
+  );
   const stored = keyed(rows, ({ key }) => key);
   const usable = new Set([from.id, into.id]);
   for (const { old, key, scope } of places) {
     const [rule, other] = [stored.get(old), stored.get(key)];
     if (rule && !other) {
       const { updatedAt } = rule;
-      await tx.operationalState.update({ where: { key: old }, data: { key, updatedAt } });
+      await OperationalState.where({ key: old }).updateAll({ key, updatedAt });
       // A reviewed profile names its artists. It refuses a binding of any other artist.
       await spotifyRepertoiresForArtists(tx, [into], scope);
       usable.delete(into.id);
@@ -164,7 +174,7 @@ async function moveSongRules(tx: Prisma.TransactionClient, from: StoredArtist, i
 
 /** The last usable list wins, as in every publication of a song list. */
 async function moveSongLists(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   from: StoredArtist,
   into: StoredArtist,
   usable: Awaited<ReturnType<typeof moveSongRules>>,
@@ -177,14 +187,14 @@ async function moveSongLists(
   }
   for (const list of [...into.repertoires, ...from.repertoires]) {
     const { artistId, provider } = list;
-    const where = { artistId_provider: { artistId, provider } };
-    if (kept.get(provider) !== list) await tx.artistRepertoire.delete({ where });
-    else if (artistId === from.id)
-      await tx.artistRepertoire.update({ where, data: { artistId: into.id } });
+    const stored = tx.orm.public.ArtistRepertoire.where({ artistId, provider });
+    if (kept.get(provider) !== list) await stored.deleteAll();
+    else if (artistId === from.id) await stored.updateAll({ artistId: into.id });
   }
 }
 
-async function moveFollows(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
+async function moveFollows(tx: DatabaseReader, from: StoredArtist, into: StoredArtist) {
+  const { ArtistWatch } = tx.orm.public;
   const follow = (row: { userId: string; channel: string }) => `${row.userId} ${row.channel}`;
   const present = keyed(into.artistWatches, follow);
   for (const watch of from.artistWatches) {
@@ -193,12 +203,9 @@ async function moveFollows(tx: Prisma.TransactionClient, from: StoredArtist, int
     // an alert that waits for its digest is only sent to those who followed before it.
     const earlier = !other?.enabled || watch.activatedAt < other.activatedAt;
     if (other && !(watch.enabled && earlier)) continue;
-    if (other) await tx.artistWatch.delete({ where: { id: other.id } });
+    if (other) await ArtistWatch.where({ id: other.id }).deleteAll();
     const frequency = other?.enabled ? other.frequency : watch.frequency;
-    await tx.artistWatch.update({
-      where: { id: watch.id },
-      data: { artistId: into.id, frequency },
-    });
+    await ArtistWatch.where({ id: watch.id }).updateAll({ artistId: into.id, frequency });
   }
 }
 
@@ -207,11 +214,10 @@ type StoredDay = StoredArtist["lineupDays"][number];
 const currentDay = ({ startDate, endDate, edition }: StoredDay) =>
   isDeepStrictEqual([startDate, endDate], [edition.startDate, edition.endDate]);
 
-async function moveDays(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
+async function moveDays(tx: DatabaseReader, from: StoredArtist, into: StoredArtist) {
   const present = keyed(into.lineupDays, ({ editionId }) => editionId);
-  const at = (day: StoredDay) => ({
-    editionId_artistId: { editionId: day.editionId, artistId: day.artistId },
-  });
+  const stored = ({ editionId, artistId }: StoredDay) =>
+    tx.orm.public.EditionLineupDayAllocation.where({ editionId, artistId });
   for (const day of from.lineupDays) {
     const other = present.get(day.editionId);
     if (other && !currentDay(day)) continue;
@@ -220,23 +226,21 @@ async function moveDays(tx: Prisma.TransactionClient, from: StoredArtist, into: 
       const { festival, year } = day.edition;
       throw new Error(`Both artists have different days at ${festival.slug} ${year}`);
     }
-    if (other) await tx.editionLineupDayAllocation.delete({ where: at(other) });
-    await tx.editionLineupDayAllocation.update({
-      where: at(day),
-      data: { artistId: into.id },
-    });
+    if (other) await stored(other).deleteAll();
+    await stored(day).updateAll({ artistId: into.id });
   }
 }
 
 /** The key of recent set lists has the artist and the MusicBrainz ID, which moves with them. */
-async function moveSetlists(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
+async function moveSetlists(tx: DatabaseReader, from: StoredArtist, into: StoredArtist) {
   const prefix = `${setlistKeyPrefix}${from.id}:`;
-  const rows = await tx.operationalState.findMany({ where: { key: { startsWith: prefix } } });
+  const { OperationalState } = tx.orm.public;
+  const rows = await OperationalState.where((state) => state.key.like(`${prefix}%`)).all();
   for (const { key: old, updatedAt } of rows) {
     const key = `${setlistKeyPrefix}${into.id}:${old.slice(prefix.length)}`;
-    if (await tx.operationalState.findUnique({ where: { key } })) continue;
+    if (await OperationalState.where({ key }).first()) continue;
     // The time of the check stays: it decides when the copy has to go.
-    await tx.operationalState.update({ where: { key: old }, data: { key, updatedAt } });
+    await OperationalState.where({ key: old }).updateAll({ key, updatedAt });
   }
 }
 
@@ -248,14 +252,22 @@ const linkRank = ({ verified, automatic, withdrawnReason }: StoredArtist["links"
   verified ? (withdrawnReason ? 1 : 3) + (automatic ? 0 : 1) : 0;
 
 /** What stays with `from` goes with its record: the other one already has a value there. */
-async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, into: StoredArtist) {
+async function moveDetails(tx: DatabaseReader, from: StoredArtist, into: StoredArtist) {
+  const {
+    ArtistIdentity,
+    ArtistLink,
+    ArtistProvenance,
+    CorrectionReport,
+    NotificationEvent,
+    TimetablePerformance,
+  } = tx.orm.public;
   const data = { artistId: into.id };
   const providers = new Set(into.identities.map(({ provider }) => provider));
   const identities = from.identities.filter(({ provider }) => !providers.has(provider));
   for (const [index, { id }] of identities.entries())
-    await tx.artistIdentity.update({
-      where: { id },
-      data: { ...data, position: nextPosition(into.identities) + index },
+    await ArtistIdentity.where({ id }).updateAll({
+      ...data,
+      position: nextPosition(into.identities) + index,
     });
   const replaced = new Set<string>();
   const links = from.links.filter((link) => {
@@ -269,11 +281,11 @@ async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, int
     for (const { id } of rivals) replaced.add(id);
     return true;
   });
-  await tx.artistLink.deleteMany({ where: { id: { in: [...replaced] } } });
+  await ArtistLink.where((link) => link.id.in([...replaced])).deleteAll();
   for (const [index, { id }] of links.entries())
-    await tx.artistLink.update({
-      where: { id },
-      data: { ...data, position: nextPosition(into.links) + index },
+    await ArtistLink.where({ id }).updateAll({
+      ...data,
+      position: nextPosition(into.links) + index,
     });
   const profile = profileOf(from, into);
   const moved = [
@@ -283,13 +295,13 @@ async function moveDetails(tx: Prisma.TransactionClient, from: StoredArtist, int
   ];
   const provenance = from.provenance.filter(({ field }) => moved.includes(field));
   for (const [index, { id }] of provenance.entries())
-    await tx.artistProvenance.update({
-      where: { id },
-      data: { ...data, position: nextPosition(into.provenance) + index },
+    await ArtistProvenance.where({ id }).updateAll({
+      ...data,
+      position: nextPosition(into.provenance) + index,
     });
-  await tx.timetablePerformance.updateMany({ where: { artistId: from.id }, data });
-  await tx.notificationEvent.updateMany({ where: { artistId: from.id }, data });
-  await tx.correctionReport.updateMany({ where: { artistId: from.id }, data });
+  await TimetablePerformance.where({ artistId: from.id }).updateAll(data);
+  await NotificationEvent.where({ artistId: from.id }).updateAll(data);
+  await CorrectionReport.where({ artistId: from.id }).updateAll(data);
   return { data: profile.data, moved };
 }
 
@@ -317,17 +329,20 @@ class Preview extends Error {
  * Join two records that a reviewer has found to be one act. `from` goes, `into` stays with its name and
  * address. Nothing here proves the identity: names never do, so the evidence comes from the caller.
  */
-export async function joinArtists(db: PrismaClient, input: JoinInput, apply = false) {
+export async function joinArtists(database: Database, input: JoinInput, apply = false) {
   if (!input.actorLabel.trim() || !input.evidence.trim())
     throw new Error("Join actor and verification evidence required");
   if (input.from === input.into) throw new Error("Two different artists required");
-  const join = db.$transaction(
+  const join = database.transaction(
     async (tx) => {
       // No line-up, follow or link can be added to either record until this commits.
-      await tx.$queryRaw`SELECT id FROM "Artist" WHERE slug IN (${input.from}, ${input.into})
-        ORDER BY id FOR UPDATE`;
-      const read = (slug: string) => tx.artist.findUnique({ where: { slug }, include: records });
-      const [from, into] = [await read(input.from), await read(input.into)];
+      const { AdminAuditEntry, AdminChange, Artist, FormerArtist } = tx.orm.public;
+      await Artist.where((artist) => artist.slug.in([input.from, input.into]))
+        .orderBy((artist) => artist.id.asc())
+        .select("id")
+        .forUpdate()
+        .all();
+      const [from, into] = [await readArtist(tx, input.from), await readArtist(tx, input.into)];
       if (!into) throw new Error(`Unknown artist slug: ${input.into}`);
       if (!from) {
         if (into.formerArtists.some(({ slug }) => slug === input.from))
@@ -337,20 +352,18 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
       const identities = keyed(into.identities, ({ provider }) => provider);
       for (const { provider } of from.identities)
         if (identities.has(provider)) throw new Error(`Both artists have an own ${provider} ID`);
-      const open = await tx.adminChange.findMany({
-        where: {
-          resourceKind: "ARTIST",
-          resourceKey: { in: [from.slug, into.slug] },
-          status: { in: ["PENDING", "CONFLICT"] },
-        },
-        select: { resourceKey: true, field: true },
-      });
+      const open = await AdminChange.where({ resourceKind: "ARTIST" })
+        .where((change) => change.resourceKey.in([from.slug, into.slug]))
+        .where((change) => change.status.in(["PENDING", "CONFLICT"]))
+        .select("resourceKey", "field")
+        .all();
       if (open.length)
         throw new Error(
           `Open changes: ${open.map((row) => `${row.resourceKey} ${row.field}`).join(", ")}`,
         );
+      const named = await Artist.select("id", "slug", "name", "aliases").all();
       const lookup = artistAliasIndex(
-        await tx.artist.findMany({ select: { id: true, slug: true, name: true, aliases: true } }),
+        named.map((artist) => ({ ...artist, aliases: listValues(artist.aliases) })),
         { orthography: true },
       );
       for (const name of [from.name, ...from.aliases])
@@ -370,27 +383,21 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
       await moveDays(tx, from, into);
       await moveSetlists(tx, from, into);
       const details = await moveDetails(tx, from, into);
-      const states: ArtistIdentityState[] = [from.identityState, into.identityState];
-      await tx.artist.update({
-        where: { id: into.id },
-        data: {
-          ...details.data,
-          aliases,
-          identityState: states.includes("LINKED") ? "LINKED" : into.identityState,
-          // The jobs look at the joined record in their next run.
-          enrichmentCheckedAt: null,
-          enrichmentReason: null,
-          linksCheckedAt: null,
-          mediaCheckedAt: null,
-        },
+      const states = [from.identityState, into.identityState];
+      await Artist.where({ id: into.id }).updateAll({
+        ...details.data,
+        aliases,
+        identityState: states.includes("LINKED") ? "LINKED" : into.identityState,
+        // The jobs look at the joined record in their next run.
+        enrichmentCheckedAt: null,
+        enrichmentReason: null,
+        linksCheckedAt: null,
+        mediaCheckedAt: null,
       });
-      await tx.formerArtist.updateMany({
-        where: { artistId: from.id },
-        data: { artistId: into.id },
-      });
-      await tx.artist.delete({ where: { id: from.id } });
-      if (from.picture) await deleteUnusedPicture(await within(tx), from.picture.assetHash);
-      await tx.formerArtist.create({ data: { id: from.id, slug: from.slug, artistId: into.id } });
+      await FormerArtist.where({ artistId: from.id }).updateAll({ artistId: into.id });
+      await Artist.where({ id: from.id }).deleteAll();
+      if (from.picture) await deleteUnusedPicture(tx, from.picture.assetHash);
+      await FormerArtist.create({ id: from.id, slug: from.slug, artistId: into.id });
       const plan: JoinPlan = {
         slug: into.slug,
         name: into.name,
@@ -399,21 +406,19 @@ export async function joinArtists(db: PrismaClient, input: JoinInput, apply = fa
         onOneBill: editionsOf(from).filter((edition) => editionsOf(into).includes(edition)),
         movedFields: details.moved,
       };
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel: input.actorLabel,
-          action: "artist.join",
-          resourceKind: "ARTIST",
-          resourceKey: into.slug,
-          beforeValue: before,
-          afterValue: plan,
-          evidence: { verification: input.evidence },
-        },
+      await AdminAuditEntry.create({
+        actorLabel: input.actorLabel,
+        action: "artist.join",
+        resourceKind: "ARTIST",
+        resourceKey: into.slug,
+        beforeValue: before,
+        afterValue: plan,
+        evidence: { verification: input.evidence },
       });
       if (!apply) throw new Preview(plan);
       return { status: "joined" as const, ...plan };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 30_000 },
+    { isolationLevel: "ReadCommitted", timeout: 30_000 },
   );
   return join.catch((error: unknown) => {
     if (error instanceof Preview) return { status: "preview" as const, ...error.plan };

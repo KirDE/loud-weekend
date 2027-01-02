@@ -1,5 +1,6 @@
 import { coverageEvidence } from "../playlist-coverage.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { within } from "../transaction-bridge.ts";
 import { publishArtistRepertoires, youtubeChoices } from "./artist-repertoire.ts";
 import { withPlaylistRefreshLease, type PlaylistLease } from "./playlist-queue.ts";
 import {
@@ -95,7 +96,7 @@ export async function publishYoutubeCheckpoint(
       await tx.festivalPlaylist.create({
         data: { editionId: edition.id, provider: "youtube_music", ...data },
       });
-    await publishArtistRepertoires(tx, {
+    await publishArtistRepertoires(await within(tx), {
       edition: { id: edition.id, year: edition.year, festivalSlug: claim.festivalSlug },
       provider: "youtube_music",
       choices: youtubeChoices(available),
