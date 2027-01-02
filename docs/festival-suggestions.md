@@ -82,7 +82,8 @@ source in another way.
 ## Official page
 
 Wikidata keeps festivals that ended years ago, so the search looks once at the official home page. It reads
-`robots.txt` first and follows at most three redirects, only with HTTPS and only on the same site. It has no cookies,
+`robots.txt` first and follows at most three redirects, only with HTTPS and only
+on the same site, not on a subdomain: the review accepts no evidence from there. It has no cookies,
 runs no scripts and never tries again after a refusal.
 
 A suggestion needs one of these on the page. Both are hints for the reviewer and never catalogue facts:
