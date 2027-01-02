@@ -87,10 +87,10 @@ const counts = ({
 
 test("an applied timetable has a publication, an audit entry and history; only the first one alerts", async () => {
   const input = { festivalSlug: slug, editionYear: 2027, entries: [lastSet, set] };
-  assert.equal((await importTimetable(db, input)).changed, 1);
+  assert.equal((await importTimetable(databaseOf(db), input)).changed, 1);
   assert.deepEqual(counts(await readRecords(2027)), [0, 0, 0, 0], "a preview records nothing");
 
-  const applied = await importTimetable(db, input, false);
+  const applied = await importTimetable(databaseOf(db), input, false);
   const first = await readRecords(2027);
   assert.deepEqual(counts(first), [1, 1, 1, 1]);
   const [publication] = first.publications;
@@ -116,12 +116,12 @@ test("an applied timetable has a publication, an audit entry and history; only t
     { publishedAt: publication.createdAt.toISOString(), categories: ["timetable"] },
   ]);
 
-  await importTimetable(db, input, false);
+  await importTimetable(databaseOf(db), input, false);
   assert.deepEqual(counts(await readRecords(2027)), [1, 1, 1, 1], "a repeat records nothing");
 
   const observedAt = "2026-12-02T10:00:00.000Z";
   const entries = input.entries.map((entry) => ({ ...entry, observedAt }));
-  assert.equal((await importTimetable(db, { ...input, entries }, false)).changed, 1);
+  assert.equal((await importTimetable(databaseOf(db), { ...input, entries }, false)).changed, 1);
   assert.deepEqual(counts(await readRecords(2027)), [1, 1, 1, 1], "a new check is no change");
   const stored = await db.timetablePerformance.findMany({
     where: { edition: { festival: { slug } } },
@@ -132,7 +132,7 @@ test("an applied timetable has a publication, an audit entry and history; only t
   );
 
   const moved = [{ ...entries[0], start: "19:00" }, entries[1]];
-  await importTimetable(db, { ...input, entries: moved }, false);
+  await importTimetable(databaseOf(db), { ...input, entries: moved }, false);
   const changed = await readRecords(2027);
   assert.deepEqual(counts(changed), [2, 2, 1, 2], "a changed timetable has no second alert");
   assert.deepEqual(
@@ -148,6 +148,6 @@ test("an applied timetable has a publication, an audit entry and history; only t
 
 test("the timetable of an archived edition is recorded without an alert", async () => {
   const entries = [{ ...set, date: "2026-06-10" }];
-  await importTimetable(db, { festivalSlug: slug, editionYear: 2026, entries }, false);
+  await importTimetable(databaseOf(db), { festivalSlug: slug, editionYear: 2026, entries }, false);
   assert.deepEqual(counts(await readRecords(2026)), [1, 1, 0, 1]);
 });

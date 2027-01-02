@@ -210,7 +210,7 @@ async function fixture(t: TestContext) {
   /** A reviewed document of a person for one act. */
   const importDay = (name: string, day: string, sourceUrl: string, status = "announced") =>
     importLineupDays(
-      db,
+      databaseOf(db),
       {
         festivalSlug: slug,
         editionYear: 2027,

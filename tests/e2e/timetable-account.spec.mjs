@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
@@ -38,7 +39,7 @@ test("running order account copies are explicit, revisioned and isolated by acco
       sourcePerformanceId: "fixture:account-slot",
     };
     await importTimetable(
-      db,
+      databaseOf(db),
       { festivalSlug: "synthetic-west", editionYear: 2027, entries: [performance] },
       false,
     );

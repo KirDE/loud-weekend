@@ -355,7 +355,7 @@ test("trip options carry the catalogue facts of their edition, earliest dates fi
     ids.push(created[0].id);
   }
   const notice = await storeEditionLifecycle(db, { editionId: ids[2] });
-  await decideEditionLifecycle(db, {
+  await decideEditionLifecycle(databaseOf(db), {
     snapshotId: notice.id,
     expectedContentHash: notice.contentHash,
     decision: "approve",

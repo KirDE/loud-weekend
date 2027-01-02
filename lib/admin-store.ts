@@ -769,7 +769,7 @@ export async function decideChange(
       try {
         publication = await publishReviewedResource(tx, change, decision, spotifyApproval?.proof);
         if (decision === "approve" && catalogFestival)
-          catalogPublication = await publishAdminFestivalChange(outer, {
+          catalogPublication = await publishAdminFestivalChange(await within(outer), {
             change,
             actorLabel: actor.email,
             correction,

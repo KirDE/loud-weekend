@@ -1,4 +1,4 @@
-import type { EditionCampingField } from "@prisma/client";
+import type { EnumValue } from "./database.ts";
 
 // Fact kinds, not assertions that an amenity exists. Missing rows remain unknown.
 export const campingDescriptionFields = [
@@ -17,4 +17,4 @@ export const campingDescriptionFields = [
   "ageRules",
   "schedule",
   "caveats",
-] as const satisfies readonly Exclude<EditionCampingField, "arrival">[];
+] as const satisfies readonly Exclude<EnumValue<"EditionCampingField">, "arrival">[];

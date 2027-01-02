@@ -68,6 +68,7 @@ import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { programTarget, selectProgram } from "./support/program-selection.ts";
 import { datedLineupFixtureRecipe } from "./support/recipe-lineup-cards.ts";
 import { databaseOf } from "../lib/database.ts";
+import { within } from "../lib/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The immutable fixture is the last suite before CI discards its disposable database.
@@ -1402,8 +1403,8 @@ test("isolated headliner publication appends without rebilling or queueing provi
         });
         const before = await readRecipeCatalogueContext(tx, edition.id);
         const observedAt = "2026-12-01T10:00:00.000Z";
-        const publish = (artistIds: string[]) =>
-          publishReviewedRosterAdditions(tx, {
+        const publish = async (artistIds: string[]) =>
+          publishReviewedRosterAdditions(await within(tx), {
             editionId: edition.id,
             editionYear: edition.year,
             festivalSlug: source.festivalSlug,
@@ -1521,14 +1522,14 @@ test("combined reviewed roster additions share one publication and exact notific
           evidence: { fixture: true },
         };
         await assert.rejects(
-          publishReviewedRosterAdditions(tx, {
+          publishReviewedRosterAdditions(await within(tx), {
             ...input,
             lineup: { ...lineup, artistIds: [newHeadliner] },
           }),
           /distinct artist IDs/,
         );
         assert.deepEqual(await readRecipeCatalogueContext(tx, edition.id), baseline);
-        const result = await publishReviewedRosterAdditions(tx, input);
+        const result = await publishReviewedRosterAdditions(await within(tx), input);
         assert(result);
         assert.deepEqual(result.fields, ["headliners", "lineup"]);
         assert.deepEqual(result.affectedArtistIds, ids.slice(2).sort());

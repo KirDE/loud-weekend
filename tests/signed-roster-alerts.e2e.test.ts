@@ -6,11 +6,13 @@ import {
   publishReviewedLineupAdditions,
   publishReviewedRosterAdditions,
 } from "../lib/catalog/publication.ts";
+import { databaseOf } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { dispatchDue } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { within } from "../lib/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const prefix = `signed-roster-${randomUUID()}`;
@@ -122,7 +124,7 @@ test("a large first line-up from a signed decision is one message", async () => 
   const festival = await followedFestival("first");
   const names = Array.from({ length: 90 }, (_, index) => `Band ${index + 1}`);
   const acts = await createActs(names);
-  await db.$transaction((tx) =>
+  await databaseOf(db).transaction((tx) =>
     publishReviewedRosterAdditions(tx, {
       ...decision(festival),
       headliners: group(acts.slice(0, 2)),
@@ -161,7 +163,7 @@ test("a reviewer's addition has the alert of an import, and the same act alerts 
       })
     ).map(({ event }) => event);
 
-  const signed = await db.$transaction((tx) =>
+  const signed = await databaseOf(db).transaction((tx) =>
     publishReviewedRosterAdditions(tx, {
       ...decision(festival),
       headliners: group([headliner]),
@@ -172,7 +174,7 @@ test("a reviewer's addition has the alert of an import, and the same act alerts 
   assert.equal((await deliver()).length, 1);
 
   await db.lineupEntry.deleteMany({ where: { artistId: act.id } });
-  const repeated = await db.$transaction((tx) =>
+  const repeated = await databaseOf(db).transaction((tx) =>
     publishReviewedLineupAdditions(tx, { ...decision(festival), ...group([act]) }),
   );
   assert.deepEqual(await staged(repeated?.id), imported.slice(1));
@@ -184,8 +186,14 @@ test("a decision for an archived or hidden edition alerts nobody", async () => {
     const festival = await followedFestival(recordState.toLowerCase(), recordState);
     const [first, second] = await createActs([`First ${recordState}`, `Second ${recordState}`]);
     const publications = await db.$transaction(async (tx) => [
-      await publishReviewedRosterAdditions(tx, { ...decision(festival), lineup: group([first]) }),
-      await publishReviewedLineupAdditions(tx, { ...decision(festival), ...group([second]) }),
+      await publishReviewedRosterAdditions(await within(tx), {
+        ...decision(festival),
+        lineup: group([first]),
+      }),
+      await publishReviewedLineupAdditions(await within(tx), {
+        ...decision(festival),
+        ...group([second]),
+      }),
     ]);
     for (const publication of publications)
       assert.partialDeepStrictEqual(publication?.omittedEffects, {

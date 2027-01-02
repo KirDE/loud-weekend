@@ -59,7 +59,7 @@ async function publish(
       if (isDeepStrictEqual(beforeValue, afterValue)) continue;
       const id = `${sourceId}-${field}`;
       publications.push(
-        await publishAdminFestivalChange(tx, {
+        await publishAdminFestivalChange(await within(tx), {
           actorLabel: "fixture-editor",
           change: {
             id,
@@ -317,7 +317,7 @@ test("manual reviewed publication uses the same canonical added-ID boundary", as
     data: artist(`${prefix}-admin`, `Admin Artist ${prefix}`),
   });
   await db.artistWatch.create({ data: prefs(added.id) });
-  await db.$transaction((tx) =>
+  await database.transaction((tx) =>
     publishAdminFestivalChange(tx, {
       change: {
         id: randomUUID(),

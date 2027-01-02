@@ -3,12 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { artistAliasIndex } from "../catalog/artist-aliases.ts";
 import { artistOrthographyKey } from "../catalog/artist-orthography.ts";
-import {
-  dateOnly,
-  day,
-  lockLineupDayEdition,
-  writeLineupDays,
-} from "../catalog/lineup-days-import.ts";
+import { day, lockLineupDayEdition, writeLineupDays } from "../catalog/lineup-days-import.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { publicPage } from "../public-page.ts";
 import { candidateFactsShape } from "./candidate-facts.ts";
@@ -28,6 +23,7 @@ import { programCaptureInput } from "./recipes/program-captures.ts";
 import { lockRecipeReviewAdministrator } from "./recipes/review-preflight.ts";
 import type { RecipeBinding } from "./recipes/schema.ts";
 import { databaseOf } from "../database.ts";
+import { within } from "../transaction-bridge.ts";
 
 /** What both programs return. The page is one of the captured documents. */
 const programResult = z.strictObject({
@@ -124,7 +120,7 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
   const page = publicPage(sourceUrl) ?? publicPage(registeredUrl);
   if (!page || !isOnOfficialSite(page, edition.festival.officialUrl))
     return held("the page is not on the official site");
-  const [startDate, endDate] = [dateOnly(edition.startDate), dateOnly(edition.endDate)];
+  const { startDate, endDate } = edition;
   const announced = edition.lineup.filter(({ status }) => status === "ANNOUNCED");
   const lookup = artistAliasIndex(
     announced.map(({ artist }) => artist),
@@ -154,10 +150,7 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
   const elsewhere = new Set(
     dated
       .filter(
-        (row) =>
-          row.sourceUrl !== page &&
-          dateOnly(row.startDate) === startDate &&
-          dateOnly(row.endDate) === endDate,
+        (row) => row.sourceUrl !== page && row.startDate === startDate && row.endDate === endDate,
       )
       .map(({ artist }) => artist.slug),
   );
@@ -218,12 +211,13 @@ async function checkDays(
         if ((await newest(tx, key.sourceId))?.revision !== revision)
           return { status: "held" as const, reason: "another revision is stored now" };
       }
-      const edition = await lockLineupDayEdition(tx, { id: captured.attempt.editionId });
+      const reader = await within(tx);
+      const edition = await lockLineupDayEdition(reader, captured.attempt.editionId);
       const plan = planDays(edition, reading, binding.origin + binding.entryPath);
       if (plan.status !== "ready") return plan;
       const { page, startDate, endDate, entries, unknown, withoutDay } = plan;
       const changed = await writeLineupDays(
-        tx,
+        reader,
         {
           edition,
           startDate,

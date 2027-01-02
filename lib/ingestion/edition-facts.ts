@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
 import { arrivalRows, type ArrivalObservation } from "../catalog/arrival-import.ts";
 import { campingRows, type CampingObservation } from "../catalog/camping-import.ts";
 import { overviewRow, type OverviewObservation } from "../catalog/overview-import.ts";
@@ -11,6 +10,7 @@ import {
 } from "../catalog/ticket-categories-import.ts";
 import { venueRow, type VenueObservation } from "../catalog/venue-import.ts";
 import { holdsGuidance } from "../catalog/reviewed-edition.ts";
+import type { DatabaseReader } from "../database.ts";
 import { INGESTION_SCHEMA_VERSION, type FestivalCandidate, type IngestionResult } from "./types.ts";
 
 /** Facts of one edition that a recipe may supply for review. Each kind has its own authority. */
@@ -118,7 +118,7 @@ export function editionFactsReview(
 
 /** The published rows that an approval of this candidate would replace. */
 export async function storedEditionFacts(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   {
     camping,
     arrival,
@@ -128,33 +128,28 @@ export async function storedEditionFacts(
     ticketCategories,
   }: Pick<FestivalCandidate, EditionFactKind>,
 ) {
+  const models = tx.orm.public;
   if (camping)
-    return tx.editionCampingFact.findMany({
-      where: {
-        editionId: camping.editionId,
-        field: { in: camping.facts.map((fact) => fact.field) },
-      },
-      orderBy: { field: "asc" },
-    });
+    return models.EditionCampingFact.where({ editionId: camping.editionId })
+      .where((row) => row.field.in(camping.facts.map((fact) => fact.field)))
+      .orderBy((row) => row.field.asc())
+      .all();
   if (arrival)
-    return tx.editionArrivalFact.findMany({
-      where: { editionId: arrival.editionId, kind: { in: arrival.facts.map((fact) => fact.kind) } },
-      orderBy: { kind: "asc" },
-    });
-  if (venue) return tx.editionVenue.findMany({ where: { editionId: venue.editionId } });
-  if (overview) return tx.editionOverview.findMany({ where: { editionId: overview.editionId } });
-  if (saleStart) return tx.editionSaleStart.findMany({ where: { editionId: saleStart.editionId } });
+    return models.EditionArrivalFact.where({ editionId: arrival.editionId })
+      .where((row) => row.kind.in(arrival.facts.map((fact) => fact.kind)))
+      .orderBy((row) => row.kind.asc())
+      .all();
+  if (venue) return models.EditionVenue.where({ editionId: venue.editionId }).all();
+  if (overview) return models.EditionOverview.where({ editionId: overview.editionId }).all();
+  if (saleStart) return models.EditionSaleStart.where({ editionId: saleStart.editionId }).all();
   if (ticketCategories) return storedTicketCategories(tx, ticketCategories.editionId);
   return [];
 }
 
 /** Whether a check repeats approved facts exactly. Only then does it need no new decision. */
-export async function renewsEditionFacts(
-  tx: Prisma.TransactionClient,
-  candidate: FestivalCandidate,
-) {
+export async function renewsEditionFacts(tx: DatabaseReader, candidate: FestivalCandidate) {
   const { camping, arrival, venue, overview, saleStart, ticketCategories } = candidate;
-  const rows: { checkedOn: Date }[] = [
+  const rows: { checkedOn: string }[] = [
     ...(camping ? campingRows(camping) : []),
     ...(arrival ? arrivalRows(arrival) : []),
     ...(venue ? [venueRow(venue)] : []),
@@ -162,7 +157,7 @@ export async function renewsEditionFacts(
     ...(saleStart ? [saleStartRow(saleStart)] : []),
     ...(ticketCategories ? [ticketCategoriesRow(ticketCategories)] : []),
   ];
-  const stored: { checkedOn: Date }[] = await storedEditionFacts(tx, candidate);
+  const stored: { checkedOn: string }[] = await storedEditionFacts(tx, candidate);
   return (
     rows.length > 0 &&
     rows.every((row) =>

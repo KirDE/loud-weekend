@@ -13,6 +13,7 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type Intent = z.infer<typeof dateReviewIntent>;
 type ReviewKey = z.infer<typeof dateReviewKey> & { candidateId: string; actorId: string };
@@ -193,7 +194,7 @@ export async function approveDateIntervalReview(
       );
 
     const { changes, observation } = plan;
-    const applied = await publishReviewedDateInterval(tx, {
+    const applied = await publishReviewedDateInterval(await within(tx), {
       sourceId: recipeReviewPublicationKey(candidateId),
       editionId: match.attempt.editionId,
       festivalSlug: match.festivalSlug,

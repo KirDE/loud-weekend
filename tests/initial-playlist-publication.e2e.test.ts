@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { database, databaseOf } from "../lib/database.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,6 +17,7 @@ import { catalogSeed } from "./support/catalog.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
+import { within } from "../lib/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const sourceCommit = "initial-playlist-test";
@@ -93,7 +94,7 @@ test("a queue insertion failure rolls back roster, provenance and publication", 
   await assert.rejects(
     withRefusedInserts(db, "CatalogPlaylistRefresh", () =>
       db.$transaction(async (tx) =>
-        publishLockedProgramCandidate(tx, {
+        publishLockedProgramCandidate(await within(tx), {
           ...first,
           captureId: recipeCapture!.id,
           editionId: edition.id,
@@ -133,7 +134,7 @@ async function decide(
   { evidence = {}, readable = true } = {},
 ) {
   const { id } = await act();
-  const publication = await db.$transaction(
+  const publication = await database.transaction(
     (tx) =>
       publishReviewedRosterAdditions(tx, {
         sourceId: `recipe-review:${randomUUID()}`,

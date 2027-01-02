@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { and, or } from "@prisma/orm-postgres/orm-client";
-import type { Fields } from "../database.ts";
+import type { DatabaseReader, Fields } from "../database.ts";
 
 /**
  * The evidence field of a new edition that waits for its first observation. Public pages show a tracking
@@ -37,12 +37,12 @@ export const importedEditionText = (edition: string) =>
 export const importedEditionSql = (alias: string) => Prisma.raw(importedEditionText(alias));
 
 /** The first published observation makes a hidden edition the current one, together with its facts. */
-export async function openHiddenEdition(tx: Prisma.TransactionClient, id: string) {
-  const evidence = await tx.editionProvenance.findFirst({
-    where: { editionId: id, field: hiddenEditionField },
-    select: { id: true },
-  });
+export async function openHiddenEdition(tx: DatabaseReader, id: string) {
+  const { EditionProvenance, FestivalEdition } = tx.orm.public;
+  const evidence = await EditionProvenance.where({ editionId: id, field: hiddenEditionField })
+    .select("id")
+    .first();
   if (!evidence) return;
-  await tx.festivalEdition.update({ where: { id }, data: { recordState: "CURRENT" } });
-  await tx.editionProvenance.update({ where: { id: evidence.id }, data: { field: "edition" } });
+  await FestivalEdition.where({ id }).updateAll({ recordState: "CURRENT" });
+  await EditionProvenance.where({ id: evidence.id }).updateAll({ field: "edition" });
 }

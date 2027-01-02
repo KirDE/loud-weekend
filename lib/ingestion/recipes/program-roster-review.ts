@@ -34,6 +34,7 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 
@@ -192,7 +193,11 @@ export async function reviewProgramRosterEvent(
         if (!names.length) continue;
         if (!pageSequence && (field !== "lineup" || additions.length !== 1 || !creationEvidence))
           return blocked("candidateDecisionUnproven");
-        const created = await createReviewedLineupArtists(tx, names, evidence.observedAt);
+        const created = await createReviewedLineupArtists(
+          await within(tx),
+          names,
+          evidence.observedAt,
+        );
         createdArtists.push(...created.artists.map(({ id, name }) => ({ id, name })));
       }
       const ids = new Map(createdArtists.map(({ name, id }) => [name, id]));
@@ -243,7 +248,7 @@ export async function reviewProgramRosterEvent(
         );
       };
       const publication = await publishReviewedRosterAdditions(
-        tx,
+        await within(tx),
         {
           sourceId: recipeReviewPublicationKey(candidateId),
           editionId: attempt.editionId,

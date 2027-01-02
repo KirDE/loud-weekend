@@ -1,5 +1,6 @@
 import { stageEditionLifecycle } from "../edition-lifecycle-proposal-store.ts";
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
+import { within } from "../../transaction-bridge.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { editionFactDecision, editionFactsIn } from "../edition-facts.ts";
 import {
@@ -297,7 +298,7 @@ export function completeStagedRecipeReview(
         });
       }
       if (candidatePlan?.status === "planned" && candidatePlan.result.candidate.lifecycle)
-        await stageEditionLifecycle(tx, {
+        await stageEditionLifecycle(await within(tx), {
           editionId: attempt.editionId,
           parserVersion: preview.recipeId + "@" + preview.recipeRevision,
           proposal: candidatePlan.result.candidate.lifecycle,

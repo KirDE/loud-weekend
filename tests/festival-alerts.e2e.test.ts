@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { NotificationChannel, NotificationFrequency } from "@prisma/client";
+import { databaseOf } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import {
   publishAdminFestivalChange,
@@ -74,7 +75,7 @@ test.after(async () => {
 });
 
 const publishTickets = (before: string, after: string) =>
-  db.$transaction((tx) =>
+  databaseOf(db).transaction((tx) =>
     publishAdminFestivalChange(tx, {
       change: {
         id: randomUUID(),
@@ -153,7 +154,7 @@ test("a published change reaches the followers of its festival once, by their cl
 
   const observedAt = new Date(Date.now() - 1000).toISOString();
   const evidence = { url: "https://official.example.test/", observedAt, excerpt: "New dates" };
-  await db.$transaction((tx) =>
+  await databaseOf(db).transaction((tx) =>
     publishReviewedDateInterval(tx, {
       sourceId: randomUUID(),
       editionId: festival.editions[0].id,

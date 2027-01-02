@@ -18,6 +18,7 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type ReviewKey = z.infer<typeof dateReviewKey> & { candidateId: string; actorId: string };
 type Intent = z.infer<typeof dateReviewIntent>;
@@ -252,7 +253,7 @@ export async function approveProgramCandidateReview(
     if (!isDeepStrictEqual(result.intent, intent)) return blocked("intentMismatch");
     if (!confirmDateCorrection) return blocked("dateCorrectionConfirmationRequired");
     const { match, pending, plan, dateEvidence, completedAt } = result;
-    const publication = await publishReviewedProgramCandidate(tx, {
+    const publication = await publishReviewedProgramCandidate(await within(tx), {
       attemptId: pending.attemptId,
       captureId: match.captureId,
       editionId: match.attempt.editionId,

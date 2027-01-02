@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { AdminRequestError } from "../admin-request-error.ts";
-import type { DatabaseReader } from "../database.ts";
+import type { Database, DatabaseReader } from "../database.ts";
 import { TICKET_OFFER_MAX_AGE_MS } from "../domain/ticket-offer-proposal.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
 import { isStoredObservation } from "./stored-observation.ts";
@@ -13,25 +12,25 @@ export const ticketOffersDigest = (value: z.infer<typeof schema>) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** Current editions that hold stored ticket-offer observations. */
-export function listTicketOfferReviewEditions(db: PrismaClient) {
-  return db.festivalEdition.findMany({
-    where: { recordState: "CURRENT", ticketOfferProposals: { some: {} } },
-    select: { id: true, year: true },
-    orderBy: { year: "desc" },
-  });
+export function listTicketOfferReviewEditions({ orm }: DatabaseReader) {
+  return orm.public.FestivalEdition.where({ recordState: "CURRENT" })
+    .where((edition) => edition.ticketOfferProposals.some())
+    .orderBy((edition) => edition.year.desc())
+    .select("id", "year")
+    .all();
 }
 
 /** Reviewer readback only; not a canonical public inventory reader. Never falls
  * back to older data when the latest stored snapshot fails proof validation. */
-export async function readPendingTicketOffers(db: PrismaClient, editionId: string) {
-  const row = await db.ticketOfferProposalSnapshot.findFirst({
-    where: { editionId },
-    orderBy: { observedAt: "desc" },
-    include: { edition: { include: { festival: true } } },
-  });
+export async function readPendingTicketOffers({ orm }: DatabaseReader, editionId: string) {
+  const row = await orm.public.TicketOfferProposalSnapshot.where({ editionId })
+    .orderBy((snapshot) => snapshot.observedAt.desc())
+    .include("decision")
+    .include("edition", (edition) => edition.include("festival"))
+    .first();
   if (!row) return null;
   const proposal = validateSnapshot(row);
-  const decision = await db.ticketOfferReviewDecision.findUnique({ where: { snapshotId: row.id } });
+  const { decision } = row;
   if (
     decision &&
     (decision.contentHash !== row.contentHash || !["approve", "reject"].includes(decision.decision))
@@ -54,16 +53,16 @@ function validateSnapshot(row: {
   edition: {
     year: number;
     recordState: string;
-    festival: { slug: string; officialUrl: string | null };
-  };
+    festival: { slug: string } | null;
+  } | null;
 }) {
   const value = schema.parse(row.proposal);
-  const target = row.edition.festival;
+  const { edition } = row;
   if (
-    target.slug !== value.festivalSlug ||
+    edition?.festival?.slug !== value.festivalSlug ||
     value.sourceUrl !== row.sourceUrl ||
-    row.edition.recordState !== "CURRENT" ||
-    row.edition.year !== value.editionYear ||
+    edition.recordState !== "CURRENT" ||
+    edition.year !== value.editionYear ||
     !isStoredObservation(row.observedAt, value.observedAt) ||
     ticketOffersDigest(value) !== row.contentHash
   ) {
@@ -77,7 +76,7 @@ function validateSnapshot(row: {
  * Rechecks persisted role + the existing administrator email allowlist.
  */
 export async function decideTicketOffers(
-  db: PrismaClient,
+  database: Database,
   input: {
     snapshotId: string;
     expectedContentHash: string;
@@ -86,24 +85,29 @@ export async function decideTicketOffers(
   },
 ) {
   if (!["approve", "reject"].includes(input.decision)) throw new Error("Invalid tier decision");
-  return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.actorId} FOR SHARE`;
-    const actor = await tx.user.findUnique({ where: { id: input.actorId } });
+  return database.transaction(async (tx) => {
+    const {
+      AdminAuditEntry,
+      FestivalEdition,
+      TicketOfferProposalSnapshot,
+      TicketOfferReviewDecision,
+      User,
+    } = tx.orm.public;
+    const actor = await User.where({ id: input.actorId }).forShare().first();
     if (!proposalReviewerAllowed(actor)) {
       throw new AdminRequestError("concurrent_change", "Authorized tier reviewer required");
     }
-    const initial = await tx.ticketOfferProposalSnapshot.findUniqueOrThrow({
-      where: { id: input.snapshotId },
-    });
-    await tx.$queryRaw`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${initial.editionId} FOR UPDATE`;
-    const row = await tx.ticketOfferProposalSnapshot.findUniqueOrThrow({
-      where: { id: input.snapshotId },
-      include: { edition: { include: { festival: true } } },
-    });
+    const snapshot = TicketOfferProposalSnapshot.where({ id: input.snapshotId });
+    const { editionId } = await snapshot.select("editionId").firstOrThrow();
+    await FestivalEdition.where({ id: editionId }).select("id").forUpdate().first();
+    const row = await snapshot
+      .include("decision")
+      .include("edition", (edition) => edition.include("festival"))
+      .firstOrThrow();
     const proposal = validateSnapshot(row);
     if (row.contentHash !== input.expectedContentHash)
       throw new AdminRequestError("revision_conflict", "Tier review revision conflict");
-    const prior = await tx.ticketOfferReviewDecision.findUnique({ where: { snapshotId: row.id } });
+    const prior = row.decision;
     if (prior) {
       if (
         prior.contentHash === row.contentHash &&
@@ -113,50 +117,47 @@ export async function decideTicketOffers(
         return prior;
       throw new AdminRequestError("already_decided", "Tier snapshot already decided");
     }
-    const latest = await tx.ticketOfferProposalSnapshot.findFirstOrThrow({
-      where: { editionId: row.editionId },
-      orderBy: { observedAt: "desc" },
-    });
+    const latest = await TicketOfferProposalSnapshot.where({ editionId })
+      .orderBy((stored) => stored.observedAt.desc())
+      .select("id")
+      .firstOrThrow();
     if (latest.id !== row.id)
       throw new AdminRequestError("revision_conflict", "Superseded tier proposal");
     const age = Date.now() - Date.parse(proposal.observedAt);
     if (age < -60_000 || age > 86_400_000)
       throw new AdminRequestError("revision_conflict", "Expired tier proposal");
-    const result = await tx.ticketOfferReviewDecision.create({
-      data: {
-        snapshotId: row.id,
-        contentHash: row.contentHash,
-        decision: input.decision,
-        actorId: actor.id,
-      },
+    const result = await TicketOfferReviewDecision.create({
+      snapshotId: row.id,
+      contentHash: row.contentHash,
+      decision: input.decision,
+      actorId: actor.id,
     });
-    await tx.adminAuditEntry.create({
-      data: {
-        actorId: actor.id,
-        actorLabel: actor.id,
-        action: input.decision === "approve" ? "TICKET_OFFERS_APPROVED" : "TICKET_OFFERS_REJECTED",
-        resourceKind: "FESTIVAL",
-        resourceKey: proposal.festivalSlug,
-        target: row.id,
-        evidence: {
-          contentHash: row.contentHash,
-          sourceUrl: row.sourceUrl,
-          observedAt: proposal.observedAt,
-        },
-        metadata: { decisionId: result.id, editionId: row.editionId },
+    await AdminAuditEntry.create({
+      actorId: actor.id,
+      actorLabel: actor.id,
+      action: input.decision === "approve" ? "TICKET_OFFERS_APPROVED" : "TICKET_OFFERS_REJECTED",
+      resourceKind: "FESTIVAL",
+      resourceKey: proposal.festivalSlug,
+      target: row.id,
+      evidence: {
+        contentHash: row.contentHash,
+        sourceUrl: row.sourceUrl,
+        observedAt: proposal.observedAt,
       },
+      metadata: { decisionId: result.id, editionId },
     });
     return result;
   });
 }
 
 /** The last approval of an edition at any age. A renewal compares with it, a page must not show it. */
-export async function approvedTicketOffers(tx: Prisma.TransactionClient, editionId: string) {
-  const row = await tx.ticketOfferProposalSnapshot.findFirst({
-    where: { editionId, decision: { is: { decision: "approve" } } },
-    orderBy: { observedAt: "desc" },
-    include: { decision: true, edition: { include: { festival: true } } },
-  });
+export async function approvedTicketOffers({ orm }: DatabaseReader, editionId: string) {
+  const row = await orm.public.TicketOfferProposalSnapshot.where({ editionId })
+    .where((snapshot) => snapshot.decision.some({ decision: "approve" }))
+    .orderBy((snapshot) => snapshot.observedAt.desc())
+    .include("decision")
+    .include("edition", (edition) => edition.include("festival"))
+    .first();
   if (!row?.decision) return null;
   const { actorId, createdAt, contentHash } = row.decision;
   if (contentHash !== row.contentHash) throw new Error("Persisted tier decision proof mismatch");
@@ -183,7 +184,7 @@ export async function readApprovedTicketOffers(tx: DatabaseReader, editionIds: s
     .include("edition", (edition) => edition.include("festival"))
     .all();
   return rows.flatMap((row) => {
-    const approved = projectApprovedOffer({ ...row, edition: row.edition! });
+    const approved = projectApprovedOffer(row);
     return approved ? [{ editionId: row.editionId, proposal: approved.proposal }] : [];
   });
 }

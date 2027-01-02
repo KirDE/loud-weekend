@@ -16,10 +16,11 @@ import {
 } from "./ticket-categories-import.ts";
 import { publishVenueObservation, type VenueObservation } from "./venue-import.ts";
 import { isDeepStrictEqual } from "node:util";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { countryList } from "../country-names.ts";
+import type { DatabaseReader, EnumValue, Row } from "../database.ts";
 import { listValues } from "../database-values.ts";
-import { within } from "../transaction-bridge.ts";
-import { editionDateProblem } from "../domain/edition-dates.ts";
+import { editionDateProblem, isCalendarDate } from "../domain/edition-dates.ts";
 import type { Coordinates } from "../festival-discovery.ts";
 import { isFestivalLink, removedActs } from "../festival-input.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
@@ -31,18 +32,6 @@ import {
   type PublicationEffects,
   type SourceNote,
 } from "./publication-effects.ts";
-import {
-  AdminRunStatus,
-  ArtistIdentityState,
-  CatalogPublicationSource,
-  type EditionCompleteness,
-  FestivalStatus,
-  LineupBilling,
-  Prisma,
-  TicketStatus,
-  type Festival,
-  type PrismaClient,
-} from "@prisma/client";
 import {
   notificationEventsForChanges,
   type PublishedNotificationEvent,
@@ -82,26 +71,25 @@ import {
   verifyRetainedProgramCaptures,
 } from "../ingestion/recipes/sealed-replay.ts";
 
-type Database = PrismaClient | Prisma.TransactionClient;
+type LineupBilling = EnumValue<"LineupBilling">;
 type CatalogChange = { field: string; before?: unknown; after?: unknown };
 
 const festivalStatuses = {
-  confirmed: FestivalStatus.CONFIRMED,
-  partial: FestivalStatus.PARTIAL,
-  tba: FestivalStatus.TBA,
-} as const;
+  confirmed: "CONFIRMED",
+  partial: "PARTIAL",
+  tba: "TBA",
+} as const satisfies Record<string, EnumValue<"FestivalStatus">>;
 const ticketStatuses = {
-  available: TicketStatus.AVAILABLE,
-  low: TicketStatus.LOW,
-  not_on_sale: TicketStatus.NOT_ON_SALE,
-  sold_out: TicketStatus.SOLD_OUT,
-  day_tickets_only: TicketStatus.DAY_TICKETS_ONLY,
-  sales_ended: TicketStatus.SALES_ENDED,
-  free: TicketStatus.FREE,
-  unavailable: TicketStatus.UNAVAILABLE,
-  unknown: TicketStatus.UNKNOWN,
-} as const;
-const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
+  available: "AVAILABLE",
+  low: "LOW",
+  not_on_sale: "NOT_ON_SALE",
+  sold_out: "SOLD_OUT",
+  day_tickets_only: "DAY_TICKETS_ONLY",
+  sales_ended: "SALES_ENDED",
+  free: "FREE",
+  unavailable: "UNAVAILABLE",
+  unknown: "UNKNOWN",
+} as const satisfies Record<string, EnumValue<"TicketStatus">>;
 const same = (left: unknown, right: unknown) =>
   JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 const trimFact = (value: unknown) => (typeof value === "string" ? value.trim() : value);
@@ -110,14 +98,14 @@ const optionalLink = (value: unknown) => (typeof value === "string" ? value.trim
 export const storedCoordinates = ({
   latitude,
   longitude,
-}: Pick<Festival, "latitude" | "longitude">) =>
+}: Pick<Row<"Festival">, "latitude" | "longitude">) =>
   latitude === null || longitude === null ? null : { latitude, longitude };
 
 /**
  * The name and the code always describe the same country. The stored coordinates belong to the old
  * city or country, and an unknown place is better than a wrong one.
  */
-function movedPlace(festival: Festival, field: string, next: string) {
+function movedPlace(festival: Row<"Festival">, field: string, next: string) {
   const cleared = { latitude: null, longitude: null };
   if (field === "city") return next === trimFact(festival.city) ? null : cleared;
   if (field !== "country") return null;
@@ -127,8 +115,8 @@ function movedPlace(festival: Festival, field: string, next: string) {
 }
 
 /** A draft can also change the city and the country, and each change has its own approval. */
-function coordinatesForPlace(value: unknown, { city, country }: Festival) {
-  const place = value as (Pick<Festival, "city" | "country"> & Coordinates) | null;
+function coordinatesForPlace(value: unknown, { city, country }: Row<"Festival">) {
+  const place = value as (Pick<Row<"Festival">, "city" | "country"> & Coordinates) | null;
   if (!place) return null;
   if (trimFact(place.city) !== trimFact(city) || place.country !== trimFact(country))
     throw catalogueConflict("Approve the city and country of these coordinates first");
@@ -154,12 +142,11 @@ export const ticketStatus = (value: unknown) => statusOf(ticketStatuses, value, 
 
 /** What is wrong with new dates. An empty one removes the stored date, and a missing one keeps it. */
 export function newDatesProblem(
-  edition: { year: number; startDate: Date | string | null; endDate: Date | string | null },
+  edition: { year: number; startDate: string | null; endDate: string | null },
   dates: Record<string, unknown>,
 ) {
   const date = (field: "startDate" | "endDate") => {
-    const stored = edition[field];
-    if (!Object.hasOwn(dates, field)) return stored instanceof Date ? isoDate(stored) : stored;
+    if (!Object.hasOwn(dates, field)) return edition[field];
     return dates[field] === "" ? null : dates[field];
   };
   return editionDateProblem(edition.year, date("startDate"), date("endDate"));
@@ -167,10 +154,7 @@ export function newDatesProblem(
 
 function dateOnly(value: unknown) {
   if (value == null || value === "") return null;
-  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const date = new Date(`${value}T00:00:00.000Z`);
-    if (Number.isFinite(date.getTime()) && isoDate(date) === value) return date;
-  }
+  if (isCalendarDate(value)) return value;
   throw new Error("Invalid catalogue date");
 }
 
@@ -210,13 +194,12 @@ export function stringList(value: unknown, field: string) {
   return cleaned;
 }
 
-function artistResolver(db: Database, observedAt: Date) {
+function artistResolver(tx: DatabaseReader, observedAt: Date) {
   // One lazy global read per publication; newly created identities enter the
   // same index immediately, including near matches within this roster.
   const load = async () => {
-    const all = await db.artist.findMany({
-      select: { id: true, slug: true, name: true, aliases: true },
-    });
+    const stored = await tx.orm.public.Artist.select("id", "slug", "name", "aliases").all();
+    const all = stored.map((artist) => ({ ...artist, aliases: listValues(artist.aliases) }));
     return {
       all,
       lookup: artistAliasIndex(all, { orthography: true }),
@@ -238,9 +221,8 @@ function artistResolver(db: Database, observedAt: Date) {
     const rivals = near(name);
     if (rivals.length) throw catalogueConflict(nearNameReason(name, rivals));
     if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
-    const reader = await within(db);
-    const created = await createArtist(reader, {
-      slug: await freeArtistSlug(reader, slug, all),
+    const created = await createArtist(tx, {
+      slug: await freeArtistSlug(tx, slug, all),
       name,
       observedAt,
     });
@@ -289,17 +271,18 @@ function rosterPositions(
 }
 
 async function updateAnnouncedRoster(
-  db: Database,
+  tx: DatabaseReader,
   editionId: string,
   announced: (RosterEntry & { id: string })[],
   cancelled: RosterEntry[],
   next: RosterEntry[],
 ) {
+  const { LineupEntry } = tx.orm.public;
   const byArtist = new Map(announced.map((entry) => [entry.artistId, entry]));
   const nextIds = new Set(next.map((entry) => entry.artistId));
   const removed = announced.filter((entry) => !nextIds.has(entry.artistId));
   if (removed.length)
-    await db.lineupEntry.deleteMany({ where: { id: { in: removed.map((entry) => entry.id) } } });
+    await LineupEntry.where((entry) => entry.id.in(removed.map(({ id }) => id))).deleteAll();
 
   const additions: RosterEntry[] = [];
   const moves: { id: string; billing: LineupBilling; position: number }[] = [];
@@ -316,14 +299,14 @@ async function updateAnnouncedRoster(
   let temporary = -1;
   for (const { id } of moves) {
     while (occupied.has(temporary)) temporary--;
-    await db.lineupEntry.update({ where: { id }, data: { position: temporary-- } });
+    await LineupEntry.where({ id }).updateAll({ position: temporary-- });
   }
   for (const { id, billing, position } of moves) {
-    await db.lineupEntry.update({ where: { id }, data: { billing, position } });
+    await LineupEntry.where({ id }).updateAll({ billing, position });
   }
 
   if (additions.length)
-    await db.lineupEntry.createMany({ data: additions.map((entry) => ({ ...entry, editionId })) });
+    await LineupEntry.createAll(additions.map((entry) => ({ ...entry, editionId })));
 
   // Position shifts alone do not announce an artist.
   return [
@@ -339,31 +322,29 @@ async function updateAnnouncedRoster(
 }
 
 async function replaceLineup(
-  db: Database,
+  tx: DatabaseReader,
   editionId: string,
   billing: LineupBilling,
   names: string[],
   ensureArtist: EnsureArtist,
   expected?: string[],
 ) {
-  const otherBilling =
-    billing === LineupBilling.HEADLINER ? LineupBilling.LINEUP : LineupBilling.HEADLINER;
-  const existing = await db.lineupEntry.findMany({
-    where: { editionId, billing },
-    include: { artist: true },
-    orderBy: { position: "asc" },
-  });
+  const otherBilling = billing === "HEADLINER" ? "LINEUP" : "HEADLINER";
+  const entries = tx.orm.public.LineupEntry.where({ editionId }).include("artist", (artist) =>
+    artist.select("name"),
+  );
+  const existing = await entries
+    .where({ billing })
+    .orderBy((entry) => entry.position.asc())
+    .all();
   const announced = existing.filter(({ status }) => status === "ANNOUNCED");
   const cancelled = existing.filter(({ status }) => status === "CANCELLED");
-  const current = announced.map(({ artist }) => artist.name);
+  const current = announced.map(({ artist }) => artist!.name);
   if (same(current, names)) return null;
   if (expected && !same(current, expected))
     throw new CanonicalReviewConflict("Stale reviewed lineup");
-  const other = await db.lineupEntry.findMany({
-    where: { editionId, billing: otherBilling },
-    include: { artist: true },
-  });
-  const otherNames = new Set(other.map(({ artist }) => artist.name.toLocaleLowerCase()));
+  const other = await entries.where({ billing: otherBilling }).all();
+  const otherNames = new Set(other.map(({ artist }) => artist!.name.toLocaleLowerCase()));
   if (names.some((name) => otherNames.has(name.toLocaleLowerCase())))
     throw catalogueConflict("Artist cannot have ambiguous lineup billing");
   const artists = [];
@@ -385,7 +366,7 @@ async function replaceLineup(
   )
     return null;
   return updateAnnouncedRoster(
-    db,
+    tx,
     editionId,
     announced,
     cancelled,
@@ -398,50 +379,51 @@ async function replaceLineup(
 }
 
 async function addLineupArtist(
-  db: Database,
+  tx: DatabaseReader,
   editionId: string,
   billing: LineupBilling,
   name: string,
   ensureArtist: EnsureArtist,
 ) {
   const artist = await ensureArtist(name);
-  const existing = await db.lineupEntry.findUnique({
-    where: { editionId_artistId: { editionId, artistId: artist.id } },
-  });
+  const existing = await tx.orm.public.LineupEntry.where({
+    editionId,
+    artistId: artist.id,
+  }).first();
   if (existing) {
     if (existing.status === "CANCELLED")
       throw new Error("Cancellation requires separate explicit review");
     if (existing.billing !== billing) throw new Error(`Ambiguous billing change for ${name}`);
     return null;
   }
-  await appendLineupArtists(db, editionId, billing, [artist.id]);
+  await appendLineupArtists(tx, editionId, billing, [artist.id]);
   return artist.id;
 }
 
 async function appendLineupArtists(
-  db: Database,
+  tx: DatabaseReader,
   editionId: string,
   billing: LineupBilling,
   artistIds: string[],
 ) {
   if (!artistIds.length) return;
-  const last = await db.lineupEntry.aggregate({
-    where: { editionId, billing },
-    _max: { position: true },
-  });
-  const firstPosition = (last._max.position ?? -1) + 1;
-  await db.lineupEntry.createMany({
-    data: artistIds.map((artistId, offset) => ({
+  const { LineupEntry } = tx.orm.public;
+  const { last } = await LineupEntry.where({ editionId, billing }).aggregate((entries) => ({
+    last: entries.max("position"),
+  }));
+  const firstPosition = (last ?? -1) + 1;
+  await LineupEntry.createAll(
+    artistIds.map((artistId, offset) => ({
       editionId,
       artistId,
       billing,
       position: firstPosition + offset,
     })),
-  });
+  );
 }
 
 async function applyFestivalChanges(
-  db: Database,
+  tx: DatabaseReader,
   input: {
     festivalSlug: string;
     expectedYear?: number;
@@ -453,10 +435,10 @@ async function applyFestivalChanges(
   },
   ensureArtist: EnsureArtist,
 ) {
-  const festival = await db.festival.findUnique({
-    where: { slug: input.festivalSlug },
-    include: { editions: { where: { recordState: "CURRENT" } } },
-  });
+  const { Festival, FestivalEdition, LineupEntry } = tx.orm.public;
+  const festival = await Festival.where({ slug: input.festivalSlug })
+    .include("editions", (editions) => editions.where({ recordState: "CURRENT" }))
+    .first();
   if (!festival) throw catalogueConflict(`Unknown catalogue festival: ${input.festivalSlug}`);
   if (festival.editions.length !== 1)
     throw catalogueConflict(`Ambiguous current edition for ${input.festivalSlug}`);
@@ -468,15 +450,14 @@ async function applyFestivalChanges(
       `Candidate edition ${input.expectedYear} does not match catalogue edition ${edition.year}`,
     );
 
+  const storedFestival = Festival.where({ id: festival.id });
+  const storedEdition = FestivalEdition.where({ id: edition.id });
   const previousArtistIds = input.changes.some(({ field }) =>
     ["lineup", "headliners"].includes(field),
   )
-    ? (
-        await db.lineupEntry.findMany({
-          where: { editionId: edition.id },
-          select: { artistId: true },
-        })
-      ).map(({ artistId }) => artistId)
+    ? (await LineupEntry.where({ editionId: edition.id }).select("artistId").all()).map(
+        ({ artistId }) => artistId,
+      )
     : undefined;
   const dateChanges = input.changes.filter(
     ({ field }) => field === "startDate" || field === "endDate",
@@ -516,12 +497,7 @@ async function applyFestivalChanges(
       case "country":
       case "officialUrl": {
         if (change.field === "officialUrl")
-          await checkAddressChange(
-            await within(db),
-            edition.id,
-            festival.officialUrl,
-            change.after,
-          );
+          await checkAddressChange(tx, edition.id, festival.officialUrl, change.after);
         current = trimFact(festival[change.field]);
         const before = trimFact(change.before);
         const next = requiredText(change.after, change.field);
@@ -535,10 +511,7 @@ async function applyFestivalChanges(
         if (!same(current, next) || moved) {
           if (moved) clearedCoordinates = storedCoordinates(festival);
           if (moved && "countryCode" in moved) changedFields.push("countryCode");
-          await db.festival.update({
-            where: { id: festival.id },
-            data: { [change.field]: next, ...moved },
-          });
+          await storedFestival.updateAll({ [change.field]: next, ...moved });
           changed = true;
         }
         break;
@@ -554,17 +527,14 @@ async function applyFestivalChanges(
         )
           throw new CanonicalReviewConflict(`Stale coordinates for ${input.festivalSlug}`);
         if (!isDeepStrictEqual(current, next)) {
-          await db.festival.update({
-            where: { id: festival.id },
-            data: next ?? { latitude: null, longitude: null },
-          });
+          await storedFestival.updateAll(next ?? { latitude: null, longitude: null });
           changed = true;
         }
         break;
       }
       case "startDate":
       case "endDate": {
-        current = isoDate(edition[change.field]);
+        current = edition[change.field];
         const next = proposed.get(change.field);
         const before = change.before === "" ? null : change.before;
         if (input.strictBefore && !same(current, before) && !same(current, next))
@@ -588,12 +558,8 @@ async function applyFestivalChanges(
         )
           throw new CanonicalReviewConflict(`Stale ${field} value for ${input.festivalSlug}`);
         if (!same(current, next)) {
-          if (field === "ticketsUrl")
-            await db.festivalEdition.update({
-              where: { id: edition.id },
-              data: { ticketsUrl: next },
-            });
-          else await db.festival.update({ where: { id: festival.id }, data: { setlistUrl: next } });
+          if (field === "ticketsUrl") await storedEdition.updateAll({ ticketsUrl: next });
+          else await storedFestival.updateAll({ setlistUrl: next });
           changed = true;
         }
         break;
@@ -604,7 +570,7 @@ async function applyFestivalChanges(
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
           throw new CanonicalReviewConflict(`Stale status value for ${input.festivalSlug}`);
         if (edition.status !== next) {
-          await db.festivalEdition.update({ where: { id: edition.id }, data: { status: next } });
+          await storedEdition.updateAll({ status: next });
           changed = true;
         }
         break;
@@ -615,23 +581,19 @@ async function applyFestivalChanges(
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
           throw new CanonicalReviewConflict(`Stale ticketStatus value for ${input.festivalSlug}`);
         if (edition.ticketStatus !== next) {
-          await db.festivalEdition.update({
-            where: { id: edition.id },
-            data: { ticketStatus: next },
-          });
+          await storedEdition.updateAll({ ticketStatus: next });
           changed = true;
         }
         break;
       }
       case "lineup":
       case "headliners": {
-        const billing =
-          change.field === "headliners" ? LineupBilling.HEADLINER : LineupBilling.LINEUP;
+        const billing = change.field === "headliners" ? "HEADLINER" : "LINEUP";
         // Admin replacements arrive as arrays; an ingestion diff adds one
         // artist verbatim, including commas in an official billing name.
         if (Array.isArray(change.after)) {
           const affected = await replaceLineup(
-            db,
+            tx,
             edition.id,
             billing,
             stringList(change.after, change.field),
@@ -644,7 +606,7 @@ async function applyFestivalChanges(
           if (typeof change.after !== "string" || !change.after.trim())
             throw new Error("Invalid announced artist");
           const artistId = await addLineupArtist(
-            db,
+            tx,
             edition.id,
             billing,
             change.after,
@@ -666,20 +628,17 @@ async function applyFestivalChanges(
   // One statement for both dates: the database refuses an end before the start even between two updates.
   const newDates = [...proposed].filter(([field]) => changedFields.includes(field));
   if (newDates.length)
-    await db.festivalEdition.update({
-      where: { id: edition.id },
-      data: Object.fromEntries(newDates.map(([field, date]) => [field, dateOnly(date)])),
-    });
+    await storedEdition.updateAll(
+      Object.fromEntries(newDates.map(([field, date]) => [field, dateOnly(date)])),
+    );
   return {
     edition,
     festivalName: festival.name,
     resultingDates: {
       startDate: proposed.has("startDate")
-        ? isoDate(dateOnly(proposed.get("startDate")))
-        : isoDate(edition.startDate),
-      endDate: proposed.has("endDate")
-        ? isoDate(dateOnly(proposed.get("endDate")))
-        : isoDate(edition.endDate),
+        ? dateOnly(proposed.get("startDate"))
+        : edition.startDate,
+      endDate: proposed.has("endDate") ? dateOnly(proposed.get("endDate")) : edition.endDate,
     },
     changedFields: [...new Set(changedFields)],
     replacedValues,
@@ -691,7 +650,7 @@ async function applyFestivalChanges(
 
 /** Commit a reconciled ingestion publication and its effects in the caller's locked transaction. */
 async function commitIngestionPublication(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     candidate: { id: string; evidence: readonly { id: string }[] };
     result: Pick<IngestionResult, "festivalSlug" | "sourceUrl">;
@@ -702,8 +661,8 @@ async function commitIngestionPublication(
   },
 ) {
   const { candidate, result, sourceCommit, applied, effects, reviewedSourceId } = input;
-  const publication = await createPublication(await within(db), {
-    source: CatalogPublicationSource.INGESTION,
+  const publication = await createPublication(tx, {
+    source: "INGESTION",
     sourceId: reviewedSourceId ?? `ingestion:${candidate.id}`,
     festivalSlug: result.festivalSlug,
     editionId: applied.edition.id,
@@ -721,15 +680,12 @@ async function commitIngestionPublication(
     effects,
   });
   if (!reviewedSourceId)
-    await db.ingestionCandidate.update({
-      where: { id: candidate.id },
-      data: {
-        reviewState: publication ? "PUBLISHED" : "SUPERSEDED",
-        reviewActor: "automatic-ingestion",
-        reviewedAt: new Date(),
-        publishedAt: publication ? new Date() : null,
-        catalogueVersion: publication?.id ?? null,
-      },
+    await tx.orm.public.IngestionCandidate.where({ id: candidate.id }).updateAll({
+      reviewState: publication ? "PUBLISHED" : "SUPERSEDED",
+      reviewActor: "automatic-ingestion",
+      reviewedAt: new Date(),
+      publishedAt: publication ? new Date() : null,
+      catalogueVersion: publication?.id ?? null,
     });
   return publication;
 }
@@ -754,7 +710,7 @@ function assertAutomaticIngestionResult(result: IngestionResult) {
 
 /** Apply a native result within the transaction that locked its sealed capture and active source lease. */
 export function publishLockedProgramCandidate(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: IngestionPublicationInput,
 ) {
   assertAutomaticIngestionResult(input.result);
@@ -763,7 +719,7 @@ export function publishLockedProgramCandidate(
 
 /** Keep the same writer for a positively reviewed, sealed known-date correction. */
 export function publishReviewedProgramCandidate(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: IngestionPublicationInput & { reviewedSourceId: string; sourceNote: SourceNote[] },
 ) {
   if (!requiresProgramCandidateDateDecision(input.result))
@@ -772,23 +728,17 @@ export function publishReviewedProgramCandidate(
 }
 
 async function readStoredProgramPublication(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { attemptId, captureId, editionId, result }: IngestionPublicationInput,
   ticket: boolean,
 ) {
-  const capture = await db.importerRecipeCaptureRun.findFirst({
-    where: { id: captureId, stagedAttempt: { id: attemptId }, draft: { editionId } },
-    select: {
-      revision: true,
-      sourceId: true,
-      recordedBy: true,
-      manifest: true,
-      manifestSha256: true,
-      pin: { select: { generation: true } },
-      draft: { select: { binding: true } },
-    },
-  });
-  const savedBinding = recipeBinding.safeParse(capture?.draft.binding);
+  const capture = await tx.orm.public.ImporterRecipeCaptureRun.where({ id: captureId })
+    .where((run) => and(run.stagedAttempt.some({ id: attemptId }), run.draft.some({ editionId })))
+    .select("revision", "sourceId", "recordedBy", "manifest", "manifestSha256")
+    .include("pin", (pin) => pin.select("generation"))
+    .include("draft", (draft) => draft.select("binding"))
+    .first();
+  const savedBinding = recipeBinding.safeParse(capture?.draft?.binding);
   if (!capture || !savedBinding.success)
     throw new Error("Recipe publication lacks its current capture");
   const sequence = savedBinding.data.pageSequence;
@@ -804,7 +754,7 @@ async function readStoredProgramPublication(
     !optional
   )
     return;
-  const selection = await readActiveStoredRecipe(await within(db), capture.sourceId, "preview");
+  const selection = await readActiveStoredRecipe(tx, capture.sourceId, "preview");
   const { artistListMode, lineupScope } = result.candidate;
   // A program that returns the whole bill publishes like any other page sequence.
   const announced = artistListMode === "additive" && lineupScope === "announcement";
@@ -877,10 +827,9 @@ async function readStoredProgramPublication(
   if (!verification?.completeCandidate) return { document, chained, purchaseUrl: document.url };
 
   // Recover the evidence from the sealed pair, never from a caller's diff or a mutable link.
-  const rows = await db.importerRecipeCaptureBody.findMany({
-    where: { runId: captureId },
-    select: { position: true, body: true },
-  });
+  const rows = await tx.orm.public.ImporterRecipeCaptureBody.where({ runId: captureId })
+    .select("position", "body")
+    .all();
   const payload = decodeRecipeCapturePayload(manifest, rows);
   const sealed =
     payload &&
@@ -986,37 +935,29 @@ const evidenceKey = (
 ];
 
 async function applyPersistedIngestionResult(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: IngestionPublicationInput & { reviewedSourceId?: string; sourceNote?: SourceNote[] },
 ) {
   const { reviewedSourceId } = input;
-  const candidate = await db.ingestionCandidate.findUnique({
-    where: { attemptId: input.attemptId, attempt: { recipeCaptureId: input.captureId } },
-    include: {
-      diffs: true,
-      evidence: true,
-      attempt: {
-        select: {
-          festivalSlug: true,
-          requestedUrl: true,
-          finalUrl: true,
-          httpStatus: true,
-          endedAt: true,
-        },
-      },
-    },
-  });
-  if (!candidate || candidate.publishable === Boolean(reviewedSourceId))
+  const { CatalogPublication, IngestionCandidate } = tx.orm.public;
+  const candidate = await IngestionCandidate.where({ attemptId: input.attemptId })
+    .where((row) => row.attempt.some({ recipeCaptureId: input.captureId }))
+    .include("diffs")
+    .include("evidence")
+    .include("attempt", (attempt) =>
+      attempt.select("festivalSlug", "requestedUrl", "finalUrl", "httpStatus", "endedAt"),
+    )
+    .first();
+  const attempt = candidate?.attempt;
+  if (!attempt || candidate.publishable === Boolean(reviewedSourceId))
     throw new Error("Publishable ingestion candidate was not persisted");
   const observed = input.result.candidate;
   const stored = candidate.normalized as unknown as FestivalCandidate;
   if (
-    [candidate.festivalSlug, candidate.attempt.festivalSlug, observed.festivalSlug].some(
+    [candidate.festivalSlug, attempt.festivalSlug, observed.festivalSlug].some(
       (slug) => slug !== input.result.festivalSlug,
     ) ||
-    [candidate.attempt.requestedUrl, observed.sourceUrl].some(
-      (url) => url !== input.result.sourceUrl,
-    ) ||
+    [attempt.requestedUrl, observed.sourceUrl].some((url) => url !== input.result.sourceUrl) ||
     observed.observedEditionYears.length > 1
   )
     throw new Error(
@@ -1030,7 +971,7 @@ async function applyPersistedIngestionResult(
   if (
     !isDeepStrictEqual(stored, JSON.parse(JSON.stringify(observed))) ||
     !isDeepStrictEqual(saved, expectedEvidence.sort()) ||
-    candidate.evidence.some(({ observedAt }) => observedAt > candidate.attempt.endedAt)
+    candidate.evidence.some(({ observedAt }) => observedAt > attempt.endedAt)
   )
     throw new Error("Ingestion publication does not match the persisted candidate evidence");
   for (const { field, after } of input.result.changes) {
@@ -1044,7 +985,7 @@ async function applyPersistedIngestionResult(
   if (
     observed.ticketStatus === "free" &&
     !(
-      candidate.attempt.httpStatus === 200 &&
+      attempt.httpStatus === 200 &&
       observed.observedEditionYears.length === 1 &&
       (candidate.sourceYear === null ||
         candidate.sourceYear === observed.observedEditionYears[0]) &&
@@ -1052,7 +993,7 @@ async function applyPersistedIngestionResult(
       observed.evidence.some(
         ({ field, sourceUrl, observedAt }) =>
           field === "ticketStatus" &&
-          sourceUrl === candidate.attempt.finalUrl &&
+          sourceUrl === attempt.finalUrl &&
           observedAt === observed.fetchedAt,
       )
     )
@@ -1061,10 +1002,9 @@ async function applyPersistedIngestionResult(
       "Free admission publication requires matching persisted official edition evidence",
     );
   const sourceId = reviewedSourceId ?? `ingestion:${candidate.id}`;
-  const existing = await db.catalogPublication.findUnique({
-    where: { sourceId },
-    include: { playlistRefresh: { select: { id: true } } },
-  });
+  const existing = await CatalogPublication.where({ sourceId })
+    .include("playlistRefresh", (refresh) => refresh.select("id"))
+    .first();
   // Replay reports the persisted queue relation, never creating a new job.
   if (existing) return { ...existing, playlistRefreshRequested: Boolean(existing.playlistRefresh) };
   if (candidate.reviewState !== "PENDING")
@@ -1073,7 +1013,7 @@ async function applyPersistedIngestionResult(
   if (!Number.isFinite(observedAt.getTime()) || stored.fetchedAt !== input.result.fetchedAt) {
     throw new Error("Ingestion publication does not match the persisted observation time");
   }
-  if (observedAt > candidate.attempt.endedAt || observedAt.getTime() > Date.now()) {
+  if (observedAt > attempt.endedAt || observedAt.getTime() > Date.now()) {
     throw new Error(
       "Ingestion observation time is later than the completed attempt or current time",
     );
@@ -1112,7 +1052,7 @@ async function applyPersistedIngestionResult(
   );
   if (artistChanges.length && !stored.observedEditionYears[0])
     throw new Error("Cannot publish a lineup without one verified edition year");
-  const ensureArtist = artistResolver(db, observedAt);
+  const ensureArtist = artistResolver(tx, observedAt);
   for (const { kind, field, after } of artistChanges) {
     const billing = field === "headliners" ? "headliners" : "lineup";
     if (
@@ -1128,7 +1068,7 @@ async function applyPersistedIngestionResult(
     ({ field }) => field === "ticketStatus" || field === "ticketsUrl",
   );
   const publication = await readStoredProgramPublication(
-    db,
+    tx,
     input,
     hasTicketChange || !!observed.ticketSupplement,
   );
@@ -1137,8 +1077,8 @@ async function applyPersistedIngestionResult(
   if (
     sealedAnnouncement &&
     (candidate.sourceYear !== expectedYear ||
-      candidate.attempt.httpStatus !== 200 ||
-      candidate.attempt.finalUrl !== publication)
+      attempt.httpStatus !== 200 ||
+      attempt.finalUrl !== publication)
   )
     throw new Error("Roster publication does not match persisted announcement evidence");
   if (!sealedAnnouncement && (storedTicket || observed.ticketSupplement)) {
@@ -1168,9 +1108,9 @@ async function applyPersistedIngestionResult(
         "Ticket supplement publication requires matching persisted official ticket evidence",
       );
   }
-  await openHiddenEdition(db, input.editionId);
+  await openHiddenEdition(tx, input.editionId);
   const applied = await applyFestivalChanges(
-    db,
+    tx,
     {
       festivalSlug: input.result.festivalSlug,
       expectedYear,
@@ -1209,13 +1149,13 @@ async function applyPersistedIngestionResult(
   if (
     applied.affectedArtistIds.length &&
     (await markPartialRecord(
-      db,
+      tx,
       applied.edition.id,
       startsRecord ? ["TBA", "COMPLETE"] : ["COMPLETE"],
     ))
   )
     applied.changedFields.push("completeness");
-  return commitIngestionPublication(db, {
+  return commitIngestionPublication(tx, {
     candidate,
     result: input.result,
     sourceCommit: input.sourceCommit,
@@ -1238,7 +1178,7 @@ async function applyPersistedIngestionResult(
 
 /** Record the transition that was applied. */
 async function appliedAdminChange(
-  db: Database,
+  tx: DatabaseReader,
   applied: Awaited<ReturnType<typeof applyFestivalChanges>>,
   field: string,
   after: unknown,
@@ -1251,11 +1191,10 @@ async function appliedAdminChange(
       after: after === "" ? null : after,
       ...(clearedCoordinates && { clearedCoordinates }),
     };
-  const artists = await db.artist.findMany({
-    where: { id: { in: applied.affectedArtistIds } },
-    select: { id: true, name: true },
-    orderBy: { name: "asc" },
-  });
+  const artists = await tx.orm.public.Artist.where((row) => row.id.in(applied.affectedArtistIds))
+    .select("id", "name")
+    .orderBy((row) => row.name.asc())
+    .all();
   const names = (listed: boolean) =>
     artists
       .filter(({ id }) => applied.previousArtistIds?.includes(id) === listed)
@@ -1264,7 +1203,7 @@ async function appliedAdminChange(
 }
 
 export async function publishAdminFestivalChange(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     change: {
       id: string;
@@ -1282,15 +1221,16 @@ export async function publishAdminFestivalChange(
   },
 ) {
   const sourceId = `admin:${input.change.id}`;
-  const existing = await db.catalogPublication.findUnique({ where: { sourceId } });
+  const { AdminParserRun, CatalogPublication } = tx.orm.public;
+  const existing = await CatalogPublication.where({ sourceId }).first();
   if (existing) return { ...existing, playlistRefreshRequested: existing.lineupChanged };
   let observedAt = new Date();
   if (input.change.parserRunId) {
-    const run = await db.adminParserRun.findUnique({ where: { id: input.change.parserRunId } });
+    const run = await AdminParserRun.where({ id: input.change.parserRunId }).first();
     if (
       !run?.finishedAt ||
       run.festivalSlug !== input.change.resourceKey ||
-      (run.status !== AdminRunStatus.SUCCEEDED && run.status !== AdminRunStatus.PARTIAL) ||
+      (run.status !== "SUCCEEDED" && run.status !== "PARTIAL") ||
       run.finishedAt < run.startedAt ||
       run.finishedAt > observedAt
     ) {
@@ -1336,9 +1276,9 @@ export async function publishAdminFestivalChange(
     throw new CanonicalReviewConflict(
       "This draft removes acts without an official page. Queue the edit again.",
     );
-  const other = await readOtherHalf(await within(db), input.change);
+  const other = await readOtherHalf(tx, input.change);
   const applied = await applyFestivalChanges(
-    db,
+    tx,
     {
       festivalSlug: input.change.resourceKey,
       expectedYear: scoped?.editionYear,
@@ -1347,7 +1287,7 @@ export async function publishAdminFestivalChange(
       strictBefore: Boolean(scoped),
       waitingHalf: other?.pending ? { [other.field]: other.afterValue } : undefined,
     },
-    artistResolver(db, observedAt),
+    artistResolver(tx, observedAt),
   );
   const receipt = {
     festivalSlug: input.change.resourceKey,
@@ -1356,11 +1296,11 @@ export async function publishAdminFestivalChange(
       adminChangeId: input.change.id,
       sourceEvidence: input.change.sourceEvidence,
       ...(input.correction && { correction: true }),
-      changes: [await appliedAdminChange(db, applied, input.change.field, afterValue)],
+      changes: [await appliedAdminChange(tx, applied, input.change.field, afterValue)],
     },
   };
-  return createPublication(await within(db), {
-    source: CatalogPublicationSource.ADMIN,
+  return createPublication(tx, {
+    source: "ADMIN",
     sourceId,
     festivalSlug: input.change.resourceKey,
     editionId: applied.edition.id,
@@ -1378,7 +1318,7 @@ export async function publishAdminFestivalChange(
     effects: {
       sourceNote: { none: "The edition page reads the source from this receipt" },
       sourceClock: observedAt,
-      festivalAlert: await adminFestivalAlert(await within(db), receipt, other),
+      festivalAlert: await adminFestivalAlert(tx, receipt, other),
       playlist: "refresh",
     },
   });
@@ -1407,17 +1347,17 @@ const reviewedArtistCreation = Symbol("reviewedArtistCreation");
 
 /** Only for an exact, serializable reviewed candidate with verified official name evidence. */
 export async function createReviewedLineupArtists(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   names: readonly string[],
   observedAt: string,
 ) {
-  const ensure = artistResolver(db, new Date(observedAt));
+  const ensure = artistResolver(tx, new Date(observedAt));
   const artists = [];
   for (const name of names) {
     const artist = await ensure(name, true);
-    artists.push({ ...artist, identityState: ArtistIdentityState.UNRESOLVED });
+    artists.push({ ...artist, identityState: "UNRESOLVED" as const });
   }
-  return { artists, [reviewedArtistCreation]: db };
+  return { artists, [reviewedArtistCreation]: tx };
 }
 
 type ScopedLineupEffects = {
@@ -1426,49 +1366,48 @@ type ScopedLineupEffects = {
 
 /** Callers own the serializable candidate decision and verify exact catalogue identities. */
 export function publishReviewedLineupAdditions(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { effects, ...input }: ReviewedRosterAdditions & { effects?: ScopedLineupEffects },
 ) {
-  return publishReviewedRoster(db, { ...input, lineup: input }, effects);
+  return publishReviewedRoster(tx, { ...input, lineup: input }, effects);
 }
 
 /** Publish one exact, already-reviewed roster delta with its per-field evidence. */
 export function publishReviewedRosterAdditions(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: ReviewedRosterGroups,
   { advanceSourceClock = false } = {},
 ) {
-  return publishReviewedRoster(db, input, undefined, advanceSourceClock);
+  return publishReviewedRoster(tx, input, undefined, advanceSourceClock);
 }
 
 async function scopedLineupPublicationEffects(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: ReviewedRosterPublication,
   { artistIds, lineupSource }: ReviewedRosterGroup,
   { created }: ScopedLineupEffects,
 ) {
+  const { Artist, FestivalEdition } = tx.orm.public;
   const observedAt = new Date(lineupSource.observedAt);
   if (!Number.isFinite(observedAt.getTime()))
     throw new Error("Invalid reviewed lineup observation time");
-  await db.festivalEdition.findUniqueOrThrow({
-    where: {
-      id: input.editionId,
-      year: input.editionYear,
-      recordState: "CURRENT",
-      festival: { slug: input.festivalSlug },
-    },
-    select: { id: true },
-  });
+  await FestivalEdition.where({
+    id: input.editionId,
+    year: input.editionYear,
+    recordState: "CURRENT",
+  })
+    .where((edition) => edition.festival.some({ slug: input.festivalSlug }))
+    .select("id")
+    .firstOrThrow();
   const createdNames = new Map(created?.artists.map(({ id, name }) => [id, name]));
   if (
-    (created && created[reviewedArtistCreation] !== db) ||
+    (created && created[reviewedArtistCreation] !== tx) ||
     [...createdNames.keys()].some((id) => !artistIds.includes(id))
   )
     throw new Error("Reviewed lineup creation belongs to a different publication");
-  const artists = await db.artist.findMany({
-    where: { id: { in: artistIds } },
-    select: { id: true, name: true, identityState: true },
-  });
+  const artists = await Artist.where((artist) => artist.id.in(artistIds))
+    .select("id", "name", "identityState")
+    .all();
   if (
     artists.length !== artistIds.length ||
     artists.some(({ id, name, identityState }) =>
@@ -1483,25 +1422,30 @@ async function scopedLineupPublicationEffects(
 
 /** The alert that an import of the same acts has. Its keys let each act alert only once. */
 async function reviewedRosterAlert(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { editionId, editionYear, festivalSlug }: ReviewedRosterPublication,
   groups: readonly { field: "headliners" | "lineup"; group?: ReviewedRosterGroup }[],
 ): Promise<PublicationEffects["festivalAlert"]> {
-  const { recordState, festival } = await db.festivalEdition.findUniqueOrThrow({
-    where: { id: editionId, year: editionYear, festival: { slug: festivalSlug } },
-    select: { recordState: true, festival: { select: { slug: true, name: true } } },
-  });
+  const { Artist, FestivalEdition } = tx.orm.public;
+  const { recordState, festival } = await FestivalEdition.where({
+    id: editionId,
+    year: editionYear,
+  })
+    .where((edition) => edition.festival.some({ slug: festivalSlug }))
+    .select("recordState")
+    .include("festival", (row) => row.select("slug", "name"))
+    .firstOrThrow();
   if (recordState !== "CURRENT")
     return { none: "Only a current edition alerts the followers of its festival" };
-  const artists = await db.artist.findMany({
-    where: { id: { in: groups.flatMap(({ group }) => group?.artistIds ?? []) } },
-    select: { id: true, name: true },
-  });
+  const added = groups.flatMap(({ group }) => group?.artistIds ?? []);
+  const artists = await Artist.where((artist) => artist.id.in(added))
+    .select("id", "name")
+    .all();
   const names = new Map(artists.map(({ id, name }) => [id, name]));
   return groups.flatMap(({ field, group }) =>
     group
       ? notificationEventsForChanges(
-          { ...festival, editionYear },
+          { ...festival!, editionYear },
           group.artistIds.map((id) => ({
             kind: field === "headliners" ? "headliner_added" : "artist_added",
             field,
@@ -1515,23 +1459,26 @@ async function reviewedRosterAlert(
 }
 
 /** An official page that names further acts disproves a complete record. */
-async function markPartialRecord(db: Database, id: string, from: EditionCompleteness[]) {
-  const { count } = await db.festivalEdition.updateMany({
-    where: { id, completeness: { in: from } },
-    data: { completeness: "PARTIAL" },
-  });
-  return count > 0;
+async function markPartialRecord(
+  tx: DatabaseReader,
+  id: string,
+  from: EnumValue<"EditionCompleteness">[],
+) {
+  const changed = await tx.orm.public.FestivalEdition.where({ id })
+    .where((edition) => edition.completeness.in(from))
+    .updateAndCount({ completeness: "PARTIAL" });
+  return changed > 0;
 }
 
 async function publishReviewedRoster(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: ReviewedRosterGroups,
   effects?: ScopedLineupEffects,
   advanceSourceClock = false,
 ) {
   const groups = [
-    { field: "headliners", billing: LineupBilling.HEADLINER, group: input.headliners },
-    { field: "lineup", billing: LineupBilling.LINEUP, group: input.lineup },
+    { field: "headliners", billing: "HEADLINER", group: input.headliners },
+    { field: "lineup", billing: "LINEUP", group: input.lineup },
   ] as const;
   const affectedArtistIds = groups.flatMap(({ group }) => group?.artistIds ?? []);
   if (!affectedArtistIds.length) return null;
@@ -1539,29 +1486,24 @@ async function publishReviewedRoster(
     throw new Error("Reviewed roster additions require distinct artist IDs");
   const scopedEffects =
     effects && input.lineup
-      ? await scopedLineupPublicationEffects(db, input, input.lineup, effects)
+      ? await scopedLineupPublicationEffects(tx, input, input.lineup, effects)
       : null;
-  const previous = await db.lineupEntry.findMany({
-    where: { editionId: input.editionId },
-    select: { artistId: true },
-  });
+  const { CatalogPublication, FestivalPlaylist, LineupEntry } = tx.orm.public;
+  const { editionId, festivalSlug, editionYear } = input;
+  const previous = await LineupEntry.where({ editionId }).select("artistId").all();
   // Only the first line-up of an edition starts its playlists. An operator can request a later refresh.
   const firstLineup =
     !previous.length &&
-    !(await db.festivalPlaylist.count({ where: { editionId: input.editionId } })) &&
-    !(await db.catalogPublication.count({
-      where: {
-        festivalSlug: input.festivalSlug,
-        editionYear: input.editionYear,
-        lineupChanged: true,
-      },
-    }));
+    !(await FestivalPlaylist.where({ editionId }).select("id").first()) &&
+    !(await CatalogPublication.where({ festivalSlug, editionYear, lineupChanged: true })
+      .select("id")
+      .first());
   const fields: string[] = [];
   const observations: number[] = [];
   const sourceNote: SourceNote[] = [];
   for (const { field, billing, group } of groups) {
     if (!group?.artistIds.length) continue;
-    await appendLineupArtists(db, input.editionId, billing, group.artistIds);
+    await appendLineupArtists(tx, editionId, billing, group.artistIds);
     const { url, observedAt } = group.lineupSource;
     const checkedAt = new Date(observedAt);
     fields.push(field);
@@ -1572,19 +1514,19 @@ async function publishReviewedRoster(
       url,
       checkedAt,
       note:
-        billing === LineupBilling.HEADLINER
+        billing === "HEADLINER"
           ? "Reviewed official headliner additions"
           : "Reviewed official lineup additions",
     });
   }
-  if (await markPartialRecord(db, input.editionId, ["COMPLETE"])) fields.push("completeness");
-  const festivalAlert = await reviewedRosterAlert(db, input, groups);
-  return createPublication(await within(db), {
-    source: CatalogPublicationSource.INGESTION,
+  if (await markPartialRecord(tx, editionId, ["COMPLETE"])) fields.push("completeness");
+  const festivalAlert = await reviewedRosterAlert(tx, input, groups);
+  return createPublication(tx, {
+    source: "INGESTION",
     sourceId: input.sourceId,
-    festivalSlug: input.festivalSlug,
-    editionId: input.editionId,
-    editionYear: input.editionYear,
+    festivalSlug,
+    editionId,
+    editionYear,
     actorLabel: "administrator",
     fields,
     affectedArtistIds,
@@ -1612,7 +1554,7 @@ async function publishReviewedRoster(
 
 /** Apply a reviewed interval and its normal date-change effects. The caller holds the locked, completed review. */
 export async function publishReviewedDateInterval(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     sourceId: string;
     editionId: string;
@@ -1652,23 +1594,21 @@ export async function publishReviewedDateInterval(
     )
   )
     throw new Error("Invalid reviewed date observation");
-  const latest = await db.editionProvenance.groupBy({
-    by: ["field"],
-    where: { editionId, field: { in: fields } },
-    _max: { checkedAt: true },
-  });
+  const latest = await tx.orm.public.EditionProvenance.where({ editionId })
+    .where((note) => note.field.in(fields))
+    .groupBy("field")
+    .aggregate((notes) => ({ checkedAt: notes.max("checkedAt") }));
   if (
     sourceProof.some(({ field, checkedAt }) =>
       latest.some(
-        (entry) =>
-          entry.field === field && entry._max.checkedAt && entry._max.checkedAt > checkedAt,
+        (entry) => entry.field === field && entry.checkedAt && entry.checkedAt > checkedAt,
       ),
     )
   )
     return { status: "blocked" as const, reason: "dateFreshnessStale" as const };
 
   const applied = await applyFestivalChanges(
-    db,
+    tx,
     {
       festivalSlug,
       expectedYear: editionYear,
@@ -1676,7 +1616,7 @@ export async function publishReviewedDateInterval(
       changes,
       strictBefore: true,
     },
-    artistResolver(db, new Date(observedAt)),
+    artistResolver(tx, new Date(observedAt)),
   );
   if (applied.changedFields.length !== fields.length)
     throw new Error("Reviewed dates changed since the locked decision");
@@ -1686,14 +1626,14 @@ export async function publishReviewedDateInterval(
       slug: festivalSlug,
       name: applied.festivalName,
       editionYear,
-      startDate: isoDate(applied.edition.startDate) ?? undefined,
-      endDate: isoDate(applied.edition.endDate) ?? undefined,
+      startDate: applied.edition.startDate ?? undefined,
+      endDate: applied.edition.endDate ?? undefined,
     },
     changes.map(({ evidence: _evidence, ...change }) => change),
     input.observedAt,
   );
-  const publication = await createPublication(await within(db), {
-    source: CatalogPublicationSource.INGESTION,
+  const publication = await createPublication(tx, {
+    source: "INGESTION",
     sourceId: input.sourceId,
     festivalSlug,
     editionId,
@@ -1714,7 +1654,7 @@ export async function publishReviewedDateInterval(
 
 /** Store the reviewed facts of one kind. Unchanged facts create no publication and need no reviewer. */
 export async function publishAgentEditionFacts(
-  db: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: { sourceId: string; evidence: unknown; observedAt: string; actorId?: string } & (
     | { kind: "camping"; value: CampingObservation }
     | { kind: "arrival"; value: ArrivalObservation }
@@ -1727,19 +1667,19 @@ export async function publishAgentEditionFacts(
   const { kind, value } = input;
   const changed =
     kind === "camping"
-      ? await publishCampingObservation(db, value)
+      ? await publishCampingObservation(tx, value)
       : kind === "arrival"
-        ? await publishArrivalObservation(db, value)
+        ? await publishArrivalObservation(tx, value)
         : kind === "venue"
-          ? await publishVenueObservation(db, value)
+          ? await publishVenueObservation(tx, value)
           : kind === "overview"
-            ? await publishOverviewObservation(db, value)
+            ? await publishOverviewObservation(tx, value)
             : kind === "saleStart"
-              ? await publishSaleStartObservation(db, value)
-              : await publishTicketCategories(db, value, input);
+              ? await publishSaleStartObservation(tx, value)
+              : await publishTicketCategories(tx, value, input);
   if (!changed) return null;
-  return createPublication(await within(db), {
-    source: CatalogPublicationSource.INGESTION,
+  return createPublication(tx, {
+    source: "INGESTION",
     sourceId: input.sourceId,
     festivalSlug: value.festivalSlug,
     editionId: value.editionId,

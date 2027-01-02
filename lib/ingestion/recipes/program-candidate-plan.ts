@@ -22,6 +22,7 @@ import {
 } from "../recipe-program/stored-verification.ts";
 import type { FestivalCandidate, IngestionResult } from "../types.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 type CandidatePolicy =
@@ -253,7 +254,11 @@ export async function planProgramCandidate(
       return { status: "blocked" as const, reason: "catalogueChanged" as const };
     return {
       status: "planned" as const,
-      result: editionFactsReview(candidate, facts.kind, await renewsEditionFacts(tx, candidate)),
+      result: editionFactsReview(
+        candidate,
+        facts.kind,
+        await renewsEditionFacts(await within(tx), candidate),
+      ),
       artists: [],
       notificationEvents: [],
     };

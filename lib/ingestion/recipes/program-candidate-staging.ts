@@ -13,6 +13,7 @@ import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { recordProgramCandidateAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import type { lockRecipeReviewInput } from "./review-preflight.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type Match = Extract<Awaited<ReturnType<typeof lockRecipeReviewInput>>, { status: "stagingMatch" }>;
 type CandidateMatch = Match & { baseline: Extract<RecipeCatalogueContext, { version: 4 | 5 }> };
@@ -120,7 +121,7 @@ export async function stageProgramCandidate(
   }
 
   const publication = result.publishable
-    ? await publishLockedProgramCandidate(tx, {
+    ? await publishLockedProgramCandidate(await within(tx), {
         attemptId: stored.id,
         captureId,
         editionId: attempt.editionId,
@@ -134,7 +135,7 @@ export async function stageProgramCandidate(
   const { fetchedAt: observedAt } = result.candidate;
   if (
     facts &&
-    (await publishAgentEditionFacts(tx, {
+    (await publishAgentEditionFacts(await within(tx), {
       ...facts,
       sourceId: candidate.id,
       observedAt,

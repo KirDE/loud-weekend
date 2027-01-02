@@ -11,10 +11,8 @@ import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { waitingLocks } from "./support/waiting-locks.ts";
 import {
-  readPendingEditionLifecycle as read,
-  decideEditionLifecycle as decide,
-  readApprovedEditionLifecycle as publicRead,
-  readApprovedEditionLifecycleInSnapshot as singleSnapshot,
+  readPendingEditionLifecycle,
+  decideEditionLifecycle,
   readApprovedEditionLifecyclesInSnapshot as batchSnapshot,
 } from "../lib/ingestion/edition-lifecycle-proposal-store.ts";
 import { storeEditionLifecycle as stage } from "./support/stored-proposals.ts";
@@ -29,6 +27,11 @@ import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts
 import { readSharedPlan } from "../lib/plan-share.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
+const database = databaseOf(db);
+const read = (id: string) => readPendingEditionLifecycle(database, id);
+const decide = (input: Parameters<typeof decideEditionLifecycle>[1]) =>
+  decideEditionLifecycle(database, input);
+const publicRead = async (id: string) => (await batchSnapshot(database, [id])).get(id) ?? null;
 const url = "https://pause-fixture.example/";
 const prefix = "lifecycle-";
 const slug = `${prefix}pause-fixture-${randomUUID()}`;
@@ -41,7 +44,7 @@ const input = (delta = 0) => ({
   observedAt: new Date(time + delta).toISOString(),
 });
 const sourceCheckedAt = async () => {
-  const { festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read({
+  const { festivals } = await new DatabaseCatalogRepository(database).read({
     includeFreshness: true,
   });
   return festivals.find((f) => f.slug === slug)!.freshness!.checkedAt;
@@ -114,12 +117,13 @@ async function removeFixtures() {
   await db.user.deleteMany({ where: { email: { startsWith: prefix, not: email } } });
 }
 test("absent lifecycle evidence is not a confirmed active edition", async () => {
-  assert.equal(await read(db, editionId), null);
-  assert.equal(await publicRead(db, editionId), null);
-  const catalog = await new DatabaseCatalogRepository(databaseOf(db)).read();
+  assert.equal(await read(editionId), null);
+  assert.equal(await publicRead(editionId), null);
+  assert.equal(await publicRead("missing-fixture-edition"), null);
+  const catalog = await new DatabaseCatalogRepository(database).read();
   assert.equal(catalog.festivals.find((f) => f.slug === slug)!.editionLifecycle, undefined);
   assert.ok(catalog.artists.some((a) => a.name === "Lifecycle Synthetic Artist"));
-  assert.ok((await readOfflineCatalog(databaseOf(db))).festivals.some((f) => f.slug === slug));
+  assert.ok((await readOfflineCatalog(database)).festivals.some((f) => f.slug === slug));
 });
 test("durable pending evidence/read/replay has NO catalogue, health, provider or notification effects", async () => {
   const before = await db.festivalEdition.findMany();
@@ -131,22 +135,21 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
     ]);
   const priorCounts = await counts();
   const row = await stage(db, input());
-  const pending = await read(db, editionId);
+  const pending = await read(editionId);
   assert.equal(pending!.id, row.id);
   assert.equal(pending!.reviewState, "pending");
   assert.equal(pending!.eligibleForReview, true);
   assert.equal(pending!.proposal.lifecycle, "hiatus");
   assert.equal(pending!.proposal.announcedReturnYear, 2028);
   assert.equal(pending!.proposal.alternativeEvent, "under_consideration");
-  assert.equal(await publicRead(db, editionId), null);
+  assert.equal(await publicRead(editionId), null);
   assert.ok(
-    (await readOfflineCatalog(databaseOf(db))).festivals.some((f) => f.slug === slug),
+    (await readOfflineCatalog(database)).festivals.some((f) => f.slug === slug),
     "Pending is not approved hiatus",
   );
   assert.equal(
-    (await new DatabaseCatalogRepository(databaseOf(db)).read()).festivals.find(
-      (f) => f.slug === slug,
-    )!.editionLifecycle,
+    (await new DatabaseCatalogRepository(database).read()).festivals.find((f) => f.slug === slug)!
+      .editionLifecycle,
     undefined,
   );
   assert.equal(await sourceCheckedAt(), undefined, "Pending is not a source check");
@@ -161,7 +164,7 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
 test("the newest observation is read and earlier snapshots are retained", async () => {
   const newer = await stage(db, input(1));
   assert.equal(await db.editionLifecycleProposalSnapshot.count(), 2);
-  assert.equal((await read(db, editionId))!.id, newer.id);
+  assert.equal((await read(editionId))!.id, newer.id);
 });
 test("persisted evidence drift fails every read without older healthy fallback", async () => {
   const row = await db.editionLifecycleProposalSnapshot.findFirstOrThrow({
@@ -180,8 +183,8 @@ test("persisted evidence drift fails every read without older healthy fallback",
     { proposal: { ...(row.proposal as object), excerpt: "forged assertion" } },
   ]) {
     await db.editionLifecycleProposalSnapshot.update({ where: { id: row.id }, data: patch });
-    await assert.rejects(read(db, editionId));
-    await assert.rejects(publicRead(db, editionId));
+    await assert.rejects(read(editionId));
+    await assert.rejects(publicRead(editionId));
     await db.editionLifecycleProposalSnapshot.update({
       where: { id: row.id },
       data: {
@@ -199,23 +202,23 @@ test("persisted evidence drift fails every read without older healthy fallback",
   // Rows from the time when the sessions used the zone of Berlin.
   const shift = (hours: number) => db.$executeRaw`
     UPDATE "EditionLifecycleProposalSnapshot" SET "observedAt" = "observedAt" + ${hours} * interval '1 hour'`;
-  const known = await read(db, editionId);
+  const known = await read(editionId);
   await shift(-2);
   // The age counts from the exact time, so an early column does not expire the review.
-  assert.deepEqual(await read(db, editionId), known);
+  assert.deepEqual(await read(editionId), known);
   await shift(2);
 });
 test("source and edition rebinding cannot authorize evidence", async () => {
   for (const patch of [{ slug: `${prefix}other` }, { officialUrl: "https://other.invalid/" }]) {
     await db.festival.update({ where: { id: festivalId }, data: patch });
-    await assert.rejects(read(db, editionId));
-    await assert.rejects(publicRead(db, editionId));
+    await assert.rejects(read(editionId));
+    await assert.rejects(publicRead(editionId));
     await db.festival.update({ where: { id: festivalId }, data: { slug, officialUrl: url } });
   }
   for (const patch of [{ year: 2028 }, { recordState: "ARCHIVED" as const }]) {
     await db.festivalEdition.update({ where: { id: editionId }, data: patch });
-    await assert.rejects(read(db, editionId));
-    await assert.rejects(publicRead(db, editionId));
+    await assert.rejects(read(editionId));
+    await assert.rejects(publicRead(editionId));
     await db.festivalEdition.update({
       where: { id: editionId },
       data: { year: 2027, recordState: "CURRENT" },
@@ -226,7 +229,7 @@ test("valid but expired evidence stays historical pending, NOT eligible for revi
   const now = Date.now;
   try {
     Date.now = () => time + 86_400_003;
-    const pending = await read(db, editionId);
+    const pending = await read(editionId);
     assert.equal(pending!.reviewState, "pending");
     assert.equal(pending!.eligibleForReview, false);
   } finally {
@@ -259,14 +262,14 @@ test("review rejects untrusted actors, revoked role, missing allowlist and wrong
   process.env.ADMIN_EMAILS = email;
   reviewed = await stage(db, input(100));
   const n = await db.adminAuditEntry.count();
-  await assert.rejects(decide(db, { ...decisionInput(), actorId: "absent" }));
-  await assert.rejects(decide(db, { ...decisionInput(), expectedContentHash: "0".repeat(64) }));
-  await assert.rejects(decide(db, { ...decisionInput(), decision: "activate" as "approve" }));
+  await assert.rejects(decide({ ...decisionInput(), actorId: "absent" }));
+  await assert.rejects(decide({ ...decisionInput(), expectedContentHash: "0".repeat(64) }));
+  await assert.rejects(decide({ ...decisionInput(), decision: "activate" as "approve" }));
   process.env.ADMIN_EMAILS = "";
-  await assert.rejects(decide(db, decisionInput()));
+  await assert.rejects(decide(decisionInput()));
   process.env.ADMIN_EMAILS = email;
   await db.user.update({ where: { id: actorId }, data: { role: "USER" } });
-  await assert.rejects(decide(db, decisionInput()));
+  await assert.rejects(decide(decisionInput()));
   await db.user.update({ where: { id: actorId }, data: { role: "EDITOR" } });
   assert.equal(await db.adminAuditEntry.count(), n);
   assert.equal(await db.editionLifecycleReviewDecision.count(), 0);
@@ -274,11 +277,11 @@ test("review rejects untrusted actors, revoked role, missing allowlist and wrong
 test("superseded and expired lifecycle cannot be approved", async () => {
   const old = decisionInput();
   reviewed = await stage(db, input(101));
-  await assert.rejects(decide(db, old));
+  await assert.rejects(decide(old));
   const now = Date.now;
   try {
     Date.now = () => time + 86_400_200;
-    await assert.rejects(decide(db, decisionInput()));
+    await assert.rejects(decide(decisionInput()));
   } finally {
     Date.now = now;
   }
@@ -291,13 +294,13 @@ test("decision revalidates current target and persisted evidence before any audi
     data: { officialUrl: "https://other.invalid/" },
   });
   try {
-    await assert.rejects(decide(db, decisionInput()));
+    await assert.rejects(decide(decisionInput()));
   } finally {
     await db.festival.update({ where: { id: festivalId }, data: { officialUrl: url } });
   }
   await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "ARCHIVED" } });
   try {
-    await assert.rejects(decide(db, decisionInput()));
+    await assert.rejects(decide(decisionInput()));
   } finally {
     await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "CURRENT" } });
   }
@@ -306,7 +309,7 @@ test("decision revalidates current target and persisted evidence before any audi
     data: { httpStatus: 403 },
   });
   try {
-    await assert.rejects(decide(db, decisionInput()));
+    await assert.rejects(decide(decisionInput()));
   } finally {
     await db.editionLifecycleProposalSnapshot.update({
       where: { id: reviewed.id },
@@ -326,7 +329,7 @@ test("decision insert failure rolls back audit atomically", async () => {
       `"EditionLifecycleReviewDecision" FOR EACH ROW EXECUTE FUNCTION lifecycle_test_fail()`,
   );
   try {
-    await assert.rejects(decide(db, decisionInput()));
+    await assert.rejects(decide(decisionInput()));
   } finally {
     await db.$executeRawUnsafe(
       `DROP TRIGGER lifecycle_test_fail ON "EditionLifecycleReviewDecision"`,
@@ -368,14 +371,11 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
     },
   });
   const readBothArrivalViews = async () => {
-    const { editions, festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read();
+    const { editions, festivals } = await new DatabaseCatalogRepository(database).read();
     const series = festivals.find((item) => item.slug === slug);
     const edition = editions.find((item) => item.slug === slug && item.editionYear === 2027);
     assert.ok(series && edition);
-    return Promise.all([
-      readArrivalFacts(databaseOf(db), series),
-      readArrivalFacts(databaseOf(db), edition),
-    ]);
+    return Promise.all([readArrivalFacts(database, series), readArrivalFacts(database, edition)]);
   };
   for (const guidance of await readBothArrivalViews()) {
     assert.deepEqual(
@@ -386,11 +386,11 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
 
   const before = await db.festivalEdition.findMany();
   const n = await db.adminAuditEntry.count();
-  const rows = await Promise.all([decide(db, decisionInput()), decide(db, decisionInput())]);
+  const rows = await Promise.all([decide(decisionInput()), decide(decisionInput())]);
   assert.equal(rows[0].id, rows[1].id);
   assert.equal(await db.adminAuditEntry.count(), n + 1);
-  assert.equal(rows[0].audit.actorId, actorId);
-  assert.equal(rows[0].audit.actorLabel, actorId);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: rows[0].auditId } });
+  assert.deepEqual([audit.actorId, audit.actorLabel], [actorId, actorId]);
   assert.deepEqual(await readBothArrivalViews(), [[], []]);
   assert.deepEqual(
     await db.editionArrivalFact.findUnique({
@@ -398,7 +398,7 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
     }),
     arrival,
   );
-  const approvalDate = rows[0].audit.createdAt.toISOString();
+  const approvalDate = audit.createdAt.toISOString();
   const approvedSitemapDates = await sitemapDates();
   // Earlier integration tests may have published newer facts for another festival.
   for (const path of ["/", dossierPath, "/countries/fr/"]) {
@@ -413,17 +413,17 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
     assert.ok(Object.hasOwn(pendingDates, path), `Missing control entry ${path}`);
     assert.equal(approvedSitemapDates[path], pendingDates[path]);
   }
-  assert.equal((await decide(db, decisionInput())).id, rows[0].id);
+  assert.equal((await decide(decisionInput())).id, rows[0].id);
   assert.deepEqual(await sitemapDates(), approvedSitemapDates);
-  assert.equal((await read(db, editionId))!.reviewState, "approved");
-  assert.equal((await read(db, editionId))!.eligibleForReview, false);
+  assert.equal((await read(editionId))!.reviewState, "approved");
+  assert.equal((await read(editionId))!.eligibleForReview, false);
   await assert.rejects(
     db.adminAuditEntry.update({ where: { id: rows[0].auditId }, data: { action: "FORGED" } }),
   );
   await assert.rejects(db.adminAuditEntry.delete({ where: { id: rows[0].auditId } }));
-  await assert.rejects(decide(db, { ...decisionInput(), decision: "reject" }));
+  await assert.rejects(decide({ ...decisionInput(), decision: "reject" }));
   await db.user.update({ where: { id: actorId }, data: { role: "USER" } });
-  await assert.rejects(decide(db, decisionInput())); // replay also rechecks role
+  await assert.rejects(decide(decisionInput())); // replay also rechecks role
   await db.user.update({ where: { id: actorId }, data: { role: "EDITOR" } });
   assert.deepEqual(await db.festivalEdition.findMany(), before);
 });
@@ -459,9 +459,9 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
         payload: { attendance: { [slug]: "going", [other.slug]: "maybe" } },
       },
     });
-    const key = await issueCalendarKey(databaseOf(db), user.id);
+    const key = await issueCalendarKey(database, user.id);
     assert.ok(key);
-    const feed = await readCalendarFeed(databaseOf(db), key);
+    const feed = await readCalendarFeed(database, key);
     assert.ok(feed);
     assert.match(feed, /SUMMARY:Calendar Control/);
     assert.doesNotMatch(feed, /Synthetic Pause Festival|DTSTART;VALUE=DATE:20270825/);
@@ -470,7 +470,7 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
     const extra = Array.from({ length: 70_000 }, (_, i) => [`${other.slug}-${i}`, "maybe"]);
     const attendance = Object.fromEntries([[other.slug, "maybe"], ...extra]);
     await db.syncDocument.update({ where: { id: plans.id }, data: { payload: { attendance } } });
-    assert.match((await readCalendarFeed(databaseOf(db), key)) ?? "", /SUMMARY:Calendar Control/);
+    assert.match((await readCalendarFeed(database, key)) ?? "", /SUMMARY:Calendar Control/);
   } finally {
     await db.user.delete({ where: { id: user.id } });
     await db.festival.delete({ where: { id: other.id } });
@@ -502,7 +502,7 @@ test("shared plan rows carry the hiatus notice and only publicly listed 2027 edi
     },
     include: { editions: true },
   });
-  const rows = () => readSharedPlanFestivals(databaseOf(db), [other.slug, "absent-festival", slug]);
+  const rows = () => readSharedPlanFestivals(database, [other.slug, "absent-festival", slug]);
   try {
     const [paused, unlisted, ...rest] = await rows();
     assert.deepEqual(rest, []);
@@ -528,7 +528,7 @@ test("shared plan rows carry the hiatus notice and only publicly listed 2027 edi
     const [, listed] = await rows();
     assert.equal(listed.editionYear, 2027);
     assert.equal(formatFestivalDateRange(listed, "en-GB", ""), "1 Jul 2027");
-    assert.deepEqual(await readSharedPlanFestivals(databaseOf(db), []), []);
+    assert.deepEqual(await readSharedPlanFestivals(database, []), []);
   } finally {
     await db.festival.delete({ where: { id: other.id } });
   }
@@ -584,8 +584,8 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
     });
     await assert.rejects(undone, /Undo the archived season/);
 
-    const key = await issueCalendarKey(databaseOf(db), user.id);
-    const feed = (await readCalendarFeed(databaseOf(db), key)) ?? "";
+    const key = await issueCalendarKey(database, user.id);
+    const feed = (await readCalendarFeed(database, key)) ?? "";
     assert.match(feed, /DTSTART;VALUE=DATE:20280701/);
     assert.equal(feed.match(/BEGIN:VEVENT/g)?.length, 1);
 
@@ -602,7 +602,7 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
     assert.deepEqual(shared?.payload, { attendance, seasonAttendance });
     assert.deepEqual(shared?.updatedAt, seasons.updatedAt);
     const rows = await readSharedPlanFestivals(
-      databaseOf(db),
+      database,
       Object.keys(attendance),
       Object.keys(seasonAttendance),
     );
@@ -622,7 +622,7 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
     // The 2027 choice for the same festival must not stand in for the declined 2028 edition.
     const declined = { seasonAttendance: { [`2028:${festival.slug}`]: "not-going" } };
     await db.syncDocument.update({ where: { id: seasons.id }, data: { payload: declined } });
-    assert.doesNotMatch((await readCalendarFeed(databaseOf(db), key)) ?? "", /VEVENT/);
+    assert.doesNotMatch((await readCalendarFeed(database, key)) ?? "", /VEVENT/);
   } finally {
     await db.user.delete({ where: { id: user.id } });
     await db.festival.delete({ where: { id: festival.id } });
@@ -675,8 +675,8 @@ async function savedAddressChange(t: TestContext) {
     /** Every reader of the notice still answers and shows this address. */
     // A shared plan reads the 2027 edition, which keeps its address when it is archived.
     assertReadable: async (officialUrl: string, lifecycle?: "hiatus", sharedUrl = officialUrl) => {
-      const { festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read();
-      const [shared] = await readSharedPlanFestivals(databaseOf(db), [resourceKey]);
+      const { festivals } = await new DatabaseCatalogRepository(database).read();
+      const [shared] = await readSharedPlanFestivals(database, [resourceKey]);
       const listed = festivals.find(({ slug }) => slug === resourceKey);
       const facts = [listed, shared].map((item) => [
         item?.officialUrl,
@@ -686,7 +686,7 @@ async function savedAddressChange(t: TestContext) {
         [officialUrl, lifecycle],
         [sharedUrl, lifecycle],
       ]);
-      assert.ok((await readOfflineCatalog(databaseOf(db))).festivals.length);
+      assert.ok((await readOfflineCatalog(database)).festivals.length);
     },
     assertPending: async () => {
       const { status } = await db.adminChange.findUniqueOrThrow({ where: { id } });
@@ -701,8 +701,7 @@ for (const state of ["pending", "approved"] as const)
     const { editionId, save, approve, ...festival } = await savedAddressChange(t);
     const lifecycle = state === "approved" ? "hiatus" : undefined;
     const { id: snapshotId, contentHash: expectedContentHash } = await stage(db, { editionId });
-    if (lifecycle)
-      await decide(db, { snapshotId, expectedContentHash, decision: "approve", actorId });
+    if (lifecycle) await decide({ snapshotId, expectedContentHash, decision: "approve", actorId });
 
     const refusal = { code: "pause_proposal_conflict", status: 409 };
     await assert.rejects(approve(), refusal);
@@ -753,9 +752,9 @@ test("stored decision or snapshot drift fails read and replay instead of fabrica
   });
   for (const patch of [{ decision: "reject" }, { contentHash: "0".repeat(64) }]) {
     await db.editionLifecycleReviewDecision.update({ where: { id: row.id }, data: patch });
-    await assert.rejects(read(db, editionId));
-    await assert.rejects(publicRead(db, editionId));
-    await assert.rejects(decide(db, decisionInput()));
+    await assert.rejects(read(editionId));
+    await assert.rejects(publicRead(editionId));
+    await assert.rejects(decide(decisionInput()));
     await db.editionLifecycleReviewDecision.update({
       where: { id: row.id },
       data: { decision: row.decision, contentHash: row.contentHash },
@@ -765,16 +764,16 @@ test("stored decision or snapshot drift fails read and replay instead of fabrica
     where: { id: reviewed.id },
     data: { contentHash: "0".repeat(64) },
   });
-  await assert.rejects(read(db, editionId));
-  await assert.rejects(publicRead(db, editionId));
-  await assert.rejects(decide(db, decisionInput()));
+  await assert.rejects(read(editionId));
+  await assert.rejects(publicRead(editionId));
+  await assert.rejects(decide(decisionInput()));
   await db.editionLifecycleProposalSnapshot.update({
     where: { id: reviewed.id },
     data: { contentHash: reviewed.contentHash },
   });
 });
 test("new rejected observation does not silently inherit previous approval", async () => {
-  const approved = await publicRead(db, editionId);
+  const approved = await publicRead(editionId);
   assert.ok(approved);
   assert.equal(approved.lifecycle, "hiatus");
   assert.deepEqual(
@@ -798,7 +797,7 @@ test("new rejected observation does not silently inherit previous approval", asy
   try {
     Date.now = () => time + 90_000_000;
     assert.deepEqual(
-      await publicRead(db, editionId),
+      await publicRead(editionId),
       approved,
       "Historical approved fact retains original times, no fresh stock assertion",
     );
@@ -808,22 +807,22 @@ test("new rejected observation does not silently inherit previous approval", asy
   const approvedSitemapDates = await sitemapDates();
   reviewed = await stage(db, input(102));
   assert.deepEqual(
-    await publicRead(db, editionId),
+    await publicRead(editionId),
     approved,
     "New pending does not inherit approval or restamp previous notice",
   );
-  assert.equal((await read(db, editionId))!.reviewState, "pending");
+  assert.equal((await read(editionId))!.reviewState, "pending");
   assert.deepEqual(await sitemapDates(), approvedSitemapDates);
-  const rejected = await decide(db, { ...decisionInput(), decision: "reject" });
+  const rejected = await decide({ ...decisionInput(), decision: "reject" });
   assert.deepEqual(await sitemapDates(), approvedSitemapDates);
   assert.equal(rejected.decision, "reject");
   assert.deepEqual(
-    await publicRead(db, editionId),
+    await publicRead(editionId),
     approved,
     "Rejected notice is not published; prior approved notice retained explicitly",
   );
-  assert.equal((await read(db, editionId))!.reviewState, "rejected");
-  assert.equal((await read(db, editionId))!.eligibleForReview, false);
+  assert.equal((await read(editionId))!.reviewState, "rejected");
+  assert.equal((await read(editionId))!.eligibleForReview, false);
   if (originalAllowlist === undefined) delete process.env.ADMIN_EMAILS;
   else process.env.ADMIN_EMAILS = originalAllowlist;
   // Fixture actor retained: immutable audit deliberately prevents deleting it.
@@ -847,11 +846,11 @@ test("actual lifecycle handlers→currentAdmin→DB decision/audit/read/replay a
   const deps = {
     "@/lib/admin-access": { currentAdmin },
     "@/lib/admin-responses": adminResponses,
-    "@/lib/db": { db },
+    "@/lib/database": { database },
     "@/lib/request-origin": { requestHasTrustedOrigin },
     "@/lib/ingestion/edition-lifecycle-proposal-store": {
-      readPendingEditionLifecycle: read,
-      decideEditionLifecycle: decide,
+      readPendingEditionLifecycle,
+      decideEditionLifecycle,
     },
   };
   const get = (await loadReviewRoute("editions", deps)).GET;
@@ -935,14 +934,14 @@ test("approved public proof remains fail-closed beneath a newer pending revision
     where: { editionId, decision: { decision: "approve" } },
     orderBy: { observedAt: "desc" },
   });
-  const approved = await publicRead(db, editionId);
+  const approved = await publicRead(editionId);
   const decision = await db.editionLifecycleReviewDecision.findUniqueOrThrow({
     where: { snapshotId: row.id },
   });
   for (const patch of [{ decision: "reject" }, { contentHash: "0".repeat(64) }]) {
     await db.editionLifecycleReviewDecision.update({ where: { id: decision.id }, data: patch });
     try {
-      await assert.rejects(publicRead(db, editionId));
+      await assert.rejects(publicRead(editionId));
     } finally {
       await db.editionLifecycleReviewDecision.update({
         where: { id: decision.id },
@@ -955,14 +954,14 @@ test("approved public proof remains fail-closed beneath a newer pending revision
     data: { contentHash: "0".repeat(64) },
   });
   try {
-    await assert.rejects(publicRead(db, editionId));
+    await assert.rejects(publicRead(editionId));
   } finally {
     await db.editionLifecycleProposalSnapshot.update({
       where: { id: row.id },
       data: { contentHash: row.contentHash },
     });
   }
-  assert.deepEqual(await publicRead(db, editionId), approved);
+  assert.deepEqual(await publicRead(editionId), approved);
   const latest = await db.editionLifecycleProposalSnapshot.findFirstOrThrow({
     where: { editionId },
     orderBy: { observedAt: "desc" },
@@ -972,14 +971,14 @@ test("approved public proof remains fail-closed beneath a newer pending revision
     data: { httpStatus: 403 },
   });
   try {
-    await assert.rejects(publicRead(db, editionId));
+    await assert.rejects(publicRead(editionId));
   } finally {
     await db.editionLifecycleProposalSnapshot.update({
       where: { id: latest.id },
       data: { httpStatus: 200 },
     });
   }
-  assert.deepEqual(await publicRead(db, editionId), approved);
+  assert.deepEqual(await publicRead(editionId), approved);
 });
 
 test(
@@ -1011,10 +1010,10 @@ test(
       new Request("http://localhost/api/offline/catalog", {
         headers: tag ? { "if-none-match": tag } : {},
       });
-    const readOffline = () => readOfflineCatalog(databaseOf(db));
+    const readOffline = () => readOfflineCatalog(database);
     const before = await db.festivalEdition.findMany();
     try {
-      await databaseOf(db).transaction(async (tx) => {
+      await database.transaction(async (tx) => {
         assert.equal(await readPublishedOfflineTrip(slug, 2027, tx), null);
         assert.equal(
           (await readPublishedOfflineTrip(other.slug, 2027, tx))?.startDate,
@@ -1135,9 +1134,9 @@ test(
         );
         assert.deepEqual(previous?.headliners, ["Lifecycle Synthetic Artist"]);
       }
-      const result = await new DatabaseCatalogRepository(databaseOf(db)).read();
+      const result = await new DatabaseCatalogRepository(database).read();
       const f = result.festivals.find((f) => f.slug === slug)!;
-      assert.deepEqual(f.editionLifecycle, await publicRead(db, editionId));
+      assert.deepEqual(f.editionLifecycle, await publicRead(editionId));
       assert.equal(f.startDate, "2027-08-25");
       assert.equal(f.ticketStatus, "unknown");
       assert.deepEqual(f.headliners, ["Lifecycle Synthetic Artist"]);
@@ -1164,7 +1163,7 @@ test(
       });
       assert.ok(latest.observedAt.toISOString() > f.editionLifecycle!.observedAt, "still pending");
       try {
-        await assert.rejects(new DatabaseCatalogRepository(databaseOf(db)).read());
+        await assert.rejects(new DatabaseCatalogRepository(database).read());
       } finally {
         await db.editionLifecycleProposalSnapshot.update({
           where: { id: latest.id },
@@ -1180,16 +1179,3 @@ test(
     }
   },
 );
-
-test("batched public lifecycle agrees with the single-edition reader in one snapshot", async () => {
-  await db.$transaction(
-    async (tx) => {
-      const one = await singleSnapshot(tx, editionId);
-      const snapshot = await within(tx);
-      const batch = await batchSnapshot(snapshot, [editionId, "missing-fixture-edition"]);
-      assert.deepEqual(batch.get(editionId) ?? null, one);
-      assert.equal(batch.has("missing-fixture-edition"), false);
-    },
-    { isolationLevel: "RepeatableRead" },
-  );
-});

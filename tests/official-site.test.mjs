@@ -60,28 +60,19 @@ const performance = {
   sourcePerformanceId: "performance-1",
   observedAt,
 };
-const reads = (edition) => ({
-  $transaction: (run) =>
-    run({
-      $queryRaw: async () => [],
-      festivalEdition: {
-        findFirstOrThrow: async () => edition,
-        findUniqueOrThrow: async () => edition,
-      },
-    }),
-});
+const reads = (edition) => storedRows({ FestivalEdition: [edition] });
 const checkTimetable = (sourceUrl, officialUrl, previousUrl) => {
   const previous = {
     ...performance,
     artistName: performance.artist,
-    date: day,
+    date,
     status: "ANNOUNCED",
     sourceUrl: previousUrl,
     observedAt: new Date(observedAt),
   };
   const edition = {
-    startDate: day,
-    endDate: day,
+    startDate: date,
+    endDate: date,
     festival: { officialUrl },
     timetable: [previous],
   };
@@ -147,8 +138,8 @@ const callers = {
   lineupImport: (sourceUrl, officialUrl) => {
     const act = { artistId: "act", status: "ANNOUNCED", artist: { id: "act", slug: "sample-act" } };
     const edition = {
-      startDate: day,
-      endDate: day,
+      startDate: date,
+      endDate: date,
       festival: { officialUrl },
       lineup: [act],
       lineupDays: [],

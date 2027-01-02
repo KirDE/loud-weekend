@@ -9,7 +9,7 @@ import { fingerprint } from "../lib/ingestion/agent-contract.ts";
 import { editionFactKinds, type EditionFactKind } from "../lib/ingestion/edition-facts.ts";
 import {
   decideEditionLifecycle,
-  readApprovedEditionLifecycle,
+  readApprovedEditionLifecyclesInSnapshot,
   readPendingEditionLifecycle,
   stageEditionLifecycle,
 } from "../lib/ingestion/edition-lifecycle-proposal-store.ts";
@@ -3610,7 +3610,7 @@ test("a stored recipe proposes a pause for review and repeated runs change nothi
 
   const { result, capture, manifest } = await f.observe();
   assert.deepEqual(result, { status: "reviewPending" });
-  const pending = await readPendingEditionLifecycle(db, editionId);
+  const pending = await readPendingEditionLifecycle(databaseOf(db), editionId);
   assert(pending);
   assert.equal(pending.reviewState, "pending");
   assert.equal(pending.eligibleForReview, true);
@@ -3625,13 +3625,15 @@ test("a stored recipe proposes a pause for review and repeated runs change nothi
     excerpt: pauseNotice,
   });
   assert.equal(capture.stagedAttempt?.candidate?.publishable, false);
-  assert.equal(await readApprovedEditionLifecycle(db, editionId), null);
+  const readApproved = async () =>
+    (await readApprovedEditionLifecyclesInSnapshot(databaseOf(db), [editionId])).get(editionId);
+  assert.equal(await readApproved(), undefined);
   await f.observe();
   assert.equal((await proposals()).length, 1);
 
   // An undecided proposal expires after a day. The next run records the same announcement again.
   await db.editionLifecycleProposalSnapshot.deleteMany({ where: { editionId } });
-  await stageEditionLifecycle(db, {
+  await stageEditionLifecycle(databaseOf(db), {
     editionId,
     parserVersion: "native-candidate@1",
     proposal: {
@@ -3651,18 +3653,18 @@ test("a stored recipe proposes a pause for review and repeated runs change nothi
     if (allowlist === undefined) delete process.env.ADMIN_EMAILS;
     else process.env.ADMIN_EMAILS = allowlist;
   });
-  await decideEditionLifecycle(db, {
+  await decideEditionLifecycle(databaseOf(db), {
     snapshotId: current.id,
     expectedContentHash: current.contentHash,
     decision: "approve",
     actorId: f.admin.id,
   });
-  const approved = await readApprovedEditionLifecycle(db, editionId);
+  const approved = await readApproved();
   assert.equal(approved?.observedAt, current.observedAt.toISOString());
   assert.equal(approved?.announcedReturnYear, 2028);
   await f.observe();
   assert.equal((await proposals()).length, 2);
-  assert.deepEqual(await readApprovedEditionLifecycle(db, editionId), approved);
+  assert.deepEqual(await readApproved(), approved);
   assert.deepEqual(await publicState(), original);
 
   // The review compares the announcement with the official address of the festival.

@@ -79,19 +79,17 @@ const proposals = [
     path: "edition-lifecycle",
     operation: "lifecycle",
     store: storeEditionLifecycle,
-    snapshots: "editionLifecycleProposalSnapshot",
-    decisions: "editionLifecycleReviewDecision",
+    snapshots: "EditionLifecycleProposalSnapshot",
   },
   {
     path: "ticket-offers",
     operation: "ticket-offers",
     store: storeTicketOffers,
-    snapshots: "ticketOfferProposalSnapshot",
-    decisions: "ticketOfferReviewDecision",
+    snapshots: "TicketOfferProposalSnapshot",
   },
 ];
 
-for (const { path, operation, store, snapshots, decisions } of proposals) {
+for (const { path, operation, store, snapshots } of proposals) {
   const read = () => send(`${path}/editions/[id]`, edition.id);
   const decide = (expectedContentHash) =>
     send(`${path}/snapshots/[id]`, "snapshot", { decision: "approve", expectedContentHash });
@@ -99,20 +97,18 @@ for (const { path, operation, store, snapshots, decisions } of proposals) {
   async function prepare({ observedAt = new Date(), reviewer = admin, decision, latest } = {}) {
     const create = async ({ data }) => data;
     const stored = await store(
-      { festivalEdition: { findUniqueOrThrow: async () => edition }, [snapshots]: { create } },
+      {
+        festivalEdition: { findUniqueOrThrow: async () => edition },
+        [snapshots[0].toLowerCase() + snapshots.slice(1)]: { create },
+      },
       { editionId: edition.id, observedAt: observedAt.toISOString() },
     );
     const row = { id: "snapshot", ...stored, observedAt, edition };
-    Object.assign(database, {
-      $transaction: (run) => run(database),
-      $queryRaw: async () => [],
-      user: { findUnique: async () => reviewer },
-      [snapshots]: {
-        findFirst: async () => row,
-        findUniqueOrThrow: async () => row,
-        findFirstOrThrow: async () => latest ?? row,
-      },
-      [decisions]: { findUnique: async () => decision?.(row) ?? null },
+    row.decision = decision?.(row) ?? null;
+    Object.assign(models, {
+      FestivalEdition: [edition],
+      User: [reviewer],
+      [snapshots]: ({ id }) => [id ? row : (latest ?? row)],
     });
     return row;
   }
@@ -154,7 +150,7 @@ for (const { path, operation, store, snapshots, decisions } of proposals) {
       ["decide", () => decide(wrongHash)],
     ])
       for (const [damage, cause] of [
-        [() => Object.assign(database, { $transaction: fail, [snapshots]: { findFirst: fail } })],
+        [() => Object.assign(models, { User: fail, [snapshots]: fail })],
         [(row) => (row.sourceUrl = "https://foreign.example.test/"), new Error()],
       ]) {
         const logged = t.mock.method(console, "error", () => {});

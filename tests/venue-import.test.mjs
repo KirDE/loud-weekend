@@ -3,6 +3,7 @@ import test from "node:test";
 import { publishVenueObservation, venueObservation } from "../lib/catalog/venue-import.ts";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const point = { name: "Fixture Fortress", latitude: 50.25, longitude: 15.75 };
 const place = {
@@ -82,13 +83,13 @@ test("a venue is stored once, refreshed without a change and only for its own pl
   };
   let current = edition;
   let row = null;
-  const tx = {
-    festivalEdition: { findUniqueOrThrow: async () => current },
-    editionVenue: {
-      findUnique: async () => row,
+  const tx = storedRows({
+    FestivalEdition: () => [current],
+    EditionVenue: {
+      rows: () => (row ? [row] : []),
       upsert: async ({ create, update }) => (row = row ? { ...row, ...update } : create),
     },
-  };
+  });
   for (const festival of [
     { city: "Other City" },
     { countryCode: "FR" },
@@ -102,12 +103,12 @@ test("a venue is stored once, refreshed without a change and only for its own pl
 
   assert.equal(await publishVenueObservation(tx, venueObservation.parse(record)), true);
   const { festivalSlug: _slug, facts: _facts, ...stored } = record;
-  assert.deepEqual(row, { ...stored, ...point, checkedOn: new Date("2026-12-20") });
+  assert.deepEqual(row, { ...stored, ...point });
   assert.equal(await publishVenueObservation(tx, record), false);
 
   const later = { ...record, checkedOn: "2026-12-22" };
   assert.equal(await publishVenueObservation(tx, later), false);
-  assert.deepEqual(row.checkedOn, new Date("2026-12-22"));
+  assert.deepEqual(row.checkedOn, "2026-12-22");
   await assert.rejects(publishVenueObservation(tx, record), /more recently reviewed/);
 
   const moved = { ...later, facts: [{ ...point, latitude: 50.26 }] };

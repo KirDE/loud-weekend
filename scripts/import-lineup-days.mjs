@@ -16,8 +16,11 @@ if (
 
 const document = JSON.parse(await readFile(inputs[0].slice(8), "utf8"));
 const { db } = await import("../lib/db.ts");
+const { database } = await import("../lib/database.ts");
 try {
-  console.log(JSON.stringify(await importLineupDays(db, document, !args.includes("--apply"))));
+  console.log(
+    JSON.stringify(await importLineupDays(database, document, !args.includes("--apply"))),
+  );
 } finally {
   await db.$disconnect();
 }

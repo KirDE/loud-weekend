@@ -1,33 +1,34 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import { notificationEventsForChanges } from "../ingestion/notification-events.ts";
 import { isOfficialTimetableSource, validateFestivalTimetable } from "../timetables.ts";
 import type { Festival, TimetableEntry } from "../domain/festival.ts";
 import { createPublication } from "./publication-effects.ts";
-import { within } from "../transaction-bridge.ts";
 
 export async function importTimetable(
-  db: PrismaClient,
+  database: Database,
   input: { festivalSlug: string; editionYear: number; entries: TimetableEntry[] },
   checkOnly = true,
 ) {
   if (!Number.isInteger(input.editionYear)) throw new Error("An explicit editionYear is required");
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const edition = await tx.festivalEdition.findFirstOrThrow({
-        where: { festival: { slug: input.festivalSlug }, year: input.editionYear },
-        include: { festival: true, timetable: true },
-      });
-      await tx.$queryRaw`SELECT id FROM "FestivalEdition" WHERE id = ${edition.id} FOR UPDATE`;
-      // Re-read after the lock to detect concurrent timetable or catalogue edits.
-      const current = await tx.festivalEdition.findUniqueOrThrow({
-        where: { id: edition.id },
-        include: { festival: true, timetable: true },
-      });
+      const { AdminAuditEntry, FestivalEdition, TimetablePerformance } = tx.orm.public;
+      const { id: editionId } = await FestivalEdition.where({ year: input.editionYear })
+        .where((edition) => edition.festival.some({ slug: input.festivalSlug }))
+        .select("id")
+        .forUpdate()
+        .firstOrThrow();
+      // Read after the lock to detect concurrent timetable or catalogue edits.
+      const { festival: stored, ...current } = await FestivalEdition.where({ id: editionId })
+        .include("festival", (row) => row.select("slug", "name", "officialUrl"))
+        .include("timetable")
+        .firstOrThrow();
+      const { slug, name, officialUrl } = stored!;
       const festival = {
-        officialUrl: current.festival.officialUrl,
-        startDate: current.startDate?.toISOString().slice(0, 10),
-        endDate: current.endDate?.toISOString().slice(0, 10),
+        officialUrl,
+        startDate: current.startDate ?? undefined,
+        endDate: current.endDate ?? undefined,
       } as Festival;
       const entries = validateFestivalTimetable(festival, input.entries);
       if (!entries.length) throw new Error("Empty timetable requires separate removal review");
@@ -79,14 +80,14 @@ export async function importTimetable(
           .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const before = normalize(
         current.timetable.map((row) => ({
-          date: row.date.toISOString().slice(0, 10),
+          date: row.date,
           stage: row.stage,
           start: row.start,
           artist: row.artistName,
           timeZone: row.timeZone ?? "UTC",
           sourcePerformanceId: row.sourcePerformanceId ?? undefined,
           status: row.status === "CANCELLED" ? "cancelled" : "scheduled",
-          sourceUrl: row.sourceUrl ?? current.festival.officialUrl,
+          sourceUrl: row.sourceUrl ?? officialUrl,
           observedAt: (row.observedAt ?? current.sourceUpdatedAt).toISOString(),
           window:
             row.startsAt && row.endsAt
@@ -105,12 +106,12 @@ export async function importTimetable(
       };
       const changed = summary.beforeHash !== summary.afterHash;
       if (!checkOnly && changed) {
-        await tx.timetablePerformance.deleteMany({ where: { editionId: current.id } });
-        await tx.timetablePerformance.createMany({
-          data: entries.map((entry) => ({
-            editionId: current.id,
+        await TimetablePerformance.where({ editionId }).deleteAll();
+        await TimetablePerformance.createAll(
+          entries.map((entry) => ({
+            editionId,
             artistName: entry.artist,
-            date: new Date(entry.date + "T00:00:00Z"),
+            date: entry.date,
             stage: entry.stage,
             start: entry.start,
             timeZone: entry.timeZone,
@@ -121,23 +122,20 @@ export async function importTimetable(
             startsAt: entry.window ? new Date(entry.window.startsAt) : null,
             endsAt: entry.window ? new Date(entry.window.endsAt) : null,
           })),
-        });
+        );
         // A newer observation of the same performances is stored, but it is not a published change.
         const performances = (items: typeof after) =>
           items.map(({ observedAt: _observedAt, ...performance }) => performance);
         if (hash(performances(before)) !== hash(performances(after))) {
-          const { slug, name } = current.festival;
           const actorLabel = "reviewed-timetable-import";
-          await tx.adminAuditEntry.create({
-            data: {
-              action: "timetable.publish",
-              actorLabel,
-              target: current.id,
-              resourceKind: "FESTIVAL",
-              resourceKey: slug,
-              beforeValue: before,
-              afterValue: after,
-            },
+          await AdminAuditEntry.create({
+            action: "timetable.publish",
+            actorLabel,
+            target: editionId,
+            resourceKind: "FESTIVAL",
+            resourceKey: slug,
+            beforeValue: before,
+            afterValue: after,
           });
           const days = [...new Set([after[0].date, after[after.length - 1].date])].join(" to ");
           const firstTimetable = notificationEventsForChanges(
@@ -152,11 +150,11 @@ export async function importTimetable(
             ],
             new Date().toISOString(),
           );
-          await createPublication(await within(tx), {
+          await createPublication(tx, {
             source: "ADMIN",
             sourceId: `timetable:${randomUUID()}`,
             festivalSlug: slug,
-            editionId: current.id,
+            editionId,
             editionYear: current.year,
             actorLabel,
             fields: ["timetable"],

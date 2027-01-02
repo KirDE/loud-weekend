@@ -461,7 +461,7 @@ test("a confirmed separate act waits for its line-up entry before the other addi
     select: { artist: { select: { name: true } } },
   });
   const lineup = credits.map(({ artist }) => artist.name);
-  await db.$transaction((tx) =>
+  await databaseOf(db).transaction((tx) =>
     publishAdminFestivalChange(tx, {
       actorLabel: "operator",
       change: {

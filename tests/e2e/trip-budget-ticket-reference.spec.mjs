@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { decideTicketOffers } from "../../lib/ingestion/ticket-offer-proposal-store.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
@@ -57,7 +58,7 @@ test("only an approved full-pass price can be copied into a blank matching-curre
 
     process.env.ADMIN_EMAILS = email;
     actorId = (await db.user.create({ data: { email, role: "ADMIN" } })).id;
-    await decideTicketOffers(db, {
+    await decideTicketOffers(databaseOf(db), {
       snapshotId: row.id,
       expectedContentHash: row.contentHash,
       actorId,

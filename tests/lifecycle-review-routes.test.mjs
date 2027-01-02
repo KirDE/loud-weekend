@@ -30,7 +30,7 @@ async function harness(actor = { id: "session-actor" }, service = {}) {
       },
     },
     "@/lib/admin-responses": adminResponses,
-    "@/lib/db": { db: {} },
+    "@/lib/database": { database: {} },
     "@/lib/request-origin": { requestHasTrustedOrigin },
     "@/lib/ingestion/edition-lifecycle-proposal-store": {
       decideEditionLifecycle: async (_db, input) => {

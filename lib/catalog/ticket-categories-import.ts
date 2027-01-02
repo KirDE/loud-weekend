@@ -1,5 +1,5 @@
-import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { DatabaseReader } from "../database.ts";
 import {
   approvedTicketOffers,
   ticketOffersDigest,
@@ -82,18 +82,17 @@ const guidanceOf = (editionId: string, { editionYear, sourceUrl, offers }: Propo
   sourceUrl,
   offers: offers.map(({ observedAt: _checked, ...offer }) => offer),
 });
-const day = (time: string) => new Date(time.slice(0, 10) + "T00:00:00Z");
 
 export const ticketCategoriesRow = (record: TicketCategoriesObservation) => ({
   ...guidanceOf(record.editionId, proposalOf(record, record.checkedOn + "T00:00:00.000Z")),
-  checkedOn: day(record.checkedOn),
+  checkedOn: record.checkedOn,
 });
 
-export async function storedTicketCategories(tx: Prisma.TransactionClient, editionId: string) {
+export async function storedTicketCategories(tx: DatabaseReader, editionId: string) {
   const approved = await approvedTicketOffers(tx, editionId);
   if (!approved) return [];
   const { proposal } = approved;
-  return [{ ...guidanceOf(editionId, proposal), checkedOn: day(proposal.observedAt) }];
+  return [{ ...guidanceOf(editionId, proposal), checkedOn: proposal.observedAt.slice(0, 10) }];
 }
 
 /**
@@ -101,7 +100,7 @@ export async function storedTicketCategories(tx: Prisma.TransactionClient, editi
  * repeats, so only a changed category counts as a change of the page.
  */
 export async function publishTicketCategories(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   record: TicketCategoriesObservation,
   { observedAt, actorId }: { observedAt: string; actorId?: string },
 ) {
@@ -118,18 +117,21 @@ export async function publishTicketCategories(
   if (!approval.actorId) throw new Error("Changed ticket categories need a reviewer");
   const proposal = proposalOf(record, observedAt);
   const contentHash = ticketOffersDigest(proposal);
-  await tx.ticketOfferProposalSnapshot.create({
-    data: {
-      editionId,
-      sourceUrl,
-      observedAt,
-      contentHash,
-      parserVersion: "ticketCategories-guidance-v1",
-      proposal,
-      decision: {
-        create: { ...approval, actorId: approval.actorId, contentHash, decision: "approve" },
-      },
-    },
+  const { TicketOfferProposalSnapshot, TicketOfferReviewDecision } = tx.orm.public;
+  const { id: snapshotId } = await TicketOfferProposalSnapshot.select("id").create({
+    editionId,
+    sourceUrl,
+    observedAt: new Date(observedAt),
+    contentHash,
+    parserVersion: "ticketCategories-guidance-v1",
+    proposal,
+  });
+  await TicketOfferReviewDecision.create({
+    ...approval,
+    actorId: approval.actorId,
+    snapshotId,
+    contentHash,
+    decision: "approve",
   });
   return changed;
 }

@@ -119,26 +119,26 @@ test("reviewed timetable preview, apply and repeat have count/hash parity; unsaf
       },
     ],
   };
-  const preview = await importTimetable(db, input);
+  const preview = await importTimetable(databaseOf(db), input);
   assert.equal(preview.changed, 1);
   assert.equal(preview.beforeCount, 0);
-  const applied = await importTimetable(db, input, false);
+  const applied = await importTimetable(databaseOf(db), input, false);
   assert.equal(applied.afterHash, preview.afterHash);
-  const repeat = await importTimetable(db, input, false);
+  const repeat = await importTimetable(databaseOf(db), input, false);
   assert.equal(repeat.changed, 0);
   assert.equal(repeat.beforeHash, repeat.afterHash);
   await assert.rejects(
-    () => importTimetable(db, { ...input, entries: [] }, false),
+    () => importTimetable(databaseOf(db), { ...input, entries: [] }, false),
     /removal review/,
   );
   await assert.rejects(() =>
     importTimetable(
-      db,
+      databaseOf(db),
       { ...input, entries: [{ ...input.entries[0], date: "2026-06-01" }] },
       false,
     ),
   );
-  assert.equal((await importTimetable(db, input)).changed, 0);
+  assert.equal((await importTimetable(databaseOf(db), input)).changed, 0);
 });
 
 test("the database refuses a second current edition and an end date before the start", async () => {

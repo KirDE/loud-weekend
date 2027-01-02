@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { DatabaseReader } from "../database.ts";
 import { officialSiteHost } from "../official-site.ts";
 
 const text = z.string().trim().min(1).max(2000);
@@ -20,27 +20,23 @@ export const reviewedEditionShape = {
 
 /** Read the edition only while the observation still matches the current catalogue. */
 export async function readReviewedEdition(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   record: z.infer<z.ZodObject<typeof reviewedEditionShape>>,
 ) {
   if (officialSiteHost(record.sourceUrl) !== record.organizerHost)
     throw new Error("The primary source must be on the organizer's HTTPS host");
-  const edition = await tx.festivalEdition.findUniqueOrThrow({
-    where: { id: record.editionId },
-    select: {
-      year: true,
-      recordState: true,
-      endDate: true,
-      festival: { select: { slug: true, city: true, officialUrl: true, countryCode: true } },
-    },
-  });
+  const edition = await tx.orm.public.FestivalEdition.where({ id: record.editionId })
+    .select("year", "recordState", "endDate")
+    .include("festival", (row) => row.select("slug", "city", "officialUrl", "countryCode"))
+    .firstOrThrow();
+  const festival = edition.festival!;
   if (
     edition.recordState !== "CURRENT" ||
     edition.year !== record.editionYear ||
-    edition.festival.slug !== record.festivalSlug ||
-    edition.festival.city !== record.city ||
-    edition.festival.countryCode !== record.countryCode ||
-    officialSiteHost(edition.festival.officialUrl) !== record.organizerHost
+    festival.slug !== record.festivalSlug ||
+    festival.city !== record.city ||
+    festival.countryCode !== record.countryCode ||
+    officialSiteHost(festival.officialUrl) !== record.organizerHost
   )
     throw new Error(
       "The reviewed city, country and organizer must match the exact catalogue edition",
@@ -48,16 +44,19 @@ export async function readReviewedEdition(
   return edition;
 }
 
+/** The columns that an observation sets. A plain text also fills a column of a fixed length. */
+type Reviewed<Row> = { [Column in keyof Row]?: unknown };
+
 /** Whether a row holds this guidance, whatever the dates of the two checks. */
-export const holdsGuidance = <Row extends { checkedOn: Date }>(
+export const holdsGuidance = <Row extends { checkedOn: string }>(
   stored: Row,
-  reviewed: Partial<Row>,
+  reviewed: Reviewed<Row>,
 ) => isDeepStrictEqual({ ...stored, ...reviewed, checkedOn: stored.checkedOn }, stored);
 
 /** A later check of the same guidance only moves its date. It is not a published change. */
-export function reviewedRowChange<Row extends { checkedOn: Date }>(
+export function reviewedRowChange<Row extends { checkedOn: string }>(
   stored: Row | undefined,
-  reviewed: Partial<Row> & { checkedOn: Date },
+  reviewed: Reviewed<Row> & { checkedOn: string },
 ) {
   if (!stored) return "guidance";
   const { checkedOn } = reviewed;

@@ -75,7 +75,7 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
     ],
   };
   const publish = (camping) =>
-    db.$transaction((tx) =>
+    databaseOf(db).transaction((tx) =>
       publishAgentEditionFacts(tx, {
         sourceId: `camping:${randomUUID()}`,
         kind: "camping",

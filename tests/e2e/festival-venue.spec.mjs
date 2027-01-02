@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
@@ -61,7 +62,7 @@ test("the public map shows only an approved venue of the selected edition", asyn
       facts: [venue],
     };
     const approve = (value) =>
-      db.$transaction((tx) =>
+      databaseOf(db).transaction((tx) =>
         publishAgentEditionFacts(tx, {
           sourceId: `venue:${randomUUID()}`,
           kind: "venue",
