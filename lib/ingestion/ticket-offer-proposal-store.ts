@@ -7,6 +7,7 @@ import { AdminRequestError } from "../admin-request-error.ts";
 import type { DatabaseReader } from "../database.ts";
 import { TICKET_OFFER_MAX_AGE_MS } from "../domain/ticket-offer-proposal.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
+import { isStoredObservation } from "./stored-observation.ts";
 
 export const ticketOffersDigest = (value: z.infer<typeof schema>) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -63,7 +64,7 @@ function validateSnapshot(row: {
     value.sourceUrl !== row.sourceUrl ||
     row.edition.recordState !== "CURRENT" ||
     row.edition.year !== value.editionYear ||
-    row.observedAt.toISOString() !== value.observedAt ||
+    !isStoredObservation(row.observedAt, value.observedAt) ||
     ticketOffersDigest(value) !== row.contentHash
   ) {
     throw new Error("Persisted tier proposal proof mismatch");
@@ -118,7 +119,7 @@ export async function decideTicketOffers(
     });
     if (latest.id !== row.id)
       throw new AdminRequestError("revision_conflict", "Superseded tier proposal");
-    const age = Date.now() - row.observedAt.getTime();
+    const age = Date.now() - Date.parse(proposal.observedAt);
     if (age < -60_000 || age > 86_400_000)
       throw new AdminRequestError("revision_conflict", "Expired tier proposal");
     const result = await tx.ticketOfferReviewDecision.create({
@@ -140,7 +141,7 @@ export async function decideTicketOffers(
         evidence: {
           contentHash: row.contentHash,
           sourceUrl: row.sourceUrl,
-          observedAt: row.observedAt.toISOString(),
+          observedAt: proposal.observedAt,
         },
         metadata: { decisionId: result.id, editionId: row.editionId },
       },
@@ -196,7 +197,7 @@ function projectApprovedOffer(
   const proposal = validateSnapshot(row);
   if (!row.decision || row.decision.contentHash !== row.contentHash)
     throw new Error("Persisted tier decision proof mismatch");
-  const age = Date.now() - row.observedAt.getTime();
+  const age = Date.now() - Date.parse(proposal.observedAt);
   if (age < -60_000 || age > TICKET_OFFER_MAX_AGE_MS) return null;
   return { id: row.id, approvedAt: row.decision.createdAt.toISOString(), proposal };
 }

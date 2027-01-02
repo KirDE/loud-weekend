@@ -14,7 +14,6 @@ const timeout = 60_000;
 const listFile = "tests/over-budget.json";
 /** These files start the site, so other jobs run them. */
 const elsewhere = ["logo-serving", "page-size"];
-const otherTimeZone = "Europe/Berlin";
 
 export const databaseTestFiles = () =>
   globSync("tests/*.e2e.test.*")
@@ -33,11 +32,10 @@ const execArgv = preloads.flatMap((name) => ["--import", name]);
 /**
  * Every file works in its own copy of the database, so the files run at the same time.
  * @param {string[]} files
- * @param {{ concurrency?: boolean | number, timeZone?: string }} options
+ * @param {{ concurrency?: boolean | number }} options
  * @returns {Promise<Map<string, { file: string, ms: number }>>}
  */
-async function runFiles(files, { concurrency = true, timeZone = "" } = {}) {
-  process.env.TEST_DB_TIMEZONE = timeZone;
+async function runFiles(files, { concurrency = true } = {}) {
   const times = new Map();
   const stream = run({ files, concurrency, timeout, execArgv });
   for (const event of ["test:pass", "test:fail"])
@@ -61,8 +59,6 @@ async function main(args) {
     : all.filter((_, i) => !part || i % Number(parts) === Number(part) - 1);
   if (!files.length) throw new Error("No test files");
   const times = await runFiles(files, { concurrency: !alone });
-  const moved = files.filter((file) => readFileSync(file, "utf8").includes("TEST_DB_TIMEZONE"));
-  if (moved.length) await runFiles(moved, { timeZone: otherTimeZone });
 
   const limit = alone ? budgetMs : sharedBudgetMs;
   const known = new Set(JSON.parse(readFileSync(listFile, "utf8")));

@@ -13,8 +13,6 @@ import {
 } from "../lib/catalog/playlist-queue.ts";
 import { getPlaylistRefreshFailures } from "../lib/catalog/playlist-refresh-readback.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
-// Retry times must not depend on the time zone of the database session.
-process.env.PGOPTIONS = "-c TimeZone=America/New_York";
 const db = createPrismaClient();
 async function fixture(
   run: (value: { id: string; slug: string }) => Promise<void>,

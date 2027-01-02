@@ -11,6 +11,7 @@ import {
   publicEditionLifecycleSchema,
   type LifecycleProposal,
 } from "../domain/edition-lifecycle-review.ts";
+import { isStoredObservation } from "./stored-observation.ts";
 
 const digest = (editionId: string, value: z.infer<typeof schema>, version: string) =>
   createHash("sha256")
@@ -25,8 +26,8 @@ const digest = (editionId: string, value: z.infer<typeof schema>, version: strin
       }),
     )
     .digest("hex");
-const fresh = (at: Date) => {
-  const age = Date.now() - at.getTime();
+const fresh = (observedAt: string) => {
+  const age = Date.now() - Date.parse(observedAt);
   return age >= -60_000 && age <= 86_400_000;
 };
 type Target = {
@@ -78,7 +79,7 @@ function validateSnapshot(row: Snapshot) {
     row.sourceUrl !== proposal.sourceUrl ||
     row.finalUrl !== proposal.sourceUrl ||
     row.httpStatus !== 200 ||
-    proposal.observedAt !== row.observedAt.toISOString() ||
+    !isStoredObservation(row.observedAt, proposal.observedAt) ||
     row.contentHash !== digest(row.editionId, proposal, row.parserVersion)
   )
     throw new Error("Persisted lifecycle proof mismatch");
@@ -110,8 +111,8 @@ export async function stageEditionLifecycle(
     // A damaged record is an error. A new observation must not hide it.
     const known = validateSnapshot(prior);
     const repeated = isDeepStrictEqual({ ...known, observedAt: proposal.observedAt }, proposal);
-    if (observedAt <= prior.observedAt || (repeated && (prior.decision || fresh(prior.observedAt))))
-      return;
+    if (observedAt <= new Date(known.observedAt)) return;
+    if (repeated && (prior.decision || fresh(known.observedAt))) return;
   }
   await tx.editionLifecycleProposalSnapshot.create({
     data: {
@@ -147,7 +148,7 @@ export async function readPendingEditionLifecycle(db: PrismaClient, editionId: s
     id: row.id,
     contentHash: row.contentHash,
     reviewState: decision ? (decision.decision === "approve" ? "approved" : "rejected") : "pending",
-    eligibleForReview: !decision && fresh(row.observedAt),
+    eligibleForReview: !decision && fresh(proposal.observedAt),
     proposal,
   };
 }
@@ -202,7 +203,7 @@ function evidence(row: Snapshot) {
   return {
     contentHash: row.contentHash,
     sourceUrl: row.sourceUrl,
-    observedAt: row.observedAt.toISOString(),
+    observedAt: schema.parse(row.proposal).observedAt,
     editionId: row.editionId,
   };
 }
@@ -240,7 +241,8 @@ export async function decideEditionLifecycle(
       where: { id: input.snapshotId },
       include: { edition: { include: { festival: true } } },
     });
-    validateTarget(row.edition, validateSnapshot(row));
+    const proposal = validateSnapshot(row);
+    validateTarget(row.edition, proposal);
     if (row.contentHash !== input.expectedContentHash)
       throw new AdminRequestError("revision_conflict", "Lifecycle revision conflict");
     const prior = await tx.editionLifecycleReviewDecision.findUnique({
@@ -256,7 +258,7 @@ export async function decideEditionLifecycle(
       where: { editionId: row.editionId },
       orderBy: { observedAt: "desc" },
     });
-    if (latest.id !== row.id || !fresh(row.observedAt))
+    if (latest.id !== row.id || !fresh(proposal.observedAt))
       throw new AdminRequestError("revision_conflict", "Superseded or expired lifecycle proposal");
     const audit = await tx.adminAuditEntry.create({
       data: {

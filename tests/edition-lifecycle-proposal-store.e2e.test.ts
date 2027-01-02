@@ -196,6 +196,14 @@ test("persisted evidence drift fails every read without older healthy fallback",
     });
   }
   assert.equal(await db.editionLifecycleProposalSnapshot.count(), 2);
+  // Rows from the time when the sessions used the zone of Berlin.
+  const shift = (hours: number) => db.$executeRaw`
+    UPDATE "EditionLifecycleProposalSnapshot" SET "observedAt" = "observedAt" + ${hours} * interval '1 hour'`;
+  const known = await read(db, editionId);
+  await shift(-2);
+  // The age counts from the exact time, so an early column does not expire the review.
+  assert.deepEqual(await read(db, editionId), known);
+  await shift(2);
 });
 test("source and edition rebinding cannot authorize evidence", async () => {
   for (const patch of [{ slug: `${prefix}other` }, { officialUrl: "https://other.invalid/" }]) {

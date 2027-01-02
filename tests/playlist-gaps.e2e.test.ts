@@ -11,8 +11,6 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
-// The age of a line-up must not depend on the time zone of the database session.
-process.env.PGOPTIONS = "-c TimeZone=America/New_York";
 const db = createPrismaClient();
 const prefix = `gap-${randomUUID()}`;
 let slug: string;

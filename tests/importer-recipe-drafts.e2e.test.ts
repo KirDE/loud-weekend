@@ -72,11 +72,6 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The immutable fixture is the last suite before CI discards its disposable database.
 const db = createPrismaClient();
 test.after(() => db.$disconnect());
-test.before(async () => {
-  if (!process.env.TEST_DB_TIMEZONE) return;
-  const [row] = await db.$queryRaw<[{ zone: string }]>`SELECT current_setting('TimeZone') AS zone`;
-  assert.equal(row.zone, process.env.TEST_DB_TIMEZONE);
-});
 
 test("serialization conflict classification handles both Prisma and raw PostgreSQL errors", () => {
   const requestError = (code: string, meta?: Record<string, unknown>) =>

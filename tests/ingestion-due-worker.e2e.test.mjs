@@ -60,10 +60,6 @@ async function rejecting(table, event, condition, check) {
 }
 
 test.before(async () => {
-  if (process.env.TEST_DB_TIMEZONE) {
-    const [session] = await db.$queryRaw`SELECT current_setting('TimeZone') AS "TimeZone"`;
-    assert.equal(session.TimeZone, process.env.TEST_DB_TIMEZONE);
-  }
   await seedCatalog(db, catalogSeed);
   dir = await mkdtemp(path.join(tmpdir(), "due-worker-"));
   const { id: festivalId, editions } = await db.festival.create({

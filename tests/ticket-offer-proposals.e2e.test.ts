@@ -9,6 +9,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { storeTicketOffers } from "./support/stored-proposals.ts";
 import { TICKET_OFFER_MAX_AGE_MS } from "../lib/domain/ticket-offer-proposal.ts";
 import {
+  approvedTicketOffers,
   listTicketOfferReviewEditions,
   readApprovedTicketOffers,
   readPendingTicketOffers,
@@ -265,7 +266,16 @@ test("explicit review validates revision and authorization, audits and supports 
       )!.ticketOffers!.editionYear,
       2027,
     );
+    // A row from the time when the sessions used the zone of Berlin.
+    const shift = (hours: number) => db.$executeRaw`UPDATE "TicketOfferProposalSnapshot"
+      SET "observedAt" = "observedAt" + ${hours} * interval '1 hour' WHERE id = ${row.id}`;
+    await shift(-2);
     assert.equal((await readApproved())!.proposal.observedAt, row.observedAt.toISOString());
+    assert.equal(
+      (await approvedTicketOffers(db, editionId))!.proposal.observedAt,
+      row.observedAt.toISOString(),
+    );
+    await shift(2);
     await assert.rejects(
       decideTicketOffers(db, { ...review, decision: "reject" }),
       /already decided/,
