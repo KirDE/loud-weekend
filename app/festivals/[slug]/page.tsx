@@ -1,7 +1,8 @@
 import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import { EditionHistory } from "@/components/EditionHistory";
 import { StructuredData } from "@/components/StructuredData";
-import { database, db } from "@/lib/db";
+import { database } from "@/lib/database";
+import { db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";

@@ -72,6 +72,7 @@ function loadPage(
 ) {
   const module = { exports: {} };
   const db = {};
+  const database = {};
   const dependencies = {
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/navigation": {
@@ -95,7 +96,7 @@ function loadPage(
     "@/lib/catalog/festival-overviews": {
       readFestivalOverview: async (client, item) => {
         assert.notEqual(observations.denyReads, true);
-        assert.equal(client, db);
+        assert.equal(client, database);
         assert.equal(item.recordState, "current");
         assert.ok(!editionOnHiatus(item));
         observations.reads?.push(item);
@@ -105,7 +106,7 @@ function loadPage(
     "@/lib/catalog/sale-start": {
       readSaleStart: async (client, item) => {
         assert.notEqual(observations.denyReads, true);
-        assert.equal(client, db);
+        assert.equal(client, database);
         assert.equal(item.recordState, "current");
         assert.ok(!editionOnHiatus(item));
         return observations.saleStart;
@@ -144,6 +145,7 @@ function loadPage(
     "@/components/StructuredData": { StructuredData },
     "@/lib/catalog/seasons": { parseSeasonYear, publicSeasonEditions },
     "@/lib/db": { db },
+    "@/lib/database": { database },
     "@/lib/catalog/public-history": {
       readEditionHistory: async (client, slug, year, officialUrl) => {
         assert.notEqual(observations.denyReads, true);

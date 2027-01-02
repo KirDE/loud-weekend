@@ -3,6 +3,7 @@ import postgres, { type PostgresClient } from "@prisma/orm-postgres/runtime";
 import { contractFromJson } from "@prisma/orm-postgres/static";
 import type { Contract } from "./contract/contract.d.ts";
 import contractJson from "./contract/contract.json" with { type: "json" };
+import { db } from "./db.ts";
 import { clientPools } from "./prisma-client.mjs";
 
 const contract = contractFromJson<Contract>(contractJson);
@@ -23,6 +24,9 @@ export function databaseOf(client: PrismaClient): Database {
   databases.set(client, database);
   return database;
 }
+
+/** Not in db.ts: loading Prisma 8 takes about half a second, and most scripts do not need it yet. */
+export const database = databaseOf(db);
 
 /** A PostgreSQL list column can hold null, and Prisma 8 shows that in its type. Version 7 hid it. */
 export function listValues<T>(values: readonly (T | null)[] | null): T[] {
