@@ -35,6 +35,16 @@ against the newer value. A field that already has the drafted value is not a con
 
 Drafts that were saved without this record also end as `CONFLICT` on approval and must be queued again.
 
+Saving and approval both refuse an empty name or city, an unknown status or ticket status, an impossible date,
+an end date before the start date and a date outside the edition year (`invalid_values`). A date that the draft
+does not contain keeps its catalogue value in this check. An empty date removes the date.
+
+Each date of a draft has its own approval and must fit the other date in the catalogue. If both dates move to a
+later week, the approval of the start date answers `other_date_first` until the end date is approved. The console
+says so in a notice, and the change stays pending. If only the old or only the new dates cross New Year, often
+neither order works, and both approvals answer `invalid_values`. In this case save the new start date with an empty
+end date, approve the end date first, and then save the new end date.
+
 Official and ticket links must be complete `http` or `https` addresses without a user name or password, at
 most 2,048 characters long. Saving and approval both refuse any other value. An empty ticket link removes the link.
 
@@ -98,6 +108,7 @@ the text can change.
 | 404    | `not_found`                                                                       | The draft or parser run does not exist            |
 | 409    | `revision_conflict`, `already_decided`, `catalogue_conflict`, `concurrent_change` | Load the current state before you decide again    |
 | 409    | `pause_proposal_conflict`                                                         | A pause proposal needs the present address        |
+| 409    | `other_date_first`                                                                | Approve the other date of the same draft first    |
 | 422    | `invalid_values`                                                                  | The submitted or the stored value is not accepted |
 | 500    | `internal_error`                                                                  | See the server log                                |
 

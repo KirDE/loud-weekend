@@ -1,4 +1,5 @@
 import {
+  AdminRequestError,
   CanonicalReviewConflict,
   catalogueConflict,
   invalidValues,
@@ -33,6 +34,7 @@ import {
   Prisma,
   TicketStatus,
   type Festival,
+  type FestivalEdition,
   type PrismaClient,
 } from "@prisma/client";
 import {
@@ -122,6 +124,32 @@ function coordinatesForPlace(value: unknown, { city, country }: Festival) {
   if (trimFact(place.city) !== trimFact(city) || place.country !== trimFact(country))
     throw catalogueConflict("Approve the city and country of these coordinates first");
   return { latitude: place.latitude, longitude: place.longitude };
+}
+
+// Saving a draft and approving it share the next checks.
+
+export function requiredText(value: unknown, field: string) {
+  const text = trimFact(value);
+  if (typeof text !== "string" || !text) throw invalidValues(`Invalid ${field}`);
+  return text;
+}
+
+function statusOf<T extends object>(statuses: T, value: unknown, label: string) {
+  const name = String(value).toLocaleLowerCase();
+  if (!Object.hasOwn(statuses, name)) throw invalidValues(`Invalid ${label}: ${name}`);
+  return statuses[name as keyof T];
+}
+export const festivalStatus = (value: unknown) =>
+  statusOf(festivalStatuses, value, "festival status");
+export const ticketStatus = (value: unknown) => statusOf(ticketStatuses, value, "ticket status");
+
+/** What is wrong with new dates. An empty one removes the stored date, and a missing one keeps it. */
+export function newDatesProblem(edition: FestivalEdition, dates: Record<string, unknown>) {
+  const date = (field: "startDate" | "endDate") => {
+    if (!Object.hasOwn(dates, field)) return isoDate(edition[field]);
+    return dates[field] === "" ? null : dates[field];
+  };
+  return editionDateProblem(edition.year, date("startDate"), date("endDate"));
 }
 
 function dateOnly(value: unknown) {
@@ -406,6 +434,8 @@ async function applyFestivalChanges(
     expectedEditionId?: string;
     changes: CatalogChange[];
     strictBefore: boolean;
+    /** The other date or list of the same draft, while it waits for its own approval. */
+    waitingHalf?: Record<string, unknown>;
   },
   ensureArtist: EnsureArtist,
 ) {
@@ -442,11 +472,20 @@ async function applyFestivalChanges(
   );
   if (dateChanges.length) {
     if (proposed.size !== dateChanges.length) throw new Error("Duplicate festival date changes");
-    const start = proposed.has("startDate")
-      ? proposed.get("startDate")
-      : isoDate(edition.startDate);
-    const end = proposed.has("endDate") ? proposed.get("endDate") : isoDate(edition.endDate);
-    const problem = editionDateProblem(edition.year, start, end);
+    const dates = Object.fromEntries(proposed);
+    const problem = newDatesProblem(edition, dates);
+    const { waitingHalf } = input;
+    // The other date must fit the catalogue as it is now, and this one must fit after it.
+    if (
+      problem &&
+      waitingHalf &&
+      !newDatesProblem(edition, waitingHalf) &&
+      !newDatesProblem(edition, { ...dates, ...waitingHalf })
+    )
+      throw new AdminRequestError(
+        "other_date_first",
+        `Approve the ${"startDate" in waitingHalf ? "start" : "end"} date of this draft first`,
+      );
     if (problem) throw invalidValues(problem);
   }
 
@@ -466,8 +505,7 @@ async function applyFestivalChanges(
           await checkAddressChange(db, edition.id, festival.officialUrl, change.after);
         current = trimFact(festival[change.field]);
         const before = trimFact(change.before);
-        const next = trimFact(change.after);
-        if (typeof next !== "string" || !next) throw invalidValues(`Invalid ${change.field}`);
+        const next = requiredText(change.after, change.field);
         if (change.field === "officialUrl" && !isFestivalLink("officialUrl", next))
           throw invalidValues("Invalid officialUrl");
         const moved = movedPlace(festival, change.field, next);
@@ -543,11 +581,7 @@ async function applyFestivalChanges(
       }
       case "status": {
         current = edition.status.toLocaleLowerCase();
-        const next =
-          festivalStatuses[
-            String(change.after).toLocaleLowerCase() as keyof typeof festivalStatuses
-          ];
-        if (!next) throw invalidValues(`Invalid festival status: ${String(change.after)}`);
+        const next = festivalStatus(change.after);
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
           throw new CanonicalReviewConflict(`Stale status value for ${input.festivalSlug}`);
         if (edition.status !== next) {
@@ -558,9 +592,7 @@ async function applyFestivalChanges(
       }
       case "ticketStatus": {
         current = edition.ticketStatus.toLocaleLowerCase();
-        const next =
-          ticketStatuses[String(change.after).toLocaleLowerCase() as keyof typeof ticketStatuses];
-        if (!next) throw invalidValues(`Invalid ticket status: ${String(change.after)}`);
+        const next = ticketStatus(change.after);
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
           throw new CanonicalReviewConflict(`Stale ticketStatus value for ${input.festivalSlug}`);
         if (edition.ticketStatus !== next) {
@@ -1285,6 +1317,7 @@ export async function publishAdminFestivalChange(
     throw new CanonicalReviewConflict(
       "This draft removes acts without an official page. Queue the edit again.",
     );
+  const other = await readOtherHalf(db, input.change);
   const applied = await applyFestivalChanges(
     db,
     {
@@ -1293,10 +1326,10 @@ export async function publishAdminFestivalChange(
       expectedEditionId: scoped?.editionId,
       changes: [{ field: input.change.field, before: input.change.beforeValue, after: afterValue }],
       strictBefore: Boolean(scoped),
+      waitingHalf: other?.pending ? { [other.field]: other.afterValue } : undefined,
     },
     artistResolver(db, observedAt),
   );
-  const other = await readOtherHalf(db, input.change);
   const receipt = {
     festivalSlug: input.change.resourceKey,
     editionYear: applied.edition.year,
