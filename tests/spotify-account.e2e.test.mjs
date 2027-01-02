@@ -252,6 +252,8 @@ const policiesReady = (ready) =>
       })
     : db.operationalState.deleteMany({ where: { key: TRACK_POLICY_MIGRATION_KEY } });
 
+/** A name that no artist of an earlier run on this database has. */
+const unique = (name) => `${name} ${randomUUID()}`;
 async function addArtist(name, data = {}) {
   const id = providerId();
   const url = `https://open.spotify.com/artist/${id}`;
@@ -279,7 +281,7 @@ const createPlaylist = async (artists) =>
 
 test("no playlist is created before the track rules are stored", async (t) => {
   hideServerLog(t);
-  const artist = await addArtist("Synthetic Not Ready");
+  const artist = await addArtist(unique("Synthetic Not Ready"));
   const spotify = answerSelection(t, artist);
   await policiesReady(false);
   assert.equal((await createPlaylist([artist.name])).status, 502);
@@ -289,8 +291,8 @@ test("no playlist is created before the track rules are stored", async (t) => {
 
 test("an artist that is selected by several names is one artist of the playlist", async (t) => {
   await policiesReady(true);
-  const alias = "Synthetic Route Alias";
-  const artist = await addArtist("Synthetic Selection Route", { aliases: [alias] });
+  const alias = unique("Synthetic Route Alias");
+  const artist = await addArtist(unique("Synthetic Selection Route"), { aliases: [alias] });
   const spotify = answerSelection(t, artist);
   const names = [artist.name, artist.name, artist.name.toLowerCase(), alias, alias];
   const answer = await createPlaylist(names);
@@ -307,7 +309,7 @@ test("an artist that is selected by several names is one artist of the playlist"
 test("an excluded artist gets no playlist", async (t) => {
   hideServerLog(t);
   await policiesReady(true);
-  const artist = await addArtist("Synthetic Curated Exclusion");
+  const artist = await addArtist(unique("Synthetic Curated Exclusion"));
   const payload = {
     schemaVersion: 1,
     excluded: true,
@@ -327,9 +329,9 @@ test("an excluded artist gets no playlist", async (t) => {
 test("a name that belongs to two artists gets no playlist", async (t) => {
   hideServerLog(t);
   await policiesReady(true);
-  const shared = "Synthetic Ambiguous Route";
+  const shared = unique("Synthetic Ambiguous Route");
   for (const name of ["Synthetic Other One", "Synthetic Other Two"])
-    await addArtist(name, { aliases: [shared], identityState: "UNRESOLVED" });
+    await addArtist(unique(name), { aliases: [shared], identityState: "UNRESOLVED" });
   const spotify = answerSelection(t, { id: providerId(), name: shared });
   const answer = await createPlaylist([shared, shared]);
   assert.equal(answer.status, 409);

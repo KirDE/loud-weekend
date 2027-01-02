@@ -240,9 +240,10 @@ for (const [name, festivalId] of [
   ["an edition", `${festivals[0]}:2031`],
 ])
   test(`an alert for ${name} can only be turned off`, async () => {
-    const { client } = await verified("unknown-festival");
+    const { client, user } = await verified("unknown-festival");
     assert.equal((await savePreference(client, { festivalId })).status, 400);
-    assert.equal(await db.notificationPreference.count({ where: { festivalId } }), 0);
+    const where = { userId: user.id, festivalId };
+    assert.equal(await db.notificationPreference.count({ where }), 0);
     // For example after the festival was deleted.
     assert.equal((await savePreference(client, { festivalId, enabled: false })).status, 200);
   });
@@ -355,14 +356,17 @@ test("the artist search accepts plain spellings and offers the closest linked ar
   const answer = (query) =>
     client.json(`/api/notifications/artists?q=${encodeURIComponent(query)}`);
   const search = async (query) => (await (await answer(query)).json()).artists;
-  const exact = await addArtist("Motörhead453", { aliases: ["Élan453"], origin: "Germany" });
-  const partial = await addArtist("A Motörhead453 Tribute");
-  const letters = await addArtist("Søren453 Strauß");
-  await addArtist("Motörhead453 Unlinked", { identityState: "UNRESOLVED" });
+  // The names of this run only, because artists of earlier runs may remain.
+  const run = randomUUID().slice(0, 8);
+  const aliases = [`Élan${run}`];
+  const exact = await addArtist(`Motörhead${run}`, { aliases, origin: "Germany" });
+  const partial = await addArtist(`A Motörhead${run} Tribute`);
+  const letters = await addArtist(`Søren${run} Strauß`);
+  await addArtist(`Motörhead${run} Unlinked`, { identityState: "UNRESOLVED" });
   for (const [query, expected] of [
-    ["motorhead453", [exact, partial]],
-    ["soren453 strauss", [letters]],
-    ["elan453", [exact]],
+    [`motorhead${run}`, [exact, partial]],
+    [`soren${run} strauss`, [letters]],
+    [`elan${run}`, [exact]],
     ["%%", []],
   ])
     assert.deepEqual(
@@ -373,16 +377,16 @@ test("the artist search accepts plain spellings and offers the closest linked ar
   await db.artist.createMany({
     data: Array.from({ length: 21 }, (_, index) => ({
       slug: randomUUID(),
-      name: `Many453 ${index}`,
+      name: `Many${run} ${index}`,
       identityState: "LINKED",
       recentSetlists: [],
       freshness: {},
     })),
   });
-  assert.equal((await search("many453")).length, 20);
+  assert.equal((await search(`many${run}`)).length, 20);
   assert.equal((await search("m".repeat(101))).length, 0);
-  assert.match((await answer("many453")).headers.get("cache-control"), /private, no-store/);
-  const anonymous = await new SiteClient().json("/api/notifications/artists?q=many453");
+  assert.match((await answer(`many${run}`)).headers.get("cache-control"), /private, no-store/);
+  const anonymous = await new SiteClient().json(`/api/notifications/artists?q=many${run}`);
   assert.equal(anonymous.status, 401);
 });
 

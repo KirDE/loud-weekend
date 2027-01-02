@@ -282,7 +282,7 @@ test("the account export holds the data of this account without its secrets", as
   await db.syncDocument.create({
     data: { userId: other.user.id, kind: "FAVORITES", payload: { marker: "OTHER_ACCOUNT_ONLY" } },
   });
-  await fillAccount(user.id, (name) => `EXCLUDED_${name}`);
+  await fillAccount(user.id, (name) => `EXCLUDED_${name}_${randomUUID()}`);
   const answer = await client.json(`${exportPath}?userId=${other.user.id}`, "POST");
   const raw = await answer.text();
   const { version, account: exported } = JSON.parse(raw);
