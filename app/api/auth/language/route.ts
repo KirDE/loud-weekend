@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { error, requireUser } from "@/lib/api";
 import { readSmallJson } from "@/lib/bounded-json";
 import { supportedLanguages } from "@/lib/language-preference";
@@ -22,10 +22,10 @@ export async function PUT(request: Request) {
   if (!parsed.success) return error("Language, previous language and account are required.");
   const { language, previous, accountId } = parsed.data;
   if (accountId !== user.id) return error("The signed-in account changed.", 409);
-  const { count } = await db.user.updateMany({
-    where: { id: user.id, language: previous },
-    data: { language },
-  });
+  const count = await database.orm.public.User.where({
+    id: user.id,
+    language: previous,
+  }).updateAndCount({ language });
   if (!count) return error("The language changed elsewhere. Nothing was overwritten.", 409);
   return new Response(null, { status: 204, headers: { "Cache-Control": "private, no-store" } });
 }

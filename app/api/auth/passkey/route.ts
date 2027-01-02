@@ -15,6 +15,9 @@ export async function DELETE(request: Request) {
   const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("A passkey is required.");
   return changeSignInMethods(session, (transaction) =>
-    transaction.passkey.deleteMany({ where: { id: parsed.data.id, userId: session.userId } }),
+    transaction.orm.public.Passkey.where({
+      id: parsed.data.id,
+      userId: session.userId,
+    }).deleteAndCount(),
   );
 }

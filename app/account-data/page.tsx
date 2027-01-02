@@ -2,7 +2,7 @@ import { AccountDataControls } from "@/components/AccountDataControls";
 import { AccountSecurity } from "@/components/AccountSecurity";
 import { currentUser } from "@/lib/auth";
 import { accountDeletionEnabled } from "@/lib/account-deletion";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { legalLabels } from "@/lib/privacy-copy";
 import { requestLanguage } from "@/lib/request-language";
 
@@ -20,17 +20,13 @@ export default async function Page() {
   const user = await currentUser();
   const signIn =
     user &&
-    (await db.user.findUnique({
-      where: { id: user.id },
-      select: {
-        email: true,
-        passkeys: {
-          orderBy: { createdAt: "asc" },
-          select: { id: true, createdAt: true, lastUsedAt: true },
-        },
-        googleIdentity: { select: { createdAt: true } },
-      },
-    }));
+    (await database.orm.public.User.where({ id: user.id })
+      .select("email")
+      .include("passkeys", (passkey) =>
+        passkey.orderBy((row) => row.createdAt.asc()).select("id", "createdAt", "lastUsedAt"),
+      )
+      .include("googleIdentity", (identity) => identity.select("createdAt"))
+      .first());
   return (
     <article className="siteInformation" lang={language}>
       <h1>{legalLabels[language].account}</h1>

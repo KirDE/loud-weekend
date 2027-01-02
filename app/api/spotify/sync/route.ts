@@ -1,7 +1,7 @@
-import { Prisma, SyncKind } from "@prisma/client";
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
+import { isDuplicate } from "@/lib/database-errors";
 import { error, requireUser } from "@/lib/api";
 import {
   spotifyAccessToken,
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
   if (!user) return error("Authentication required.", 401);
   if (request.headers.get("X-Sync-Account") !== user.id)
     return error("The signed-in account changed.", 409);
-  const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
+  const connection = await database.orm.public.SpotifyConnection.where({ userId: user.id }).first();
   const needsSpotify = () =>
     Response.json(
       { error: "Connect Spotify first.", code: "spotify_connection_required" },
@@ -48,9 +48,10 @@ export async function POST(request: Request) {
   if (!connection) return needsSpotify();
   const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Collections revision is required.", 400);
-  const previous = await db.syncDocument.findUnique({
-    where: { userId_kind: { userId: user.id, kind: SyncKind.COLLECTIONS } },
-  });
+  const previous = await database.orm.public.SyncDocument.where({
+    userId: user.id,
+    kind: "COLLECTIONS",
+  }).first();
   if ((previous?.revision ?? 0) !== parsed.data.revision)
     return error("Sync conflict. Fetch the latest document.", 409);
   try {
@@ -97,39 +98,26 @@ export async function POST(request: Request) {
         owner: item.owner.display_name ?? item.owner.id,
         trackCount: (item.items ?? item.tracks)?.total ?? null,
       })),
-    }) as Prisma.InputJsonValue;
-    const document = await db.$transaction(async (tx) => {
-      let id: string;
-      if (previous) {
-        const updated = await tx.syncDocument.updateMany({
-          where: { id: previous.id, revision: parsed.data.revision },
-          data: { payload, revision: { increment: 1 } },
-        });
-        if (!updated.count) throw new ImportConflict();
-        id = previous.id;
-      } else
-        id = (
-          await tx.syncDocument.create({
-            data: { userId: user.id, kind: SyncKind.COLLECTIONS, payload },
+    });
+    const document = await database.transaction(async (tx) => {
+      const { SpotifyConnection, SyncDocument } = tx.orm.public;
+      const [saved] = previous
+        ? await SyncDocument.where({ id: previous.id, revision: previous.revision }).updateAll({
+            payload,
+            revision: previous.revision + 1,
           })
-        ).id;
-      const linked = await tx.spotifyConnection.updateMany({
-        where: {
-          id: connection.id,
-          spotifyUserId: connection.spotifyUserId,
-          updatedAt: connection.updatedAt,
-        },
-        data: { lastSyncedAt: new Date(syncedAt) },
-      });
-      if (!linked.count) throw new ImportConflict();
-      return tx.syncDocument.findUniqueOrThrow({ where: { id } });
+        : [await SyncDocument.create({ userId: user.id, kind: "COLLECTIONS", payload })];
+      const linked = await SpotifyConnection.where({
+        id: connection.id,
+        spotifyUserId: connection.spotifyUserId,
+        updatedAt: connection.updatedAt,
+      }).updateAndCount({ lastSyncedAt: new Date(syncedAt) });
+      if (!saved || !linked) throw new ImportConflict();
+      return saved;
     });
     return Response.json({ document });
   } catch (cause) {
-    if (
-      cause instanceof ImportConflict ||
-      (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002")
-    )
+    if (cause instanceof ImportConflict || isDuplicate(cause))
       return error("Sync conflict. Fetch the latest document.", 409);
     if (cause instanceof SpotifyReconnectRequired) return needsSpotify();
     return error("Spotify synchronization failed. Previous collections were preserved.", 502);

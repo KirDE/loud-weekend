@@ -7,6 +7,7 @@ import {
 } from "@simplewebauthn/server";
 import { COSEALG, isoBase64URL } from "@simplewebauthn/server/helpers";
 import { decrypt, encrypt } from "@/lib/secrets";
+import { listValues } from "@/lib/database-values";
 
 const CEREMONY_COOKIE = "festival_radar_passkey_ceremony";
 const CEREMONY_PATH = "/api/auth/passkey";
@@ -90,7 +91,11 @@ export const registrationResponse = z
 /** The passkeys of one account share a user handle, and one device never holds two of them. */
 export async function passkeyRegistrationOptions(
   email: string,
-  existing: { id: string; userHandle: string; transports: string[] }[] = [],
+  existing: {
+    id: string;
+    userHandle: string;
+    transports: readonly (string | null)[] | null;
+  }[] = [],
 ) {
   const { rpID, rpName } = passkeyConfig();
   return generateRegistrationOptions({
@@ -99,7 +104,10 @@ export async function passkeyRegistrationOptions(
     userName: email,
     userDisplayName: email,
     ...(existing[0] && { userID: isoBase64URL.toBuffer(existing[0].userHandle) }),
-    excludeCredentials: existing.map(({ id, transports }) => ({ id, transports })),
+    excludeCredentials: existing.map(({ id, transports }) => ({
+      id,
+      transports: listValues(transports),
+    })),
     attestationType: "none",
     authenticatorSelection: {
       residentKey: "required",

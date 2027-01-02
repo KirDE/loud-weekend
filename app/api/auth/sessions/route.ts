@@ -3,7 +3,7 @@ import { signOutOthers } from "@/lib/account-security";
 import { error } from "@/lib/api";
 import { currentSession } from "@/lib/auth";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { lockSession } from "@/lib/session-lock";
 
@@ -16,12 +16,11 @@ export async function DELETE(request: Request) {
   const session = await currentSession();
   if (!session) return error("Authentication required.", 401);
   const { data } = input.safeParse(await readSmallJson(request));
-  return db.$transaction(async (transaction) => {
+  return database.transaction(async (transaction) => {
     if (!(await lockSession(transaction, session))) return error("Authentication required.", 401);
-    await transaction.user.update({
-      where: { id: session.userId },
-      data: signOutOthers(session.id, data?.pushEndpoint),
-    });
+    await transaction.orm.public.User.where({ id: session.userId }).updateFirst(
+      signOutOthers(session.id, data?.pushEndpoint),
+    );
     return new Response(null, { status: 204 });
   });
 }

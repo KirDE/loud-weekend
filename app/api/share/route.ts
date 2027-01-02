@@ -1,8 +1,7 @@
-import { SyncKind } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { requireUser } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import {
@@ -28,13 +27,15 @@ async function requester(request: Request) {
   return user;
 }
 
+const planShares = (userId: string) =>
+  database.orm.public.ShareLink.where({ userId }).where((link) =>
+    link.document.some({ userId, kind: "FESTIVAL_PLANS" }),
+  );
+
 export async function GET(request: Request) {
   const user = await requester(request);
   if (user instanceof Response) return user;
-  const link = await db.shareLink.findFirst({
-    where: { userId: user.id, document: { userId: user.id, kind: SyncKind.FESTIVAL_PLANS } },
-    select: { slug: true, expiresAt: true },
-  });
+  const link = await planShares(user.id).select("slug", "expiresAt").first();
   return respond({ share: link && activePlanShare(link, new Date()) ? link : null });
 }
 
@@ -46,10 +47,14 @@ export async function POST(request: Request) {
   const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success)
     return respond({ error: "Plan document and attendance sharing consent required." }, 400);
-  const document = await db.syncDocument.findFirst({
-    where: { id: parsed.data.documentId, userId: user.id, kind: SyncKind.FESTIVAL_PLANS },
-    select: { id: true },
-  });
+  const { ShareLink, SyncDocument } = database.orm.public;
+  const document = await SyncDocument.where({
+    id: parsed.data.documentId,
+    userId: user.id,
+    kind: "FESTIVAL_PLANS",
+  })
+    .select("id")
+    .first();
   if (!document) return respond({ error: "Document not found." }, 404);
   const now = Date.now();
   const maximum = now + maximumPlanShareAgeMs;
@@ -57,12 +62,13 @@ export async function POST(request: Request) {
   if (expiresAt.getTime() <= now || expiresAt.getTime() > maximum)
     return respond({ error: "Expiry must be within the next 30 days." }, 400);
   const slug = `plan2-${randomBytes(18).toString("base64url")}`;
-  const link = await db.shareLink.upsert({
-    where: { documentId: document.id, userId: user.id },
-    create: { documentId: document.id, userId: user.id, slug, expiresAt },
-    update: { slug, expiresAt },
-    select: { slug: true, expiresAt: true },
-  });
+  const link = await ShareLink.where({ userId: user.id })
+    .select("slug", "expiresAt")
+    .upsert({
+      create: { documentId: document.id, userId: user.id, slug, expiresAt },
+      update: { slug, expiresAt },
+      conflictOn: ["documentId"],
+    });
   return respond({ share: link }, 201);
 }
 
@@ -71,8 +77,6 @@ export async function DELETE(request: Request) {
   if (originError) return originError;
   const user = await requester(request);
   if (user instanceof Response) return user;
-  await db.shareLink.deleteMany({
-    where: { userId: user.id, document: { userId: user.id, kind: SyncKind.FESTIVAL_PLANS } },
-  });
+  await planShares(user.id).deleteAndCount();
   return respond({ share: null });
 }

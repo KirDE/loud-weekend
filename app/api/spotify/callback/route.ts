@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { currentUser } from "@/lib/auth";
 import { encrypt } from "@/lib/secrets";
 import { spotifyConfig, spotifyDeadline, spotifyEndpoints } from "@/lib/spotify";
@@ -63,14 +63,14 @@ export async function GET(request: Request) {
     });
     if (!profileResponse.ok) return failed("Spotify profile lookup failed.");
     const profile = profileReply.parse(await profileResponse.json());
-    await db.spotifyConnection.upsert({
-      where: { userId: user.id },
-      create: {
-        userId: user.id,
-        spotifyUserId: profile.id,
-        encryptedRefreshToken: encrypt(tokens.refresh_token),
-      },
-      update: { spotifyUserId: profile.id, encryptedRefreshToken: encrypt(tokens.refresh_token) },
+    const connection = {
+      spotifyUserId: profile.id,
+      encryptedRefreshToken: encrypt(tokens.refresh_token),
+    };
+    await database.orm.public.SpotifyConnection.upsert({
+      create: { userId: user.id, ...connection },
+      update: connection,
+      conflictOn: ["userId"],
     });
   } catch (cause) {
     // Only the error type: a parser message can quote a part of the token reply.

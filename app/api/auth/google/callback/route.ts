@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { createSession, currentSession } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import {
   GoogleAccountConflict,
   googleLoginAccount,
@@ -40,15 +40,20 @@ export async function GET(request: Request) {
 
   try {
     const session = await currentSession();
-    const attempt = await consumeGoogleAttempt(db, states[0], browserToken, session?.id ?? null);
+    const attempt = await consumeGoogleAttempt(
+      database,
+      states[0],
+      browserToken,
+      session?.id ?? null,
+    );
     if (!attempt || codes.length !== 1 || params.has("error")) return finish("failed");
     const token = await exchangeGoogleCode(config, codes[0], attempt.verifier);
     const identity = await verifyGoogleIdentity(token, {
       clientId: config.clientId,
       nonce: attempt.nonce,
     });
-    if (session) await linkGoogleAccount(db, session.id, session.userId, identity.subject);
-    else await createSession(await googleLoginAccount(db, identity));
+    if (session) await linkGoogleAccount(database, session.id, session.userId, identity.subject);
+    else await createSession(await googleLoginAccount(database, identity));
     return finish("connected");
   } catch (error) {
     return finish(error instanceof GoogleAccountConflict ? "conflict" : "failed");

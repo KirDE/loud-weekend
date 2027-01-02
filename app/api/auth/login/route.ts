@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { createSession } from "@/lib/auth";
 import { error } from "@/lib/api";
 import { hashInTurn, reserveLogin, tooManyAttempts } from "@/lib/password-attempts";
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   if (attempt.retryAfter) return tooManyAttempts(attempt.retryAfter);
   let failed = false;
   try {
-    const user = await db.user.findUnique({ where: { email } });
+    const user = await database.orm.public.User.where({ email }).first();
     const passwordHash = user?.passwordHash;
     const matches = passwordHash
       ? await hashInTurn(request.headers, () => bcrypt.compare(password, passwordHash))

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { and, or } from "@prisma/orm-postgres/orm-client";
-import type { Fields } from "../database.ts";
+import type { DatabaseReader, Fields } from "../database.ts";
 import { seasonAttendanceKey } from "../planner-storage.ts";
 
 const payload = z
@@ -44,7 +44,7 @@ export const isPublicEdition = (edition: Fields<"FestivalEdition">) =>
   );
 
 export async function verifiedSeasonAttendance(
-  db: PrismaClient,
+  database: DatabaseReader,
   value: unknown,
   previous: unknown,
 ) {
@@ -57,18 +57,17 @@ export async function verifiedSeasonAttendance(
     (key) => !prior.success || !(key in prior.data.seasonAttendance),
   );
   if (!newKeys.length) return parsed.data;
-  const editions = await db.festivalEdition.count({
-    where: {
-      AND: [
-        {
-          OR: newKeys.map((key) => ({
-            year: Number(key.slice(0, 4)),
-            festival: { slug: key.slice(5) },
-          })),
-        },
-        publicEditionWhere,
-      ],
-    },
-  });
+  const { editions } = await database.orm.public.FestivalEdition.where((edition) =>
+    or(
+      ...newKeys.map((key) =>
+        and(
+          edition.year.eq(Number(key.slice(0, 4))),
+          edition.festival.some({ slug: key.slice(5) }),
+        ),
+      ),
+    ),
+  )
+    .where(isPublicEdition)
+    .aggregate((all) => ({ editions: all.count() }));
   return editions === newKeys.length ? parsed.data : null;
 }

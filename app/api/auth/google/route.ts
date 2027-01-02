@@ -10,6 +10,6 @@ export async function DELETE(request: Request) {
   const session = await currentSession();
   if (!session) return error("Authentication required.", 401);
   return changeSignInMethods(session, (transaction) =>
-    transaction.googleIdentity.deleteMany({ where: { userId: session.userId } }),
+    transaction.orm.public.GoogleIdentity.where({ userId: session.userId }).deleteAndCount(),
   );
 }

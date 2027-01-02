@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "./database";
 
 /**
  * Locks the account and returns the session, unless it has ended. Sign-out and everything that a session
@@ -7,9 +7,12 @@ import type { Prisma } from "@prisma/client";
  * after a lock of its session would wait in the opposite order.
  */
 export async function lockSession(
-  transaction: Prisma.TransactionClient,
+  transaction: DatabaseReader,
   { id, userId }: { id: string; userId: string },
 ) {
-  await transaction.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
-  return transaction.session.findFirst({ where: { id, userId, expiresAt: { gt: new Date() } } });
+  const { Session, User } = transaction.orm.public;
+  await User.where({ id: userId }).select("id").forNoKeyUpdate().first();
+  return Session.where({ id, userId })
+    .where((session) => session.expiresAt.gt(new Date()))
+    .first();
 }

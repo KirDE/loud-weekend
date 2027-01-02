@@ -1,7 +1,7 @@
 import { refuseOldSession } from "@/lib/account-security";
 import { error } from "@/lib/api";
 import { currentSession } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { passkeyRegistrationOptions, setPasskeyCeremony } from "@/lib/passkeys";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   try {
     const options = await passkeyRegistrationOptions(
       session.user.email,
-      await db.passkey.findMany({ where: { userId: session.userId } }),
+      await database.orm.public.Passkey.where({ userId: session.userId }).all(),
     );
     await setPasskeyCeremony({
       kind: "addition",

@@ -26,9 +26,9 @@ export async function PUT(request: Request) {
   const passwordHash = await hashInTurn(request.headers, () => bcrypt.hash(password, 12));
   if (!passwordHash) return tooManyAttempts();
   return changeSignInMethods(session, (transaction) =>
-    transaction.user.update({
-      where: { id: session.userId },
-      data: { passwordHash, ...signOutOthers(session.id, pushEndpoint) },
+    transaction.orm.public.User.where({ id: session.userId }).updateFirst({
+      passwordHash,
+      ...signOutOthers(session.id, pushEndpoint),
     }),
   );
 }

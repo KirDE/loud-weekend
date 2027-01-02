@@ -7,6 +7,7 @@ import {
   GoogleAccountConflict,
   linkGoogleAccount,
 } from "../lib/google-accounts";
+import { databaseOf } from "../lib/database";
 import { requireLocalDisposableDatabase } from "./support/disposable-db";
 
 test("Google sign-in never attaches by email; explicit linking is bound to the signed-in account", async () => {
@@ -23,13 +24,19 @@ test("Google sign-in never attaches by email; explicit linking is bound to the s
       select: { id: true },
     });
     await assert.rejects(
-      googleLoginAccount(db, { subject: existingSubject, email: oldEmail }),
+      googleLoginAccount(databaseOf(db), { subject: existingSubject, email: oldEmail }),
       GoogleAccountConflict,
     );
     assert.equal(await db.googleIdentity.count({ where: { subject: existingSubject } }), 0);
-    const created = await googleLoginAccount(db, { subject: newSubject, email: googleEmail });
+    const created = await googleLoginAccount(databaseOf(db), {
+      subject: newSubject,
+      email: googleEmail,
+    });
     assert.notEqual(created, existing.id);
-    assert.equal(await googleLoginAccount(db, { subject: newSubject, email: oldEmail }), created);
+    assert.equal(
+      await googleLoginAccount(databaseOf(db), { subject: newSubject, email: oldEmail }),
+      created,
+    );
     const google = await db.user.findUniqueOrThrow({ where: { id: created } });
     assert.equal(google.email, googleEmail);
     assert.equal(google.emailVerifiedAt, null);
@@ -42,21 +49,21 @@ test("Google sign-in never attaches by email; explicit linking is bound to the s
       },
     });
     await assert.rejects(
-      linkGoogleAccount(db, session.id, created, existingSubject),
+      linkGoogleAccount(databaseOf(db), session.id, created, existingSubject),
       GoogleAccountConflict,
     );
     await assert.rejects(
-      linkGoogleAccount(db, session.id, existing.id, newSubject),
+      linkGoogleAccount(databaseOf(db), session.id, existing.id, newSubject),
       GoogleAccountConflict,
     );
-    await linkGoogleAccount(db, session.id, existing.id, existingSubject);
-    await linkGoogleAccount(db, session.id, existing.id, existingSubject);
+    await linkGoogleAccount(databaseOf(db), session.id, existing.id, existingSubject);
+    await linkGoogleAccount(databaseOf(db), session.id, existing.id, existingSubject);
     await assert.rejects(
-      linkGoogleAccount(db, session.id, existing.id, `second-${key}`),
+      linkGoogleAccount(databaseOf(db), session.id, existing.id, `second-${key}`),
       GoogleAccountConflict,
     );
     assert.equal(
-      await googleLoginAccount(db, { subject: existingSubject, email: googleEmail }),
+      await googleLoginAccount(databaseOf(db), { subject: existingSubject, email: googleEmail }),
       existing.id,
     );
     assert.equal(
