@@ -8,6 +8,7 @@ import { captureTimestamp } from "./capture.ts";
 import { dateReviewIntent } from "./review-date-plan.ts";
 import {
   matchesRecipeStagingAudit,
+  matchesRosterFields,
   programCandidateApprovalAction,
   readStagedRecipeDecisionCandidate,
   recipeCandidateLineage,
@@ -157,7 +158,7 @@ export async function readProgramCandidateApproval(
     (!publication ||
       audit.actorId !== OPERATOR_ID ||
       !parsed.data.eventId ||
-      !isDeepStrictEqual(
+      !matchesRosterFields(
         publication.fields,
         roster.map(({ field }) => field),
       ) ||

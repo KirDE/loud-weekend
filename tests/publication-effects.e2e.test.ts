@@ -30,8 +30,16 @@ let editionId: string;
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 
+/** An old mark without evidence. A further act disproves it. */
+const markComplete = () =>
+  db.festivalEdition.update({
+    where: { id: editionId },
+    data: { completeness: "COMPLETE" },
+  });
+
 const writers = {
   async "automatic import"() {
+    await markComplete();
     const observedAt = hoursAgo(3);
     const result: IngestionResult = {
       schemaVersion: 1,
@@ -69,11 +77,7 @@ const writers = {
   },
   async "signed roster decision"() {
     const { id } = await db.artist.findUniqueOrThrow({ where: { slug: reviewed.slug } });
-    // An old mark without evidence. The further act disproves it.
-    await db.festivalEdition.update({
-      where: { id: editionId },
-      data: { completeness: "COMPLETE" },
-    });
+    await markComplete();
     await db.$transaction((tx) =>
       publishReviewedRosterAdditions(
         tx,
@@ -141,11 +145,12 @@ type Outcome = {
   artistFollowers: boolean;
   omittedEffects: unknown;
   fields: string[];
+  completeness: string;
 };
 const outcomes: Record<string, Outcome> = {};
 
 const readState = async () => ({
-  clock: (await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } })).sourceUpdatedAt,
+  edition: await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } }),
   notes: await db.editionProvenance.count({ where: { editionId } }),
   // Only artist watches store their events here; festival alerts wait in the outbox.
   artistEvents: await db.notificationEvent.count({
@@ -203,13 +208,14 @@ test.before(async () => {
     outcomes[writer] = {
       effects: {
         sourceNote: after.notes > before.notes,
-        sourceClock: after.clock > before.clock,
+        sourceClock: after.edition.sourceUpdatedAt > before.edition.sourceUpdatedAt,
         festivalAlert: receipt.notificationOutbox.length > 0,
         playlist: receipt.playlistRefresh !== null,
       },
       artistFollowers: after.artistEvents > before.artistEvents,
       omittedEffects: receipt.omittedEffects,
       fields: receipt.fields,
+      completeness: after.edition.completeness,
     };
   }
 });
@@ -250,10 +256,12 @@ test("each writer keeps its own effects of a catalogue change", () => {
   );
 });
 
-test("a further act removes a complete mark, and the receipt says so", async () => {
-  assert.deepEqual(outcomes["signed roster decision"].fields, ["lineup", "completeness"]);
-  const { completeness } = await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } });
-  assert.equal(completeness, "PARTIAL");
+test("a further act removes a complete mark, and the receipt says so", () => {
+  for (const writer of ["automatic import", "signed roster decision"]) {
+    const { fields, completeness } = outcomes[writer];
+    assert.deepEqual(fields, ["lineup", "completeness"], writer);
+    assert.equal(completeness, "PARTIAL", writer);
+  }
 });
 
 test("the receipt names the reason for each effect that was left out", () => {

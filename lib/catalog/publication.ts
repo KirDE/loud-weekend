@@ -1151,11 +1151,14 @@ async function applyPersistedIngestionResult(
       ))
   )
     throw new Error("Inventory does not match the persisted edition and primary facts");
+  const startsRecord = inventory && observed.status === "partial";
   if (
-    inventory &&
-    observed.status === "partial" &&
-    input.result.changes.some(({ kind }) => kind === "artist_added") &&
-    (await markPartialRecord(db, applied.edition.id, ["TBA", "COMPLETE"]))
+    applied.affectedArtistIds.length &&
+    (await markPartialRecord(
+      db,
+      applied.edition.id,
+      startsRecord ? ["TBA", "COMPLETE"] : ["COMPLETE"],
+    ))
   )
     applied.changedFields.push("completeness");
   return commitIngestionPublication(db, {
