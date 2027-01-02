@@ -34,7 +34,7 @@ test("packager builds a DB-only archive from a tree with no Git catalogue inputs
   const root = await mkdtemp(path.join(tmpdir(), "production-package-"));
   const sha = "a".repeat(40);
   try {
-    for (const directory of ["scripts", "lib", "prisma", "public"]) {
+    for (const directory of ["scripts", "lib", "prisma", "migrations", "public"]) {
       await cp(directory, path.join(root, directory), { recursive: true });
     }
     for (const file of [
