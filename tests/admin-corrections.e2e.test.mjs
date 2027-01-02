@@ -6,7 +6,7 @@ import { festivalPlaylists } from "../components/FestivalPlaylistActions.tsx";
 import { readArtistPage } from "../lib/artist-page.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { adminClient, SiteClient } from "./support/site-client.ts";
 

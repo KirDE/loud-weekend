@@ -6,9 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AdminMissingActs } from "../components/AdminMissingActs.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { missingActDiagnostics } from "../lib/ingestion/missing-acts.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();

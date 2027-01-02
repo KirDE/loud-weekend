@@ -5,7 +5,7 @@ import { GET as agentRoute } from "../app/api/ingestion/agent/route.ts";
 import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { hiddenEditionField } from "../lib/catalog/new-edition.ts";
 import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import {
   decideFestivalRequest,
   readFestivalRequest,

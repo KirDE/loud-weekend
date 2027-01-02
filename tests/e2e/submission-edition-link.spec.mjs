@@ -2,13 +2,12 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { expect, test } from "@playwright/test";
 import { claimOperationalState } from "../../lib/catalog/operational-state.ts";
-import { databaseOf } from "../../lib/database.ts";
 import { festivalOutcomes, festivalSearchKey } from "../../lib/festival-suggestions/last-search.ts";
 import {
   readKnownFestivals,
   storeFestivalSuggestion,
 } from "../../lib/festival-suggestions/queue.ts";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "../support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

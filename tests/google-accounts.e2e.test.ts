@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import {
   googleLoginAccount,
   GoogleAccountConflict,
   linkGoogleAccount,
 } from "../lib/google-accounts";
-import { databaseOf } from "../lib/database";
 import { requireLocalDisposableDatabase } from "./support/disposable-db";
 
 test("Google sign-in never attaches by email; explicit linking is bound to the signed-in account", async () => {

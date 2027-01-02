@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { hydrated } from "../support/hydrated.mjs";
 import { LANGUAGE_KEY } from "../../lib/language-preference.ts";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "../support/prisma-client.mjs";
 import { chooseLanguage } from "../support/browser-language.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 

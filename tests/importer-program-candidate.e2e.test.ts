@@ -1,10 +1,10 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { load } from "cheerio";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
 import { editionFactKinds, type EditionFactKind } from "../lib/ingestion/edition-facts.ts";
 import {

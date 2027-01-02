@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { NotificationChannel, NotificationFrequency } from "@prisma/client";
-import { databaseOf } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
+import { db } from "./support/db.ts";
 import {
   publishAdminFestivalChange,
   publishReviewedDateInterval,

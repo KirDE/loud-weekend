@@ -9,7 +9,7 @@ import {
   turnOffScopedAlerts,
 } from "../lib/alert-batch.ts";
 import { readBoundedJson } from "../lib/bounded-json.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

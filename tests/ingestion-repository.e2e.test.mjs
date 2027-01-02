@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import {
   candidateEvidenceRows,
   createIngestionRun,

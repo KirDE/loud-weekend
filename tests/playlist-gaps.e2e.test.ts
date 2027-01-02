@@ -1,4 +1,3 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -6,7 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { readPlaylistGaps } from "../lib/catalog/playlist-gaps.ts";
 import { getPlaylistRefreshFailures } from "../lib/catalog/playlist-refresh-readback.ts";
 import { pauseProvider } from "../lib/catalog/provider-pause.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { festival } from "./support/catalog.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";

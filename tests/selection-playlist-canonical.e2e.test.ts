@@ -1,8 +1,7 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { selectionArtists } from "../lib/catalog/selection-artists.ts";
 import { createSelectionPlaylist } from "../lib/selection-playlist.ts";

@@ -1,4 +1,3 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -6,7 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { summarizeDataQuality } from "../lib/catalog/data-quality.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { catalogSeed, festival } from "./support/catalog.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";

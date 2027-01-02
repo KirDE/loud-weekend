@@ -1,5 +1,5 @@
 import { watchStatements } from "./support/shared-connection.ts";
-import { database, databaseOf } from "../lib/database.ts";
+import { database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,8 +10,8 @@ import { readCatalogueVersion, watchedTables } from "../lib/catalog/kept-reads.t
 import { DatabaseCatalogRepository, getCatalog } from "../lib/catalog/repository.ts";
 import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
 import { readSocialPreview } from "../lib/catalog/social-preview.ts";
-import { db } from "../lib/db.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { db } from "./support/db.ts";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { catalogSeed, festival } from "./support/catalog.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { waitingLocks } from "./support/waiting-locks.ts";

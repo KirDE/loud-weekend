@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient, openConnections } from "../lib/prisma-client.mjs";
-import { within } from "../lib/transaction-bridge.ts";
+import { createPrismaClient, openConnections, databaseOf } from "./support/prisma-client.mjs";
+import { within } from "./support/transaction-bridge.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

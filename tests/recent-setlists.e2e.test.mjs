@@ -7,8 +7,7 @@ import {
   reserveRecentSetlistRead,
   RecentSetlistRateLimit,
 } from "../lib/catalog/recent-setlists.ts";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { watchStatements } from "./support/shared-connection.ts";
 

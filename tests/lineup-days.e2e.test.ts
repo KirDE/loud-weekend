@@ -1,11 +1,11 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import {
   inspectLineupDays,

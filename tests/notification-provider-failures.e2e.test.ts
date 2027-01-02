@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { syncBuiltinESMExports } from "node:module";
 import test, { type TestContext } from "node:test";
 import timers from "node:timers/promises";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

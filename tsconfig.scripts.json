@@ -10,7 +10,6 @@
     "lib/ingestion/public-page-route.mjs",
     "lib/ingestion/registered-follow-route.mjs",
     "lib/ingestion/review-queue.mjs",
-    "lib/prisma-client.mjs",
     "lib/privacy-analytics.mjs",
     "scripts/add-artist-aliases.mjs",
     "scripts/admin-operator.mjs",

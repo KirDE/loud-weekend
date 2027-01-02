@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GET, POST } from "../app/api/analytics/page-view/route.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { ANALYTICS_CONSENT_HEADER } from "../lib/privacy-analytics.mjs";
 import { PRODUCT_EVENT_TYPE } from "../lib/product-events.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";

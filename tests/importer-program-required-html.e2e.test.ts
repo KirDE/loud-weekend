@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
@@ -43,7 +43,8 @@ import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-author
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf, type Database } from "../lib/database.ts";
+import type { Database } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

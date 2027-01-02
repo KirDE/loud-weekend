@@ -1,9 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
-import { clientPools } from "../../lib/prisma-client.mjs";
+import { clientPools } from "./prisma-client.mjs";
 
 /** Call `start` with the text of every statement and the function it returns when the statement has ended. */
 export function watchStatements(db: PrismaClient, start: (text: string) => () => void) {
-  const { pool } = clientPools.get(db)!;
+  const pool = clientPools.get(db)!;
   pool.on("connect", (client) => {
     const run = client.query.bind(client) as (...args: unknown[]) => unknown;
     Object.assign(client, {

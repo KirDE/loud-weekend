@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));

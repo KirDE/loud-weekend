@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import { databaseOf } from "../../lib/database.ts";
+import { databaseOf } from "./prisma-client.mjs";
 import type { PlaylistStage } from "../../lib/catalog/playlist-failure.ts";
 import { runPlaylistProvider } from "../../lib/catalog/playlist-provider-run.ts";
 import type { PlaylistProvider } from "../../lib/catalog/playlist-provider-worker.ts";

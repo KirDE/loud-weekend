@@ -22,7 +22,6 @@ const record = async (data) => {
   audit.push(data);
   return { id: "audit" };
 };
-globalThis.prisma = { adminAuditEntry: { create: ({ data }) => record(data) } };
 globalThis.prisma8 = storedRows({
   Session: {
     where: ({ tokenHash }) =>

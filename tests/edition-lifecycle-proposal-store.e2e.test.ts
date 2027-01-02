@@ -1,13 +1,12 @@
-import { within } from "../lib/transaction-bridge.ts";
-import { databaseOf } from "../lib/database.ts";
+import { within } from "./support/transaction-bridge.ts";
 import sitemap from "../app/sitemap.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
-import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
+import { isWriteConflict } from "../lib/database-errors.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { waitingLocks } from "./support/waiting-locks.ts";
 import {
@@ -740,7 +739,7 @@ test("an address approval cannot miss a proposal that is being stored", async (t
     },
     { isolationLevel: "Serializable" },
   );
-  assert.ok(isPrismaSerializationConflict(await approval));
+  assert.ok(isWriteConflict(await approval));
   await festival.assertPending();
   await festival.assertReadable(url);
   await assert.rejects(approve(), { code: "pause_proposal_conflict" });

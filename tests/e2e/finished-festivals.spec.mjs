@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "../support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

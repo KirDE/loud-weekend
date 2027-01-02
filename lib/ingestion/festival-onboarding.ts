@@ -2,9 +2,8 @@ import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseReader } from "../database.ts";
 import { z } from "zod";
-import { isDuplicate } from "../database-errors.ts";
+import { isDuplicate, isWriteConflict } from "../database-errors.ts";
 import { isOnOfficialSite } from "../official-site.ts";
-import { isPrismaSerializationConflict } from "../prisma-errors.ts";
 import { readSubmissionEditionLink } from "../submission-edition-link.ts";
 import { submissionDigest, submissionFingerprint } from "../submission-fingerprint.ts";
 import {
@@ -473,7 +472,7 @@ export async function onboardFestival(
         reason: error.reason,
         ...(error.message && { detail: error.message }),
       };
-    if (isPrismaSerializationConflict(error) || isDuplicate(error))
+    if (isWriteConflict(error) || isDuplicate(error))
       return { status: "refused" as const, reason: "concurrentChange" };
     throw error;
   }

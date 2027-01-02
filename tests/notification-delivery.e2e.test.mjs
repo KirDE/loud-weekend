@@ -7,7 +7,7 @@ import {
   NotificationFrequency,
   NotificationStatus,
 } from "@prisma/client";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";

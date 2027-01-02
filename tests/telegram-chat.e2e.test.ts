@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { dispatchDue } from "../lib/notifications.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { beginGoogleAttempt, consumeGoogleAttempt } from "../lib/google-attempt";
-import { databaseOf } from "../lib/database";
 import { requireLocalDisposableDatabase } from "./support/disposable-db";
 
 test("Google callback attempts are single-use, browser-bound, and tied to the original live link session", async () => {

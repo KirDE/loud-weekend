@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "../support/prisma-client.mjs";
 import { chooseLanguage } from "../support/browser-language.mjs";
 
 test("curated guides have one address in every language and display editions with published dates", async ({

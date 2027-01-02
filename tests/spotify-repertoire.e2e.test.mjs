@@ -19,8 +19,7 @@ import {
   TRACK_POLICY_MIGRATION_KEY,
   trackPolicyKey,
 } from "../lib/catalog/spotify-repertoire.ts";
-import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { withRefusedInserts } from "./support/refused-inserts.ts";
 

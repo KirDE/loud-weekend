@@ -1,11 +1,11 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { load } from "cheerio";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/runner.ts";

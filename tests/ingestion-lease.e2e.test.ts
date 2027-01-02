@@ -1,6 +1,6 @@
-import { databaseOf, type Database } from "../lib/database.ts";
+import type { Database } from "../lib/database.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";

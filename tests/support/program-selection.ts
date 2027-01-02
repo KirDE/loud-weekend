@@ -25,8 +25,8 @@ import {
   type RecipeBinding,
 } from "../../lib/ingestion/recipes/schema.ts";
 import { prepareProgramCaptureSet } from "../../lib/ingestion/recipes/sealed-replay.ts";
-import { within } from "../../lib/transaction-bridge.ts";
-import { databaseOf } from "../../lib/database.ts";
+import { within } from "./transaction-bridge.ts";
+import { databaseOf } from "./prisma-client.mjs";
 
 type RecipeProgram = ReturnType<typeof recipeProgram.parse>;
 type Scope = { sourceId: string; editionId: string; actorId: string };

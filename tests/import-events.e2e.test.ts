@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { GET, POST } from "../app/api/ingestion/agent/route.ts";
 import { GET as receiverHealth } from "../app/api/health/import-receiver/route.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { importReceiverVersion } from "../lib/ingestion/import-event-transport.mjs";
 import { drainImportEvents } from "../lib/ingestion/import-events.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const endpoint = "https://example.test/api/ingestion/agent/";

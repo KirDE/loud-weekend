@@ -12,8 +12,8 @@ import {
   prepareOfficialLogo,
   publishOfficialLogo,
 } from "../lib/catalog/official-logo.ts";
-import { databaseOf, type Row } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import type { Row } from "../lib/database.ts";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);

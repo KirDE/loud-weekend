@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "./prisma-client.mjs";
 
 import { requireLocalDisposableDatabase } from "./disposable-db.ts";
 

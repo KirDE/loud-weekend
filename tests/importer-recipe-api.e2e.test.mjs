@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
-import { databaseOf } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
+import { db } from "./support/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";

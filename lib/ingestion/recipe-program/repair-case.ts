@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseReader } from "../../database.ts";
 import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
-import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
+import { isWriteConflict } from "../../database-errors.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { hasStoredVerificationChild } from "./stored-verification.ts";
 import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
@@ -104,7 +104,7 @@ export async function repairTransaction<T>(
   try {
     return await database.transaction(read, options);
   } catch (error) {
-    if (!isPrismaSerializationConflict(error)) throw error;
+    if (!isWriteConflict(error)) throw error;
     return database.transaction(read, options);
   }
 }

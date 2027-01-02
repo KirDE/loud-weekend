@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { accountExportExclusions } from "./support/account-export-exclusions.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { signedInClient, SiteClient } from "./support/site-client.ts";

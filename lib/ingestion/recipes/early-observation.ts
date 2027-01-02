@@ -4,8 +4,7 @@ import { databaseTime, timestamp, type Database, type DatabaseReader } from "../
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { claimEarlyRecipeLease } from "../lease.ts";
-import { isDuplicate } from "../../database-errors.ts";
-import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
+import { isDuplicate, isWriteConflict } from "../../database-errors.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
 import { readActiveStoredRecipe } from "./active-recipe.ts";
 import { executeDueRecipe } from "./due-worker.ts";
@@ -87,7 +86,7 @@ function reconcileReservation<T>(reserve: () => Promise<T>) {
   return reserve().catch((error: unknown) => {
     // The competing claim or receipt may have committed after our snapshot.
     // Reconcile from a fresh snapshot once, before any network observation.
-    if (isPrismaSerializationConflict(error) || isDuplicate(error)) return reserve();
+    if (isWriteConflict(error) || isDuplicate(error)) return reserve();
     throw error;
   });
 }

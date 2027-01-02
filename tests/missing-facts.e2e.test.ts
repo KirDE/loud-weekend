@@ -8,9 +8,8 @@ import { AdminMissingFacts } from "../components/AdminMissingFacts.tsx";
 import { adminTranslations, LanguageProvider } from "../components/LanguageProvider.tsx";
 import { missingFactDiagnostics } from "../lib/ingestion/missing-facts.ts";
 import { recipeSelectionAction } from "../lib/ingestion/recipes/program-selection.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();

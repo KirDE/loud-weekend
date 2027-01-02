@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { databaseOf } from "../../lib/database.ts";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "../support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { campingDescriptionFields } from "../../lib/camping-fields.ts";
 import { publishCampingObservation } from "../../lib/catalog/camping-import.ts";

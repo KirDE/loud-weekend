@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { databaseOf } from "../../lib/database.ts";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "../support/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 

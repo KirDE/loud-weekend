@@ -14,7 +14,7 @@ import {
   operatorTokenHash,
 } from "../../lib/admin-operator-identity.ts";
 import type { UserRole } from "../../lib/admin-policy.ts";
-import { db } from "../../lib/db.ts";
+import { db } from "./db.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 
 export const origin = "https://app.example.test";

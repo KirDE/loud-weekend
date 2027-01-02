@@ -9,7 +9,6 @@ const languages = ["en", "de", "ru"];
 
 async function readMetadata(editions, params, language = "en") {
   const route = await loadRoute("festivals/[slug]/[year]/page.tsx", {
-    "@/lib/db": { db: {} },
     "@/lib/request-language": { requestLanguage: async () => language },
     "@/lib/catalog/repository": { getCatalog: async () => ({ editions }) },
     "@/lib/catalog/playlist-refresh-readback": {},

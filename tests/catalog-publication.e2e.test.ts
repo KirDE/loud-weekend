@@ -1,11 +1,10 @@
-import { databaseOf } from "../lib/database.ts";
 import {
   announcementFilters,
   readEditionHistory,
   readPublicAnnouncements,
 } from "../lib/catalog/public-history.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -20,7 +19,7 @@ import { catalogSeed } from "./support/catalog.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
-import { within } from "../lib/transaction-bridge.ts";
+import { within } from "./support/transaction-bridge.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !/(?:test|integration)/i.test(new URL(databaseUrl).pathname))
@@ -83,7 +82,7 @@ test.after(async () => {
   }
   await seedCatalog(db, catalogSeed);
   await db.$disconnect();
-  await (await import("../lib/db.ts")).db.$disconnect();
+  await (await import("./support/db.ts")).db.$disconnect();
 });
 
 test("publication requires the persisted festival, source and observed edition", async () => {

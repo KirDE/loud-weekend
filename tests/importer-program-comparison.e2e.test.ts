@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import test, { type TestContext } from "node:test";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
@@ -21,7 +21,7 @@ import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

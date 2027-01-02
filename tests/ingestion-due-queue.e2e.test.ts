@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { claimNextDueSource, claimRefreshRecipeLease } from "../lib/ingestion/lease.ts";
 import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { quietArchivePage, selectArchiveProgram } from "./support/archive-program.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());

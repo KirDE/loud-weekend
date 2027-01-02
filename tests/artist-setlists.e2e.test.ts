@@ -1,4 +1,3 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -9,7 +8,7 @@ import {
   readArtistSetlists,
 } from "../lib/catalog/artist-setlists.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { refreshArtistSetlists } from "../scripts/refresh-artist-setlists.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

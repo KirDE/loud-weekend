@@ -1,6 +1,5 @@
 import "dotenv/config";
-import { databaseOf } from "../../lib/database.ts";
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./disposable-db.ts";
 import { seedCatalog } from "./seed-catalog.ts";
 import { logoFixture } from "./logo-fixtures.ts";

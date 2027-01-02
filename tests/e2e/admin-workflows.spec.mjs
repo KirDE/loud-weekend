@@ -1,4 +1,4 @@
-import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { createPrismaClient } from "../support/prisma-client.mjs";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { expect, test } from "@playwright/test";

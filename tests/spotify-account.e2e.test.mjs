@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { TRACK_POLICY_MIGRATION_KEY } from "../lib/catalog/spotify-repertoire.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { decrypt, encrypt } from "../lib/secrets.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { signedInClient } from "./support/site-client.ts";

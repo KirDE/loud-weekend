@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import { runStoredProgram } from "../lib/ingestion/recipe-program/stored-verification.ts";
 import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
@@ -14,7 +14,7 @@ import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { recipeTemplates } from "./support/recipe-templates.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 

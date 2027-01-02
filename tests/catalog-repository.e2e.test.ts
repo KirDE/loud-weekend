@@ -1,6 +1,6 @@
-import { databaseOf, type Database } from "../lib/database.ts";
+import type { Database } from "../lib/database.ts";
 import { watchStatements } from "./support/shared-connection.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";

@@ -1,13 +1,12 @@
-import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { campingDescriptionFields } from "../lib/camping-fields.ts";
 import { campingObservation, publishCampingObservation } from "../lib/catalog/camping-import.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
-import { within } from "../lib/transaction-bridge.ts";
+import { within } from "./support/transaction-bridge.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 test(

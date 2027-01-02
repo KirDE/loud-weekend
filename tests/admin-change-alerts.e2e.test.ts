@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
-import { db } from "../lib/db.ts";
+import { db } from "./support/db.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 

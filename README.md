@@ -275,32 +275,23 @@ The rule is covered by `tests/language-preference.test.ts`, `tests/e2e/language-
 `tests/account-sign-in.e2e.test.mjs`. Run `npx playwright test --config playwright.preference.config.mjs`
 for the browser tests marked `[no-db]`, which need no catalogue or account database.
 
-### Prisma 7 release contract
+### Prisma
 
-CLI, client and PostgreSQL adapter move together (7.10.1). CLI commands read
-`prisma7.config.ts` (including `.env`); generation needs no database connection.
-All application, maintenance and test
-clients use `lib/prisma-client.mjs`; explicit `url` overrides are never replaced
-by the process environment. The URL's `schema` selects the Prisma namespace.
-The pg pool defaults to 10 connections and a 10-second acquisition/connect
-timeout; `connection_limit`, `pool_timeout` (or `connect_timeout` when no pool
-timeout is set) override these. pg has one shared acquisition/connect timeout,
-not Prisma 6's two independent settings. Each client owns its adapter pool and
-`$disconnect()` closes it; interactive transaction options remain unchanged.
+The application, its scripts and the release use Prisma 8 through `lib/database.ts`. `npm run prisma:generate` derives
+the contract from `prisma/schema.prisma` into the untracked `lib/contract`, and the release archive ships it with
+`lib`. Neither this nor a build needs a database. `@db.Date` columns are `YYYY-MM-DD` text.
 
-Queries move to Prisma 8 step by step ([#1524](https://github.com/KirDE/loud-weekend/issues/1524)).
-`prisma.config.ts` describes its contract, which `npm run prisma:generate` derives from
-`prisma/schema.prisma` into the untracked `lib/contract`; the release archive ships it with `lib`.
-`lib/database.ts` opens version 8 on the pool of a version 7 client, so both share its limits.
-It refuses a database URL with another `schema` than `public`.
-Version 8 returns `@db.Date` columns as `YYYY-MM-DD` text. A transaction belongs to one version: never use the
-other client inside it. Prisma 8 owns the [migrations](#database-migrations).
+`connection_limit` and `pool_timeout` in `DATABASE_URL` set the size of the pool (10) and how many seconds a query
+waits for a connection (10). `connect_timeout` applies when `pool_timeout` is missing, because pg has only one such
+limit. Another `schema` than `public` is refused. A script ends the connections with `closeDatabase()`.
+
+Prisma 7 is a development dependency. Only the fixtures of older tests use it, through
+`tests/support/prisma-client.mjs`; write new ones with `lib/database.ts`.
 
 Before deployment, Quality extracts the real archive, installs production-only
-dependencies, runs its bundled Prisma generation and the migrations, and executes
-`scripts/deploy/check-prisma-release.mjs` (query, timestamp and rollback checks).
-The installer runs the same commands from the extracted release root, where
-`prisma7.config.ts` is packaged. The existing
+dependencies, runs the migrations and executes
+`scripts/deploy/check-prisma-release.mjs`, which reads the whole catalogue.
+The installer runs the same commands from the extracted release root. The existing
 failed-health rollback test verifies release selection and environment restoration.
 
 ### Database migrations

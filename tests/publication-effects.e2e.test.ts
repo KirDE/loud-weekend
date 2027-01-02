@@ -9,10 +9,9 @@ import {
 } from "../lib/catalog/publication.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, databaseOf } from "./support/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
-import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();

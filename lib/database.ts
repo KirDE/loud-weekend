@@ -1,16 +1,13 @@
-import type { PrismaClient } from "@prisma/client";
 import postgres, { param, type PostgresClient } from "@prisma/orm-postgres/runtime";
 import type { Scalars } from "@prisma/orm-postgres/components/runtime";
 import type { ModelAccessor } from "@prisma/orm-postgres/orm-client";
 import { contractFromJson } from "@prisma/orm-postgres/static";
 import type { Contract, models } from "./contract/contract.d.ts";
 import contractJson from "./contract/contract.json" with { type: "json" };
-import { db } from "./db.ts";
-import { clientPools } from "./prisma-client.mjs";
+import { createPool } from "./database-pool.ts";
 
 export const contract = contractFromJson<Contract>(contractJson);
 
-/** The Prisma 8 client. Queries move to it step by step, while version 7 owns the migrations (#1524). */
 export type Database = PostgresClient<Contract>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 /** The client or one of its transactions. A transaction runs its queries one after the other. */
@@ -27,37 +24,25 @@ export type Fields<Model extends keyof Database["orm"]["public"] & string> = Mod
   "public"
 >;
 
-/** Exported for a test that replaces the whole database. */
-export const databases = new WeakMap<object, Database>();
-
-/** Prisma 8 on the connections of a version 7 client. Its $disconnect() ends both for good. */
-export function databaseOf(client: PrismaClient): Database {
-  const known = databases.get(client);
-  if (known) return known;
-  const connection = clientPools.get(client);
-  if (!connection) throw new Error("This client was not made by createPrismaClient");
-  // The contract names the schema of every table.
-  if (connection.schema !== "public") throw new Error("Prisma 8 reads only the schema public");
-  // The database gets its signature together with the move of the migrations.
-  const database = postgres({
+export const openDatabase = (pool: ReturnType<typeof createPool>): Database =>
+  postgres({
     contract,
-    pg: connection.pool,
+    pg: pool,
+    // The previous release still works while a deployment migrates, and can be restored afterwards.
     verifyContractSignature: false,
-    // As in version 7. Without a limit, a transaction that waits for its own code would never end.
+    // Without a limit, a transaction that waits for its own code would never end.
     transactionOptions: { timeout: 5000 },
   });
-  databases.set(client, database);
-  return database;
-}
 
-const globalForPrisma = globalThis as unknown as { prisma8?: Database };
+export const pool = createPool();
 
-/** Not in db.ts: loading Prisma 8 takes about half a second, and most scripts do not need it yet. */
-export const database = globalForPrisma.prisma8 ?? databaseOf(db);
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma8 = database;
+// The development server loads this module again after each change, and a test can replace the database.
+const kept = globalThis as unknown as { prisma8?: Database };
+export const database = kept.prisma8 ?? openDatabase(pool);
+if (process.env.NODE_ENV !== "production") kept.prisma8 = database;
 
 /** Ends the connections of `database` for good. A script that leaves them open does not exit. */
-export const closeDatabase = () => db.$disconnect();
+export const closeDatabase = () => pool.end();
 
 /** Other transactions with the same key wait until this one ends. */
 export async function lockInTransaction(transaction: DatabaseReader, key: string) {

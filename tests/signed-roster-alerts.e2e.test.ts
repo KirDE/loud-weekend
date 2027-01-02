@@ -6,13 +6,13 @@ import {
   publishReviewedLineupAdditions,
   publishReviewedRosterAdditions,
 } from "../lib/catalog/publication.ts";
-import { databaseOf } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { databaseOf } from "./support/prisma-client.mjs";
+import { db } from "./support/db.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { dispatchDue } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { within } from "../lib/transaction-bridge.ts";
+import { within } from "./support/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const prefix = `signed-roster-${randomUUID()}`;

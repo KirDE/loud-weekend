@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { db } from "../../lib/db.ts";
+import { db } from "./db.ts";
 import { RecipeSelectionConflictError } from "../../lib/ingestion/recipes/activation.ts";
 import { RecipeAdministratorRequiredError } from "../../lib/ingestion/recipes/drafts.ts";
 import { scheduleFirstCheck } from "../../lib/ingestion/recipes/early-observation.ts";
 import { earlyObservationPauseKey } from "../../lib/ingestion/recipes/early-observation-receipt.ts";
-import { databaseOf } from "../../lib/database.ts";
+import { databaseOf } from "./prisma-client.mjs";
 
 type Scope = { sourceId: string; editionId: string };
 export function firstCheckCommand({ sourceId, editionId }: Scope) {
