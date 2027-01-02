@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { seasonAttendanceKey } from "../planner-storage";
+import { seasonAttendanceKey } from "../planner-storage.ts";
 
 const payload = z
   .object({

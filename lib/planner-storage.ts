@@ -1,5 +1,5 @@
 import { readDiscoveryPreferences } from "./discovery-preferences.ts";
-import { maxTripBudgets, readTripBudgets, type TripBudgets } from "./trip-budget";
+import { maxTripBudgets, readTripBudgets, type TripBudgets } from "./trip-budget.ts";
 import { readPlaylistExclusions } from "./playlist-selection.ts";
 
 export const legacyPlannerYear = 2027;

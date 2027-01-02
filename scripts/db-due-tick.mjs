@@ -54,7 +54,7 @@ export async function runTick(run) {
     if (stage) counts.stage = stage;
   }
   try {
-    const { delivered, importEvents, festivalRequests } = await run("drain");
+    const { delivered, importEvents, festivalRequests, requestReplies } = await run("drain");
     // One drain handles at most ten import events. Relay only their counts and fixed reason codes.
     const settled = Object.entries(importEvents.settled ?? {}).map(([reason, count]) => {
       if (!IMPORT_EVENT_REASONS.includes(reason)) throw new Error("Invalid drain result");
@@ -66,6 +66,7 @@ export async function runTick(run) {
       ...(festivalRequests.failed && {
         request_failed: drainCount(festivalRequests.failed, 1),
       }),
+      ...(requestReplies.failed && { reply_failed: drainCount(requestReplies.failed, 10) }),
       ...(settled.length && { import_settled: settled.join(",") }),
       drain_ok: 1,
     });

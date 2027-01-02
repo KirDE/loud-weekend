@@ -630,6 +630,9 @@ const translations = {
     officialSource: "Official source URL",
     editionYear: "Edition year",
     notes: "Notes",
+    replyEmail: "Your email (optional)",
+    replyEmailUse:
+      "We send you the result once. Then we delete the address, at the latest after 90 days.",
     sendReview: "Send for editorial review",
     submitting: "Submitting…",
     received: "Received for review",
@@ -882,6 +885,9 @@ const translations = {
     officialSource: "Offizielle Quell-URL",
     editionYear: "Ausgabejahr",
     notes: "Anmerkungen",
+    replyEmail: "Deine E-Mail (optional)",
+    replyEmailUse:
+      "Wir schicken dir einmal das Ergebnis. Danach löschen wir die Adresse, spätestens nach 90 Tagen.",
     sendReview: "Zur redaktionellen Prüfung senden",
     submitting: "Wird gesendet…",
     received: "Zur Prüfung eingegangen",
@@ -1139,6 +1145,9 @@ const translations = {
     officialSource: "Официальный URL источника",
     editionYear: "Год проведения",
     notes: "Примечания",
+    replyEmail: "Ваша почта (необязательно)",
+    replyEmailUse:
+      "Мы один раз пришлём результат. Затем удалим адрес, самое позднее через 90 дней.",
     sendReview: "Отправить редакции",
     submitting: "Отправка…",
     received: "Получено на проверку",

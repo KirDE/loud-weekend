@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   notificationEventsForChanges,
@@ -256,4 +256,20 @@ test("publication and outbox load in native Node ingestion without a bundler", (
     },
   );
   assert.match(output, /native-publication-ready/);
+});
+
+test("the drain of the scheduler loads in native Node without a bundler", () => {
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    ["scripts/drain-ingestion-notifications.mjs"],
+    {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: { ...process.env, DATABASE_URL: "", NODE_OPTIONS: "" },
+      encoding: "utf8",
+      timeout: 10_000,
+    },
+  );
+  // All imports are resolved before the script asks for its configuration.
+  assert.equal(status, 1);
+  assert.match(stderr, /Requires DATABASE_URL and explicit --db-due/);
 });
