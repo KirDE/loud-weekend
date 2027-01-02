@@ -1,16 +1,35 @@
-import type { Festival, LineupBilling, Prisma } from "@prisma/client";
+import type { Festival, FestivalEdition, LineupBilling, Prisma } from "@prisma/client";
 import { catalogueConflict, invalidValues } from "../admin-request-error";
 import { countryList } from "../country-names";
 import { isFestivalLink, isRemovalNotice, parseCoordinates, removedActs } from "../festival-input";
-import { storedCoordinates, stringList } from "./publication";
+import {
+  festivalStatus,
+  newDatesProblem,
+  requiredText,
+  storedCoordinates,
+  stringList,
+  ticketStatus,
+} from "./publication";
 
 import { checkAddressChange } from "../ingestion/edition-lifecycle-proposal-store";
 
 const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 
-/** Check typed links, places and acts, and return the values in the form that the approval publishes. */
-function draftValues(values: Record<string, unknown>, festival: Festival) {
+/** Check the typed values and return them in the form that the approval publishes. */
+function draftValues(
+  values: Record<string, unknown>,
+  festival: Festival,
+  edition: FestivalEdition,
+) {
   const { coordinates, ...result } = values;
+  for (const field of ["name", "city"] as const)
+    if (Object.hasOwn(result, field)) result[field] = requiredText(result[field], field);
+  if (Object.hasOwn(result, "status")) festivalStatus(result.status);
+  if (Object.hasOwn(result, "ticketStatus")) ticketStatus(result.ticketStatus);
+  if (Object.hasOwn(result, "startDate") || Object.hasOwn(result, "endDate")) {
+    const problem = newDatesProblem(edition, result);
+    if (problem) throw invalidValues(problem);
+  }
   for (const field of ["officialUrl", "ticketsUrl", "setlistUrl"] as const)
     if (Object.hasOwn(result, field) && !isFestivalLink(field, result[field]))
       throw invalidValues(
@@ -89,7 +108,7 @@ export async function prepareFestivalDraft(
   return {
     editionId: edition.id,
     editionYear: edition.year,
-    changes: Object.entries(draftValues(values, festival)).map(([field, afterValue]) => {
+    changes: Object.entries(draftValues(values, festival, edition)).map(([field, afterValue]) => {
       if (!Object.hasOwn(current, field)) throw invalidValues("Unsupported festival field");
       return {
         field,

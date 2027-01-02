@@ -5,6 +5,7 @@ import test from "node:test";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
 import type { LinkAnswer } from "../lib/catalog/artist-link-check.ts";
 import { runArtistLinks } from "../lib/catalog/artist-link-job.ts";
+import { joinArtists } from "../lib/catalog/join-artists.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { writeCanonicalSpotifyIdentity } from "../lib/catalog/spotify-identity-publication.ts";
 import { db } from "../lib/db.ts";
@@ -130,6 +131,22 @@ async function readLinks(artistId: string) {
 }
 const auditCount = (resourceKey: string) =>
   db.adminAuditEntry.count({ where: { action: "ARTIST_LINK_PUBLICATION", resourceKey } });
+
+/** An editor proposes values for this artist, and the review decides about them. */
+const decisionsOn =
+  (resourceKey: string) => async (values: object, decision: "approve" | "reject") => {
+    const resource = { resourceKind: "ARTIST" as const, resourceKey };
+    const state = await db.adminResourceState.findUnique({
+      where: { resourceKind_resourceKey: resource },
+    });
+    const draft = await saveDraft(
+      { resourceKind: "artist", resourceKey, baseRevision: state?.revision ?? 0, values },
+      actor,
+    );
+    const change = await db.adminChange.findFirstOrThrow({ where: { draftId: draft.id } });
+    const outcome = await decideChange(change.id, decision, actor);
+    assert.ok(!("conflict" in outcome));
+  };
 
 test("agreed links are published, follow a changed profile and leave the page when lost", async () => {
   const { id, slug, musicBrainzId, item } = await createArtist("agreed");
@@ -302,23 +319,7 @@ test("an editorial decision stays, and only a lost address leaves the page", asy
   await checkOnDay(0);
   assert.deepEqual(Object.values(await readLinks(id)), ["review", "review", "review"]);
 
-  const decide = async (values: object, decision: "approve" | "reject") => {
-    const revision = await db.adminResourceState.findUnique({
-      where: { resourceKind_resourceKey: { resourceKind: "ARTIST", resourceKey: slug } },
-    });
-    const draft = await saveDraft(
-      {
-        resourceKind: "artist",
-        resourceKey: slug,
-        baseRevision: revision?.revision ?? 0,
-        values,
-      },
-      actor,
-    );
-    const change = await db.adminChange.findFirstOrThrow({ where: { draftId: draft.id } });
-    const outcome = await decideChange(change.id, decision, actor);
-    assert.ok(!("conflict" in outcome));
-  };
+  const decide = decisionsOn(slug);
   const proof = { sourceUrl: site, observedAt: "2026-01-01T00:00:00.000Z" };
   // The editor confirms the website that waits for the review.
   await decide({ officialUrl: site }, "approve");
@@ -349,6 +350,76 @@ test("an editorial decision stays, and only a lost address leaves the page", asy
   answers.clear();
   await checkOnDay(42);
   assert.deepEqual(await readLinks(id), decided);
+});
+
+const joinedSite = "https://joined.example.test/";
+const joinedProfile = "https://www.instagram.com/joined/";
+const agreedOnBoth: Sources["wikidata"] = [
+  ["P856", joinedSite],
+  ["P2003", "joined"],
+];
+/** An artist with two addresses of MusicBrainz. An editor has rejected one of them. */
+async function rejectedLink(name: string, rejected: "website" | "profile") {
+  const artist = await createArtist(name);
+  const source: Sources = {
+    item: artist.item,
+    musicBrainz: [
+      ["official homepage", joinedSite],
+      ["social network", joinedProfile],
+    ],
+    wikidata: [],
+  };
+  sources.set(artist.musicBrainzId, source);
+  await checkOnDay(0);
+  const decide = decisionsOn(artist.slug);
+  await decide({ officialUrl: joinedSite }, rejected === "website" ? "reject" : "approve");
+  if (rejected === "profile") {
+    const proof = { sourceUrl: joinedSite, observedAt: "2026-01-01T00:00:00.000Z" };
+    await decide({ socialProfile: { ...proof, url: joinedProfile } }, "reject");
+  }
+  return { ...artist, source };
+}
+const joinInto = (from: string, into: string) => {
+  const review = { actorLabel: actor.email, evidence: "https://proof.example.test/" };
+  return joinArtists(db, { from, into, ...review }, true);
+};
+const afterJoin = {
+  website: { [joinedSite]: "review", [joinedProfile]: "automatic" },
+  profile: { [joinedSite]: "editor", [joinedProfile]: "review" },
+};
+
+test("a decision about a record still counts after the record was joined into another", async () => {
+  for (const rejected of ["website", "profile"] as const) {
+    const old = await rejectedLink(`${rejected}-old`, rejected);
+    old.source.wikidata = agreedOnBoth;
+    let from = old.slug;
+    for (const step of ["middle", "new"]) {
+      const into = await createArtist(`${rejected}-${step}`, false);
+      await db.artistIdentity.deleteMany({ where: { artistId: into.id } });
+      await joinInto(from, into.slug);
+      await checkOnDay(1);
+      assert.deepEqual(await readLinks(into.id), afterJoin[rejected]);
+      from = into.slug;
+    }
+  }
+});
+
+test("an automatic link leaves the page if an editor rejected it on the joined record", async () => {
+  for (const rejected of ["website", "profile"] as const) {
+    const old = await rejectedLink(`${rejected}-old`, rejected);
+    const into = await createArtist(`${rejected}-new`);
+    sources.set(into.musicBrainzId, { ...old.source, item: into.item, wikidata: agreedOnBoth });
+    await checkOnDay(0);
+    const automatic = { [joinedSite]: "automatic", [joinedProfile]: "automatic" };
+    assert.deepEqual(await readLinks(into.id), automatic);
+
+    await db.artistIdentity.deleteMany({ where: { artistId: old.id } });
+    await joinInto(old.slug, into.slug);
+    for (const day of [1, 15]) {
+      await checkOnDay(day);
+      assert.deepEqual(await readLinks(into.id), afterJoin[rejected]);
+    }
+  }
 });
 
 test("a run is bounded, continues with the others and needs a linked artist", async () => {

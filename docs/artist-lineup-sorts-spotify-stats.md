@@ -39,6 +39,8 @@ Only existing SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET configuration is used.
 
 The hourly `artist-identities` job (`scripts/resolve-artist-identities.mjs`) looks up each
 catalogue artist in Spotify and MusicBrainz and stores the evidence in OperationalState.
+It keeps only MusicBrainz artists with the same name: letters of every script count, while
+case, accents, spaces and punctuation do not.
 It repeats a completed lookup without a single match after 30 days, because providers add
 links later. New artists come first; repeated lookups, oldest first, use only the rest of
 the batch. An artist that already has a Spotify identity in the catalogue is not looked up

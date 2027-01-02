@@ -356,7 +356,8 @@ npm run artists:join -- --from=ash-and-ember --into=ash-ember --actor=operator -
 This only shows what would change. Add `--apply` to do it. One transaction then
 
 - moves the line-ups, days, timetable rows, follows, identities and links. If both records
-  are on one bill, the act stays there once, with the better billing;
+  are on one bill, the act stays there once, with the better billing. Of two links to one website or network,
+  a working one stays before a withdrawn one, then a reviewed one before an automatic one;
 - adds the old names as aliases, so later imports find the artist;
 - keeps origin, genres and biography of the record that stays, and fills the empty ones. The artist job reads
   [pictures and Wikipedia texts](docs/db-artist-enrichment-publication.md#pictures-and-biographies) again;

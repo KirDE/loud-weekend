@@ -143,9 +143,22 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
       days.set(owners[0].slug, new Set([...(days.get(owners[0].slug) ?? []), ...dates]));
   }
   const slugs = new Set(announced.map(({ artist }) => artist.slug));
-  const earlier = edition.lineupDays.filter(
+  const dated = edition.lineupDays.filter(
     ({ artist, dates, status }) =>
       status === "ANNOUNCED" && dates.length > 0 && slugs.has(artist.slug),
+  );
+  // Only the page that named a day can withdraw it.
+  const earlier = dated.filter((row) => row.sourceUrl === page);
+  // The catalogue hides a day that was read for other edition dates.
+  const elsewhere = new Set(
+    dated
+      .filter(
+        (row) =>
+          row.sourceUrl !== page &&
+          dateOnly(row.startDate) === startDate &&
+          dateOnly(row.endDate) === endDate,
+      )
+      .map(({ artist }) => artist.slug),
   );
   // A redesigned page must not take the days away from the whole line-up.
   const kept = earlier.filter(({ artist }) => days.has(artist.slug)).length;
@@ -163,7 +176,7 @@ function planDays(edition: Edition, { acts, sourceUrl }: Reading, registeredUrl:
     })),
     unknown,
     withoutDay: announced
-      .filter(({ artist }) => !days.get(artist.slug)?.size)
+      .filter(({ artist: { slug } }) => !days.get(slug)?.size && !elsewhere.has(slug))
       .map(({ artist }) => artist.name),
   };
 }

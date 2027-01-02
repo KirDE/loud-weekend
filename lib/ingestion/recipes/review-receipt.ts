@@ -278,6 +278,14 @@ function approvedFields({ intent, changes }: z.infer<typeof approvalMetadata>) {
 
 export const recipeReviewPublicationKey = (candidateId: string) => `recipe-review:${candidateId}`;
 
+/** The first reviewed addition to a complete record also publishes its changed completeness. */
+export function matchesRosterFields(published: string[], roster: string[]) {
+  return (
+    isDeepStrictEqual(published, roster) ||
+    isDeepStrictEqual(published, [...roster, "completeness"])
+  );
+}
+
 export async function readRecipeApproval(tx: Prisma.TransactionClient, candidateId: string) {
   const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
     where: {
@@ -317,10 +325,11 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
     select: { id: true, source: true, fields: true },
   });
+  const matchesFields = action === lineupApprovalAction ? matchesRosterFields : isDeepStrictEqual;
   if (
     (publication?.id ?? null) !== publicationId ||
     (publication &&
-      (publication.source !== "INGESTION" || !isDeepStrictEqual(publication.fields, fields)))
+      (publication.source !== "INGESTION" || !matchesFields(publication.fields, fields)))
   ) {
     return { status: "invalid" as const };
   }

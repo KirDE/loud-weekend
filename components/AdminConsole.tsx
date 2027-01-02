@@ -216,6 +216,7 @@ export function AdminConsole({
           return setNotice({ key: "conflict" });
         }
         if (body?.code === "pause_proposal_conflict") return setNotice({ key: "addressOfPause" });
+        if (body?.code === "other_date_first") return setNotice({ key: "otherDateFirst" });
       }
       if (!response.ok) return setNotice({ key: failureKey(response.status, "decisionFailed") });
       moveFocus();
