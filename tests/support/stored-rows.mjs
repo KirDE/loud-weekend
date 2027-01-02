@@ -1,3 +1,10 @@
+import contract from "../../lib/contract/contract.json" with { type: "json" };
+
+const enums = contract.storage.namespaces.public.entries.native_enum;
+const nativeEnums = Object.fromEntries(
+  Object.entries(enums).map(([name, { members }]) => [name, { values: members }]),
+);
+
 /**
  * A Prisma 8 client without a database. Every query of a model finds the given rows, whatever its conditions:
  * the tests with a database check those. A model can also be a function that returns its rows at each read, or an
@@ -28,6 +35,7 @@ export function storedRows(models = {}, raw = () => []) {
   };
   const database = {
     orm: { public: new Proxy({}, { get: (_target, model) => query(model) }) },
+    nativeEnums: { public: nativeEnums },
     sql: { public: new Proxy({}, { get: () => ({ columns }) }) },
     raw: { sql },
     query: async ({ values }) => raw(values),
