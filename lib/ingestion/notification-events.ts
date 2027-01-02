@@ -1,7 +1,9 @@
-import type { NotificationEventType } from "@prisma/client";
 import { parseSeasonYear } from "../catalog/seasons.ts";
+import type { EnumValue } from "../database.ts";
 import type { Festival } from "../domain/festival.ts";
 import type { FestivalChange } from "./types.ts";
+
+type NotificationEventType = EnumValue<"NotificationEventType">;
 
 export type PublishedNotificationEvent = {
   dedupeKey: string;

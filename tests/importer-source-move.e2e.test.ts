@@ -388,7 +388,7 @@ test("an administrator retires a replaced source, but the last one only with a c
 
   const listed = async () => {
     const { checksByEdition } = await readFreshnessEvidence(databaseOf(db), new Date());
-    const { entries } = await readReviewQueue(db, { limit: 100 });
+    const { entries } = await readReviewQueue(databaseOf(db), { limit: 100 });
     const { sourceHealth } = await adminSnapshot();
     return {
       overdue: checksByEdition.get(editionId)?.some(({ stale }) => stale),
@@ -398,11 +398,11 @@ test("an administrator retires a replaced source, but the last one only with a c
       diagnostics: sourceHealth.some(({ id }) => id === sourceId),
     };
   };
-  const { unknownParserKeys } = await dueWorkerHealth(db);
+  const { unknownParserKeys } = await dueWorkerHealth(databaseOf(db));
   assert.deepEqual(await listed(), { overdue: true, awaitsRecipe: true, diagnostics: true });
   const receipt = await retire();
   assert.deepEqual(await listed(), { overdue: false, awaitsRecipe: false, diagnostics: false });
-  assert.equal((await dueWorkerHealth(db)).unknownParserKeys, unknownParserKeys - 1);
+  assert.equal((await dueWorkerHealth(databaseOf(db))).unknownParserKeys, unknownParserKeys - 1);
   assert.deepEqual(await history(), stored);
   const row = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
   assert.equal(row.enabled, false);

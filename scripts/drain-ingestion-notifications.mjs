@@ -16,7 +16,7 @@ try {
   const events = transportConfigured()
     ? await drainImportEvents(database, sendImportEvent)
     : { delivered: 0, failed: 0 };
-  const delivered = await drainIngestionNotificationOutbox(db, { limit: 100 });
+  const delivered = await drainIngestionNotificationOutbox(database, { limit: 100 });
   // The requests of the form come last and only in the time that is left, so they hold up nothing else.
   // The tick stops this process after 120 seconds, and two messages to the agent take up to 50.
   const festivalRequests =

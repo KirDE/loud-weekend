@@ -44,7 +44,6 @@ import { listSourceHealth } from "@/lib/ingestion/source-detail";
 import type { Festival } from "@/lib/domain/festival";
 import { database, type DatabaseReader, type EnumValue, type Row } from "@/lib/database";
 import { jsonNull } from "@/lib/database-values";
-import { db } from "@/lib/db";
 import { releaseWaitingAlert } from "@/lib/catalog/admin-change-alerts";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
 import { readCatalog } from "@/lib/catalog/repository";
@@ -183,7 +182,7 @@ export async function adminSnapshot(query?: AdminQueueQuery) {
       .limit(200)
       .all(),
     readSubmissions(query?.submissions ?? 0),
-    listSourceHealth(db),
+    listSourceHealth(database),
   ]);
   return {
     drafts,

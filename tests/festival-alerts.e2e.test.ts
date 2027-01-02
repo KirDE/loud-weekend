@@ -102,7 +102,7 @@ const onSaleAgain = () =>
     occurredAt: new Date(),
   });
 const ticketAlerts = async (name: string, channel: NotificationChannel = "EMAIL") => {
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   const deliveries = await db.notificationDelivery.findMany({
     where: { channel, event: { festivalId: edition }, user: { email: address(name) } },
     select: { event: { select: { type: true } } },
@@ -175,7 +175,7 @@ test("a published change reaches the followers of its festival once, by their cl
       evidence: {},
     }),
   );
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
 
   const deliveries = await db.notificationDelivery.findMany({
     where: { event: { festivalId: edition } },
@@ -251,7 +251,7 @@ test("a queued alert is sent only while a matching preference is still enabled",
 
 test("tickets that return alert again, the same state at most once in 24 hours", async () => {
   await publishTickets("unknown", "available");
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   await followTickets("returning", ["EMAIL", "IMMEDIATE"]);
   const alerts = () => ticketAlerts("returning");
   await publishTickets("available", "sold_out");
@@ -280,7 +280,7 @@ test("tickets that return alert again, the same state at most once in 24 hours",
 
 test("a digest ends with the current ticket state", async () => {
   await publishTickets("available", "sold_out");
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   await followTickets("weekly", ["EMAIL", "WEEKLY"]);
   await followTickets("daily", ["EMAIL", "DAILY"]);
   await publishTickets("sold_out", "available");
@@ -291,7 +291,7 @@ test("a digest ends with the current ticket state", async () => {
   });
   await publishTickets("available", "sold_out");
   await publishTickets("sold_out", "available");
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   const text = "The festival pass is sold out.\nTickets are on sale.";
   assert.deepEqual(await dispatchMessages(), {
     [address("weekly")]: text,
@@ -327,7 +327,7 @@ test("a waiting alert that was turned off does not end the 24 hours of another s
     data: { status: "SENT", sentAt: hours(12) },
   });
   await publishTickets("available", "sold_out");
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   const soldOutAlert = (name: string) => ({ eventType: soldOut, user: { email: address(name) } });
   await db.notificationPreference.deleteMany({ where: soldOutAlert("deleted") });
   await db.notificationPreference.updateMany({

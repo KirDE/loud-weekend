@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 
-import { db } from "@/lib/db";
+import { database, databaseTime } from "@/lib/database";
 import { readCatalog } from "@/lib/catalog/repository";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    await db.$queryRaw`SELECT 1`;
+    await databaseTime(database);
     const snapshot = await readCatalog();
     return NextResponse.json({
       status: "ok",

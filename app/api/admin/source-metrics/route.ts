@@ -1,6 +1,6 @@
 import { requireAdminActor } from "@/lib/admin-auth";
 import { error } from "@/lib/api";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import {
   metricsQuery,
   metricsWindow,
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const query = metricsQuery.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   const window = query.success && metricsWindow(query.data, now);
   if (!window) return error("Use from and to as days (YYYY-MM-DD) within the last 400 days.", 400);
-  return Response.json(await readSourceMetrics(db, window, now), {
+  return Response.json(await readSourceMetrics(database, window, now), {
     headers: { "Cache-Control": "no-store" },
   });
 }

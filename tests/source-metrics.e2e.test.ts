@@ -149,7 +149,7 @@ async function fixture({ selected = false } = {}) {
     return { status: result.status, cost };
   };
   const read = async () => {
-    const report = await readSourceMetrics(db, { from: ago(24 * 90), to: new Date() });
+    const report = await readSourceMetrics(databaseOf(db), { from: ago(24 * 90), to: new Date() });
     const own = <Row extends { sourceId: string }>(rows: Row[]) =>
       rows.filter((row) => row.sourceId === sourceId);
     return {

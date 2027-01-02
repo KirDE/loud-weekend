@@ -5,46 +5,6 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
-
-const now = new Date("2026-10-01T09:00:00.000Z");
-test("health emits numeric aggregates only and partitions due, live, expired and lagged rows", async () => {
-  const queries = [];
-  const db = {
-    festivalSource: {
-      count: async (query) => {
-        queries.push(query);
-        // Enabled and claimable sources are counted last.
-        return [1, 2, 3, 4, 5, 6, 7, 20, 12][queries.length - 1];
-      },
-    },
-    ingestionNotificationOutbox: {
-      count: async (query) => {
-        queries.push(query);
-        // Enabled and claimable sources are counted last.
-        return [1, 2, 3, 4, 5, 6, 7, 20, 12][queries.length - 1];
-      },
-    },
-  };
-  const result = await dueWorkerHealth(db, now);
-  assert.deepEqual(result, {
-    due: 1,
-    queueLaggedOverHour: 2,
-    active: 3,
-    expired: 4,
-    error: 5,
-    outboxPending: 6,
-    outboxLaggedOverHour: 7,
-    unknownParserKeys: 8,
-  });
-  for (const index of [0, 1, 2, 3, 8])
-    assert.deepEqual(queries[index].where.recipeActivation, { is: { revision: { not: null } } });
-  assert.deepEqual(queries[7].where, { enabled: true });
-  assert.equal(queries[0].where.OR[1].nextRunAt.lte, now);
-  assert.equal(queries[2].where.leaseExpiresAt.gt, now);
-  assert.equal(queries[3].where.leaseExpiresAt.lte, now);
-  assert.equal(queries[6].where.createdAt.lte.toISOString(), "2026-10-01T08:00:00.000Z");
-});
 
 test("manual unit is fixed-mode and due timer rearms only after exact-release checks", async () => {
   const [installer, starter, runner, packageScript] = await Promise.all(

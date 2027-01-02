@@ -1,6 +1,6 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { claimableSource } from "./due-health.ts";
+import { readSnapshot, timestamp, type Database, type DatabaseReader } from "../database.ts";
+import { isClaimable } from "./due-health.ts";
 import { caseAction } from "./recipe-program/repair-case.ts";
 import { archiveFailureAction } from "./recipes/archive-watch-attempts.ts";
 import { METRICS_RETENTION_MS } from "./recipes/attempt-cost.ts";
@@ -77,8 +77,14 @@ type AuditRow = {
   changed: string[];
 };
 
+const text = "pg/text@1";
+const int = "pg/int4@1";
+const time = "pg/timestamp-date@1";
+const orNull = <Codec extends string>(codecId: Codec) => ({ codecId, nullable: true }) as const;
+
 /** Live claims only: a capture that an administrator recorded for a replay does not join here. */
-const readRuns = (tx: Prisma.TransactionClient, since: Date) => tx.$queryRaw<RunRow[]>`
+async function readRuns(tx: DatabaseReader, since: Date) {
+  const runs = tx.raw.sql`
   SELECT pin.id AS "pinId", pin."sourceId", pin.revision, pin."claimedAt",
     draft."editionId" = source."editionId" AND attempt."requestedUrl" = source.url AS current,
     cost."finishedAt", cost.outcome, cost.reason, cost.requests, cost."responseBytes",
@@ -87,10 +93,10 @@ const readRuns = (tx: Prisma.TransactionClient, since: Date) => tx.$queryRaw<Run
     candidate.id AS "candidateId", candidate."reviewState"::text, candidate."reviewedAt",
     candidate."sourceYear" = edition.year AS "reviewedEdition",
     candidate.normalized->'observedEditionYears' = jsonb_build_array(edition.year) AS "provedEdition",
-    ARRAY(
+    to_jsonb(ARRAY(
       SELECT DISTINCT evidence.field FROM "IngestionEvidence" evidence
       WHERE evidence."candidateId" = candidate.id
-    ) AS evidence
+    )) AS evidence
   FROM "RecipeAttemptPin" pin
   JOIN "FestivalSource" source ON source.id = pin."sourceId"
   JOIN "ImporterRecipeDraft" draft
@@ -101,40 +107,84 @@ const readRuns = (tx: Prisma.TransactionClient, since: Date) => tx.$queryRaw<Run
     ON capture."attemptPinId" = pin.id AND capture."recordedBy" = ${RECIPE_WORKER_LABEL}
   LEFT JOIN "IngestionAttempt" attempt ON attempt."recipeCaptureId" = capture.id
   LEFT JOIN "IngestionCandidate" candidate ON candidate."attemptId" = attempt.id
-  WHERE pin."claimedAt" >= (${since.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+  WHERE pin."claimedAt" >= ${timestamp(tx, since)}
   ORDER BY pin."claimedAt" DESC, pin.id DESC
   LIMIT ${MAX_RUNS + 1}
-`;
+  `;
+  const plan = runs
+    .returnsRow({
+      pinId: text,
+      sourceId: text,
+      revision: int,
+      claimedAt: time,
+      current: orNull("pg/bool@1"),
+      finishedAt: orNull(time),
+      outcome: orNull(text),
+      reason: orNull(text),
+      requests: orNull(int),
+      responseBytes: orNull(int),
+      attemptId: orNull(text),
+      status: orNull(text),
+      partial: "pg/bool@1",
+      endedAt: orNull(time),
+      durationMs: orNull(int),
+      captureExpiresAt: orNull(time),
+      candidateId: orNull(text),
+      reviewState: orNull(text),
+      reviewedAt: orNull(time),
+      reviewedEdition: orNull("pg/bool@1"),
+      provedEdition: orNull("pg/bool@1"),
+      evidence: "pg/jsonb@1",
+    })
+    .build();
+  return (await tx.query(plan)) as RunRow[];
+}
 
+const reportedActions = [
+  sourceRegisterAction,
+  caseAction,
+  sourceMaintenanceAction,
+  recipeSelectionAction,
+  datesAcknowledged,
+  organizerApprovalAction,
+  lineupApprovalAction,
+  dateApprovalAction,
+  linkedAdmissionApprovalAction,
+  rejectionAction,
+  ...failureActions,
+];
 /** Selection reasons, actors and addresses stay in the audit. Only typed values leave this query. */
-const readAudits = (tx: Prisma.TransactionClient, since: Date) => tx.$queryRaw<AuditRow[]>`
+async function readAudits(tx: DatabaseReader, since: Date) {
+  const audits = tx.raw.sql`
   SELECT action, "resourceKey" AS "sourceId", target, "createdAt" AS at,
     metadata->>'attemptPinId' AS "pinId",
-    "afterValue"->'revision' AS revision, metadata->'maintenance' AS maintenance,
+    ("afterValue"->>'revision')::int AS revision, metadata->'maintenance' AS maintenance,
     metadata->'intent'->>'reason' AS rejection,
-    ARRAY(SELECT jsonb_path_query("metadata", '$.changes[*].field') #>> '{}') AS changed
+    to_jsonb(ARRAY(SELECT jsonb_path_query("metadata", '$.changes[*].field') #>> '{}')) AS changed
   FROM "AdminAuditEntry"
-  WHERE "createdAt" >= (${since.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-    AND action IN (${Prisma.join([
-      sourceRegisterAction,
-      caseAction,
-      sourceMaintenanceAction,
-      recipeSelectionAction,
-      datesAcknowledged,
-      organizerApprovalAction,
-      lineupApprovalAction,
-      dateApprovalAction,
-      linkedAdmissionApprovalAction,
-      rejectionAction,
-      ...failureActions,
-    ])})
+  WHERE "createdAt" >= ${timestamp(tx, since)}
+    AND action = ANY(string_to_array(${reportedActions.join(",")}, ','))
   ORDER BY "createdAt", id
-`;
+  `;
+  const plan = audits
+    .returnsRow({
+      action: text,
+      sourceId: orNull(text),
+      target: orNull(text),
+      at: time,
+      pinId: orNull(text),
+      revision: orNull(int),
+      maintenance: orNull("pg/jsonb@1"),
+      rejection: orNull(text),
+      changed: "pg/jsonb@1",
+    })
+    .build();
+  return (await tx.query(plan)) as AuditRow[];
+}
 
 /** The binding stays in the database. The report needs its kind and whether it changed. */
-const readRevisions = (tx: Prisma.TransactionClient) => tx.$queryRaw<
-  (MetricRevision & { bindingMd5: string })[]
->`
+async function readRevisions(tx: DatabaseReader) {
+  const revisions = tx.raw.sql`
   SELECT draft."sourceId", draft.revision, scope.fields,
     md5((draft.binding - 'bindingId' - 'revision')::text) AS "bindingMd5",
     CASE
@@ -153,7 +203,18 @@ const readRevisions = (tx: Prisma.TransactionClient) => tx.$queryRaw<
       AND audit.metadata->'revision' = to_jsonb(draft.revision)
     ORDER BY audit."createdAt" DESC LIMIT 1
   ) scope ON true
-`;
+  `;
+  const plan = revisions
+    .returnsRow({
+      sourceId: text,
+      revision: int,
+      fields: orNull("pg/jsonb@1"),
+      bindingMd5: text,
+      pattern: text,
+    })
+    .build();
+  return (await tx.query(plan)) as (MetricRevision & { bindingMd5: string })[];
+}
 
 const dates = ["startDate", "endDate"];
 /** Decisions without stored field evidence. Unchanged tickets of a linked page leave no proof. */
@@ -252,40 +313,37 @@ function toMaintenance(audits: AuditRow[], bindings: Map<string, string>) {
 
 /** Read one consistent snapshot. PostgreSQL rejects any write and stops a slow statement. */
 export async function readSourceMetrics(
-  db: PrismaClient,
+  database: Database,
   window: { from: Date; to: Date },
   now = new Date(),
 ) {
   const since = new Date(now.getTime() - METRICS_RETENTION_MS);
-  const { sources, claimable, runs, audits, revisions } = await db.$transaction(
+  const { sources, claimable, runs, audits, revisions } = await readSnapshot(
+    database,
     async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await tx.$executeRaw`SET LOCAL statement_timeout = '15s'`;
+      await tx.execute(tx.raw.sql`SET LOCAL statement_timeout = '15s'`.affectedCount().build());
+      const { FestivalSource } = tx.orm.public;
       return {
-        sources: await tx.festivalSource.findMany({
-          select: {
-            id: true,
-            festivalSlug: true,
-            editionId: true,
-            enabled: true,
-            refreshPolicy: true,
-            consecutiveFailures: true,
-            failureStartedAt: true,
-            deprecatedAt: true,
-            edition: { select: { recordState: true } },
-            recipeActivation: { select: { revision: true } },
-          },
-        }),
-        claimable: await tx.festivalSource.findMany({
-          where: claimableSource,
-          select: { id: true },
-        }),
+        sources: await FestivalSource.select(
+          "id",
+          "festivalSlug",
+          "editionId",
+          "enabled",
+          "refreshPolicy",
+          "consecutiveFailures",
+          "failureStartedAt",
+          "deprecatedAt",
+        )
+          .include("edition", (edition) => edition.select("recordState"))
+          .include("recipeActivation", (selection) => selection.select("revision"))
+          .all(),
+        claimable: await FestivalSource.where(isClaimable).select("id").all(),
         runs: await readRuns(tx, since),
         audits: await readAudits(tx, since),
         revisions: await readRevisions(tx),
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 },
+    60_000,
   );
   const automated = new Set(claimable.map(({ id }) => id));
   const index = indexAudits(audits);

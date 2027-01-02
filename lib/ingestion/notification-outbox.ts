@@ -1,10 +1,9 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import { eventTypes, recordChange, type DetectedChange } from "../notifications.ts";
-import { within } from "../transaction-bridge.ts";
 
 // Event, delivery fan-out and acknowledgement share one database commit.
 export async function drainIngestionNotificationOutbox(
-  client: PrismaClient,
+  database: Database,
   options: {
     limit?: number;
     afterRecord?: () => Promise<void>; // transaction-failure injection for E2E
@@ -14,15 +13,14 @@ export async function drainIngestionNotificationOutbox(
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("Invalid outbox limit");
   let delivered = 0;
   for (let index = 0; index < limit; index++) {
-    const processed = await client.$transaction(
+    const processed = await database.transaction(
       async (tx) => {
-        const [row] = await tx.$queryRaw<
-          Array<{ id: string; dedupeKey: string; event: unknown; createdAt: Date }>
-        >`
-        SELECT id, "dedupeKey", event, "createdAt" FROM "IngestionNotificationOutbox"
-        WHERE "deliveredAt" IS NULL
-        ORDER BY "createdAt", id FOR UPDATE SKIP LOCKED LIMIT 1
-      `;
+        const { IngestionNotificationOutbox } = tx.orm.public;
+        const row = await IngestionNotificationOutbox.where({ deliveredAt: null })
+          .orderBy([(event) => event.createdAt.asc(), (event) => event.id.asc()])
+          .select("id", "dedupeKey", "event")
+          .forUpdate({ skipLocked: true })
+          .first();
         if (!row) return false;
         const event = row.event as Partial<DetectedChange> & { occurredAt?: string };
         if (
@@ -39,17 +37,16 @@ export async function drainIngestionNotificationOutbox(
         }
         await recordChange(
           { ...event, occurredAt: new Date(event.occurredAt) } as DetectedChange,
-          await within(tx),
+          tx,
           { outboxId: row.id },
         );
         await options.afterRecord?.();
-        await tx.ingestionNotificationOutbox.update({
-          where: { id: row.id },
-          data: { deliveredAt: new Date() },
+        await IngestionNotificationOutbox.where({ id: row.id }).updateFirst({
+          deliveredAt: new Date(),
         });
         return true;
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 15_000 },
+      { isolationLevel: "ReadCommitted", timeout: 15_000 },
     );
     if (!processed) break;
     delivered++;

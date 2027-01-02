@@ -1,13 +1,21 @@
-import { FestivalStatus, TicketStatus } from "@prisma/client";
 import { or } from "@prisma/orm-postgres/orm-client";
+import { enumValues } from "../database-values.ts";
 import { z } from "zod";
 import type { Database } from "../database.ts";
 import { isCalendarDate } from "../domain/edition-dates.ts";
 
 const lowercase = <Value extends string>(value: Value) => value.toLowerCase() as Lowercase<Value>;
 const date = z.string().refine(isCalendarDate).nullable();
-const ticketStatus = z.string().toUpperCase().pipe(z.enum(TicketStatus)).transform(lowercase);
-const editionStatus = z.string().toUpperCase().pipe(z.enum(FestivalStatus)).transform(lowercase);
+const ticketStatus = z
+  .string()
+  .toUpperCase()
+  .pipe(z.enum(enumValues("TicketStatus")))
+  .transform(lowercase);
+const editionStatus = z
+  .string()
+  .toUpperCase()
+  .pipe(z.enum(enumValues("FestivalStatus")))
+  .transform(lowercase);
 const acts = z.array(z.string().trim().min(1));
 
 const valueChange = z

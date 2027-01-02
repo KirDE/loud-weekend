@@ -348,8 +348,8 @@ test("a native partial announcement appends new canonical names once and keeps o
     fixture.names.map((billingText, index) => ({ artistId: appended[index], billingText })),
   );
 
-  await drainIngestionNotificationOutbox(db);
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
+  await drainIngestionNotificationOutbox(databaseOf(db));
   const notifications = await db.notificationEvent.findMany({
     where: { festivalId: fixture.festivalKey },
     include: { deliveries: { where: { userId: fixture.actor.id } } },

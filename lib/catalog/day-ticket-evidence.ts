@@ -1,11 +1,11 @@
-import type { TicketStatus } from "@prisma/client";
 import { and, or } from "@prisma/orm-postgres/orm-client";
-import type { DatabaseReader } from "../database.ts";
+import type { EnumValue, DatabaseReader } from "../database.ts";
 import { editionKey } from "./freshness.ts";
 
 // A check at least every three days renews the evidence; the fourth day covers a late run.
 const maxEvidenceAgeMs = 4 * 86_400_000;
 
+type TicketStatus = EnumValue<"TicketStatus">;
 type StoredEdition = { year: number; ticketStatus: TicketStatus; festival: { slug: string } };
 
 /**

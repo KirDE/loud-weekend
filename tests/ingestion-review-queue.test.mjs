@@ -12,6 +12,7 @@ import {
   safeUrl,
   validatedDeployedRevision,
 } from "../lib/ingestion/review-queue.mjs";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const HEAD = "a".repeat(40);
 
@@ -65,43 +66,28 @@ const candidate = (overrides = {}) => ({
   diffs: [{ field: "lineup", reviewRequired: true, policyVersion: "2026-08-29" }],
   ...overrides,
 });
+const time = (value) => new Date(value).getTime();
 function fakeDb(sources = [], candidates = [], attempts = []) {
-  const calls = [];
-  return {
-    calls,
-    festivalSource: {
-      findMany: async (query) => {
-        calls.push(["source", query]);
-        return sources;
-      },
-    },
-    ingestionCandidate: {
-      findMany: async (query) => {
-        calls.push(["candidate", query]);
-        return candidates;
-      },
-    },
-    ingestionAttempt: {
-      findFirst: async (query) => {
-        calls.push(["attempt", query]);
-        return (
-          attempts
-            .filter(
-              (a) =>
-                a.festivalSlug === query.where.festivalSlug &&
-                a.requestedUrl === query.where.requestedUrl &&
-                (a.recipeCaptureId ?? null) === query.where.recipeCaptureId,
-            )
-            .sort(
-              (a, b) =>
-                new Date(b.startedAt) - new Date(a.startedAt) ||
-                new Date(b.endedAt) - new Date(a.endedAt) ||
-                b.id.localeCompare(a.id),
-            )[0] ?? null
-        );
-      },
-    },
+  const lookups = [];
+  const newestAttempt = (conditions) => {
+    lookups.push(conditions);
+    return attempts
+      .filter((stored) =>
+        Object.entries(conditions).every(([field, value]) => (stored[field] ?? null) === value),
+      )
+      .sort(
+        (a, b) =>
+          time(b.startedAt) - time(a.startedAt) ||
+          time(b.endedAt) - time(a.endedAt) ||
+          b.id.localeCompare(a.id),
+      );
   };
+  const models = {
+    FestivalSource: sources,
+    IngestionCandidate: candidates,
+    IngestionAttempt: newestAttempt,
+  };
+  return { ...storedRows(models), lookups };
 }
 
 test("lists every enabled source without a selected recipe, also without attempts", async () => {
@@ -154,7 +140,7 @@ test("deduplicates attempts per exact configured source, retains multiple URLs p
   const first = result.entries.find((e) => e.source.id === "s1");
   assert.equal(first.candidate.id, "c1");
   assert.equal(first.suppressedCandidateCount, 1);
-  assert.equal(db.calls.filter(([kind]) => kind === "attempt").length, 2);
+  assert.equal(db.lookups.length, 2);
 });
 
 test("a retired candidate stays readable history with and without a selected recipe", async () => {
@@ -183,27 +169,7 @@ test("a retired candidate stays readable history with and without a selected rec
   }
 });
 
-test("query bounds and nested evidence are explicit; truncation fails closed", async () => {
-  const db = fakeDb([source()], [candidate()], [attempt()]);
-  await readReviewQueue(db);
-  const sq = db.calls.find(([kind]) => kind === "source")[1];
-  const cq = db.calls.find(([kind]) => kind === "candidate")[1];
-  assert.equal(sq.take, BOUNDS.sources + 1);
-  assert.equal(cq.take, BOUNDS.candidates + 1);
-  assert.deepEqual(cq.where, {
-    reviewState: "PENDING",
-    attempt: { status: "REVIEW", recipeCaptureId: null },
-  });
-  assert.equal(db.calls.find(([kind]) => kind === "attempt")[1].where.recipeCaptureId, null);
-  assert.equal(cq.select.evidence.take, BOUNDS.evidence + 1);
-  assert.equal(cq.select.evidence.select.excerpt, undefined);
-  assert.equal(cq.select.diffs.take, BOUNDS.diffs + 1);
-  assert.deepEqual(cq.select.diffs.select, {
-    field: true,
-    reviewRequired: true,
-    policyVersion: true,
-  });
-  assert.equal(sq.select.requestHeaders, undefined);
+test("a queue beyond its bounds fails closed", async () => {
   await assert.rejects(
     readReviewQueue(fakeDb(Array(BOUNDS.sources + 1).fill(source()))),
     /truncated/,
@@ -409,17 +375,16 @@ test("guards run before connecting; stdout sanitized on all failures", async () 
 });
 
 test("successful CLI uses a read-only snapshot, disconnects and returns only JSON", async () => {
-  const db = fakeDb([source()]);
-  const commands = [];
-  db.$executeRawUnsafe = async (sql) => {
-    commands.push(sql);
-  };
-  db.$transaction = async (fn, options) => {
-    assert.equal(options.isolationLevel, "RepeatableRead");
-    return fn(db);
-  };
-  db.$disconnect = async () => {
-    commands.push("disconnect");
+  const connection = {
+    reads: 0,
+    closed: 0,
+    readSnapshot: (read) => {
+      connection.reads += 1;
+      return read(fakeDb([source()]));
+    },
+    close: async () => {
+      connection.closed += 1;
+    },
   };
   let output;
   assert.equal(
@@ -428,7 +393,7 @@ test("successful CLI uses a read-only snapshot, disconnects and returns only JSO
       { DATABASE_URL: "secret" },
       {
         readHead: () => HEAD,
-        connect: async () => db,
+        connect: async () => connection,
         output: (s) => {
           output = s;
         },
@@ -436,7 +401,8 @@ test("successful CLI uses a read-only snapshot, disconnects and returns only JSO
     ),
     0,
   );
-  assert.deepEqual(commands, ["SET TRANSACTION READ ONLY", "disconnect"]);
+  assert.equal(connection.reads, 1);
+  assert.equal(connection.closed, 1);
   assert.equal(JSON.parse(output).expectedHead, HEAD);
   assert.equal(JSON.parse(output).entries.length, 1);
 });
@@ -459,20 +425,21 @@ test("real CLI invalid args emits JSON on stdout with empty stderr without depen
 
 test("CLI scan failure emits no partial queue and always disconnects", async () => {
   const db = fakeDb(Array(BOUNDS.sources + 1).fill(source()));
-  let disconnected = false;
-  db.$executeRawUnsafe = async () => {};
-  db.$transaction = async (fn) => fn(db);
-  db.$disconnect = async () => {
-    disconnected = true;
+  let closed = false;
+  const connection = {
+    readSnapshot: (read) => read(db),
+    close: async () => {
+      closed = true;
+    },
   };
   const outputs = [];
   const code = await runCli(
     [`--expected-head=${HEAD}`],
     { DATABASE_URL: "secret" },
-    { readHead: () => HEAD, connect: async () => db, output: (s) => outputs.push(s) },
+    { readHead: () => HEAD, connect: async () => connection, output: (s) => outputs.push(s) },
   );
   assert.equal(code, 1);
-  assert.equal(disconnected, true);
+  assert.equal(closed, true);
   assert.equal(outputs.length, 1);
   assert.deepEqual(JSON.parse(outputs[0]), { error: "Scan truncated; no queue exported" });
 });

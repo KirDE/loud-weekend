@@ -90,7 +90,7 @@ const group = (acts: { id: string }[]) => ({
 /** Send what the decisions left in the outbox and return the texts. */
 async function deliver() {
   messages.length = 0;
-  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(databaseOf(db));
   await dispatchDue();
   return messages;
 }
