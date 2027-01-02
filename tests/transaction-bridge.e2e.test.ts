@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { databaseOf } from "../lib/database.ts";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { createPrismaClient, openConnections } from "../lib/prisma-client.mjs";
 import { within } from "../lib/transaction-bridge.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
@@ -59,4 +59,16 @@ test("nothing is stored after version 7 has ended the transaction", async () => 
   await assert.rejects(timedOut);
   await assert.rejects(write(), /already ended/);
   assert.equal(await stored(key), null);
+});
+
+test("a connection keeps no listeners of its finished transactions", async () => {
+  const listeners = () =>
+    db.$transaction(async (tx) => {
+      await (await within(tx)).orm.public.OperationalState.select("key").first();
+      const [{ pid }] = await tx.$queryRaw<[{ pid: number }]>`SELECT pg_backend_pid() AS pid`;
+      const { client } = openConnections.get(pid)!;
+      return [pid, client.listenerCount("error"), client.listenerCount("end")];
+    });
+  const first = await listeners();
+  for (let count = 0; count < 12; count++) assert.deepEqual(await listeners(), first);
 });
