@@ -1,9 +1,6 @@
-// Calls the real handlers of the importer API in the test process, signed in as the automation administrator.
-// Only Next itself is missing: tests/integration/ covers the same API and the operator script through HTTP.
+// Commands of the automation administrator to the importer API, answered by its real handlers in the test process.
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes, randomUUID } from "node:crypto";
-import { registerHooks } from "node:module";
+import { randomBytes } from "node:crypto";
 import {
   OPERATOR_COOKIE,
   OPERATOR_ID,
@@ -12,46 +9,18 @@ import {
 } from "../../lib/admin-operator-identity.ts";
 import { db } from "../../lib/db.ts";
 import { newSessionToken } from "../../lib/session-token.ts";
+import { callRoute, origin } from "./site-client.ts";
 
-const origin = "https://app.example.test";
 const secret = randomBytes(32).toString("hex");
-Object.assign(process.env, {
-  APP_URL: origin,
-  AUTH_SECRET: randomUUID(),
-  IMPORT_AGENT_SECRET: secret,
-});
-
-// Outside Next, `cookies()` has no request. The handlers only read them.
-const requests = new AsyncLocalStorage<Request>();
-Object.assign(globalThis, {
-  requestCookies: async () => ({
-    get(name: string) {
-      const pairs = requests.getStore()?.headers.get("cookie")?.split("; ") ?? [];
-      const pair = pairs.find((entry) => entry.startsWith(`${name}=`));
-      return pair && { name, value: pair.slice(name.length + 1) };
-    },
-  }),
-});
-const headersModule =
-  "data:text/javascript,export const cookies = () => globalThis.requestCookies()";
-registerHooks({
-  resolve: (specifier, context, next) =>
-    specifier === "next/headers"
-      ? { url: headersModule, format: "module", shortCircuit: true }
-      : next(specifier, context),
-});
-const recipes = await import("../../app/api/admin/importer-recipes/route.ts");
-const agent = await import("../../app/api/ingestion/agent/route.ts");
+process.env.IMPORT_AGENT_SECRET = secret;
 
 /** One request to the importer recipes, with the given headers only. */
-export function postRecipeCommand(command: object, headers: Record<string, string> = {}) {
-  const request = new Request(`${origin}/api/admin/importer-recipes/`, {
+export const postRecipeCommand = (command: object, headers: Record<string, string> = {}) =>
+  callRoute("/api/admin/importer-recipes/", {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(command),
   });
-  return requests.run(request, () => recipes.POST(request));
-}
 
 /** The answer to a command of the operator. `expectedExit` is the exit code of the operator script. */
 export async function operatorRequest(command: object, expectedExit = 0) {
@@ -73,12 +42,10 @@ export async function operatorRequest(command: object, expectedExit = 0) {
 
 /** Whether the import agent may start the work of an event. */
 export async function readiness(event: object) {
-  const url = new URL("/api/ingestion/agent/", origin);
-  url.searchParams.set("mode", "event");
-  url.searchParams.set("event", JSON.stringify(event));
-  const response = await agent.GET(
-    new Request(url, { headers: { authorization: `Bearer ${secret}` } }),
-  );
+  const query = new URLSearchParams({ mode: "event", event: JSON.stringify(event) });
+  const response = await callRoute(`/api/ingestion/agent/?${query}`, {
+    headers: { authorization: `Bearer ${secret}` },
+  });
   assert.equal(response.status, 200);
   return response.json();
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
-// Preloaded only by the disposable integration server. No provider endpoint is
+// Replaces the answers of Google in the process that imports this file. No provider endpoint is
 // configurable in the application, and the fixture never contacts Google.
 const keys = generateKeyPair("RS256");
 const actualFetch = globalThis.fetch;

@@ -270,7 +270,7 @@ the page without the language in one permanent step. The redirect keeps path and
 preview image, `/api/social/<language>/…`, has one, because services that show link previews send no language.
 
 The rule is covered by `tests/language-preference.test.ts`, `tests/e2e/language-preference.spec.mjs` and
-`tests/integration/account-routes.test.mjs`. Run `npx playwright test --config playwright.preference.config.mjs`
+`tests/account-sign-in.e2e.test.mjs`. Run `npx playwright test --config playwright.preference.config.mjs`
 for the browser tests marked `[no-db]`, which need no catalogue or account database.
 
 ### Prisma 7 release contract
