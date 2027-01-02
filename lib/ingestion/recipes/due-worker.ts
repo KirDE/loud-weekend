@@ -19,6 +19,7 @@ import { createNativeRecipeRequest } from "./native-transport.ts";
 import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
+import { databaseOf } from "../../database.ts";
 
 // Storage pressure can last until expiry. Avoid reacquiring large inputs on every scheduler tick.
 const CAPTURE_QUOTA_RETRY_MS = 60 * 60_000;
@@ -72,7 +73,7 @@ export async function executeDueRecipe(
       await refreshLineupDays(db, claim.pin).catch(() => console.error("lineup_days_not_recorded"));
     return result;
   } finally {
-    await recordAttemptCost(db, claim.pin.attemptId, meter);
+    await recordAttemptCost(databaseOf(db), claim.pin.attemptId, meter);
   }
 }
 

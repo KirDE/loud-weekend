@@ -1,15 +1,14 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { validateStoredRecipeDraft } from "./drafts.ts";
 import { programPairSha256, readProgramSelectionProof } from "./program-selection.ts";
 import type { readSealedRecipeManifest } from "./sealed-replay.ts";
-import { within } from "../../transaction-bridge.ts";
 
 type Manifest = NonNullable<ReturnType<typeof readSealedRecipeManifest>>;
 type Draft = { binding: unknown; recipe: unknown; editionId: string; revision: number };
 
 /** Rebuild the selected lineup authority from the immutable capture, draft and selection audit. */
 export async function readSealedLineupBinding(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   draft: Draft,
   generation: number,
@@ -29,7 +28,7 @@ export async function readSealedLineupBinding(
     programPairSha256(program) !== manifest.pairSha256
   )
     return null;
-  const approval = await readProgramSelectionProof(await within(tx), sourceId, program, generation);
+  const approval = await readProgramSelectionProof(tx, sourceId, program, generation);
   if (!approval) return null;
   if (outcome.status === "lineupCards" && "cardWitness" in approval.authority) {
     const dateSelector =

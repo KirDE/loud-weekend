@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build, transform } from "esbuild";
+import { storedRows } from "./support/stored-rows.mjs";
 import { parsePlace } from "./support/browser-parser.ts";
 import {
   MAX_RECIPE_PROGRAM_BYTES,
@@ -301,15 +302,13 @@ test("reviewed single-entry role proof reaches native selection without admissio
 
 test("the origin slot outlives program acquisition", async () => {
   const leases = [];
-  const db = {
-    $executeRaw: async (_query, _origin, owner, initial, updatedOwner, renewal) => {
-      assert.equal(owner, updatedOwner);
-      leases.push([initial, renewal]);
-      return 1;
-    },
-  };
+  const database = storedRows({}, ([_origin, owner, initial, updatedOwner, renewal]) => {
+    assert.equal(owner, updatedOwner);
+    leases.push([initial, renewal]);
+    return { affectedRows: 1 };
+  });
   const origin = new URL(document.url).origin;
-  await createPostgresRecipeOriginBudget(db)(origin);
+  await createPostgresRecipeOriginBudget(database)(origin);
   assert.deepEqual(leases, [[70_000, 70_000]]);
 });
 

@@ -92,7 +92,7 @@ export async function readProgramRevisionCase(
     scopeApproval: await readRecipeSourceAuthority(await within(tx), source.scopeKey),
     capture,
     baseline: await readRecipeCatalogueContext(
-      tx,
+      await within(tx),
       editionId,
       programCatalogueVersion(proof.authority),
     ),

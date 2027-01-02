@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
+import type { DatabaseReader } from "../../database.ts";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import {
   candidateResponseLimit,
@@ -39,7 +40,7 @@ const changed = refused("catalogueChanged");
 
 /** Derive ordered append-only groups from the entire approved roster and current canonical owners. */
 export async function planProgramRosterAdditions(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   baseline: Baseline,
   { result, artists, announcementDecision, creationEvidence, reviewedCredits }: Plan,
   pageSequence = false,
@@ -220,30 +221,28 @@ export async function planProgramRosterAdditions(
     Buffer.byteLength(JSON.stringify({ additions, pageEvidence })) > candidateResponseLimit - 4096
   )
     return unproven;
-  const finality = await tx.festivalEdition.findUnique({
-    where: { id: baseline.editionId, recordState: "CURRENT", year: baseline.year },
-    select: { finalLineupFingerprint: true },
-  });
+  const { EditionProvenance, FestivalEdition } = tx.orm.public;
+  const { editionId, year } = baseline;
+  const finality = await FestivalEdition.where({ id: editionId, recordState: "CURRENT", year })
+    .select("finalLineupFingerprint")
+    .first();
   if (!finality) return changed;
   if (finalLineupBlocksAdditions(finality)) return unsupported;
-  const fresher = await tx.editionProvenance.findFirst({
-    where: {
-      editionId: baseline.editionId,
-      ...(pageSequence
-        ? {
-            OR: additions.map(({ field, evidence }) => ({
-              field,
-              checkedAt: { gt: new Date(evidence.observedAt) },
-            })),
-          }
-        : {
-            field: { in: additions.map(({ field }) => field) },
-            checkedAt: {
-              gt: new Date(partial ? additions[0].evidence.observedAt : result.fetchedAt),
-            },
-          }),
-    },
-    select: { id: true },
-  });
+  // The acts of one page share one check. The acts of a page sequence have their own.
+  const checkedAt = partial ? additions[0].evidence.observedAt : result.fetchedAt;
+  const checks = additions.map(({ field, evidence }) => ({
+    field,
+    checkedAt: new Date(pageSequence ? evidence.observedAt : checkedAt),
+  }));
+  const fresher = await EditionProvenance.where({ editionId })
+    .where((note) =>
+      or(
+        ...checks.map((check) =>
+          and(note.field.eq(check.field), note.checkedAt.gt(check.checkedAt)),
+        ),
+      ),
+    )
+    .select("id")
+    .first();
   return fresher ? changed : { status: "planned" as const, additions };
 }

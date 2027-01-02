@@ -19,6 +19,7 @@ import {
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES } from "./schema.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
+import { within } from "../../transaction-bridge.ts";
 
 export const lineupEventProofSha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 
@@ -104,7 +105,7 @@ export async function readLineupEventBinding(
     return null;
   }
   const interval = await readSealedLineupBinding(
-    tx,
+    await within(tx),
     event.sourceId,
     draft,
     pin.generation,
@@ -326,7 +327,7 @@ export async function readLineupEventRejection(
   { captureId, manifestSha256 }: EventBinding,
 ) {
   const { candidateId, attemptId } = event;
-  const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+  const receipt = await readRecipeRejectionReceipt(await within(tx), candidateId);
   if (receipt.status === "missing") return null;
   if (
     receipt.status !== "recorded" ||
@@ -336,10 +337,10 @@ export async function readLineupEventRejection(
   ) {
     return "invalid";
   }
-  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+  const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
   const rejected = matchRecipeRejectionReceipt(candidate, receipt);
   return rejected &&
-    (await matchesRecipeStagingAudit(tx, candidateId, {
+    (await matchesRecipeStagingAudit(await within(tx), candidateId, {
       captureId,
       manifestSha256,
       attemptPinId: attemptId,

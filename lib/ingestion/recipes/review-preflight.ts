@@ -85,7 +85,7 @@ async function replayProgramReview(
   request: ReviewKey | WorkerReviewKey,
   now: string,
 ) {
-  const capture = await readProgramCaptureEvidence(tx, request, now);
+  const capture = await readProgramCaptureEvidence(await within(tx), request, now);
   if (capture.status !== "verified") return capture;
   const { attempt } = capture;
   const { binding, recipe, editionId } = capture.draft;
@@ -324,7 +324,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     source.reviewPinId === attempt.id &&
     source.leaseExpiresAt === null &&
     source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
-  const current = await readRecipeCatalogueContext(tx, attempt.editionId, baseline.version);
+  const current = await readRecipeCatalogueContext(
+    await within(tx),
+    attempt.editionId,
+    baseline.version,
+  );
   let scopedLineupMatch;
   if (scopedLineup) {
     const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
@@ -403,12 +407,12 @@ export async function inspectStagedRecipeReview(
 ) {
   return inReviewSnapshot(db, async (tx) => {
     await requireRecipeAdministrator(await within(tx), actorId);
-    const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+    const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
     const capture = candidate?.attempt.recipeCapture;
     if (!candidate || !capture) return { status: "notFound" as const };
     const { id: captureId, manifestSha256 } = capture;
     if (candidate.reviewState === "APPROVED" || candidate.reviewState === "PUBLISHED") {
-      const approval = await readRecipeApproval(tx, candidateId);
+      const approval = await readRecipeApproval(await within(tx), candidateId);
       if (approval.status === "missing") {
         const dates = await readDateReviewApproval(tx, candidateId);
         if (dates.status === "approved") {
@@ -456,13 +460,13 @@ export async function inspectStagedRecipeReview(
     }
     if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
     if (candidate.reviewState === "REJECTED") {
-      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+      const receipt = await readRecipeRejectionReceipt(await within(tx), candidateId);
       const rejection = matchRecipeRejectionReceipt(candidate, receipt);
       if (!rejection) return { status: "invalid" as const };
       return { status: "rejected" as const, captureId, manifestSha256, ...rejection };
     }
     if (candidate.reviewState === "SUPERSEDED") {
-      const supersession = await readRecipeSupersession(tx, candidateId, candidate);
+      const supersession = await readRecipeSupersession(await within(tx), candidateId, candidate);
       return supersession.status === "superseded"
         ? { status: "superseded" as const, captureId, manifestSha256, ...supersession.receipt }
         : { status: "invalid" as const };
@@ -481,7 +485,7 @@ export async function inspectStagedRecipeReview(
         select: { generation: true },
       });
       if (selection) {
-        const validStage = await matchesRecipeStagingAudit(tx, candidateId, lineage);
+        const validStage = await matchesRecipeStagingAudit(await within(tx), candidateId, lineage);
         return {
           status: "pendingBlocked" as const,
           captureId,
@@ -503,7 +507,7 @@ export async function inspectStagedRecipeReview(
       match.programCandidate &&
       (match.baseline.version === 4 || match.baseline.version === 5)
         ? await planProgramCandidate(
-            tx,
+            await within(tx),
             match.baseline,
             match.programCandidate,
             match.programCandidatePolicy ?? match.programReviewOnly,
@@ -612,7 +616,7 @@ export async function lockCompletedRecipeCandidate(
   `;
   if (!candidate) return blocked("candidateNotPending");
   if (
-    !(await matchesRecipeStagingAudit(tx, candidateId, {
+    !(await matchesRecipeStagingAudit(await within(tx), candidateId, {
       captureId,
       attemptPinId: match.attempt.id,
       manifestSha256,

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { publicPage } from "../../public-page.ts";
 
 const dateFields = ["startDate", "endDate"] as const;
@@ -11,11 +11,12 @@ type DateEvidence = { observedAt: string; urls: readonly string[] };
  * A later check of the same page moves the time of its note, so it adds no duplicate.
  */
 export async function recordConfirmedDates(
-  tx: Prisma.TransactionClient,
+  { orm }: DatabaseReader,
   published: { editionId: string } & Record<DateField, string | null>,
   observed: Partial<Record<DateField, string>>,
   evidenceOf: (field: DateField) => DateEvidence | undefined,
 ) {
+  const { EditionProvenance } = orm.public;
   for (const field of dateFields) {
     const evidence = evidenceOf(field);
     if (!evidence || !observed[field] || observed[field] !== published[field]) continue;
@@ -23,12 +24,9 @@ export async function recordConfirmedDates(
     if (!url) continue;
     const checkedAt = new Date(evidence.observedAt);
     const row = { editionId: published.editionId, field, url, note: "" };
-    const stored = await tx.editionProvenance.findFirst({
-      where: row,
-      select: { id: true, checkedAt: true },
-    });
-    if (!stored) await tx.editionProvenance.create({ data: { ...row, checkedAt } });
+    const stored = await EditionProvenance.where(row).select("id", "checkedAt").first();
+    if (!stored) await EditionProvenance.create({ ...row, checkedAt });
     else if (stored.checkedAt < checkedAt)
-      await tx.editionProvenance.update({ where: { id: stored.id }, data: { checkedAt } });
+      await EditionProvenance.where({ id: stored.id }).updateAll({ checkedAt });
   }
 }

@@ -290,11 +290,11 @@ test("a canonical addition accepts an unambiguous alias in both raw observations
 test("a confirmed separate act is published with the rest of the held bill", async () => {
   const name = "Sámple Artist";
   const bill = ["Unrelated New Act", name];
+  const { id } = await db.festivalEdition.findFirstOrThrow({
+    where: { recordState: "CURRENT", festival: { slug: "synthetic-fest" } },
+  });
   const check = () =>
-    db.$transaction(async (tx) => {
-      const { id } = await tx.festivalEdition.findFirstOrThrow({
-        where: { recordState: "CURRENT", festival: { slug: "synthetic-fest" } },
-      });
+    databaseOf(db).transaction(async (tx) => {
       const { candidate } = result(name);
       const { headliners: _headliners, startDate: _startDate, ...facts } = candidate;
       const { result: value } = await planProgramCandidate(

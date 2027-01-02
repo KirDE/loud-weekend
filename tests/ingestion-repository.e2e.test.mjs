@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   candidateEvidenceRows,
@@ -92,7 +93,7 @@ test("a finished run counts partial and failed attempts truthfully", async () =>
     ],
   ];
   for (const [statuses, expected] of cases) {
-    const run = await createIngestionRun(db, {
+    const run = await createIngestionRun(databaseOf(db), {
       trigger: "TEST",
       sourceCommit: "test",
       totalSources: statuses.length,
@@ -111,7 +112,10 @@ test("a finished run counts partial and failed attempts truthfully", async () =>
         ...(status === "partial" ? { status: "REVIEW", error: "Follow-up failed" } : { status }),
       })),
     });
-    const { status, successful, failed, reviewRequired } = await finishIngestionRun(db, run.id);
+    const { status, successful, failed, reviewRequired } = await finishIngestionRun(
+      databaseOf(db),
+      run.id,
+    );
     assert.deepEqual([status, successful, failed, reviewRequired], expected);
   }
 });

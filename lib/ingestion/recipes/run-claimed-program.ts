@@ -30,6 +30,7 @@ import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError } from "./replay.ts";
 import { selectedProgramLink, type RecipeBinding } from "./schema.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
+import { databaseOf } from "../../database.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
@@ -77,7 +78,7 @@ export async function runClaimedProgram(
 ) {
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
-  const draft = await readWorkerProgramDraft(db, scope, worker);
+  const draft = await readWorkerProgramDraft(databaseOf(db), scope, worker);
   if (pin.program.programSha256 !== draft.programSha256)
     throw new Error("Executable code differs from the native claim approval");
   const { authority } = pin.program;
@@ -95,7 +96,7 @@ export async function runClaimedProgram(
   if (!capture) {
     const acquire = programAcquirerFor(
       draft.binding,
-      createPostgresRecipeOriginBudget(db),
+      createPostgresRecipeOriginBudget(databaseOf(db)),
       requestForBinding,
     );
     const collected = await acquire(draft.binding);
@@ -149,7 +150,7 @@ export async function runClaimedProgram(
       execution.verification,
     );
     capture = await storeWorkerRecipeCaptures(
-      db,
+      databaseOf(db),
       scope,
       collected.captures,
       worker,
@@ -159,7 +160,7 @@ export async function runClaimedProgram(
     );
   }
 
-  const captured = await db.$transaction(
+  const captured = await databaseOf(db).transaction(
     (tx) => readWorkerProgramCaptures(tx, capture.id, worker, new Date().toISOString()),
     { timeout: PROGRAM_TRANSACTION_MS },
   );

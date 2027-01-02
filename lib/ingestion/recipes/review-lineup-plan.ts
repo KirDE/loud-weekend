@@ -1,7 +1,7 @@
-import type { ArtistIdentityState } from "@prisma/client";
 import { z } from "zod";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
 import { reviewedLineupNameConflicts } from "../../catalog/publication.ts";
+import type { EnumValue } from "../../database.ts";
 import {
   previewAnnouncementRoster,
   reconcileRecipeObservations,
@@ -18,7 +18,7 @@ type LineupPlanningBaseline = {
   finalLineupFingerprint: string | null;
 };
 type LineupPlanningIdentity = AliasArtist & { identitySha256: string };
-export type RosterProofArtist = AliasArtist & { identityState?: ArtistIdentityState };
+export type RosterProofArtist = AliasArtist & { identityState?: EnumValue<"ArtistIdentityState"> };
 type LineupFinality = Pick<LineupPlanningBaseline, "finalLineupFingerprint">;
 type ScopedLineupReviewPolicy = {
   globalArtists: RosterProofArtist[];

@@ -12,6 +12,7 @@ import {
   rejectionAction,
   supersessionAction,
 } from "./review-receipt.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 
@@ -26,8 +27,8 @@ export async function supersedeRecipeReview(
   return db.$transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
-      const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
-      const previous = await readRecipeSupersession(tx, candidateId, candidate);
+      const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
+      const previous = await readRecipeSupersession(await within(tx), candidateId, candidate);
       if (previous.status !== "missing") {
         return previous.status === "superseded" &&
           previous.actorId === actorId &&
@@ -77,7 +78,7 @@ export async function supersedeRecipeReview(
         source.leaseExpiresAt > clock.now
       )
         return blocked("attemptLeaseLive");
-      if (!(await matchesRecipeStagingAudit(tx, candidateId, lineage)))
+      if (!(await matchesRecipeStagingAudit(await within(tx), candidateId, lineage)))
         return blocked("stagingMismatch");
       const priorDecision = await tx.adminAuditEntry.findFirst({
         where: {

@@ -22,6 +22,7 @@ import {
   proveProgramHtmlChainCaptures,
 } from "../lib/ingestion/recipes/program-captures.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { storedRows } from "../tests/support/stored-rows.mjs";
 import { relayLineupRequest } from "./lineup-review-relay.mjs";
 import { executeProgramRepair } from "./program-repair-command.mjs";
 
@@ -65,14 +66,20 @@ const recipe = {
 const draft = { binding, recipe, revision: 1, programSha256: sha256Text(recipe.source) };
 const scope = { actorId: "fixture", sourceId: "fixture", draft };
 let stored;
-const db = {
-  $queryRaw: async () => [{ charged: 0n, sourceCharged: 0n }],
-  importerRecipeCaptureRun: {
-    create: async ({ data }) => (stored = { ...data, id: "fixture", draft, pin: null }),
-    findUnique: async () => stored,
+let bodies;
+const database = storedRows(
+  {
+    ImporterRecipeCaptureRun: {
+      rows: () => [stored],
+      create: async (run) => (stored = { ...run, id: "fixture", draft, pin: null }),
+    },
+    ImporterRecipeCaptureBody: {
+      rows: () => bodies.toReversed(),
+      createAll: async (rows) => (bodies = rows),
+    },
   },
-  importerRecipeCaptureBody: { findMany: async () => stored.bodies.create.toReversed() },
-};
+  () => [{ charged: 0, sourceCharged: 0 }],
+);
 
 function page(url) {
   const marker = url === origin + "/" ? "/0" : "/" + url.at(-1);
@@ -162,11 +169,11 @@ try {
   assert.deepEqual(failures, []);
   assert.equal(captures.length, 5);
   const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const run = await storeApprovedProgramControl(db, scope, captures, acquisition, now, proof);
-  const slots = stored.bodies.create.map((row) => row.body.length);
+  const run = await storeApprovedProgramControl(database, scope, captures, acquisition, now, proof);
+  const slots = bodies.map((row) => row.body.length);
   assert.deepEqual(slots, mode === "--full" ? [17_476_267, 17_476_267, 17_476_266] : [20_480]);
   const control = await readApprovedProgramControl(
-    db,
+    database,
     {
       ...scope,
       id: run.id,

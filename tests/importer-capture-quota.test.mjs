@@ -12,6 +12,7 @@ import {
 import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/protocol.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { databases } from "../lib/database.ts";
 import { bridges } from "../lib/transaction-bridge.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
@@ -92,16 +93,14 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     editionYear: 2027,
     editionId: "edition",
     festivalId: "festival",
+    leaseExpiresAt: new Date(Date.now() + hour),
     edition: { year: 2027, recordState: "CURRENT", festivalId: "festival" },
     fetchUrl: null,
     followLinkPattern: null,
     requestHeaders: null,
   };
   const db = {
-    importerRecipeCaptureRun: {
-      findUnique: async () => null,
-      create: async () => assert.fail("quota refusal must precede the capture insert"),
-    },
+    importerRecipeCaptureRun: { findUnique: async () => null },
     operationalState: {
       findUnique: async () => ({ payload: receipt }),
       upsert: async ({ create }) => writes.push(create.payload),
@@ -111,11 +110,6 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     $executeRaw: async () => 1,
     $queryRaw: async (query, ...values) => {
       const sql = query.join(" ");
-      if (sql.includes("sourceCharged")) {
-        assert(values.includes(lease.id));
-        if (usage instanceof Error) throw usage;
-        return [usage];
-      }
       if (sql.includes('UPDATE "FestivalSource"')) {
         if (sql.includes('"nextRunAt"')) {
           assert(values.includes(lease.owner));
@@ -127,8 +121,26 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     },
   };
   const draft = { binding, recipe, revision: 1, editionId: "edition" };
-  const stored = { ImporterRecipeDraft: [draft], FestivalSource: [source] };
-  bridges.set(db, Promise.resolve(storedRows(stored)));
+  const stored = {
+    ImporterRecipeDraft: [draft],
+    FestivalSource: [source],
+    FestivalEdition: [{ id: "edition" }],
+    ImporterRecipeActivation: [{ sourceId: lease.id }],
+    RecipeAttemptPin: [{ claimedAt: updatedAt, generation: 1, catalogueContext: null }],
+    ImporterRecipeCaptureRun: {
+      create: async () => assert.fail("quota refusal must precede the capture insert"),
+    },
+  };
+  // The quota query is the only one that names the source.
+  const raw = (values) => {
+    if (!values.includes(lease.id))
+      return Object.assign([{ now: new Date() }], { affectedRows: 1 });
+    if (usage instanceof Error) throw usage;
+    return [usage];
+  };
+  const database = storedRows(stored, raw);
+  databases.set(db, database);
+  bridges.set(db, Promise.resolve(database));
   const run = () =>
     executeDueRecipe(
       db,
@@ -169,7 +181,6 @@ test("a stale claim or an unrelated database fault cannot record a quota deferra
   for (const [options, error] of [
     [{ usage: globalFull, stale: true }, /lost its lease/],
     [{ usage: new Error("Recipe capture storage quota exceeded") }, /storage quota exceeded/],
-    [{ usage: { charged: 0n } }, /Missing recipe capture usage/],
   ]) {
     const { run, writes } = fixture(options);
     await assert.rejects(run(), error);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const sourceUrl = "https://festival.example.test/edition/";
 const fetchedAt = "2026-12-10T01:00:00.000Z";
@@ -40,20 +41,16 @@ const baseline = {
   lineup: [entry(billed, "ANNOUNCED", 0), entry(withdrawn, "CANCELLED", 1)],
   tickets: { ticketStatus: "UNKNOWN", ticketsUrl: null },
 };
-const tx = {
-  festival: {
-    findUnique: async () => ({
-      slug: "example-festival",
-      name: "Example Festival",
-      country: "France",
-      countryCode: "FR",
-      officialUrl: sourceUrl,
-      updatedAt: new Date(fetchedAt),
-      genres: [],
-    }),
-  },
-  artist: { findMany: async () => artists },
+const festival = {
+  slug: "example-festival",
+  name: "Example Festival",
+  country: "France",
+  countryCode: "FR",
+  officialUrl: sourceUrl,
+  updatedAt: new Date(fetchedAt),
+  genres: [],
 };
+const tx = storedRows({ Festival: [festival], Artist: artists });
 
 async function plan(...additions) {
   return observe({ lineup: [billed.name, ...additions] });

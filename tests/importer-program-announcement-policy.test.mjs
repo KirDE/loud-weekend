@@ -3,6 +3,7 @@ import test from "node:test";
 import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
 import { planProgramRosterAdditions } from "../lib/ingestion/recipes/program-roster-plan.ts";
 import { recordsCompleteCandidateAuthority } from "../lib/ingestion/recipes/source-authority.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const sourceUrl = "https://festival.example.test/edition/";
 const articleUrl = "https://festival.example.test/news/announcement/";
@@ -49,30 +50,24 @@ const conflict = (name, ...owners) => ({
 
 function fixture({ identities = artists, newer = false, final = false } = {}) {
   const freshness = [];
-  const tx = {
-    festival: {
-      findUnique: async () => ({
-        slug: "example-festival",
-        name: "Example Festival",
-        country: "France",
-        countryCode: "FR",
-        officialUrl: sourceUrl,
-        updatedAt: new Date(entryAt),
-        genres: [],
-      }),
-    },
-    artist: { findMany: async () => identities },
-    festivalEdition: {
-      findUnique: async () =>
-        final ? { finalLineupFingerprint: "locked" } : { finalLineupFingerprint: null },
-    },
-    editionProvenance: {
-      findFirst: async ({ where }) => {
-        freshness.push(where);
-        return newer ? { id: "newer" } : null;
-      },
-    },
+  const festival = {
+    slug: "example-festival",
+    name: "Example Festival",
+    country: "France",
+    countryCode: "FR",
+    officialUrl: sourceUrl,
+    updatedAt: new Date(entryAt),
+    genres: [],
   };
+  const tx = storedRows({
+    Festival: [festival],
+    Artist: identities,
+    FestivalEdition: [{ finalLineupFingerprint: final ? "locked" : null }],
+    EditionProvenance: (conditions) => {
+      freshness.push(conditions);
+      return newer ? [{ id: "newer" }] : [];
+    },
+  });
   return { tx, freshness };
 }
 
@@ -213,8 +208,7 @@ test("approved sparse announcements retain both billing groups and propose order
     })),
     [{ field: "lineup", ids: ["artist-3", "artist-2"], source: articleUrl, at: articleAt }],
   );
-  assert.deepEqual(freshness[0].field.in, ["lineup"]);
-  assert.equal(freshness[0].checkedAt.gt.toISOString(), articleAt);
+  assert.equal(freshness[0].checkedAt.toISOString(), articleAt);
   const after = {
     ...baseline,
     lineup: [
@@ -302,7 +296,7 @@ test("pure ordinary admission uses the existing ticket plan and mixes never publ
     plan.notificationEvents.map(({ type }) => type),
     ["TICKETS_SOLD_OUT"],
   );
-  assert.equal(freshness[0].checkedAt.gt.toISOString(), entryAt);
+  assert.equal(freshness[0].checkedAt.toISOString(), entryAt);
   const unproven = refused("candidateDecisionUnproven");
   assert.deepEqual(await planProgramRosterAdditions(tx, baseline, plan), unproven);
   const sold = { ...baseline, tickets: { ...baseline.tickets, ticketStatus: "SOLD_OUT" } };

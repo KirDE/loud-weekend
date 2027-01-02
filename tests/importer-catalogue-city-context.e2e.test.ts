@@ -11,6 +11,7 @@ import {
 import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
 import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -72,9 +73,9 @@ async function fixture(t: TestContext, city: string | null) {
 
 test("V5 pins the exact series city for a current edition without altering historical contexts", async (t) => {
   const f = await fixture(t, "Old Town");
-  const v3 = await readRecipeCatalogueContext(db, f.edition.id);
-  const v4 = await readRecipeCatalogueContext(db, f.edition.id, 4);
-  const v5 = await readRecipeCatalogueContext(db, f.edition.id, 5);
+  const v3 = await readRecipeCatalogueContext(databaseOf(db), f.edition.id);
+  const v4 = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 4);
+  const v5 = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5);
   const { organizerPublicationId: _publication, ...v2Fields } = v3;
   const v2 = { ...v2Fields, version: 2 as const };
   const v1 = { ...v2, version: 1 as const };
@@ -89,23 +90,29 @@ test("V5 pins the exact series city for a current edition without altering histo
   assert.equal(decodeRecipeCatalogueContext({ ...v4, version: 5 }, f.edition.id), null);
   assert.equal(catalogueContextMatches(v3, v2), true);
   assert.equal(catalogueContextMatches(v5, v4), false);
-  await assert.rejects(readRecipeCatalogueContext(db, f.archived.id, 5), /edition is not current/);
+  await assert.rejects(
+    readRecipeCatalogueContext(databaseOf(db), f.archived.id, 5),
+    /edition is not current/,
+  );
 
   const digest = jsonDigest(v4);
   await db.festival.update({ where: { id: f.festival.id }, data: { city: "Edited Town" } });
-  const reread = (version: 3 | 4 | 5) => readRecipeCatalogueContext(db, f.edition.id, version);
+  const reread = (version: 3 | 4 | 5) =>
+    readRecipeCatalogueContext(databaseOf(db), f.edition.id, version);
   const currentV4 = await reread(4);
-  const currentV5 = await readRecipeCatalogueContext(db, f.edition.id, 5);
+  const currentV5 = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5);
   assert.equal(jsonDigest(currentV4), digest);
   assert.equal(catalogueContextMatches(currentV4, v4), true);
   assert.equal(currentV5.city, "Edited Town");
   assert.equal(catalogueContextMatches(currentV5, v5), false);
   assert.deepEqual(
-    await db.$transaction((tx) => planProgramCandidate(tx, v5, f.candidate("Proposed Town"))),
+    await databaseOf(db).transaction((tx) =>
+      planProgramCandidate(tx, v5, f.candidate("Proposed Town")),
+    ),
     { status: "blocked", reason: "catalogueChanged" },
   );
   assert.equal(
-    (await db.$transaction((tx) => planProgramCandidate(tx, v4, f.candidate()))).status,
+    (await databaseOf(db).transaction((tx) => planProgramCandidate(tx, v4, f.candidate()))).status,
     "planned",
   );
 });
@@ -115,20 +122,22 @@ for (const city of ["Old Town", null]) {
     "whole-candidate city planning uses the pinned " + (city ?? "null") + " baseline",
     async (t) => {
       const f = await fixture(t, city);
-      const v4 = await readRecipeCatalogueContext(db, f.edition.id, 4);
-      const v5 = await readRecipeCatalogueContext(db, f.edition.id, 5);
+      const v4 = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 4);
+      const v5 = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5);
       assert.equal(v5.city, city);
-      const unchanged = await db.$transaction((tx) =>
+      const unchanged = await databaseOf(db).transaction((tx) =>
         planProgramCandidate(tx, v5, f.candidate(city ?? undefined)),
       );
       assert(unchanged.status === "planned");
       assert.deepEqual(unchanged.result.changes, []);
       assert.deepEqual(unchanged.result.reviewReasons, []);
       assert.deepEqual(
-        await db.$transaction((tx) => planProgramCandidate(tx, v4, f.candidate("Proposed Town"))),
+        await databaseOf(db).transaction((tx) =>
+          planProgramCandidate(tx, v4, f.candidate("Proposed Town")),
+        ),
         { status: "blocked", reason: "missingBaseline" },
       );
-      const result = await db.$transaction((tx) =>
+      const result = await databaseOf(db).transaction((tx) =>
         planProgramCandidate(tx, v5, f.candidate("Proposed Town")),
       );
       assert(result.status === "planned");
@@ -152,7 +161,7 @@ for (const city of ["Old Town", null]) {
       assert.deepEqual(result.result.reviewReasons, [
         "The festival city is shared across editions and requires protected review",
       ]);
-      assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 5), v5);
+      assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5), v5);
     },
   );
 }

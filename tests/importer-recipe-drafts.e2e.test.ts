@@ -67,7 +67,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { programTarget, selectProgram } from "./support/program-selection.ts";
 import { datedLineupFixtureRecipe } from "./support/recipe-lineup-cards.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf, type Database } from "../lib/database.ts";
 import { within } from "../lib/transaction-bridge.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -641,7 +641,7 @@ test("registered program shadow replays an exact direct entry without selecting 
     }),
     /changed during shadow/,
   );
-  const taken = await createPostgresRecipeOriginBudget(db)(origin);
+  const taken = await createPostgresRecipeOriginBudget(databaseOf(db))(origin);
   assert("finish" in taken);
   try {
     assert.deepEqual(await inspect(), {
@@ -1363,7 +1363,7 @@ test("isolated headliner publication appends without rebilling or queueing provi
   const { edition, source } = await createFixture("headliner-publication");
   await db.lineupEntry.deleteMany({ where: { editionId: edition.id } });
   const rolledBack = new Error("Discard fixture publication");
-  const context = await readRecipeCatalogueContext(db, edition.id);
+  const context = await readRecipeCatalogueContext(databaseOf(db), edition.id);
   const provenanceWhere = { editionId: edition.id };
   const publicationKey = "fixture-reviewed-headliner-publication";
   const queueSizes = (
@@ -1401,7 +1401,7 @@ test("isolated headliner publication appends without rebilling or queueing provi
             { editionId: edition.id, artistId: regular.id, billing: "LINEUP", position: 10 },
           ],
         });
-        const before = await readRecipeCatalogueContext(tx, edition.id);
+        const before = await readRecipeCatalogueContext(await within(tx), edition.id);
         const observedAt = "2026-12-01T10:00:00.000Z";
         const publish = async (artistIds: string[]) =>
           publishReviewedRosterAdditions(await within(tx), {
@@ -1413,14 +1413,14 @@ test("isolated headliner publication appends without rebilling or queueing provi
             evidence: { fixture: true },
           });
         assert.equal(await publish([]), null);
-        assert.deepEqual(await readRecipeCatalogueContext(tx, edition.id), before);
+        assert.deepEqual(await readRecipeCatalogueContext(await within(tx), edition.id), before);
         const publication = await publish([added.id]);
         assert(publication);
         assert.deepEqual(publication.fields, ["headliners"]);
         assert.deepEqual(publication.affectedArtistIds, [added.id]);
         assert.equal(publication.lineupChanged, true);
         assert.equal(publication.playlistRefreshRequested, false);
-        const after = await readRecipeCatalogueContext(tx, edition.id);
+        const after = await readRecipeCatalogueContext(await within(tx), edition.id);
         assert.deepEqual(
           { ...after, lineup: after.lineup.filter(({ artistId }) => artistId !== added.id) },
           before,
@@ -1450,7 +1450,7 @@ test("isolated headliner publication appends without rebilling or queueing provi
     ),
     (error) => error === rolledBack,
   );
-  assert.deepEqual(await readRecipeCatalogueContext(db, edition.id), context);
+  assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), edition.id), context);
   assert.equal(await db.editionProvenance.count({ where: provenanceWhere }), 0);
   assert.equal(await db.catalogPublication.count({ where: { sourceId: publicationKey } }), 0);
   assert.deepEqual(await queueSizes(db), queues);
@@ -1503,7 +1503,7 @@ test("combined reviewed roster additions share one publication and exact notific
         await tx.artistWatch.create({
           data: { userId: user.id, artistId: newHeadliner, channel: "TELEGRAM" },
         });
-        const baseline = await readRecipeCatalogueContext(tx, edition.id);
+        const baseline = await readRecipeCatalogueContext(await within(tx), edition.id);
         const headliners = {
           artistIds: [newHeadliner],
           lineupSource: { url: origin + "/featured", observedAt: "2026-12-01T10:00:00.000Z" },
@@ -1528,13 +1528,13 @@ test("combined reviewed roster additions share one publication and exact notific
           }),
           /distinct artist IDs/,
         );
-        assert.deepEqual(await readRecipeCatalogueContext(tx, edition.id), baseline);
+        assert.deepEqual(await readRecipeCatalogueContext(await within(tx), edition.id), baseline);
         const result = await publishReviewedRosterAdditions(await within(tx), input);
         assert(result);
         assert.deepEqual(result.fields, ["headliners", "lineup"]);
         assert.deepEqual(result.affectedArtistIds, ids.slice(2).sort());
         assert.equal(result.playlistRefreshRequested, false);
-        const current = await readRecipeCatalogueContext(tx, edition.id);
+        const current = await readRecipeCatalogueContext(await within(tx), edition.id);
         assert.deepEqual(
           current.lineup.filter(({ artistId }) => ids.slice(0, 2).includes(artistId)),
           baseline.lineup,
@@ -1595,7 +1595,7 @@ test("combined reviewed roster additions share one publication and exact notific
   assert.equal(await db.catalogPublication.count({ where: { sourceId: key } }), 0);
   assert.equal(await db.notificationEvent.count({ where: { festivalId } }), 0);
   assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
-  assert.deepEqual((await readRecipeCatalogueContext(db, edition.id)).lineup, []);
+  assert.deepEqual((await readRecipeCatalogueContext(databaseOf(db), edition.id)).lineup, []);
 });
 
 test("ticket baselines compare exact claim-time values and bounded field provenance", async () => {
@@ -1605,7 +1605,7 @@ test("ticket baselines compare exact claim-time values and bounded field provena
   const data = { editionId: edition.id, url, checkedAt, note: "Synthetic evidence" };
   const existing = await db.editionProvenance.create({ data: { ...data, field: "ticketStatus" } });
   const read = (version: 3 | 4) =>
-    db.$transaction((tx) => readRecipeCatalogueContext(tx, edition.id, version), {
+    databaseOf(db).transaction((tx) => readRecipeCatalogueContext(tx, edition.id, version), {
       isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     });
 
@@ -1780,7 +1780,7 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
     requests.push(address);
     return htmlResponse(page);
   };
-  const budget = await createPostgresRecipeOriginBudget(db)(origin);
+  const budget = await createPostgresRecipeOriginBudget(databaseOf(db))(origin);
   assert("finish" in budget);
   try {
     assert.deepEqual(await runClaimedRecipe(db, claim, run, request), {
@@ -1928,9 +1928,9 @@ test("stored captures belong to one live claim and stay readable only while they
   const attempt = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const key = { sourceId: source.id, revision: 1 };
   const now = lease.updatedAt.toISOString();
-  const store = (identity = attempt, observedAt = now, client = db, body = "Écho 🎶 \uFFFD") => {
-    const [captures, receipts, program] = workerCapture(url, observedAt, body);
-    return storeWorkerRecipeCaptures(client, key, captures, identity, receipts, program);
+  const store = (identity = attempt, observedAt = now) => {
+    const [captures, receipts, program] = workerCapture(url, observedAt, "Écho 🎶 \uFFFD");
+    return storeWorkerRecipeCaptures(databaseOf(db), key, captures, identity, receipts, program);
   };
   for (const identity of [
     { ...attempt, id: randomUUID() },
@@ -1947,17 +1947,11 @@ test("stored captures belong to one live claim and stay readable only while they
   const [captures, receipts, program] = workerCapture(url, now, "Écho 🎶 \uFFFD");
   const [document] = captures;
   const inputs = [{ ...document }];
-  const instrumented = db.$extends({
-    query: {
-      async $queryRaw({ args, query }) {
-        const rows = await query(args);
-        if (String(args.sql).includes("claimedAt")) inputs[0].body = "Replaced";
-        return rows;
-      },
-    },
-  }) as unknown as typeof db;
+  const replacing = databaseWithReceivedRows(() => {
+    inputs[0].body = "Replaced";
+  });
   const stored = await storeWorkerRecipeCaptures(
-    instrumented,
+    replacing,
     key,
     inputs,
     attempt,
@@ -1966,7 +1960,7 @@ test("stored captures belong to one live claim and stay readable only while they
   );
   assert.equal(inputs[0].body, "Replaced");
   const read = () =>
-    db.$transaction(
+    databaseOf(db).transaction(
       (tx) => readWorkerProgramCaptures(tx, stored.id, attempt, new Date().toISOString()),
       inRepeatableRead,
     );
@@ -1974,7 +1968,7 @@ test("stored captures belong to one live claim and stay readable only while they
   assert(capture.status === "verified");
   assert.deepEqual(capture.captures, captures);
   assert.deepEqual(capture.programOutcome, failedProgram);
-  await assert.rejects(store(), /Unique constraint/);
+  await assert.rejects(store(), /unique constraint/);
 
   const position = { runId: stored.id, position: 0 };
   const body = await db.importerRecipeCaptureBody.findUniqueOrThrow({
@@ -2013,6 +2007,25 @@ test("stored captures belong to one live claim and stay readable only while they
   );
   assert.equal(await db.importerRecipeCaptureRun.count(runs), 1);
 });
+
+/** A database that hands the rows of each raw query in a transaction to `received` first. */
+function databaseWithReceivedRows(received: (rows: object[]) => void | Promise<void>): Database {
+  const replace = <Target extends object>(target: Target, method: keyof Target, own: unknown) =>
+    new Proxy(target, {
+      get: (known, name) => (name === method ? own : Reflect.get(known, name, known)),
+    });
+  const database = databaseOf(db);
+  const transaction: Database["transaction"] = (run, options) =>
+    database.transaction((tx) => {
+      const query = async (plan: Parameters<typeof tx.query>[0]) => {
+        const rows = await tx.query(plan);
+        await received(rows as object[]);
+        return rows;
+      };
+      return run(replace(tx, "query", query));
+    }, options);
+  return replace(database, "transaction", transaction);
+}
 
 /** Store old payloads directly, so that a fixture does not send them over the client. */
 async function storeOldRuns(sourceId: string, runs: number, bodyBytes: number, expiresAt: Date) {
@@ -2057,7 +2070,7 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   await storeOldRuns(other, Math.ceil(free / (MiB / 2)), MiB / 2, new Date("2026-12-02"));
 
   const claims = [await fixtures[0].claim(), await fixtures[1].claim()];
-  const write = (index: 0 | 1, client = db) => {
+  const write = (index: 0 | 1, database = databaseOf(db)) => {
     const claimed = claims[index];
     assert(claimed);
     const { source, url } = fixtures[index];
@@ -2068,7 +2081,7 @@ test("the shared capture quota counts expired bodies and fences concurrent write
       "a".repeat(1.5 * MiB),
     );
     return storeWorkerRecipeCaptures(
-      client,
+      database,
       { sourceId: source.id, revision: 1 },
       captures,
       { id: claimed.pin.attemptId, owner, updatedAt },
@@ -2079,28 +2092,19 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   // Both writers must read the free room before either inserts.
   const gate = Promise.withResolvers<void>();
   let reads = 0;
-  const instrumented = db.$extends({
-    query: {
-      async $queryRaw({ args, query }) {
-        const rows = await query(args);
-        if (!String(args.sql).includes("sourceCharged")) return rows;
-        if (++reads === 2) gate.resolve();
-        await gate.promise;
-        return rows;
-      },
-    },
-  }) as unknown as typeof db;
+  const gated = databaseWithReceivedRows(async ([row]) => {
+    if (!("sourceCharged" in row)) return;
+    if (++reads === 2) gate.resolve();
+    await gate.promise;
+  });
   const writes = await Promise.allSettled([
-    write(0, instrumented).finally(() => gate.resolve()),
-    write(1, instrumented).finally(() => gate.resolve()),
+    write(0, gated).finally(() => gate.resolve()),
+    write(1, gated).finally(() => gate.resolve()),
   ]);
   assert.equal(reads, 2);
   assert.equal(writes.filter(({ status }) => status === "fulfilled").length, 1);
   const lost = writes.findIndex(({ status }) => status === "rejected") as 0 | 1;
-  assert.match(
-    String((writes[lost] as PromiseRejectedResult).reason),
-    /TransactionWriteConflict|write conflict|serializ(?:e|ation)|deadlock/i,
-  );
+  assert(isPrismaSerializationConflict((writes[lost] as PromiseRejectedResult).reason));
   await assert.rejects(write(lost), /capture storage quota/i);
 
   // The due worker keeps the failure history, waits and lets the next source run.
@@ -2944,7 +2948,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   const publications = await db.catalogPublication.count();
   const outbox = await db.ingestionNotificationOutbox.count();
 
-  const busy = await createPostgresRecipeOriginBudget(db)(origin);
+  const busy = await createPostgresRecipeOriginBudget(databaseOf(db))(origin);
   assert("finish" in busy);
   try {
     const claim = await claimNextDueSource(db, options());
@@ -2961,7 +2965,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   } finally {
     await busy.finish();
   }
-  const pause = await createPostgresRecipeOriginBudget(db)(origin);
+  const pause = await createPostgresRecipeOriginBudget(databaseOf(db))(origin);
   assert("finish" in pause);
   assert.equal(await pause.finish("600"), true);
   t.after(() => db.importerRecipeOriginBudget.deleteMany({ where: { origin } }));

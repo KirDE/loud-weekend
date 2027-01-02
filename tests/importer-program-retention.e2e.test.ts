@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -180,7 +181,7 @@ test("rejected raw output and its source body expire, leaving the typed repair f
   });
 
   const key = { id: run.id, actorId: f.scope.actorId };
-  const retained = await db.$transaction((tx) =>
+  const retained = await databaseOf(db).transaction((tx) =>
     readProgramCaptureEvidence(tx, key, new Date().toISOString()),
   );
   assert(retained.status === "verified" && retained.programResult.status === "parsed");
@@ -190,10 +191,13 @@ test("rejected raw output and its source body expire, leaving the typed repair f
   assert.deepEqual(await dropCaptureBodies(db, key.id), { count: 2 });
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: run.id } }), 0);
   assert.deepEqual(await db.importerRecipeCaptureRun.findUnique({ where: { id: run.id } }), run);
-  assert.deepEqual(await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)), {
-    status: "unavailable",
-    reason: "expired",
-  });
+  assert.deepEqual(
+    await databaseOf(db).transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)),
+    {
+      status: "unavailable",
+      reason: "expired",
+    },
+  );
   const failed = await db.adminAuditEntry.findMany({
     where: { resourceKey: f.scope.sourceId, action: "ingestion.recipe.program-failed" },
   });
@@ -235,7 +239,9 @@ test("the verified weekly control is readable at the actual next due date and ex
   assert.equal(source.nextRunAt.getTime() - source.lastSuccessAt.getTime(), weeklyCadence * 1000);
   const key = { id: run.id, actorId: f.scope.actorId };
   const nextDue = source.nextRunAt.toISOString();
-  const retained = await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, nextDue));
+  const retained = await databaseOf(db).transaction((tx) =>
+    readProgramCaptureEvidence(tx, key, nextDue),
+  );
   assert(retained.status === "verified", JSON.stringify(retained));
   assert.equal(retained.captures[0].body, f.body);
   assert.equal(
@@ -246,13 +252,20 @@ test("the verified weekly control is readable at the actual next due date and ex
   const justBeforeExpiry = new Date(run.expiresAt.getTime() - 1).toISOString();
   const expiresAt = run.expiresAt.toISOString();
   assert.equal(
-    (await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, justBeforeExpiry))).status,
+    (
+      await databaseOf(db).transaction((tx) =>
+        readProgramCaptureEvidence(tx, key, justBeforeExpiry),
+      )
+    ).status,
     "verified",
   );
-  assert.deepEqual(await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)), {
-    status: "unavailable",
-    reason: "expired",
-  });
+  assert.deepEqual(
+    await databaseOf(db).transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)),
+    {
+      status: "unavailable",
+      reason: "expired",
+    },
+  );
   assert.deepEqual(await dropCaptureBodies(db, key.id), { count: 2 });
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: run.id } }), 0);
 });

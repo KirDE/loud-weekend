@@ -64,7 +64,14 @@ async function lockCandidateDecision(
     return blocked("candidateDecisionUnproven");
   if (match.programReviewOnly || match.programCandidatePolicy)
     return blocked("candidateDecisionUnproven");
-  const plan = await planProgramCandidate(tx, baseline, programCandidate, false, undefined, match);
+  const plan = await planProgramCandidate(
+    await within(tx),
+    baseline,
+    programCandidate,
+    false,
+    undefined,
+    match,
+  );
   if (plan.status === "blocked") return plan;
   const { result } = plan;
   const correction = result.changes.filter(({ kind }) => kind === "date_changed");
@@ -264,7 +271,7 @@ export async function approveProgramCandidateReview(
       sourceNote: dateEvidence,
     });
     if (!publication) throw new Error("Missing reviewed whole-candidate publication");
-    const approval = await recordRecipeApproval(tx, {
+    const approval = await recordRecipeApproval(await within(tx), {
       actorId,
       candidateId,
       checkedAt: match.checkedAt,

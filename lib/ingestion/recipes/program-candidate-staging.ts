@@ -47,7 +47,7 @@ export async function stageProgramCandidate(
   } = match;
   if (!programCandidate) throw new Error("Missing native ingestion candidate");
   const plan = await planProgramCandidate(
-    tx,
+    await within(tx),
     match.baseline,
     programCandidate,
     match.programCandidatePolicy ?? match.programReviewOnly,
@@ -65,7 +65,12 @@ export async function stageProgramCandidate(
       : "UNCHANGED";
   const endedAt = new Date(checkedAt);
   const startedAt = new Date(attempt.claimedAt);
-  const run = await createIngestionRun(tx, { trigger, totalSources: 1, sourceCommit, startedAt });
+  const run = await createIngestionRun(await within(tx), {
+    trigger,
+    totalSources: 1,
+    sourceCommit,
+    startedAt,
+  });
   const previous = await tx.ingestionCandidate.findFirst({
     where: {
       sourceYear: match.baseline.year,
@@ -94,7 +99,7 @@ export async function stageProgramCandidate(
       status,
     },
   });
-  const candidate = await recordIngestionCandidate(tx, {
+  const candidate = await recordIngestionCandidate(await within(tx), {
     runId: run.id,
     attemptId: stored.id,
     festivalSlug,
@@ -104,7 +109,7 @@ export async function stageProgramCandidate(
   });
 
   if (status === "REVIEW") {
-    await finishIngestionRun(tx, run.id, endedAt);
+    await finishIngestionRun(await within(tx), run.id, endedAt);
     await tx.adminAuditEntry.create({
       data: {
         actorLabel: RECIPE_WORKER_LABEL,
@@ -160,13 +165,13 @@ export async function stageProgramCandidate(
     ? await completeEarlyObservation(tx, earlyRequestId, completion, pin)
     : await completeRecipeSourceLease(tx, completion, pin, undefined, adminRefresh?.nextRunAt);
   if (!completed) throw new Error("Native ingestion candidate lost its source lease");
-  await recordConfirmedDates(tx, match.baseline, result.candidate, (field) => {
+  await recordConfirmedDates(await within(tx), match.baseline, result.candidate, (field) => {
     const item = result.candidate.evidence.find((evidence) => evidence.field === field);
     if (!item?.excerpt) return;
     return { observedAt: item.observedAt, urls: [item.sourceUrl, entryUrl] };
   });
-  await finishIngestionRun(tx, run.id, endedAt);
-  await recordProgramCandidateAcknowledgement(tx, {
+  await finishIngestionRun(await within(tx), run.id, endedAt);
+  await recordProgramCandidateAcknowledgement(await within(tx), {
     attemptId: stored.id,
     checkedAt: endedAt,
     captureId,

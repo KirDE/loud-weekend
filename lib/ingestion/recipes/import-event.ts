@@ -145,7 +145,7 @@ const exactDispatchIdentity = (
   row: z.infer<typeof dateOutbox | typeof candidateOutbox | typeof programRepairOutbox>,
 ) => fingerprint({ version: 1, ...row });
 
-export function queueRecipeImportEvent(
+export async function queueRecipeImportEvent(
   tx: Prisma.TransactionClient,
   event:
     | Omit<z.infer<typeof lineupDispatch>, "kind">
@@ -157,7 +157,7 @@ export function queueRecipeImportEvent(
   completedAt: Date,
 ) {
   return queueImportEvent(
-    tx,
+    await within(tx),
     eventIdentity(event.attemptId),
     { ...event, kind: "recipe", completedAt: completedAt.toISOString() },
     completedAt,
@@ -302,10 +302,16 @@ async function hasLineupReviewCapture(
     return false;
   const { sourceId, generation } = selection;
   return (
-    !!(await readSealedLineupBinding(tx, sourceId, selection, generation, manifest)) &&
+    !!(await readSealedLineupBinding(
+      await within(tx),
+      sourceId,
+      selection,
+      generation,
+      manifest,
+    )) &&
     (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) ===
       programBodyCount(manifest) &&
-    matchesRecipeStagingAudit(tx, candidateId, {
+    matchesRecipeStagingAudit(await within(tx), candidateId, {
       captureId: capture.id,
       manifestSha256: capture.manifestSha256,
       attemptPinId: attemptId,
@@ -363,7 +369,7 @@ export async function prepareRecipeImportEvent(
         // A new claim or an edit of the source does not mean that the failure is over.
         if (source.updatedAt.toISOString() !== completedAt) return { reason: "source_changed" };
         return (await programRepairFailureIsCurrent(
-          tx,
+          await within(tx),
           selection,
           { ...dispatch, completedAt },
           now,
@@ -459,7 +465,11 @@ export async function prepareRecipeImportEvent(
         if (baseline?.version !== baselineVersion) return { reason: "contract_mismatch" };
         if (
           !catalogueContextMatches(
-            await readRecipeCatalogueContext(tx, selection.editionId, baselineVersion),
+            await readRecipeCatalogueContext(
+              await within(tx),
+              selection.editionId,
+              baselineVersion,
+            ),
             baseline,
           )
         )
@@ -495,7 +505,7 @@ export async function prepareRecipeImportEvent(
             manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
             (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
               programBodyCount(manifest) ||
-            !(await matchesRecipeStagingAudit(tx, candidate.id, {
+            !(await matchesRecipeStagingAudit(await within(tx), candidate.id, {
               captureId: capture.id,
               manifestSha256: capture.manifestSha256,
               attemptPinId: attemptId,
@@ -521,7 +531,7 @@ export async function prepareRecipeImportEvent(
               return { reason: "evidence_mismatch" };
             if (candidateWarningDecision.safeParse(dispatch.decision).success) {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
-                tx,
+                await within(tx),
                 { ...dispatch, eventId },
                 baseline.year,
                 completedAt,

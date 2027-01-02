@@ -185,7 +185,7 @@ async function checkDays(
   code: Code,
   revision: number | null,
 ) {
-  const captured = await db.$transaction(
+  const captured = await databaseOf(db).transaction(
     (tx) =>
       readProgramCaptureEvidence(
         tx,

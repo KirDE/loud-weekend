@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import type { CaptureFailure } from "./capture.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { within } from "../../transaction-bridge.ts";
 
 export const archiveFailureAction = "ingestion.recipe.archive-fetch-failed";
 
@@ -35,7 +36,12 @@ export async function recordFailedArchiveCheck(
     where: { id: sourceId },
     select: { festivalSlug: true, url: true },
   });
-  const run = await createIngestionRun(tx, { trigger, totalSources: 1, sourceCommit, startedAt });
+  const run = await createIngestionRun(await within(tx), {
+    trigger,
+    totalSources: 1,
+    sourceCommit,
+    startedAt,
+  });
   const { id } = await tx.ingestionAttempt.create({
     data: {
       runId: run.id,
@@ -51,7 +57,7 @@ export async function recordFailedArchiveCheck(
     },
     select: { id: true },
   });
-  await finishIngestionRun(tx, run.id, endedAt);
+  await finishIngestionRun(await within(tx), run.id, endedAt);
   await tx.adminAuditEntry.create({
     data: {
       actorLabel: RECIPE_WORKER_LABEL,

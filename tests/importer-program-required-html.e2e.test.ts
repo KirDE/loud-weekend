@@ -323,7 +323,7 @@ async function exerciseRequiredHtml(
       format === "html" ? "text/html" : feedType === "js" ? "text/javascript" : "application/json",
   }));
   const expiresAt = new Date(now.getTime() + 60_000).toISOString();
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), edition.id, 4);
   const before = await baseline();
   const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
   const output = await runnerForBinding(binding)(
@@ -386,7 +386,9 @@ async function exerciseRequiredHtml(
     await assert.rejects(shadow({ ...documents, authorityAuditId: "stale" }), /approval/);
     await assert.rejects(shadow({ ...documents, allowedFields: fields.slice(0, -1) }));
     assert.deepEqual(seen, []);
-    const lease = await createPostgresRecipeOriginBudget(db)(new URL(ticketsUrl).origin);
+    const lease = await createPostgresRecipeOriginBudget(databaseOf(db))(
+      new URL(ticketsUrl).origin,
+    );
     assert("finish" in lease);
     try {
       const paused = await shadow(documents);

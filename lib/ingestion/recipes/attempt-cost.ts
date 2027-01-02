@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { inventoryReader, type RecipeTransport } from "./acquisition.ts";
 
 /** Reports cannot look further back, and older cost rows are removed. */
@@ -47,19 +47,19 @@ export type AttemptMeter = ReturnType<typeof meterAttempt>;
  * run without a cost. Each row removes the expired ones, which bounds the table without a job.
  */
 export async function recordAttemptCost(
-  db: PrismaClient,
+  { orm }: DatabaseReader,
   attemptPinId: string,
   { usage, outcome, reason }: AttemptMeter,
 ) {
+  const { RecipeAttemptCost } = orm.public;
   const finishedAt = new Date();
   try {
-    await db.recipeAttemptCost.createMany({
-      data: { attemptPinId, finishedAt, outcome, reason, ...usage },
-      skipDuplicates: true,
-    });
-    await db.recipeAttemptCost.deleteMany({
-      where: { finishedAt: { lt: new Date(finishedAt.getTime() - METRICS_RETENTION_MS) } },
-    });
+    await RecipeAttemptCost.createAndCount(
+      [{ attemptPinId, finishedAt, outcome, reason, ...usage }],
+      { onConflict: "skip" },
+    );
+    const oldest = new Date(finishedAt.getTime() - METRICS_RETENTION_MS);
+    await RecipeAttemptCost.where((cost) => cost.finishedAt.lt(oldest)).deleteAll();
   } catch {
     /* Counted as a run without a recorded cost. */
   }

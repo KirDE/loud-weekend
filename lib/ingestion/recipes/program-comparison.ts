@@ -113,8 +113,8 @@ async function readRetainedCapture(
   sourceId: string,
   key: { id: string; actorId: string },
 ) {
-  const capture = await inReviewSnapshot(db, (tx) =>
-    readProgramCaptureEvidence(tx, key, new Date().toISOString()),
+  const capture = await inReviewSnapshot(db, async (tx) =>
+    readProgramCaptureEvidence(await within(tx), key, new Date().toISOString()),
   );
   if (capture.status === "unavailable")
     throw new RecipeNotApplicableError(
@@ -272,7 +272,7 @@ async function planRun(
     !(await readProgramSelectionSource(await within(tx), sourceId, draft))
   )
     return blocked("unsupportedScope");
-  const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
+  const baseline = await readRecipeCatalogueContext(await within(tx), draft.editionId, version);
   const read = programReviewPreview(
     draft,
     captures,
@@ -291,7 +291,7 @@ async function planRun(
     read,
   );
   const plan = await planProgramCandidate(
-    tx,
+    await within(tx),
     baseline,
     read.programCandidate,
     policy.programCandidatePolicy ?? policy.programReviewOnly,

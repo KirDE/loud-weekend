@@ -10,6 +10,7 @@ import {
   recipeRejectionReason,
   rejectionAction,
 } from "./review-receipt.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type RejectionInput = {
   candidateId: string;
@@ -29,14 +30,14 @@ export async function rejectRecipeReview(db: PrismaClient, input: RejectionInput
   return db.$transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
-      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+      const receipt = await readRecipeRejectionReceipt(await within(tx), candidateId);
       if (receipt.status !== "missing") {
         if (
           receipt.status === "recorded" &&
           receipt.actorId === actorId &&
           isDeepStrictEqual(receipt.intent, intent)
         ) {
-          const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+          const candidate = await readStagedRecipeDecisionCandidate(await within(tx), candidateId);
           const rejection = matchRecipeRejectionReceipt(candidate, receipt);
           if (rejection) return { status: "rejected" as const, auditId: rejection.auditId };
         }

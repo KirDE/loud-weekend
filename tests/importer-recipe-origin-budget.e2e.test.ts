@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
@@ -50,7 +51,7 @@ test("two clients share the origin slot through body reads and backoff across re
           },
         }),
       ),
-    createPostgresRecipeOriginBudget(db1),
+    createPostgresRecipeOriginBudget(databaseOf(db1)),
     () => 1,
   );
   let starts = 0;
@@ -62,7 +63,7 @@ test("two clients share the origin slot through body reads and backoff across re
         ? new Response(null, { status: 503, headers: { "Retry-After": "30" } })
         : page();
     },
-    createPostgresRecipeOriginBudget(db2),
+    createPostgresRecipeOriginBudget(databaseOf(db2)),
     () => 2,
   );
 
@@ -100,8 +101,8 @@ test("two clients share the origin slot through body reads and backoff across re
 
 test("expired owners cannot clear or pause a replacement; other origins can run concurrently", async () => {
   const origin = "https://expired-budget.example.test";
-  const a = createPostgresRecipeOriginBudget(db1);
-  const b = createPostgresRecipeOriginBudget(db2);
+  const a = createPostgresRecipeOriginBudget(databaseOf(db1));
+  const b = createPostgresRecipeOriginBudget(databaseOf(db2));
   const first = await a(origin);
   assert.ok("finish" in first);
   const other = await b("https://other-budget.example.test");
@@ -125,13 +126,16 @@ test("expired owners cannot clear or pause a replacement; other origins can run 
 
 test("a lost request fence cannot yield a capture or refresh evidence", async () => {
   const origin = "https://lost-budget.example.test";
-  const acquire = createProgramAcquirer(async () => {
-    await db2.$executeRaw`
+  const acquire = createProgramAcquirer(
+    async () => {
+      await db2.$executeRaw`
         UPDATE "ImporterRecipeOriginBudget" SET "expiresAt" = clock_timestamp() - interval '1 second'
         WHERE "origin" = ${origin}
       `;
-    return page();
-  }, createPostgresRecipeOriginBudget(db1));
+      return page();
+    },
+    createPostgresRecipeOriginBudget(databaseOf(db1)),
+  );
   const result = await acquire(binding(origin, "lost"));
   assert.deepEqual(result.captures, []);
   assert.deepEqual(result.failures, [{ reason: "deadline", stepId: "entry" }]);
@@ -156,10 +160,13 @@ test("one Retry-After header pauses an origin for at most seven days", async (t)
   for (const [name, header, wait] of cases) {
     const target = binding(`${pausePrefix}${name}.example.test`, name);
     let starts = 0;
-    const acquire = createProgramAcquirer(async () => {
-      starts++;
-      return new Response(null, { status: 503, headers: { "Retry-After": header } });
-    }, createPostgresRecipeOriginBudget(db1));
+    const acquire = createProgramAcquirer(
+      async () => {
+        starts++;
+        return new Response(null, { status: 503, headers: { "Retry-After": header } });
+      },
+      createPostgresRecipeOriginBudget(databaseOf(db1)),
+    );
     const before = await databaseEpochMs();
     assert.deepEqual((await acquire(target)).failures, [
       { reason: "http", status: 503, stepId: "entry" },
@@ -189,7 +196,7 @@ test("a stored pause beyond seven days does not block the origin and is replaced
   let response = new Response(null, { status: 503, headers: { "Retry-After": "30" } });
   const acquire = createProgramAcquirer(
     async () => response,
-    createPostgresRecipeOriginBudget(db1),
+    createPostgresRecipeOriginBudget(databaseOf(db1)),
   );
   const check = async () => (await acquire(binding(origin, "stored"))).failures[0]?.reason;
 

@@ -135,7 +135,7 @@ export async function reviewProgramFactsEvent(
         actorId,
         evidence: { intent, event, fingerprint: factsFingerprint, documents },
       });
-      const approval = await recordRecipeApproval(tx, {
+      const approval = await recordRecipeApproval(await within(tx), {
         actorId,
         candidateId,
         checkedAt,

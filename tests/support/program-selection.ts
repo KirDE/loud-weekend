@@ -69,7 +69,7 @@ export function storeFirstLineupSelection(db: PrismaClient, change: Change) {
       programEvidence,
       source.identity,
       captures,
-      await readRecipeCatalogueContext(tx, editionId, 3),
+      await readRecipeCatalogueContext(await within(tx), editionId, 3),
       now,
       "cardWitness" in programEvidence
         ? await readProgramCardWitness(reader, sourceId, draft, programEvidence.cardWitness)
@@ -77,7 +77,7 @@ export function storeFirstLineupSelection(db: PrismaClient, change: Change) {
     );
     if (proof.status === "blocked") throw new Error(proof.reason);
     const control = await storeApprovedProgramControl(
-      tx,
+      await within(tx),
       { sourceId, draft, actorId },
       captures,
       programEvidence.acquisition,
@@ -166,7 +166,9 @@ export async function programTarget(
       registrationAuditId,
       programSha256: sealed.manifest.programSha256,
       manifestSha256: sealed.sha256,
-      baselineSha256: jsonDigest(await readRecipeCatalogueContext(db, scope.editionId, version)),
+      baselineSha256: jsonDigest(
+        await readRecipeCatalogueContext(databaseOf(db), scope.editionId, version),
+      ),
       outputSha256: jsonDigest(result.value),
     } as ProgramSelectionEvidence,
   };

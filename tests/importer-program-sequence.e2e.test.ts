@@ -188,7 +188,7 @@ async function sourceFixture(t: TestContext) {
     await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
   });
   const scope = { sourceId: source.id, editionId: edition.id, actorId };
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), edition.id, 4);
   return { slug, origin, url, source, edition, actorId, scope, baseline, where };
 }
 
@@ -305,7 +305,7 @@ async function reviewCompleteProgram(
     selection: { revision: number | null; generation: number },
     request: NonNullable<Parameters<typeof inspectProgramShadow>[3]>,
   ) {
-    const before = await readRecipeCatalogueContext(db, edition.id, 4);
+    const before = await readRecipeCatalogueContext(databaseOf(db), edition.id, 4);
     const shadow = await inspectProgramShadow(
       db,
       scope.actorId,
@@ -489,7 +489,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     );
   }
   const replay = await readProgramCaptureEvidence(
-    db,
+    databaseOf(db),
     { id: run.id, actorId },
     new Date().toISOString(),
   );
@@ -649,7 +649,7 @@ test("a renamed module script keeps its reviewed dates and city on the ordinary 
           : `x("p",{className:"date",children:"${days} June 2027 in ${city}"});//${padding}`,
         { headers: { "content-type": url === f.url ? "text/html" : "text/javascript" } },
       );
-  const before = await readRecipeCatalogueContext(db, f.edition.id, 5);
+  const before = await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5);
   const shadow = await inspectProgramShadow(
     db,
     f.actorId,
@@ -683,7 +683,7 @@ test("a renamed module script keeps its reviewed dates and city on the ordinary 
   assert.deepEqual(await run("index-b2"), { status: "unchanged" });
   const unreadable = await run("index-c3", "Soon");
   assert.deepEqual(unreadable, { status: "failed", reason: "parser_error" });
-  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 5), before);
+  assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 5), before);
 });
 
 test("an inventory document past the third page binds the worker and the canonical readback", async (t) => {
@@ -977,7 +977,7 @@ function scheduledRun(
   scope: Awaited<ReturnType<typeof sourceFixture>>["scope"],
   request: NonNullable<Parameters<typeof executeDueRecipe>[3]>,
 ) {
-  return async (client = db) => {
+  return async () => {
     const lease = await claimRecipeSourceLease(db, {
       ...scope,
       owner: randomUUID(),
@@ -985,7 +985,7 @@ function scheduledRun(
     });
     assert(lease);
     return executeDueRecipe(
-      client,
+      db,
       lease,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       request,
@@ -993,20 +993,17 @@ function scheduledRun(
   };
 }
 
-function corruptEvidence(field: string) {
-  return db.$extends({
-    query: {
-      ingestionEvidence: {
-        createMany({ args, query }) {
-          assert(Array.isArray(args.data));
-          const item = args.data.find((x) => x.field === field);
-          assert(item);
-          item.observedValue = ["Unrelated name"];
-          return query(args);
-        },
-      },
-    },
-  }) as unknown as typeof db;
+/** Run a step while the database stores another value than the observed one. */
+async function withCorruptEvidence(field: "lineup" | "ticketStatus", step: () => Promise<unknown>) {
+  await db.$executeRawUnsafe(`CREATE FUNCTION fixture_corruption() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN NEW."observedValue" = '["Unrelated name"]'; RETURN NEW; END; $$`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER fixture_corruption BEFORE INSERT ON "IngestionEvidence"
+    FOR EACH ROW WHEN (NEW.field = '${field}') EXECUTE FUNCTION fixture_corruption()`);
+  try {
+    await step();
+  } finally {
+    await db.$executeRawUnsafe("DROP FUNCTION fixture_corruption() CASCADE");
+  }
 }
 
 test("a sealed announcement publishes the reviewed roster once and retains billing", async (t) => {
@@ -1014,7 +1011,7 @@ test("a sealed announcement publishes the reviewed roster once and retains billi
   const { receipt, ask } = await assertFirstCheck(scope, actorId);
   const run = scheduledRun(scope, request);
   await assert.rejects(
-    run(corruptEvidence("lineup")),
+    withCorruptEvidence("lineup", run),
     /does not match the persisted candidate evidence/,
   );
   assert.deepEqual(await baseline(), before);
@@ -1203,7 +1200,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     where: { pinId: claim.pin.attemptId },
   });
   const retained = await readProgramCaptureEvidence(
-    db,
+    databaseOf(db),
     {
       id: failure.id,
       actorId: scope.actorId,
@@ -1479,7 +1476,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
   assert.equal(inspected.failed.text, failedPage);
   const { caseId } = inspected;
   const retained = await readProgramCaptureEvidence(
-    db,
+    databaseOf(db),
     { id: failed.capture.id, actorId: scope.actorId },
     new Date().toISOString(),
   );
@@ -1797,7 +1794,7 @@ test("a full page recipe replaces only the approved roster and rolls back withou
   const run = scheduledRun(scope, request);
   await due();
   await assert.rejects(
-    run(corruptEvidence("ticketStatus")),
+    withCorruptEvidence("ticketStatus", run),
     /does not match the persisted candidate evidence/,
   );
   assert.deepEqual(await baseline(), before);

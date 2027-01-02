@@ -110,7 +110,7 @@ async function recordRecipeAttempt(
   editionId: string,
 ) {
   const catalogueContext = await readRecipeCatalogueContext(
-    tx,
+    await within(tx),
     editionId,
     programCatalogueVersion(pin.program.authority),
   );

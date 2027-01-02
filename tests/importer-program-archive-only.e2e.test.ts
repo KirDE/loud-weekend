@@ -129,7 +129,7 @@ async function fixture(
   const state = () => db.festivalSource.findUniqueOrThrow({ where });
   const active = () =>
     databaseOf(db).transaction((tx) => readActiveStoredRecipe(tx, source.id, "preview"));
-  const baseline = () => readRecipeCatalogueContext(db, editionId, 4);
+  const baseline = () => readRecipeCatalogueContext(databaseOf(db), editionId, 4);
   t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
   const acquisition: [CaptureAcquisition] = [
     {
@@ -747,7 +747,7 @@ test("a larger archive stores only its exact sealed entry and its approved contr
   );
   const control = approval?.controlCapture;
   assert(control);
-  const approved = await db.$transaction((tx) =>
+  const approved = await databaseOf(db).transaction((tx) =>
     readApprovedProgramControl(
       tx,
       { ...control, sourceId: f.source.id, draft: program.draft },
@@ -855,7 +855,7 @@ test("a larger archive stores only its exact sealed entry and its approved contr
   const replacement = await f.register(4);
   await f.change(1, await replacement.reviewCapture(large));
   assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
-  const executableHistory = await db.$transaction((tx) =>
+  const executableHistory = await databaseOf(db).transaction((tx) =>
     readProgramCaptureEvidence(
       tx,
       { id: observed.capture!.id, actorId: OPERATOR_ID },

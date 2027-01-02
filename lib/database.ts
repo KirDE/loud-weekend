@@ -27,7 +27,8 @@ export type Fields<Model extends keyof Database["orm"]["public"] & string> = Mod
   "public"
 >;
 
-const databases = new WeakMap<object, Database>();
+/** Exported for a test that replaces the whole database. */
+export const databases = new WeakMap<object, Database>();
 
 /** Prisma 8 on the connections of a version 7 client. Its $disconnect() ends both for good. */
 export function databaseOf(client: PrismaClient): Database {

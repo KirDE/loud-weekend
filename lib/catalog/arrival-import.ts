@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { DatabaseReader, EnumValue } from "../database.ts";
+import type { DatabaseReader } from "../database.ts";
+import { enumValues } from "../database-values.ts";
 import {
   readReviewedEdition,
   reviewedDescription,
@@ -7,14 +8,7 @@ import {
   reviewedRowChange,
 } from "./reviewed-edition.ts";
 
-const arrivalKinds = [
-  "venue",
-  "station",
-  "shuttle",
-  "railShuttle",
-  "parking",
-  "camper",
-] as const satisfies readonly EnumValue<"EditionArrivalKind">[];
+const arrivalKinds = enumValues("EditionArrivalKind");
 
 export const arrivalObservation = z.strictObject({
   ...reviewedEditionShape,

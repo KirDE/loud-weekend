@@ -18,7 +18,6 @@ import {
   storeWorkerRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { proveProgramHtmlChainCaptures } from "../lib/ingestion/recipes/program-captures.ts";
-import { bridges } from "../lib/transaction-bridge.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 import {
   prepareProgramCaptureSet,
@@ -86,16 +85,23 @@ const receipts = pages().map(({ url, format }) => ({
   status: 200,
   contentType: format === "html" ? "text/html" : "application/json",
 }));
-function store(charged = 0, sourceCharged = 0) {
-  let run;
-  return {
-    $queryRaw: async () => [{ charged: BigInt(charged), sourceCharged: BigInt(sourceCharged) }],
-    importerRecipeCaptureRun: {
-      create: async ({ data }) => (run = { ...data, id: "capture", draft, pin: null }),
-      findUnique: async () => run,
-    },
-    importerRecipeCaptureBody: { findMany: async () => run.bodies.create.toReversed() },
+function store(charged = 0, sourceCharged = 0, stored = {}) {
+  const usage = { charged, sourceCharged };
+  const saved = { bodies: [] };
+  const captures = {
+    rows: () => (saved.run ? [saved.run] : []),
+    create: async (run) => (saved.run = { ...run, id: "capture", draft, pin: null }),
   };
+  const bodies = {
+    rows: () => saved.bodies.toReversed(),
+    createAll: async (rows) => (saved.bodies = rows),
+  };
+  const models = {
+    ...stored,
+    ImporterRecipeCaptureRun: captures,
+    ImporterRecipeCaptureBody: bodies,
+  };
+  return { db: storedRows(models, () => [{ now: new Date(), ...usage }]), saved, usage };
 }
 test("page sequences preserve the approved physical entry across compact storage and replay", async () => {
   const pair = { ...binding, entryFetchPath: "/en/" };
@@ -205,9 +211,9 @@ for (const size of [512 * 1024, 1024 * 1024]) {
       "\uFEFFthree",
     ]);
     const proof = await proveProgramHtmlChainCaptures(binding, captures);
-    const db = store();
+    const { db, saved } = store();
     const run = await storeApprovedProgramControl(db, scope, captures, receipts, now, proof);
-    const rows = run.bodies.create;
+    const rows = saved.bodies;
     assert.deepEqual(
       rows.map((row) => row.position),
       [0, 1, 2],
@@ -271,7 +277,6 @@ test("page workers reserve position three for the checked result even with one p
   const observedAt = new Date(Date.now() - 1000).toISOString();
   const captures = pages().map((c) => ({ ...c, observedAt }));
   const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const db = store();
   const editionId = "edition";
   const source = {
     editionId,
@@ -282,17 +287,19 @@ test("page workers reserve position three for the checked result even with one p
     requestHeaders: null,
     fetchUrl: null,
     followLinkPattern: null,
+    leaseExpiresAt: new Date(Date.now() + 60_000),
   };
   const claimedAt = new Date(observedAt);
-  const tx = {
-    ...db,
-    recipeAttemptPin: { findUnique: async () => null },
-  };
-  const stored = { ImporterRecipeDraft: [{ ...draft, editionId }], FestivalSource: [source] };
-  bridges.set(tx, Promise.resolve(storedRows(stored)));
+  const { db, saved, usage } = store(0, 0, {
+    ImporterRecipeDraft: [{ ...draft, editionId }],
+    FestivalSource: [source],
+    FestivalEdition: [{ id: editionId }],
+    ImporterRecipeActivation: [{ sourceId: scope.sourceId }],
+    RecipeAttemptPin: [{ claimedAt, generation: 1, catalogueContext: null }],
+  });
   const save = () =>
     storeWorkerRecipeCaptures(
-      { $transaction: (callback) => callback(tx) },
+      db,
       { sourceId: scope.sourceId, revision: 1 },
       captures,
       { owner: "worker", id: "pin", updatedAt: claimedAt },
@@ -301,27 +308,20 @@ test("page workers reserve position three for the checked result even with one p
       proof,
     );
   const available = 160 * 1024 * 1024 - (captures.length + 1) * 32 * 1024;
-  const usage = (bytes) => async () => [
-    {
-      claimedAt,
-      active: true,
-      charged: BigInt(bytes),
-      sourceCharged: BigInt(bytes),
-    },
-  ];
-  tx.$queryRaw = usage(available + 1);
+  const charge = (bytes) => Object.assign(usage, { charged: bytes, sourceCharged: bytes });
+  charge(available + 1);
   await assert.rejects(
     save(),
     (error) => error instanceof CaptureQuotaError && error.quota === "source",
   );
-  assert.equal(await db.importerRecipeCaptureRun.findUnique(), undefined);
-  tx.$queryRaw = usage(available);
+  assert.equal(saved.run, undefined);
+  charge(available);
   const run = await save();
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
   assert.equal(programBodyCount(manifest), 2);
-  const [chunk, output] = run.bodies.create;
+  const [chunk, output] = saved.bodies;
   assert.deepEqual(
-    run.bodies.create.map((r) => r.position),
+    saved.bodies.map((r) => r.position),
     [0, 3],
   );
   const { captures: restored, programPayload } = decodeRecipeCapturePayload(manifest, [
@@ -481,13 +481,13 @@ test("many tiny pages retain their individual storage charges and fit the JSONB 
   const proof = await proveProgramHtmlChainCaptures(binding, captures);
   const room = 256 * 1024 * 1024 - captures.length * 32 * 1024;
   await assert.rejects(
-    storeApprovedProgramControl(store(room + 1), scope, captures, receipts, now, proof),
+    storeApprovedProgramControl(store(room + 1).db, scope, captures, receipts, now, proof),
     (error) => error instanceof CaptureQuotaError && error.quota === "global",
   );
-  await storeApprovedProgramControl(store(room), scope, captures, receipts, now, proof);
+  await storeApprovedProgramControl(store(room).db, scope, captures, receipts, now, proof);
   const sourceRoom = 214 * 1024 * 1024 - captures.length * 32 * 1024;
   const replace = (bytes) =>
-    storeApprovedProgramControl(store(room, bytes), scope, captures, receipts, now, proof);
+    storeApprovedProgramControl(store(room, bytes).db, scope, captures, receipts, now, proof);
   await replace(sourceRoom);
   await assert.rejects(
     replace(sourceRoom + 1),

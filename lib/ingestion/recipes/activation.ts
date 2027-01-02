@@ -219,7 +219,7 @@ async function readProgramSelectionReview(
           "Executable recipe registration or source did not match",
         );
       const baseline = await readRecipeCatalogueContext(
-        tx,
+        await within(tx),
         draft.editionId,
         programCatalogueVersion(programEvidence),
       );
@@ -269,7 +269,7 @@ async function readProgramSelectionReview(
           );
           if (approved)
             stockStylesheetRefresh = await readProgramStockStylesheetRefresh(
-              tx,
+              await within(tx),
               sourceId,
               active.generation,
               previous,
@@ -350,7 +350,7 @@ async function requireEquivalentProgramPredecessor(
     if (replacesSelectionAuditId || !wholeSource) throw new RecipeSelectionConflictError(conflict);
     if (
       "profile" in proof.authority &&
-      !(await preservesInactiveStockAuthority(tx, intent.sourceId, replacement, {
+      !(await preservesInactiveStockAuthority(await within(tx), intent.sourceId, replacement, {
         authority: proof.authority,
       }))
     )
@@ -422,7 +422,7 @@ async function requireEquivalentProgramPredecessor(
     isDeepStrictEqual(
       stockStylesheetRefresh,
       await readProgramStockStylesheetRefresh(
-        tx,
+        await within(tx),
         intent.sourceId,
         current.generation,
         previous,
@@ -606,7 +606,7 @@ export async function changeRecipeActivation(
         );
         const { sourceUrl, festivalSlug, editionYear } = proof.authority;
         const version = programCatalogueVersion(proof.authority);
-        const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
+        const baseline = await readRecipeCatalogueContext(await within(tx), edition.id, version);
         const now = await selectionClock(tx);
         if (
           (replacesSelectionAuditId &&
@@ -641,7 +641,7 @@ export async function changeRecipeActivation(
           programProof = proof;
         } else {
           const control = await storeApprovedProgramControl(
-            tx,
+            await within(tx),
             { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
             intent.captures,
             intent.programEvidence.acquisition,

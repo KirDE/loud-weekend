@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import type { DatabaseReader } from "../database.ts";
 import { INGESTION_SCHEMA_VERSION, type FestivalCandidate, type IngestionResult } from "./types.ts";
 
 export const INGESTION_POLICY_VERSION = "2026-08-29";
 export const MAX_EVIDENCE_EXCERPT = 2_000;
 
-type Client = PrismaClient | Prisma.TransactionClient;
-
 export async function createIngestionRun(
-  db: Client,
+  { orm }: DatabaseReader,
   input: {
     trigger: "SCHEDULE" | "MANUAL" | "API" | "TEST";
     sourceCommit: string;
@@ -16,7 +15,7 @@ export async function createIngestionRun(
     startedAt?: Date;
   },
 ) {
-  return db.ingestionRun.create({ data: { schemaVersion: INGESTION_SCHEMA_VERSION, ...input } });
+  return orm.public.IngestionRun.create({ schemaVersion: INGESTION_SCHEMA_VERSION, ...input });
 }
 
 /** The stored form of a candidate's evidence; publication compares it with the persisted rows. */
@@ -30,7 +29,7 @@ export function candidateEvidenceRows(candidate: FestivalCandidate) {
       createHash("sha256")
         .update(e.excerpt ?? JSON.stringify(candidate[e.field] ?? null))
         .digest("hex"),
-    observedValue: (candidate[e.field] ?? null) as Prisma.InputJsonValue,
+    observedValue: (candidate[e.field] ?? null) as JsonValue,
     observedAt: new Date(e.observedAt),
     adapter: e.adapter ?? "festival-extractor-v1",
   }));
@@ -38,7 +37,7 @@ export function candidateEvidenceRows(candidate: FestivalCandidate) {
 
 /** Store a reconciled candidate inside the caller's existing attempt and source transaction. */
 export async function recordIngestionCandidate(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   {
     runId,
     attemptId,
@@ -55,67 +54,63 @@ export async function recordIngestionCandidate(
     result: IngestionResult;
   },
 ) {
-  const candidate = await tx.ingestionCandidate.create({
-    data: {
-      runId,
-      attemptId,
-      festivalSlug,
-      schemaVersion: result.schemaVersion,
-      sourceEdition: result.candidate.startDate,
-      sourceYear,
-      normalized: result.candidate as Prisma.InputJsonValue,
-      warnings: result.candidate.warnings,
-      publishable: result.publishable,
-      supersedesId,
-    },
+  const { IngestionCandidate, IngestionDiff, IngestionEvidence } = tx.orm.public;
+  const candidate = await IngestionCandidate.create({
+    runId,
+    attemptId,
+    festivalSlug,
+    schemaVersion: result.schemaVersion,
+    sourceEdition: result.candidate.startDate,
+    sourceYear,
+    normalized: result.candidate as JsonValue,
+    warnings: result.candidate.warnings,
+    publishable: result.publishable,
+    supersedesId,
   });
   const evidence = candidateEvidenceRows(result.candidate);
   if (evidence.length)
-    await tx.ingestionEvidence.createMany({
-      data: evidence.map((row) => ({ candidateId: candidate.id, ...row })),
-    });
+    await IngestionEvidence.createAll(
+      evidence.map((row) => ({ candidateId: candidate.id, ...row })),
+    );
   if (result.changes.length)
-    await tx.ingestionDiff.createMany({
-      data: result.changes.map((d) => ({
+    await IngestionDiff.createAll(
+      result.changes.map((d) => ({
         candidateId: candidate.id,
         field: d.field,
-        beforeValue: (d.before ?? null) as Prisma.InputJsonValue,
-        afterValue: (d.after ?? null) as Prisma.InputJsonValue,
+        beforeValue: (d.before ?? null) as JsonValue,
+        afterValue: (d.after ?? null) as JsonValue,
         reviewRequired: d.reviewRequired,
         policyVersion: INGESTION_POLICY_VERSION,
       })),
-    });
+    );
   return candidate;
 }
 
-export async function finishIngestionRun(db: Client, runId: string, endedAt = new Date()) {
-  const grouped = await db.ingestionAttempt.groupBy({
-    by: ["status"],
-    where: { runId },
-    _count: { _all: true, error: true },
-  });
+export async function finishIngestionRun(
+  { orm }: DatabaseReader,
+  runId: string,
+  endedAt = new Date(),
+) {
+  const { IngestionAttempt, IngestionRun } = orm.public;
+  const grouped = await IngestionAttempt.where({ runId })
+    .groupBy("status")
+    .aggregate((rows) => ({ all: rows.count(), errors: rows.count("error") }));
   const counts = Object.fromEntries(
-    grouped.map(({ status, _count }) => [
-      status,
-      status === "FAILED" ? _count._all : _count._all - _count.error,
-    ]),
+    grouped.map(({ status, all, errors }) => [status, status === "FAILED" ? all : all - errors]),
   );
   const partial = grouped.reduce(
-    (sum, { status, _count }) => sum + (status === "FAILED" ? 0 : _count.error),
+    (sum, { status, errors }) => sum + (status === "FAILED" ? 0 : errors),
     0,
   );
   const successful = (counts.UNCHANGED ?? 0) + (counts.REVIEW ?? 0) + (counts.PUBLISHABLE ?? 0);
   const failed = (counts.FAILED ?? 0) + partial;
-  return db.ingestionRun.update({
-    where: { id: runId },
-    data: {
-      endedAt,
-      status: failed ? (successful || partial ? "PARTIAL" : "FAILED") : "COMPLETED",
-      successful,
-      unchanged: counts.UNCHANGED ?? 0,
-      reviewRequired: grouped.find(({ status }) => status === "REVIEW")?._count._all ?? 0,
-      publishable: counts.PUBLISHABLE ?? 0,
-      failed,
-    },
+  return IngestionRun.where({ id: runId }).updateFirst({
+    endedAt,
+    status: failed ? (successful || partial ? "PARTIAL" : "FAILED") : "COMPLETED",
+    successful,
+    unchanged: counts.UNCHANGED ?? 0,
+    reviewRequired: grouped.find(({ status }) => status === "REVIEW")?.all ?? 0,
+    publishable: counts.PUBLISHABLE ?? 0,
+    failed,
   });
 }

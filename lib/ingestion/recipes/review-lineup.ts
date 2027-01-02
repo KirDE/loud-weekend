@@ -119,7 +119,13 @@ async function matchesScopedLineupCapture(
   if (!run.pin || !manifest || manifest.documents.length !== 1) return false;
   const [document] = manifest.documents;
   const { generation } = run.pin;
-  const profile = await readSealedLineupBinding(tx, run.sourceId, run.draft, generation, manifest);
+  const profile = await readSealedLineupBinding(
+    await within(tx),
+    run.sourceId,
+    run.draft,
+    generation,
+    manifest,
+  );
   return (
     !!profile &&
     profile.coverage === order.coverage &&
@@ -164,7 +170,7 @@ async function readScopedLineupOrder(
   if (!latest.sourceId.startsWith(prefix) || !id.success || latest.actorLabel !== "administrator")
     return invalid;
   const candidateId = id.data;
-  const approval = await readRecipeApproval(tx, candidateId);
+  const approval = await readRecipeApproval(await within(tx), candidateId);
   if (
     approval.status !== "approved" ||
     approval.publicationId !== latest.id ||
@@ -222,7 +228,7 @@ export function inspectRecipeLineupIdentities(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       await requireRecipeAdministrator(await within(tx), actorId);
-      return readLinkedRecipeIdentities(tx, ids);
+      return readLinkedRecipeIdentities(await within(tx), ids);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
@@ -275,7 +281,7 @@ async function readLineupPlan(
   if (prepared.status === "blocked") return prepared;
 
   const identities =
-    established?.identities ?? (await lockLinkedRecipeIdentities(tx, prepared.ids));
+    established?.identities ?? (await lockLinkedRecipeIdentities(await within(tx), prepared.ids));
   const globalArtists = established?.globalArtists ?? (await readRosterIdentityIndex(tx));
   const prior = await readScopedLineupOrder(tx, {
     sourceId: attempt.sourceId,
@@ -344,7 +350,7 @@ async function applyLineupPlan(
       });
   if (lineupEvent && additions.length && !publication)
     throw new RecipeNotApplicableError("Lineup event addition did not create its publication");
-  return recordRecipeApproval(tx, {
+  return recordRecipeApproval(await within(tx), {
     candidateId,
     actorId,
     checkedAt,
@@ -363,7 +369,7 @@ export function approveRecipeLineup(
   const intent = lineupDecisionIntent.parse(rawIntent);
   return db.$transaction(async (tx) => {
     await lockRecipeReviewAdministrator(tx, actorId);
-    const previous = await readRecipeApproval(tx, candidateId);
+    const previous = await readRecipeApproval(await within(tx), candidateId);
     if (previous.status !== "missing") {
       return previous.status === "approved" &&
         previous.actorId === actorId &&
@@ -406,7 +412,7 @@ async function resolveEventLineupIntent(
   const ids = [...new Set(selections.map(({ artistId }) => artistId))];
   if ((!ids.length && !newArtists.length) || ids.length !== selections.length)
     return blocked("intentMismatch");
-  const identities = ids.length ? await lockLinkedRecipeIdentities(tx, ids) : [];
+  const identities = ids.length ? await lockLinkedRecipeIdentities(await within(tx), ids) : [];
   const digests = new Map(identities.map(({ id, identitySha256 }) => [id, identitySha256]));
   const intent = lineupDecisionIntent.safeParse({
     captureId,
@@ -443,7 +449,7 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
     const binding = await readLineupEventBinding(tx, event);
     if (!binding) return blocked("eventMismatch");
 
-    const previous = await readRecipeApproval(tx, candidateId);
+    const previous = await readRecipeApproval(await within(tx), candidateId);
     if (previous.status !== "missing") {
       if (previous.status !== "approved") return blocked("decisionConflict");
       const decision = await readLineupEventDecision(tx, event, binding, previous);
