@@ -17,8 +17,8 @@ import {
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
 import { boundCapturedProgramResult, isRecipeProgramSource } from "./protocol.ts";
 import { repairBlocked, repairTransaction, verifyRepairResult } from "./repair-case.ts";
-import { registerReplacement } from "./repair-event.ts";
-import { replacementSourceAuthority } from "./repair-proposal.ts";
+import { findRegisteredReplacement, registerReplacement } from "./repair-event.ts";
+import { replacementSourceAuthority, reviewedReplacementAuthority } from "./repair-proposal.ts";
 import { factsMissingFromPages } from "./replacement-facts.ts";
 import {
   programRevisionAction,
@@ -78,7 +78,8 @@ function candidateFacts(value: unknown) {
   const dates = [candidate.startDate, candidate.endDate].filter(
     (date): date is string => typeof date === "string",
   );
-  return { names, dates, ticketStatus: candidate.ticketStatus };
+  const hasWarnings = Array.isArray(candidate.warnings) && candidate.warnings.length > 0;
+  return { names, dates, ticketStatus: candidate.ticketStatus, hasWarnings };
 }
 
 /** A parser reads facts from the page. New program text must not carry the facts itself. */
@@ -166,14 +167,27 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
   const code = (recipe: typeof pair) => recipe.source + "\n" + (recipe.verification ?? "");
   if (writesFactsIntoCode(result.value, code(draft.recipe), code(pair)))
     return repairBlocked("factsWrittenIntoCode");
-  // The approved verifier proves admission on its own. A replaced one may only repeat a known status.
-  const prior = capture.programResult.status === "parsed" && capture.programResult.value;
-  const { ticketStatus } = candidateFacts(result.value);
-  if (
+  // Only an already reviewed pair may fill missing optional admission on a held page sequence.
+  const prior = candidateFacts(
+    capture.programResult.status === "parsed" && capture.programResult.value,
+  );
+  const { ticketStatus, hasWarnings } = candidateFacts(result.value);
+  const needsAdmissionReview =
     command.verification !== undefined &&
     ticketStatus !== undefined &&
-    ticketStatus !== candidateFacts(prior).ticketStatus &&
-    !("tickets" in baseline && baseline.tickets.ticketStatus.toLowerCase() === ticketStatus)
+    ticketStatus !== prior.ticketStatus &&
+    !("tickets" in baseline && baseline.tickets.ticketStatus.toLowerCase() === ticketStatus);
+  const complete = authority.evidenceAuthority.storedVerification?.completeCandidate;
+  if (
+    needsAdmissionReview &&
+    (event.profile !== "candidate" ||
+      event.decision !== "completeCandidateHold" ||
+      !complete?.pageSequence ||
+      complete.requiredFields.includes("ticketStatus") ||
+      !current.scopeApproval.review.fields.includes("ordinaryAdmission") ||
+      prior.ticketStatus !== undefined ||
+      !prior.hasWarnings ||
+      hasWarnings)
   )
     return repairBlocked("admissionClaimUnproven");
 
@@ -183,7 +197,9 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
       : factsMissingFromPages(result.value, input.documents, draft.binding, baseline);
   if (missing.length) return { ...repairBlocked("factsNotOnPage"), detail: missing.join(", ") };
 
-  const registered = await registerReplacement(db, sourceId, draft, source, verification);
+  const register = needsAdmissionReview ? findRegisteredReplacement : registerReplacement;
+  const registered = await register(db, sourceId, draft, source, verification);
+  if (!registered) return repairBlocked("admissionClaimUnproven");
   const { revision } = registered;
   const replacement = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
   const scope = revisedAuthority(current, replacement);
@@ -213,12 +229,25 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
     const locked = await readProgramRevisionCase(tx, command);
     if (locked.status === "blocked") return locked;
     if (locked.caseSha256 !== command.caseSha256) return repairBlocked("caseChanged");
-    const authorityAuditId = await replacementSourceAuthority(
-      tx,
-      { sourceId, scopeApproval: locked.scopeApproval },
-      replacement,
-      actorId,
-    );
+    let authorityAuditId;
+    if (needsAdmissionReview) {
+      // Never derive this authority from the old pair or accept the submitting operator's own audit.
+      const approval = await reviewedReplacementAuthority(
+        tx,
+        sourceId,
+        replacement,
+        locked.scopeApproval,
+      );
+      if (!approval || approval.actorId === actorId) return repairBlocked("admissionClaimUnproven");
+      authorityAuditId = approval.id;
+    } else {
+      authorityAuditId = await replacementSourceAuthority(
+        tx,
+        { sourceId, scopeApproval: locked.scopeApproval },
+        replacement,
+        actorId,
+      );
+    }
     if (!authorityAuditId) return repairBlocked("unsupportedScope");
     const {
       sourceUrl: _url,

@@ -73,7 +73,7 @@ async function readAppliedRepair(db: PrismaClient, { sourceId, eventId }: Progra
   };
 }
 
-export async function registerReplacement(
+export async function findRegisteredReplacement(
   db: PrismaClient,
   sourceId: string,
   previous: StoredProgramDraft,
@@ -111,6 +111,18 @@ export async function registerReplacement(
     )
       return { revision, auditId: audit.id };
   }
+}
+
+export async function registerReplacement(
+  db: PrismaClient,
+  sourceId: string,
+  previous: StoredProgramDraft,
+  source: string,
+  verification = previous.recipe.verification,
+) {
+  const saved = await findRegisteredReplacement(db, sourceId, previous, source, verification);
+  if (saved) return saved;
+  const { editionId, binding, recipe } = previous;
   const [{ highest }] = await db.$queryRaw<[{ highest: number }]>`
     SELECT greatest(max(revision), max(
       CASE WHEN recipe->>'recipeId' = ${recipe.recipeId} THEN (recipe->>'revision')::int END
