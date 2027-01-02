@@ -1,4 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
+import { listValues, type Database } from "../database.ts";
 import type { Festival } from "../domain/festival.ts";
 import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 import type { Language } from "../language-preference.ts";
@@ -10,44 +11,32 @@ export type PublicFestivalOverview = {
 };
 
 export async function readFestivalOverview(
-  db: PrismaClient,
+  database: Database,
   item: Pick<Festival, "slug" | "editionYear" | "city" | "countryCode" | "officialUrl">,
 ): Promise<PublicFestivalOverview | undefined> {
-  const organizerHost = officialSiteHost(item.officialUrl, { plain: true });
-  if (!organizerHost || !item.city || item.editionYear === undefined) return;
+  const { slug, editionYear: year, city, countryCode, officialUrl } = item;
+  const organizerHost = officialSiteHost(officialUrl, { plain: true });
+  if (!organizerHost || !city || year === undefined) return;
 
-  const row = await db.editionOverview.findFirst({
-    where: {
-      city: item.city,
-      countryCode: item.countryCode,
-      organizerHost,
-      edition: {
-        year: item.editionYear,
-        festival: {
-          slug: item.slug,
-          city: item.city,
-          countryCode: item.countryCode,
-          officialUrl: item.officialUrl,
-        },
-      },
-    },
-    select: {
-      checkedOn: true,
-      sourceUrls: true,
-      summaryEn: true,
-      summaryDe: true,
-      summaryRu: true,
-    },
-  });
+  const row = await database.orm.public.EditionOverview.where({ city, countryCode, organizerHost })
+    .where((overview) =>
+      overview.edition.some((edition) =>
+        and(edition.year.eq(year), edition.festival.some({ slug, city, countryCode, officialUrl })),
+      ),
+    )
+    .select("checkedOn", "sourceUrls", "summaryEn", "summaryDe", "summaryRu")
+    .first();
+  const sources = listValues(row?.sourceUrls ?? null);
   if (
-    !row?.sourceUrls.length ||
-    row.sourceUrls.some((url) => !isOnOfficialSite(url, item.officialUrl, { plainPage: true }))
+    !row ||
+    !sources.length ||
+    sources.some((url) => !isOnOfficialSite(url, item.officialUrl, { plainPage: true }))
   )
     return;
 
   return {
-    checkedOn: row.checkedOn.toISOString().slice(0, 10),
-    sources: row.sourceUrls,
+    checkedOn: row.checkedOn,
+    sources,
     summary: { en: row.summaryEn, de: row.summaryDe, ru: row.summaryRu },
   };
 }

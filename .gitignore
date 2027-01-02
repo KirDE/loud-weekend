@@ -9,6 +9,7 @@ spotify_tokens.json
 outputs/
 .next/
 out/
+/lib/contract/
 node_modules/
 *.tsbuildinfo
 

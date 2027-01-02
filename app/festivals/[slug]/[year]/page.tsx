@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { socialPreviewMetadata } from "@/lib/social-preview";
 import { EditionHistory } from "@/components/EditionHistory";
 import { StructuredData } from "@/components/StructuredData";
-import { db } from "@/lib/db";
+import { database, db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import { notFound } from "next/navigation";
 import { FestivalEditionContent } from "@/components/PublicCatalogPages";
@@ -72,8 +72,8 @@ export default async function FestivalEditionPage({ params }: { params: Params }
     readFieldChanges(db, item.slug, item.editionYear),
     readArrivalFacts(db, item),
     publishable ? readCampingFacts(db, item) : [],
-    publishable ? readFestivalOverview(db, item) : undefined,
-    publishable ? readSaleStart(db, item) : undefined,
+    publishable ? readFestivalOverview(database, item) : undefined,
+    publishable ? readSaleStart(database, item) : undefined,
     publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
   ]);
   const event = festivalMusicEvent(

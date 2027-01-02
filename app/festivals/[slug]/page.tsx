@@ -1,7 +1,7 @@
 import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import { EditionHistory } from "@/components/EditionHistory";
 import { StructuredData } from "@/components/StructuredData";
-import { db } from "@/lib/db";
+import { database, db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -64,8 +64,8 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
     ? await getPlaylistRefreshFailures(item.slug, item.editionYear)
     : {};
   const [overview, saleStart] = await Promise.all([
-    readFestivalOverview(db, item),
-    readSaleStart(db, item),
+    readFestivalOverview(database, item),
+    readSaleStart(database, item),
   ]);
   const [history, fieldChanges] =
     item.editionYear === undefined

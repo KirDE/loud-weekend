@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -1496,7 +1497,8 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const where = { editionId: f.edition.id };
   const readVenue = async () =>
     [publicFestivalVenue(await db.editionVenue.findUnique({ where }), edition)].filter(Boolean);
-  const readOverview = async () => [await readFestivalOverview(db, edition)].filter(Boolean);
+  const readOverview = async () =>
+    [await readFestivalOverview(databaseOf(db), edition)].filter(Boolean);
   const readers = {
     camping: readCampingFacts,
     arrival: readArrivalFacts,
@@ -1505,7 +1507,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     saleStart: async () =>
       [
         await readSaleStart(
-          db,
+          databaseOf(db),
           { ...edition, ticketStatus: "not_on_sale" },
           new Date("2027-03-24T12:00:00Z"),
         ),

@@ -1,4 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
+import type { Database } from "../database.ts";
 import type { Festival } from "../domain/festival.ts";
 import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 
@@ -22,34 +23,51 @@ function localDay(countryCode: string, now: Date) {
   return day;
 }
 
+type SaleEdition = Pick<
+  Festival,
+  "slug" | "editionYear" | "city" | "countryCode" | "officialUrl" | "ticketStatus"
+>;
+
 /** The announced start of the general sale. It says nothing once the day has passed or the sale is open. */
 export async function readSaleStart(
-  db: PrismaClient,
-  item: Pick<
-    Festival,
-    "slug" | "editionYear" | "city" | "countryCode" | "officialUrl" | "ticketStatus"
-  >,
+  database: Database,
+  item: SaleEdition,
   now = new Date(),
 ): Promise<PublicSaleStart | undefined> {
   const organizerHost = officialSiteHost(item.officialUrl);
   if (item.ticketStatus !== "not_on_sale" || !organizerHost || !item.city || !item.editionYear)
     return;
   const { slug, city, countryCode, editionYear } = item;
-  const row = await db.editionSaleStart.findFirst({
-    where: {
-      city,
-      countryCode,
-      organizerHost,
-      editionYear,
-      opensOn: { gte: new Date(localDay(countryCode, now)) },
-      edition: { year: editionYear, recordState: "CURRENT", festival: { slug } },
-    },
-  });
-  if (!row || !isOnOfficialSite(row.sourceUrl, item.officialUrl)) return;
+  const row = await database.orm.public.EditionSaleStart.where({
+    city,
+    countryCode,
+    organizerHost,
+    editionYear,
+  })
+    .where((sale) =>
+      sale.edition.some((edition) =>
+        and(
+          edition.year.eq(editionYear),
+          edition.recordState.eq("CURRENT"),
+          edition.festival.some({ slug }),
+        ),
+      ),
+    )
+    .first();
+  return publicSaleStart(item, row, now);
+}
+
+export function publicSaleStart(
+  item: Pick<SaleEdition, "countryCode" | "officialUrl">,
+  row: { opensOn: string; opensAt: string | null; sourceUrl: string; checkedOn: string } | null,
+  now = new Date(),
+): PublicSaleStart | undefined {
+  if (!row || row.opensOn < localDay(item.countryCode, now)) return;
+  if (!isOnOfficialSite(row.sourceUrl, item.officialUrl)) return;
   return {
-    opensOn: row.opensOn.toISOString().slice(0, 10),
+    opensOn: row.opensOn,
     ...(row.opensAt && { opensAt: row.opensAt }),
     sourceUrl: row.sourceUrl,
-    checkedOn: row.checkedOn.toISOString().slice(0, 10),
+    checkedOn: row.checkedOn,
   };
 }

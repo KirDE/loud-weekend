@@ -286,6 +286,13 @@ timeout is set) override these. pg has one shared acquisition/connect timeout,
 not Prisma 6's two independent settings. Each client owns its adapter pool and
 `$disconnect()` closes it; interactive transaction options remain unchanged.
 
+Queries move to Prisma 8 step by step ([#1524](https://github.com/KirDE/loud-weekend/issues/1524)).
+`prisma.config.ts` describes its contract, which `npm run prisma:generate` derives from
+`prisma/schema.prisma` into the untracked `lib/contract`; the release archive ships it with `lib`.
+`lib/database.ts` opens version 8 on the pool of a version 7 client, so both share its limits.
+Version 8 returns `@db.Date` columns as `YYYY-MM-DD` text. Version 7 keeps the migrations until
+no query is left. A transaction belongs to one version: never use the other client inside it.
+
 Before deployment, Quality extracts the real archive, installs production-only
 dependencies, runs its bundled Prisma generation/migrations, and executes
 `scripts/deploy/check-prisma-release.mjs` (query, timestamp and rollback checks).
