@@ -25,6 +25,8 @@ import {
   type RecipeBinding,
 } from "../../lib/ingestion/recipes/schema.ts";
 import { prepareProgramCaptureSet } from "../../lib/ingestion/recipes/sealed-replay.ts";
+import { within } from "../../lib/transaction-bridge.ts";
+import { databaseOf } from "../../lib/database.ts";
 
 type RecipeProgram = ReturnType<typeof recipeProgram.parse>;
 type Scope = { sourceId: string; editionId: string; actorId: string };
@@ -57,8 +59,9 @@ export function storeFirstLineupSelection(db: PrismaClient, change: Change) {
   const { sourceId, editionId, actorId, reason, expectedGeneration, target } = change;
   const { revision, captures, programEvidence } = target;
   return db.$transaction(async (tx) => {
-    const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-    const source = await readProgramSelectionSource(tx, sourceId, draft);
+    const reader = await within(tx);
+    const draft = await loadApplicableStoredRecipeDraft(reader, { sourceId, revision });
+    const source = await readProgramSelectionSource(reader, sourceId, draft);
     if (!source) throw new Error("The fixture source does not match its draft");
     const now = new Date().toISOString();
     const proof = await prepareProgramSelection(
@@ -69,7 +72,7 @@ export function storeFirstLineupSelection(db: PrismaClient, change: Change) {
       await readRecipeCatalogueContext(tx, editionId, 3),
       now,
       "cardWitness" in programEvidence
-        ? await readProgramCardWitness(tx, sourceId, draft, programEvidence.cardWitness)
+        ? await readProgramCardWitness(reader, sourceId, draft, programEvidence.cardWitness)
         : undefined,
     );
     if (proof.status === "blocked") throw new Error(proof.reason);
@@ -126,7 +129,7 @@ export async function registerOnce(
   });
   if (registered) return registered.id;
   const pair = { ...scope, draftRevision: revision };
-  return (await registerRecipeDraft(db, pair, binding, recipe)).auditId;
+  return (await registerRecipeDraft(databaseOf(db), pair, binding, recipe)).auditId;
 }
 
 /** Register a program and return its own output on `body` as the evidence of a selection. */

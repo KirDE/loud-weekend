@@ -958,14 +958,14 @@ async function fixture(
     ...(diagnostic && { verification: quiet ? quietVerification : diagnosticVerification }),
     ...(pause && { verification: pauseVerification }),
   } as const;
-  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  const registered = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
   assert("auditId" in registered);
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
     1,
     validateStoredRecipeDraft(binding, recipe, 1),
   );
-  const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(databaseOf(db), {
     sourceId: source.id,
     revision: 1,
     actorId: admin.id,
@@ -2447,7 +2447,7 @@ async function prepareStockStylesheetSelection(
 ) {
   const identity = { sourceId: f.source.id, editionId: f.edition.id, actorId: f.admin.id };
   const registered = await registerRecipeDraft(
-    db,
+    databaseOf(db),
     { ...identity, draftRevision: revision },
     binding,
     recipe,
@@ -2458,7 +2458,7 @@ async function prepareStockStylesheetSelection(
     revision,
     validateStoredRecipeDraft(binding, recipe, revision),
   );
-  const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(databaseOf(db), {
     ...identity,
     revision,
     review: {
@@ -2676,7 +2676,7 @@ test("stylesheet refresh rejects changed scope, changed output, unsafe evidence 
     1,
     validateStoredRecipeDraft(f.binding, f.recipe, 1),
   );
-  await recordRecipeSourceAuthority(db, {
+  await recordRecipeSourceAuthority(databaseOf(db), {
     sourceId: f.source.id,
     revision: 1,
     actorId: f.admin.id,
@@ -2994,7 +2994,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     recipe,
   });
   const draft = { ...validateStoredRecipeDraft(binding, recipe, 1), editionId: edition.id };
-  const scoped = await readProgramSelectionSource(db, source.id, draft);
+  const scoped = await readProgramSelectionSource(databaseOf(db), source.id, draft);
   assert(scoped);
   const { sourceSha256, pairSha256, verificationSha256 } = scoped.scopeKey;
   const { id: authorityAuditId } = await operatorRequest({
@@ -4218,7 +4218,7 @@ test("the protected repair replays both sealed whole candidates and preserves th
   const canonical = { lineup: await f.lineup(), context: await f.baseline() };
   const publications = await f.publications();
   assert.equal(publications.length, 1);
-  const original = await readActiveStoredRecipe(db, f.source.id, "preview");
+  const original = await readActiveStoredRecipe(databaseOf(db), f.source.id, "preview");
   assert(original);
   const movedMarkup = { ...dateChange, movedDateLocator: true };
   const failed = await f.observe(movedMarkup);
@@ -4293,7 +4293,7 @@ test("the protected repair replays both sealed whole candidates and preserves th
   assert.equal(audit.action, recipeSelectionAction);
   assert.equal(audit.actorId, OPERATOR_ID);
   assert.equal(audit.resourceKey, f.source.id);
-  const active = await readActiveStoredRecipe(db, f.source.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), f.source.id, "preview");
   assert(active);
   assert.equal(active.revision, receipt.revision);
   assert.equal(active.generation, receipt.generation);
@@ -4545,14 +4545,14 @@ for (const mode of ["siblings", "selected", "localized"]) {
         };
       }`,
       };
-      const stored = await registerRecipeDraft(db, scope, binding, recipe);
+      const stored = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
       assert("auditId" in stored);
       const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
         source,
         1,
         validateStoredRecipeDraft(binding, recipe, 1),
       );
-      const authority = await recordRecipeSourceAuthority(db, {
+      const authority = await recordRecipeSourceAuthority(databaseOf(db), {
         ...scope,
         revision: 1,
         review: {
@@ -4651,7 +4651,7 @@ for (const mode of ["siblings", "selected", "localized"]) {
         }),
       );
       await changeRecipeActivation(db, select);
-      assert(await readActiveStoredRecipe(db, source.id, "preview"));
+      assert(await readActiveStoredRecipe(databaseOf(db), source.id, "preview"));
       async function observe() {
         calls.length = 0;
         await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
@@ -4791,7 +4791,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
         };
       }`,
     };
-    const registered = await registerRecipeDraft(db, key, binding, recipe);
+    const registered = await registerRecipeDraft(databaseOf(db), key, binding, recipe);
     assert("auditId" in registered);
     const draft = validateStoredRecipeDraft(binding, recipe);
     const scope = { ...draft, editionId: f.edition.id };
@@ -4800,7 +4800,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       1,
       draft,
     );
-    const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+    const { id: authorityAuditId } = await recordRecipeSourceAuthority(databaseOf(db), {
       ...key,
       revision: 1,
       review: {
@@ -4863,7 +4863,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
         target: { revision: 1, captures, programEvidence },
       });
     await db.festivalSource.update({ where, data: changed });
-    assert.equal(await readProgramSelectionSource(db, source.id, scope), null);
+    assert.equal(await readProgramSelectionSource(databaseOf(db), source.id, scope), null);
     await assert.rejects(select, /approved current source/);
     await db.festivalSource.update({ where, data: transport });
     if (canonical) {
@@ -4890,7 +4890,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       );
     }
     await select();
-    assert(await readActiveStoredRecipe(db, source.id, "preview"));
+    assert(await readActiveStoredRecipe(databaseOf(db), source.id, "preview"));
     requests.length = 0;
     path = "/news/2027-release3";
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
@@ -4961,13 +4961,13 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       const receipt = await reviewProgramRepairEvent(db, apply);
       assert.equal(receipt.status, "applied", JSON.stringify(receipt));
       assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
-      const active = await readActiveStoredRecipe(db, source.id, "preview");
+      const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
       assert.equal(active?.revision, 2);
       assert.deepEqual(active?.binding, binding);
     }
     await db.festivalSource.update({ where, data: changed });
     await assert.rejects(
-      readActiveStoredRecipe(db, source.id, "preview"),
+      readActiveStoredRecipe(databaseOf(db), source.id, "preview"),
       /approved current source/,
     );
     const replay = await db.$transaction((tx) =>
@@ -4981,7 +4981,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
 test("stored verification binds publication and survives a parser-only repair", async (t) => {
   const f = await fixture(t, undefined, undefined, "storedVerification");
   const sourceId = f.source.id;
-  const original = await readActiveStoredRecipe(db, sourceId, "preview");
+  const original = await readActiveStoredRecipe(databaseOf(db), sourceId, "preview");
   assert(original);
   assert.equal(original.recipe.verification, fixtureVerification);
   await db.user.upsert({
@@ -5044,7 +5044,7 @@ test("stored verification binds publication and survives a parser-only repair", 
     verification: fixtureVerification + "\n;",
   };
   const draft = await registerRecipeDraft(
-    db,
+    databaseOf(db),
     { sourceId, editionId: f.edition.id, actorId: f.admin.id, draftRevision: 2 },
     original.binding,
     rewrittenVerifier,
@@ -5093,7 +5093,7 @@ test("stored verification binds publication and survives a parser-only repair", 
   assert(repaired.status === "applied", JSON.stringify(repaired));
   assert.equal(repaired.revision, 3);
   assert.deepEqual(await reviewProgramRepairEvent(db, apply), repaired);
-  const active = await readActiveStoredRecipe(db, sourceId, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), sourceId, "preview");
   assert(active);
   assert.equal(active.recipe.verification, original.recipe.verification);
   assert.deepEqual(active.programAuthority, original.programAuthority);
@@ -5164,7 +5164,7 @@ test("stored verification binds publication and survives a parser-only repair", 
       },
     },
   });
-  const restored = await readActiveStoredRecipe(db, sourceId, "preview");
+  const restored = await readActiveStoredRecipe(databaseOf(db), sourceId, "preview");
   assert(restored);
   assert.equal(restored.recipe.verification, fixtureVerification);
   assert.equal(restored.revision, original.revision);

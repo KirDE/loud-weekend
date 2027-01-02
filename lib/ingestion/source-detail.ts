@@ -12,6 +12,7 @@ import type { RecipeBinding } from "./recipes/schema.ts";
 import { readRecipeSourceAuthority, recipeSourceAuthorityKey } from "./recipes/source-authority.ts";
 import { outcomeOf } from "./source-metrics.ts";
 import { nextSourceAction, sourceState } from "./source-state.ts";
+import { within } from "../transaction-bridge.ts";
 
 /** The page lists this many checks and selections. */
 const LISTED = 20;
@@ -138,11 +139,14 @@ async function readSelectedRecipe(tx: Prisma.TransactionClient, source: Source) 
   const { revision, generation } = source.recipeActivation ?? {};
   if (revision == null || generation === undefined) return null;
   try {
-    const pair = await loadStoredRecipeDraft(tx, { sourceId: source.id, revision });
+    const pair = await loadStoredRecipeDraft(await within(tx), { sourceId: source.id, revision });
     const { binding, recipe } = pair;
     const authority =
       source.editionId &&
-      (await readRecipeSourceAuthority(tx, recipeSourceAuthorityKey(source, revision, pair)));
+      (await readRecipeSourceAuthority(
+        await within(tx),
+        recipeSourceAuthorityKey(source, revision, pair),
+      ));
     return {
       revision,
       generation,

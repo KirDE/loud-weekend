@@ -4,6 +4,7 @@ import { AdminRequestError } from "../../admin-request-error.ts";
 import { changeRecipeActivation } from "./activation.ts";
 import { registerRecipeDraft, RecipeNotApplicableError } from "./drafts.ts";
 import { RecipeTargetError } from "./schema.ts";
+import { within } from "../../transaction-bridge.ts";
 
 export const sourceEditionAction = "importer.source.edition.changed";
 
@@ -38,7 +39,7 @@ async function copyRecipe(
   const revision = last.revision + 1;
   try {
     await registerRecipeDraft(
-      nested(tx),
+      await within(tx),
       { sourceId, editionId, actorId, draftRevision: revision },
       { ...(binding as Prisma.JsonObject), editionYear: year, revision: last.binding + 1 },
       recipe,

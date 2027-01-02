@@ -17,6 +17,7 @@ import {
   type EarlyObservationReceipt,
 } from "./early-observation-receipt.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const ordinal = z.int().min(1).max(2147483647);
@@ -105,7 +106,7 @@ export async function scheduleFirstCheck(
     db.$transaction(
       async (tx) => {
         await lockRecipeReviewAdministrator(tx, actorId);
-        const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
+        const active = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
         if (
           active?.generation !== generation ||
           active.revision !== revision ||
@@ -178,7 +179,7 @@ export async function recheckRecipeSource(
     db.$transaction(
       async (tx) => {
         await lockRecipeReviewAdministrator(tx, actorId);
-        const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
+        const active = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
         if (!active) throw conflict;
         const { editionId, revision, generation } = active;
         const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`

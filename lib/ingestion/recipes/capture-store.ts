@@ -31,6 +31,7 @@ import {
   verifyRetainedProgramCaptures,
   type ProgramCaptureOutcome,
 } from "./sealed-replay.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
@@ -95,7 +96,7 @@ export async function readWorkerProgramDraft(
   const identity = { ...attempt, updatedAt: attempt.updatedAt.toISOString() };
   return db.$transaction(
     async (tx) => {
-      const draft = await loadApplicableStoredRecipeDraft(tx, scope);
+      const draft = await loadApplicableStoredRecipeDraft(await within(tx), scope);
       await lockCaptureAttempt(
         tx,
         { ...scope, editionId: draft.editionId },
@@ -154,10 +155,13 @@ export async function storeWorkerRecipeCaptures(
 
   return db.$transaction(
     async (tx) => {
-      const { binding, recipe, editionId } = await loadApplicableStoredRecipeDraft(tx, {
-        sourceId,
-        revision,
-      });
+      const { binding, recipe, editionId } = await loadApplicableStoredRecipeDraft(
+        await within(tx),
+        {
+          sourceId,
+          revision,
+        },
+      );
       const payload = serializeCapturedProgramResult(program);
       if (payload === null) throw new Error("Executable capture result exceeds its storage limit");
       // A verified observation may be the next repair control after protected review.
@@ -416,7 +420,7 @@ export async function readProgramCaptureEvidence(
   key: { id: string } & ({ worker: CaptureAttempt } | { actorId: string } | { sourceId: string }),
   now: string,
 ) {
-  if ("actorId" in key) await requireRecipeAdministrator(tx, key.actorId);
+  if ("actorId" in key) await requireRecipeAdministrator(await within(tx), key.actorId);
   const where =
     "worker" in key
       ? workerCaptures(key.id, key.worker, now)

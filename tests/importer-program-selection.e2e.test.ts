@@ -73,6 +73,7 @@ import {
   datedLineupFixtureRecipe,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -185,7 +186,12 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
   };
   const register = async (draftRevision: number) => {
     const draft = { ...recipe, revision: draftRevision };
-    const registered = await registerRecipeDraft(db, { ...scope, draftRevision }, binding, draft);
+    const registered = await registerRecipeDraft(
+      databaseOf(db),
+      { ...scope, draftRevision },
+      binding,
+      draft,
+    );
     assert("auditId" in registered);
     return registered.auditId;
   };
@@ -283,7 +289,7 @@ test("the verified direct program selects and claims V3 without mutating schedul
   const intent = audit.metadata as Record<string, unknown>;
   assert.match(String(intent[programSelectionReceiptKey]), /^[0-9a-f]{64}$/);
 
-  const selected = await db.$transaction((tx) =>
+  const selected = await databaseOf(db).transaction((tx) =>
     readActiveStoredRecipe(tx, f.source.id, "preview"),
   );
   assert(selected);
@@ -880,7 +886,7 @@ async function programRepairFixture(t: TestContext, withHealthy = true) {
     .replace('interval:{selector:".range",', "interval:{selector:dateSelector,");
   const register = async (revision: number, source: string) => {
     const stored = await registerRecipeDraft(
-      db,
+      databaseOf(db),
       { ...f.scope, draftRevision: revision },
       f.binding,
       {

@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { and } from "@prisma/orm-postgres/orm-client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import type { Fields } from "../database.ts";
 
 /**
@@ -24,6 +24,10 @@ export const isHiddenEdition = (edition: Fields<"FestivalEdition">) =>
 export const importedEditionWhere = {
   OR: [{ recordState: "CURRENT" }, hiddenEditionWhere],
 } satisfies Prisma.FestivalEditionWhereInput;
+
+/** The same rule for Prisma 8. */
+export const isImportedEdition = (edition: Fields<"FestivalEdition">) =>
+  or(edition.recordState.eq("CURRENT"), isHiddenEdition(edition));
 
 /** The same rule for raw queries. The argument is the alias of "FestivalEdition". */
 export const importedEditionText = (edition: string) =>

@@ -804,7 +804,7 @@ async function readStoredProgramPublication(
     !optional
   )
     return;
-  const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
+  const selection = await readActiveStoredRecipe(await within(db), capture.sourceId, "preview");
   const { artistListMode, lineupScope } = result.candidate;
   // A program that returns the whole bill publishes like any other page sequence.
   const announced = artistListMode === "additive" && lineupScope === "announcement";

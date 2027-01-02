@@ -36,6 +36,8 @@ import {
 import { RecipeReplayError } from "./replay.ts";
 import { inReviewSnapshot } from "./review-preflight.ts";
 import { recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
+import { within } from "../../transaction-bridge.ts";
+import { databaseOf } from "../../database.ts";
 
 const candidateFacts = z.object({
   ...candidateFactsShape,
@@ -59,8 +61,14 @@ export async function compareRecipeDrafts(
     input: PreviewCaptures | { mode: "retained"; captureId: string };
   },
 ) {
-  const first = await loadStoredRecipeDraft(db, { sourceId, revision: revisions.before });
-  const second = await loadStoredRecipeDraft(db, { sourceId, revision: revisions.after });
+  const first = await loadStoredRecipeDraft(databaseOf(db), {
+    sourceId,
+    revision: revisions.before,
+  });
+  const second = await loadStoredRecipeDraft(databaseOf(db), {
+    sourceId,
+    revision: revisions.after,
+  });
 
   const pages =
     input.mode === "retained"
@@ -226,7 +234,7 @@ async function planRuns(
 ) {
   try {
     return await inReviewSnapshot(db, async (tx) => {
-      const active = await readActiveStoredRecipe(tx, sourceId, "preview");
+      const active = await readActiveStoredRecipe(await within(tx), sourceId, "preview");
       return {
         before: await planRun(tx, sourceId, active, captures, before),
         after: await planRun(tx, sourceId, active, captures, after),
@@ -261,7 +269,7 @@ async function planRun(
     version === 3 ||
     approvedVerification(authority)?.sha256 !== draftVerificationSha256(draft) ||
     !matchesProgramDocumentAuthority(draft, authority) ||
-    !(await readProgramSelectionSource(tx, sourceId, draft))
+    !(await readProgramSelectionSource(await within(tx), sourceId, draft))
   )
     return blocked("unsupportedScope");
   const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);

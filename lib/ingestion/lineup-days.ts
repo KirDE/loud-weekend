@@ -27,6 +27,7 @@ import {
 import { programCaptureInput } from "./recipes/program-captures.ts";
 import { lockRecipeReviewAdministrator } from "./recipes/review-preflight.ts";
 import type { RecipeBinding } from "./recipes/schema.ts";
+import { databaseOf } from "../database.ts";
 
 /** What both programs return. The page is one of the captured documents. */
 const programResult = z.strictObject({
@@ -202,7 +203,7 @@ async function checkDays(
   );
   if (captured.status !== "verified")
     return { status: "failed" as const, reason: "the captured pages are not available" };
-  const { binding } = await loadStoredRecipeDraft(db, {
+  const { binding } = await loadStoredRecipeDraft(databaseOf(db), {
     sourceId: key.sourceId,
     revision: captured.attempt.revision,
   });
@@ -322,7 +323,7 @@ export async function inspectLineupDays(
   { sourceId }: z.infer<typeof inspectLineupDaysInput>,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(db, actorId);
+  await requireRecipeAdministrator(databaseOf(db), actorId);
   if (sourceId) return { recipe: await newest(db, sourceId) };
   const recipes = await db.lineupDayRecipe.findMany({
     distinct: ["sourceId"],
@@ -341,7 +342,7 @@ export async function previewLineupDays(
   { sourceId, program, verification }: z.infer<typeof previewLineupDaysInput>,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(db, actorId);
+  await requireRecipeAdministrator(databaseOf(db), actorId);
   const captureId = await newestCapture(db, sourceId);
   return checkDays(db, { sourceId, captureId }, { program, verification }, null);
 }
@@ -352,7 +353,7 @@ export async function storeLineupDays(
   { sourceId, expectedRevision, code, reason }: z.infer<typeof storeLineupDaysInput>,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(db, actorId);
+  await requireRecipeAdministrator(databaseOf(db), actorId);
   const captureId = code && (await newestCapture(db, sourceId));
   const key = captureId ? { sourceId, captureId } : null;
   if (code && key) {

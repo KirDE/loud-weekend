@@ -1,6 +1,6 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import postgres from "@prisma/orm-postgres/runtime";
-import { contract, type Database } from "./database.ts";
+import { contract, databaseOf, type Database } from "./database.ts";
 import { openConnections } from "./prisma-client.mjs";
 
 /** Exported for a test that replaces the whole database. */
@@ -13,7 +13,11 @@ export const bridges = new WeakMap<Prisma.TransactionClient, Promise<Database>>(
 export function within(transaction: Prisma.TransactionClient): Promise<Database> {
   const known = bridges.get(transaction);
   if (known) return known;
-  const bridge = openBridge(transaction);
+  // The type also allows a whole client. Its queries have no common connection, so they use its pool.
+  const bridge =
+    "$connect" in transaction
+      ? Promise.resolve(databaseOf(transaction as PrismaClient))
+      : openBridge(transaction);
   bridges.set(transaction, bridge);
   return bridge;
 }

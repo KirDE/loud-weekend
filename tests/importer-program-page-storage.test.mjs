@@ -18,6 +18,8 @@ import {
   storeWorkerRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { proveProgramHtmlChainCaptures } from "../lib/ingestion/recipes/program-captures.ts";
+import { bridges } from "../lib/transaction-bridge.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 import {
   prepareProgramCaptureSet,
   captureStorageManifest,
@@ -284,10 +286,10 @@ test("page workers reserve position three for the checked result even with one p
   const claimedAt = new Date(observedAt);
   const tx = {
     ...db,
-    importerRecipeDraft: { findUnique: async () => ({ ...draft, editionId }) },
-    festivalSource: { findUnique: async () => source },
     recipeAttemptPin: { findUnique: async () => null },
   };
+  const stored = { ImporterRecipeDraft: [{ ...draft, editionId }], FestivalSource: [source] };
+  bridges.set(tx, Promise.resolve(storedRows(stored)));
   const save = () =>
     storeWorkerRecipeCaptures(
       { $transaction: (callback) => callback(tx) },

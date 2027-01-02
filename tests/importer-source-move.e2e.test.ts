@@ -141,7 +141,7 @@ test("an administrator moves an idle source to its new address without touching 
   }
   const entryPath = new URL(before).pathname;
   await registerRecipeDraft(
-    db,
+    databaseOf(db),
     { sourceId, editionId, actorId: admin.id },
     {
       version: 1,

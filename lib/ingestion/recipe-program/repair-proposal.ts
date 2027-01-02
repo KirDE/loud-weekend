@@ -40,6 +40,7 @@ import { factsMissingFromPages } from "./replacement-facts.ts";
 import { runnerForBinding } from "./runner.ts";
 import { runStoredProgram, runStoredRecipeVerification } from "./stored-verification.ts";
 import { replacementUnproven } from "./unproven-detail.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -104,7 +105,10 @@ async function loadReplacement(
   { sourceId, revision, registrationAuditId, replacementVerificationSha256 }: Proposal,
 ) {
   try {
-    const replacement = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+    const replacement = await loadApplicableStoredRecipeDraft(await within(tx), {
+      sourceId,
+      revision,
+    });
     const { draft } = current;
     if (
       !replacesProgram(draft, replacement) ||
@@ -113,7 +117,12 @@ async function loadReplacement(
         : !replacement.recipe.verification ||
           replacement.recipe.verification === draft.recipe.verification ||
           sha256Text(replacement.recipe.verification) !== replacementVerificationSha256) ||
-      !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
+      !(await matchesProgramRegistration(
+        await within(tx),
+        sourceId,
+        replacement,
+        registrationAuditId,
+      ))
     )
       return null;
     return replacement;
@@ -130,8 +139,8 @@ export async function reviewedReplacementAuthority(
   replacement: StoredProgramDraft,
   prior: NonNullable<RepairCase["scopeApproval"]>,
 ) {
-  const source = await readProgramSelectionSource(tx, sourceId, replacement);
-  const approval = source && (await readRecipeSourceAuthority(tx, source.scopeKey));
+  const source = await readProgramSelectionSource(await within(tx), sourceId, replacement);
+  const approval = source && (await readRecipeSourceAuthority(await within(tx), source.scopeKey));
   if (
     !approval ||
     !isDeepStrictEqual(approval.review.fields.toSorted(), prior.review.fields.toSorted()) ||
@@ -303,7 +312,7 @@ export async function replacementSourceAuthority(
 ) {
   const prior = current.scopeApproval;
   if (!prior) return null;
-  const source = await readProgramSelectionSource(tx, current.sourceId, replacement);
+  const source = await readProgramSelectionSource(await within(tx), current.sourceId, replacement);
   if (!source || source.scopeKey.sourceSha256 !== prior.review.sourceSha256) return null;
   const key = source.scopeKey;
   // The repair changes the program, keeping the reviewed source fields and effects.
@@ -312,9 +321,9 @@ export async function replacementSourceAuthority(
     pairSha256: key.pairSha256,
     ...(key.verificationSha256 && { verificationSha256: key.verificationSha256 }),
   };
-  const existing = await readRecipeSourceAuthority(tx, key);
+  const existing = await readRecipeSourceAuthority(await within(tx), key);
   if (existing) return matchesSourceAuthorityReview(review, existing.review) ? existing.id : null;
-  return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
+  return (await appendRecipeSourceAuthority(await within(tx), key, actorId, review)).id;
 }
 
 function replayBlocked<Reason extends string>(reason: Reason, result?: RecipeProgramResult) {

@@ -16,6 +16,7 @@ import {
   readRecipeSourceAuthority,
   recordsCompleteCandidateAuthority,
 } from "./source-authority.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type SelectionScope = { authority: ProgramAuthority; authorityAuditId?: string };
 type PreviousApproval = NonNullable<Awaited<ReturnType<typeof readProgramSelectionProof>>>;
@@ -58,8 +59,8 @@ export async function preservesInactiveStockAuthority(
   const selected = historicalSelection.safeParse(historical.selection);
   if (!selected.success) return false;
   const { revision, generation } = selected.data;
-  const prior = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-  const approved = await readProgramSelectionProof(tx, sourceId, prior, generation);
+  const prior = await loadApplicableStoredRecipeDraft(await within(tx), { sourceId, revision });
+  const approved = await readProgramSelectionProof(await within(tx), sourceId, prior, generation);
   return (
     !!approved &&
     approved.selectionAuditId === historical.id &&
@@ -101,16 +102,16 @@ export async function readProgramStockStylesheetRefresh(
   )
     return;
 
-  const oldSource = await readProgramSelectionSource(tx, sourceId, previous);
-  const newSource = await readProgramSelectionSource(tx, sourceId, replacement);
+  const oldSource = await readProgramSelectionSource(await within(tx), sourceId, previous);
+  const newSource = await readProgramSelectionSource(await within(tx), sourceId, replacement);
   if (
     !oldSource ||
     !newSource ||
     oldSource.scopeKey.sourceSha256 !== newSource.scopeKey.sourceSha256
   )
     return;
-  const oldReview = await readRecipeSourceAuthority(tx, oldSource.scopeKey);
-  const newReview = await readRecipeSourceAuthority(tx, newSource.scopeKey);
+  const oldReview = await readRecipeSourceAuthority(await within(tx), oldSource.scopeKey);
+  const newReview = await readRecipeSourceAuthority(await within(tx), newSource.scopeKey);
   if (
     !oldReview ||
     !newReview ||

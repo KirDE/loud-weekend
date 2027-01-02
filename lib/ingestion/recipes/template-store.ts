@@ -16,6 +16,8 @@ import {
   resolveTemplateParameters,
   type templateUse,
 } from "./template.ts";
+import { within } from "../../transaction-bridge.ts";
+import { databaseOf } from "../../database.ts";
 
 type TemplateKey = { templateId: string; revision: number };
 type TemplateDraft = {
@@ -50,7 +52,7 @@ export async function registerRecipeTemplate(
   const key = { templateId, revision };
   return db.$transaction(
     async (tx) => {
-      await requireRecipeAdministrator(tx, actorId);
+      await requireRecipeAdministrator(await within(tx), actorId);
       const definition = readTemplateDefinition(input.definition);
       const sha256 = jsonDigest(definition);
       const stored = await findTemplate(tx, key);
@@ -82,11 +84,11 @@ async function expand(
   { sourceId, editionId, draftRevision, template }: TemplateDraft,
   actorId: string,
 ) {
-  await requireRecipeAdministrator(db, actorId);
+  await requireRecipeAdministrator(databaseOf(db), actorId);
   if (!draftRevision) throw new RecipeTargetError("A template needs an explicit draft revision");
   const { templateId, revision } = template;
   const stored = await readTemplate(db, template);
-  const source = await registeredSource(db, sourceId);
+  const source = await registeredSource(databaseOf(db), sourceId);
   if (!source) throw new RecipeNotApplicableError("Source is missing");
   const definition = readTemplateDefinition(stored.definition);
   const parameters = resolveTemplateParameters(definition, template.parameters);
@@ -122,7 +124,7 @@ export async function registerTemplateDraft(
   const { draft, provenance } = await expand(db, command, actorId);
   const { sourceId, editionId, draftRevision } = command;
   return registerRecipeDraft(
-    db,
+    databaseOf(db),
     { sourceId, editionId, actorId, draftRevision, fromTemplate: provenance },
     draft.binding,
     draft.recipe,
@@ -131,7 +133,7 @@ export async function registerTemplateDraft(
 
 /** Read one revision and every draft that was registered from it. */
 export async function inspectRecipeTemplate(db: PrismaClient, key: TemplateKey, actorId: string) {
-  await requireRecipeAdministrator(db, actorId);
+  await requireRecipeAdministrator(databaseOf(db), actorId);
   const template = await readTemplate(db, key);
   const audits = await db.adminAuditEntry.findMany({
     where: {

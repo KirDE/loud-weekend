@@ -17,6 +17,7 @@ import { listSourceHealth, readSourceDetail } from "../lib/ingestion/source-deta
 import { selectArchiveProgram } from "./support/archive-program.ts";
 import { createCheckedSource } from "./support/checked-source.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -153,7 +154,7 @@ test("a stored program shows its scope, a refused claim, its failure and the rol
     documentPaths: ["/"],
     editionYear: 2027,
   };
-  await registerRecipeDraft(db, { sourceId, editionId, actorId }, binding, recipe);
+  await registerRecipeDraft(databaseOf(db), { sourceId, editionId, actorId }, binding, recipe);
   await select(2, 1, 2);
 
   assert.equal(await check(() => html(page)), "selectionNotApplicable");
@@ -210,7 +211,7 @@ test("a stored program shows its scope, a refused claim, its failure and the rol
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
     source,
     2,
-    await loadStoredRecipeDraft(db, key),
+    await loadStoredRecipeDraft(databaseOf(db), key),
   );
   const review = {
     version: 1,
@@ -222,7 +223,7 @@ test("a stored program shows its scope, a refused claim, its failure and the rol
     fields: ["lineup"],
     effects: ["publication"],
   };
-  await recordRecipeSourceAuthority(db, { ...key, actorId, review });
+  await recordRecipeSourceAuthority(databaseOf(db), { ...key, actorId, review });
 
   const failed = await detail();
   assert.deepEqual([failed.state, failed.action], ["failing", "repairProgram"]);

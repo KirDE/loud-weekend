@@ -27,6 +27,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { selectProgram } from "./support/program-selection.ts";
 import { sourceCheckedAt } from "./support/source-check.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const sourceIds: string[] = [];
@@ -114,7 +115,7 @@ async function fixture({ selected = false } = {}) {
     const authority = { artistPathPrefix: "/acts/", continuationText };
     await selectProgram(db, scope, { binding, recipe }, body, authority);
   } else {
-    await registerRecipeDraft(db, scope, binding, recipe);
+    await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
     await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
   }
   /** Only the audit entries differ from the ones that the administrator commands write. */
@@ -210,7 +211,7 @@ test("a live run records its cost, and a shadow run or an expired row leaves not
   assert.equal(expiredCost, 0);
 
   const before = await read();
-  const draft = await db.$transaction((tx) =>
+  const draft = await databaseOf(db).transaction((tx) =>
     loadApplicableStoredRecipeDraft(tx, { sourceId, revision: 1 }),
   );
   const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });

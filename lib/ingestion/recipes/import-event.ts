@@ -35,6 +35,7 @@ import { projectDateReview } from "./review-date-plan.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { programAcquisitionMatches, readSealedRecipeManifest } from "./sealed-replay.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -345,7 +346,7 @@ export async function prepareRecipeImportEvent(
 
       // Protected review repeats its own sealed replay and authorization before
       // any decision can be applied. This read only determines wake-up readiness.
-      const selection = await readActiveStoredRecipe(tx, sourceId, "preview").catch(
+      const selection = await readActiveStoredRecipe(await within(tx), sourceId, "preview").catch(
         (error: unknown) => {
           if (error instanceof RecipeNotApplicableError) return null;
           throw error;

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { clientPools } from "../lib/prisma-client.mjs";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
@@ -43,6 +44,7 @@ import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-author
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -276,14 +278,14 @@ async function exerciseRequiredHtml(
       }};
     }`,
   };
-  const stored = await registerRecipeDraft(db, scope, binding, recipe);
+  const stored = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
   assert("auditId" in stored);
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
     1,
     validateStoredRecipeDraft(binding, recipe, 1),
   );
-  const approved = await recordRecipeSourceAuthority(db, {
+  const approved = await recordRecipeSourceAuthority(databaseOf(db), {
     ...scope,
     revision: 1,
     review: {
@@ -457,7 +459,7 @@ async function exerciseRequiredHtml(
   }
 
   await changeRecipeActivation(db, select);
-  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
   const receipt = await findRecipeActivationReceipt(db, select);
   assert.equal(receipt?.sourceId, active.sourceId);
@@ -720,19 +722,19 @@ async function exerciseRequiredHtml(
         ),
       };
       // The selection opens the first repeatable-read transaction after the repair is prepared.
-      const applyAfter = (change: () => Promise<unknown>) =>
-        reviewProgramRepairEvent(
-          new Proxy(db, {
-            get(target, key) {
-              if (key !== "$transaction") return Reflect.get(target, key);
-              return async (...args: Parameters<typeof db.$transaction>) => {
-                if (args[1]?.isolationLevel === "RepeatableRead") await change();
-                return target.$transaction(...args);
-              };
-            },
-          }),
-          apply,
-        );
+      const applyAfter = (change: () => Promise<unknown>) => {
+        const client = new Proxy(db, {
+          get(target, key) {
+            if (key !== "$transaction") return Reflect.get(target, key);
+            return async (...args: Parameters<typeof db.$transaction>) => {
+              if (args[1]?.isolationLevel === "RepeatableRead") await change();
+              return target.$transaction(...args);
+            };
+          },
+        });
+        clientPools.set(client, clientPools.get(db)!);
+        return reviewProgramRepairEvent(client, apply);
+      };
       const setEndDate = (value: string) =>
         db.festivalEdition.update({
           where: { id: edition.id },

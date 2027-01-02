@@ -14,6 +14,7 @@ import { recipeSelectionAction, type StoredProgramDraft } from "../recipes/progr
 import { isRecipeProgramSource } from "./protocol.ts";
 import { openProgramRepairCase, readProgramRepairCase } from "./repair-case.ts";
 import { prepareProgramRepair } from "./repair-proposal.ts";
+import { databaseOf } from "../../database.ts";
 
 type RepairCommand = { actorId: string; event: ProgramRepairEvent } & (
   | { operation: "inspectProgramRepairEvent" }
@@ -98,7 +99,7 @@ async function findRegisteredReplacement(
     const marker = applied.pick({ revision: true }).safeParse(audit.afterValue);
     if (!marker.success || marker.data.revision <= previous.revision) continue;
     const revision = marker.data.revision;
-    const saved = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
+    const saved = await loadApplicableStoredRecipeDraft(databaseOf(db), { sourceId, revision });
     if (
       saved.editionId === editionId &&
       isDeepStrictEqual(saved.binding, binding) &&
@@ -130,7 +131,7 @@ export async function registerReplacement(
   `;
   const revision = highest + 1;
   return registerRecipeDraft(
-    db,
+    databaseOf(db),
     { sourceId, editionId, actorId: OPERATOR_ID, draftRevision: revision },
     binding,
     { ...recipe, revision, source, ...(verification && { verification }) },
@@ -223,7 +224,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
   const context = await readProgramRepairCase(db, { actorId, sourceId, caseId });
   if (context.status === "blocked") return context;
   if (context.failureAuditId !== failureAuditId) return blocked("caseMismatch");
-  const previous = await loadApplicableStoredRecipeDraft(db, {
+  const previous = await loadApplicableStoredRecipeDraft(databaseOf(db), {
     sourceId,
     revision: context.program.revision,
   });

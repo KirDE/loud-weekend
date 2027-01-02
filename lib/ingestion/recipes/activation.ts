@@ -46,6 +46,7 @@ import {
 } from "./program-stock-refresh.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import { recipeRevision } from "./schema.ts";
+import { within } from "../../transaction-bridge.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -192,23 +193,23 @@ async function readProgramSelectionReview(
   const context = await db.$transaction(
     async (tx) => {
       if (!reviewedPageRepairCaseId) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(tx, actorId);
+      await requireRecipeAdministrator(await within(tx), actorId);
       const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
       if ((active?.generation ?? 0) !== expectedGeneration || active?.revision === revision)
         throw new RecipeSelectionConflictError("Recipe activation has changed or is unchanged");
-      const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-      const source = await readProgramSelectionSource(tx, sourceId, draft);
+      const draft = await loadApplicableStoredRecipeDraft(await within(tx), { sourceId, revision });
+      const source = await readProgramSelectionSource(await within(tx), sourceId, draft);
       if (
         !source ||
         !(await matchesProgramRegistration(
-          tx,
+          await within(tx),
           sourceId,
           draft,
           programEvidence.registrationAuditId,
         )) ||
         ("authorityAuditId" in programEvidence &&
           !(await matchesProgramSourceAuthority(
-            tx,
+            await within(tx),
             source,
             programEvidence.authorityAuditId,
             programEvidence,
@@ -224,7 +225,12 @@ async function readProgramSelectionReview(
       );
       const cardPair =
         "cardWitness" in programEvidence
-          ? await readProgramCardWitness(tx, sourceId, draft, programEvidence.cardWitness)
+          ? await readProgramCardWitness(
+              await within(tx),
+              sourceId,
+              draft,
+              programEvidence.cardWitness,
+            )
           : undefined;
       const reviewedPageRepair = reviewedPageRepairCaseId
         ? await readReviewedPageRepair(
@@ -251,12 +257,12 @@ async function readProgramSelectionReview(
           authorityAuditId,
         };
         if (programStockStylesheet(proposed)) {
-          const previous = await loadApplicableStoredRecipeDraft(tx, {
+          const previous = await loadApplicableStoredRecipeDraft(await within(tx), {
             sourceId,
             revision: active.revision,
           });
           const approved = await readProgramSelectionProof(
-            tx,
+            await within(tx),
             sourceId,
             previous,
             active.generation,
@@ -351,12 +357,12 @@ async function requireEquivalentProgramPredecessor(
       throw new RecipeSelectionConflictError(conflict);
     return;
   }
-  const previous = await loadApplicableStoredRecipeDraft(tx, {
+  const previous = await loadApplicableStoredRecipeDraft(await within(tx), {
     sourceId: intent.sourceId,
     revision: current.revision,
   });
   const approved = await readProgramSelectionProof(
-    tx,
+    await within(tx),
     intent.sourceId,
     previous,
     current.generation,
@@ -365,7 +371,7 @@ async function requireEquivalentProgramPredecessor(
   const before = programAuthorityReceipt(approved.authority);
   const after = proof.authority;
   if (replacesSelectionAuditId) {
-    const source = await readProgramSelectionSource(tx, sourceId, previous);
+    const source = await readProgramSelectionSource(await within(tx), sourceId, previous);
     if (
       approved.selectionAuditId !== replacesSelectionAuditId ||
       previous.editionId !== replacement.editionId ||
@@ -374,7 +380,7 @@ async function requireEquivalentProgramPredecessor(
       source.identity.festivalSlug !== before.festivalSlug ||
       !("authorityAuditId" in approved) ||
       !(await matchesProgramSourceAuthority(
-        tx,
+        await within(tx),
         source,
         approved.authorityAuditId,
         approved.authority,
@@ -387,7 +393,7 @@ async function requireEquivalentProgramPredecessor(
     if (hasVerifiedFestivalProgram(from) && hasVerifiedPageRoster(to)) {
       // A rollback must restore the exact selection displaced by this expansion.
       const prior = await readProgramSelectionProof(
-        tx,
+        await within(tx),
         sourceId,
         replacement,
         current.generation - 1,
@@ -464,7 +470,7 @@ export async function changeRecipeActivation(
   return db.$transaction(
     async (tx) => {
       if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
-      else await requireRecipeAdministrator(tx, intent.actorId);
+      else await requireRecipeAdministrator(await within(tx), intent.actorId);
       if (intent.programRepair) {
         const repair = await checkPreparedProgramRepair(tx, {
           ...intent,
@@ -499,7 +505,7 @@ export async function changeRecipeActivation(
       let documents: Prisma.InputJsonValue = [];
       let programDraft: StoredProgramDraft | undefined;
       if (revision !== null) {
-        const pair = await loadApplicableStoredRecipeDraft(tx, {
+        const pair = await loadApplicableStoredRecipeDraft(await within(tx), {
           ...where,
           revision,
         });
@@ -593,7 +599,11 @@ export async function changeRecipeActivation(
         `;
         if (!edition) throw new RecipeSelectionConflictError("Recipe edition is not current");
         const proof = expectedProgram.programProof;
-        const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
+        const source = await readProgramSelectionSource(
+          await within(tx),
+          intent.sourceId,
+          programDraft,
+        );
         const { sourceUrl, festivalSlug, editionYear } = proof.authority;
         const version = programCatalogueVersion(proof.authority);
         const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
@@ -607,14 +617,14 @@ export async function changeRecipeActivation(
             !(
               proof.authorityAuditId &&
               (await matchesProgramSourceAuthority(
-                tx,
+                await within(tx),
                 source,
                 proof.authorityAuditId,
                 proof.authority,
               ))
             )) ||
           !(await matchesProgramRegistration(
-            tx,
+            await within(tx),
             intent.sourceId,
             programDraft,
             proof.registrationAuditId,
@@ -689,7 +699,7 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
   const intent = prepareActivationIntent(input);
   return db.$transaction(
     async (tx) => {
-      await requireRecipeAdministrator(tx, intent.actorId);
+      await requireRecipeAdministrator(await within(tx), intent.actorId);
       const matches = await tx.adminAuditEntry.findMany({
         where: {
           actorId: intent.actorId,
