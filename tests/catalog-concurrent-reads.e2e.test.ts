@@ -13,6 +13,7 @@ import { db } from "../lib/db.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { catalogSeed, festival } from "./support/catalog.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { waitingLocks } from "./support/waiting-locks.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -51,11 +52,7 @@ async function blockReads() {
   };
 }
 
-async function blockedReads() {
-  const [{ count }] = await operator.$queryRaw<{ count: number }[]>`
-    SELECT count(*)::int AS count FROM pg_locks WHERE NOT granted`;
-  return count;
-}
+const blockedReads = async () => (await waitingLocks(operator)).length;
 
 async function waitForBlockedRead(count = 1) {
   while ((await blockedReads()) < count) await delay(20);

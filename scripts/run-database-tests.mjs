@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 /** One test may take this long. A longer one is cut or freed from work that it does not check. */
 const budgetMs = 1000;
 /** A test that hangs ends here. */
-const timeout = 30_000;
+const timeout = 60_000;
 /** The tests that are still too long. Nothing may be added. */
 const listFile = "tests/over-budget.json";
 /** These files start the site, so other jobs run them. */

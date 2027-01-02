@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { waitingLocks } from "./support/waiting-locks.ts";
 import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
 import {
   assertPlaylistRefreshLease,
@@ -440,9 +441,9 @@ async function startWhileLocked<T extends Promise<unknown>[]>(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
     const workers = start();
-    for (let waiting = 0; waiting < workers.length;)
-      [{ waiting }] = await tx.$queryRaw<{ waiting: number }[]>`
-        SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+    const waiting = async () =>
+      (await waitingLocks(tx)).filter(({ locktype }) => locktype === "advisory").length;
+    while ((await waiting()) < workers.length);
     await change(tx);
     return workers;
   });

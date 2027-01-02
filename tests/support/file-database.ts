@@ -22,7 +22,9 @@ if (process.env.NODE_TEST_CONTEXT) {
     await client.query(`ALTER DATABASE "${copy}" SET TimeZone TO ${pg.escapeLiteral(timeZone)}`);
   await client.end();
   url.pathname = "/" + copy;
+  process.env.DATABASE_URL = url.href;
   // Some tests read the address from a variable of their own.
-  for (const [name, value] of Object.entries(process.env))
-    if (value === prepared) process.env[name] = url.href;
+  for (const name of ["ARTIST_ENRICHMENT", "PLAYLIST", "SPOTIFY_STATS"])
+    process.env[`${name}_TEST_DATABASE_URL`] = url.href;
+  process.env.AUTH_SECRET ??= "database-test-only-not-for-runtime";
 }

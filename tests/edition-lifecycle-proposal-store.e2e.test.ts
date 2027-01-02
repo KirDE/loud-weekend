@@ -7,6 +7,7 @@ import { decideChange, saveDraft } from "../lib/admin-store.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { waitingLocks } from "./support/waiting-locks.ts";
 import {
   readPendingEditionLifecycle as read,
   decideEditionLifecycle as decide,
@@ -720,8 +721,7 @@ test("an address approval cannot miss a proposal that is being stored", async (t
       await tx.$queryRaw`SELECT id FROM "FestivalEdition" WHERE id = ${editionId} FOR SHARE`;
       await stage(tx as typeof db, { editionId });
       approval = approve().catch((cause) => cause);
-      const waiting = () => db.$queryRaw<unknown[]>`SELECT 1 FROM pg_locks WHERE NOT granted`;
-      while (!(await waiting()).length) await delay(20);
+      while (!(await waitingLocks(db)).length) await delay(20);
     },
     { isolationLevel: "Serializable" },
   );
