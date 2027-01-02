@@ -54,7 +54,9 @@ is fast enough, and add none.
 - `tests/support/in-process-recipe-sandbox.mjs` runs stored programs in the test process instead of a new QuickJS
   process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
   program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
-- `tests/support/operator-route.ts` calls the administrator routes without a server.
+- `tests/support/site-client.ts` calls every route below `app/api/` in the test process, as a browser with cookies.
+  Do not start the site for a test of its API. `tests/support/operator-route.ts` does the same for the importer
+  commands of the automation administrator.
 - The copies use the time zone of Berlin, as the production server does. `createPrismaClient` asks for UTC.
 
 A new database test must pass twice in a row on the same database, also after an aborted run:
