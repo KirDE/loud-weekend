@@ -3,7 +3,10 @@ import bcrypt from "bcryptjs";
 import { expect, test } from "@playwright/test";
 import { claimOperationalState } from "../../lib/catalog/operational-state.ts";
 import { festivalOutcomes, festivalSearchKey } from "../../lib/festival-suggestions/last-search.ts";
-import { storeFestivalSuggestion } from "../../lib/festival-suggestions/queue.ts";
+import {
+  readKnownFestivals,
+  storeFestivalSuggestion,
+} from "../../lib/festival-suggestions/queue.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
@@ -405,10 +408,11 @@ test("a reviewer sees the evidence of a suggestion and saves it without retyping
   const officialUrl = `https://suggested.${run}.example.test/`;
   const name = `Suggested Festival ${run}`;
   const identity = { slug: `suggested-festival-${run}`, name, countryCode: "DE", officialUrl };
+  const aliases = [`Recommended Open Air ${run}`];
   const edition = { url: `${officialUrl}news/`, excerpt: `${name} 2030 takes place in Germany` };
   const lease = await claimOperationalState(db, festivalSearchKey);
   const { match: reference } = await storeFestivalSuggestion(db, lease, {
-    festival: identity,
+    festival: { ...identity, aliases },
     countryCodes: [identity.countryCode],
     editionYear: 2030,
     edition,
@@ -456,6 +460,9 @@ test("a reviewer sees the evidence of a suggestion and saves it without retyping
     await card.getByRole("button", { name: "Save reviewed festival identity" }).click();
     await card.getByRole("button", { name: "Publish new festival for tracking" }).click();
     await expect(card.getByRole("link", { name: `${identity.slug} · 2030` })).toBeVisible();
+    // The form does not show the other names, and the published festival still has them.
+    const known = await readKnownFestivals(db);
+    expect(known.find(({ match }) => match === identity.slug)?.names).toContain(aliases[0]);
   } finally {
     // Submission audit rows are append-only in this disposable test database.
     await db.festival.deleteMany({ where: { slug: identity.slug } });

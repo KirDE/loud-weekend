@@ -107,7 +107,9 @@ export function SubmissionNewFestival({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const firstOfCountry = form.has("firstOfCountry") || undefined;
-    void review({ action: "stage", ...Object.fromEntries(form), firstOfCountry });
+    // The form does not show the other names. They keep the festival recognizable as a duplicate.
+    const aliases = initial?.aliases;
+    void review({ action: "stage", ...Object.fromEntries(form), aliases, firstOfCountry });
   }
 
   return (
