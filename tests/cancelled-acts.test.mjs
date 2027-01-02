@@ -62,6 +62,44 @@ test("an act keeps its own billing when a headliner has the same name", () => {
   assert.deepEqual([names(".headlinerGrid"), names(".lineupGrid")], [1, 2]);
 });
 
+test("two acts of one name keep their own page and cancellation", () => {
+  const twins = [day("Twin Act", "twin-west", false), day("Twin Act", "twin-east", true)];
+  const lineup = lineupOf({
+    headliners: [],
+    lineup: ["Twin Act", "Second Act", "Twin Act"],
+    lineupDays: twins,
+    namesakes: { "Twin Act": ["twin-east", "twin-west"] },
+  });
+  const links = lineup.find("li a").toArray();
+  assert.deepEqual(
+    links.map(({ attribs }) => attribs.href),
+    ["/artists/twin-east", "/artists/twin-west"],
+  );
+  assert.deepEqual(
+    lineup
+      .find("li")
+      .map((_, act) => load(act).text())
+      .get(),
+    ["Twin Act — Cancelled", "Second Act", "Twin Act"],
+  );
+  assert.ok(lineup.text().includes(announcedActs("en", 2)));
+});
+
+test("the cancelled acts stay on the page when no announced act is left", () => {
+  const cancelled = {
+    ...day("Sample Artist", "sample-artist", true, ["2027-06-11"]),
+    sourceUrl: "https://synthetic.example/cancelled/",
+  };
+  const empty = { headliners: [], lineup: [], lineupDays: [cancelled] };
+  const lineup = lineupOf(empty);
+  assert.equal(lineup.find("li").text(), "Sample Artist — Cancelled");
+  assert.equal(lineup.find("h3").text(), "Friday, June 11, 2027");
+  assert.equal(lineup.find(`a[href="${cancelled.sourceUrl}"]`).length, 1);
+  assert.equal(lineup.find("select").length, 0);
+  assert.ok(lineup.text().includes(announcedActs("en", 0)));
+  assert.equal(lineupOf({ ...empty, lineupDays: undefined }).length, 0);
+});
+
 test("a bill with one announced day offers that day", () => {
   const source = { sourceUrl: "https://synthetic.example/days/" };
   const friday = day("Second Act", "second-act", false, ["2027-06-11"]);
