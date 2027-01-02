@@ -147,6 +147,8 @@ export function settledRevision(answer: unknown, language: Language, item: strin
 const parsedArticle = z.object({ parse: z.object({ text: z.string().max(2_000_000) }) });
 const maxIntroduction = 480;
 const minIntroduction = 40;
+/** The first sentence may be longer than an introduction of several sentences. */
+const maxSentence = 2 * maxIntroduction;
 const hiddenParts =
   "sup,style,script,table,.reference,.noprint,.mw-editsection,.IPA,.ext-phonos,.geo-nondefault,[role=note]," +
   "[style*='display:none'],[style*='display: none']";
@@ -159,23 +161,28 @@ const abbreviation = /(?<![\p{L}\d][-'’]?)(?:\p{L}|Dr|St|Mr|Mrs|Jr|No|vs|bzw|c
 /** The day of a date and other ordinal numbers. A place in the charts can end a sentence. */
 const germanOrdinal = /(?<!\d|Platz )\d{1,2}\.\s*$/;
 
-/** Intl.Segmenter alone also ends a sentence within "Dr. Feelgood", "24. November" or "Panic! at the Disco". */
-function sentences(text: string, language: Language) {
-  const result: string[] = [];
+/**
+ * Intl.Segmenter alone also ends a sentence within "Dr. Feelgood", "24. November" or "Panic! at the Disco".
+ * A sentence that no introduction can hold is the last one and can be incomplete, so a long article costs little.
+ */
+function* sentences(text: string, language: Language) {
+  let sentence = "";
   const segments = new Intl.Segmenter(language, { granularity: "sentence" }).segment(text);
   for (const { segment } of segments) {
-    const last = result.at(-1);
     const continues =
-      last !== undefined &&
-      (!/\s$/.test(last) ||
-        /^[(\p{Ll}]/u.test(segment) ||
-        abbreviation.test(last) ||
-        (language === "de" && germanOrdinal.test(last)) ||
-        last.split("(").length > last.split(")").length);
-    if (continues) result[result.length - 1] += segment;
-    else result.push(segment);
+      !/\s$/.test(sentence) ||
+      /^[(\p{Ll}]/u.test(segment) ||
+      abbreviation.test(sentence) ||
+      (language === "de" && germanOrdinal.test(sentence)) ||
+      sentence.split("(").length > sentence.split(")").length;
+    if (!continues) {
+      yield sentence;
+      sentence = "";
+    }
+    sentence += segment;
+    if (sentence.trim().length > maxSentence) break;
   }
-  return result;
+  yield sentence;
 }
 
 /** The first complete sentences of an article as plain text, or null if they are too short to be useful. */
@@ -202,7 +209,7 @@ export function introduction(answer: unknown, language: Language) {
   }
   result = result.trim();
   const complete = /[.!?…]["»“”)]?$/u.test(result);
-  return complete && result.length >= minIntroduction && result.length <= 2 * maxIntroduction
+  return complete && result.length >= minIntroduction && result.length <= maxSentence
     ? result
     : null;
 }

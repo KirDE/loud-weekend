@@ -183,3 +183,11 @@ test("an introduction does not break off within its last sentence", () => {
       `${filler} ${ending}`,
     );
 });
+
+test("a long article without an end of its first sentence is not read to its end", () => {
+  const start = performance.now();
+  for (const part of ["A. ", "(He sang. ", "They play on. and "])
+    assert.equal(read(`<p>The band ${part.repeat(60_000)}</p>`), null, part);
+  // Reading every sentence again for each new one would take minutes.
+  assert.ok(performance.now() - start < 20_000);
+});
