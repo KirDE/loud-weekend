@@ -11,7 +11,8 @@ test("bounded tick drains on idle and fetch failure; audits drain failure separa
     const calls = [];
     const counts = await runTick(async (operation) => {
       calls.push(operation);
-      if (operation === "drain") return { delivered: 100, importEvents: { failed: 0 } };
+      if (operation === "drain")
+        return { delivered: 100, importEvents: { failed: 0 }, festivalRequests: { failed: 0 } };
       if (fetch === "failed") throw new Error("private");
       if (fetch === "deferred") return { status: "RECIPE_DEFERRED", attempted: 0, fetchErrors: 0 };
       return fetch === "idle"
@@ -28,17 +29,17 @@ test("bounded tick drains on idle and fetch failure; audits drain failure separa
   }
   const failed = await runTick(async (op) => {
     if (op === "fetch") return { status: "NO_DUE_SOURCES", attempted: 0 };
-    return { delivered: 101, importEvents: { failed: 0 } };
+    return { delivered: 101, importEvents: { failed: 0 }, festivalRequests: { failed: 0 } };
   });
   assert.equal(failed.drain_error, 1);
   assert.equal(failed.idle, 1);
 });
 
 test("tick reports failed import events and the number per fixed settlement reason", async () => {
-  const tick = (importEvents) =>
+  const tick = (importEvents, festivalRequests = { failed: 0 }) =>
     runTick(async (operation) =>
       operation === "drain"
-        ? { delivered: 0, importEvents }
+        ? { delivered: 0, importEvents, festivalRequests }
         : { status: "NO_DUE_SOURCES", attempted: 0 },
     );
   const counts = await tick({
@@ -49,6 +50,9 @@ test("tick reports failed import events and the number per fixed settlement reas
   assert.equal(counts.drain_ok, 1);
   assert.equal(counts.import_failed, 2);
   assert.equal(counts.import_settled, "superseded:3,attempt_missing:1");
+  assert(!("request_failed" in counts));
+  assert.equal((await tick({ failed: 0 }, { failed: 1 })).request_failed, 1);
+  assert.equal((await tick({ failed: 0 }, { failed: "private" })).drain_error, 1);
   for (const invalid of [
     undefined,
     { failed: "private" },
@@ -98,7 +102,8 @@ test("tick retains only one bounded collection failure label and still drains", 
     ["x".repeat(65536) + "\ndb_due_failure_stage=fetch", undefined],
   ]) {
     const counts = await runTick(async (operation) => {
-      if (operation === "drain") return { delivered: 1, importEvents: { failed: 0 } };
+      if (operation === "drain")
+        return { delivered: 1, importEvents: { failed: 0 }, festivalRequests: { failed: 0 } };
       throw Object.assign(new Error("not for audit"), { stderr });
     });
     assert.equal(counts.stage, expected);

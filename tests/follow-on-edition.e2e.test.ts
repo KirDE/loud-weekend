@@ -10,6 +10,9 @@ import { issueCalendarKey, readCalendarFeed } from "../lib/calendar-subscription
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
 import { db } from "../lib/db.ts";
+import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
+import { prepareRequestedEdition } from "../lib/festival-requests/next-edition.ts";
+import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { prepareFollowOnEdition } from "../lib/ingestion/follow-on-preparation.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -442,4 +445,80 @@ test("the review agent accepts only fresh evidence of the importer", async (t) =
   assert(staged?.state === "staged");
   await assert.rejects(review({ action: "publish", draftId: staged.draft.id }), refused);
   assert.deepEqual(await edited.states(), ["2027 CURRENT"]);
+});
+
+test("the review agent finishes a visitor's request for the next year of a known festival", async (t) => {
+  const agent = await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { role: "ADMIN" },
+  });
+  const f = await fixture(t);
+  const ask = async (year: number) => {
+    const form = new Request("https://app.example.test/", {
+      method: "POST",
+      headers: { "x-real-ip": `2001:db8::${f.slug.slice(-4)}` },
+      // The visitor knows only a shop, not the official site.
+      body: JSON.stringify({ name: f.slug, year, officialUrl: "https://shop.example.test/" }),
+    });
+    return (await (await sendForm(form)).json()).reference as string;
+  };
+  const reference = await ask(2028);
+  const prepare = (
+    day: string,
+    { statement = announcement, evidenceUrl = pageUrl, status = 200, request = reference } = {},
+  ) =>
+    prepareRequestedEdition(
+      db,
+      request,
+      { slug: f.slug, evidenceUrl },
+      {
+        now: new Date(`${day}T10:00:00.000Z`),
+        request: async (url) =>
+          url.endsWith("/robots.txt")
+            ? { status: 404 }
+            : status === 200
+              ? { status, contentType: "text/html", body: page(statement) }
+              : { status },
+      },
+    );
+  const refused = (reason: string) => ({ status: "refused", reason });
+  assert.deepEqual(await prepare("2026-12-01", { statement: "" }), refused("editionNotAnnounced"));
+  assert.deepEqual(await prepare("2026-12-01", { status: 503 }), refused("pageUnavailable"));
+  assert.deepEqual(
+    await prepare("2026-12-01", { evidenceUrl: "https://shop.example.test/" }),
+    refused("evidenceSite"),
+  );
+  const later = await ask(2029);
+  assert.deepEqual(await prepare("2026-12-01", { request: later }), refused("notNextEdition"));
+  assert.equal(await prepare("2026-12-01", { request: "unknown" }), null);
+  assert.deepEqual(await f.reviews(), []);
+
+  const prepared = async (day: string) => {
+    const result = await prepare(day);
+    assert(result?.status === "completed", JSON.stringify(result));
+    return result.review;
+  };
+  const first = await prepared("2026-12-01");
+  assert.equal(first.excerpt, announcement);
+  assert.deepEqual(await prepared("2026-12-02"), first, "a repeated call changes nothing");
+  // Evidence of last week cannot be accepted. The page still shows it, so the service renews it.
+  const renewed = await prepared("2026-12-20");
+  assert.equal(renewed.reference, first.reference);
+  assert.notEqual(renewed.id, first.id);
+
+  const publish = await f.decide("approve", agent);
+  await publish("2026-12-21");
+  assert.deepEqual(await f.states(), ["2027 CURRENT", "2028 TRACKING"]);
+  const accept = {
+    decision: "accept" as const,
+    slug: f.slug,
+    reason: "The organizer announced it",
+    evidenceUrl: pageUrl,
+  };
+  assert.deepEqual(
+    await decideFestivalRequest(db, reference, accept, agent.id, new Date("2026-12-21")),
+    { status: "completed" },
+  );
+  assert.deepEqual(await readOpenRequests(db, { reference }), []);
 });

@@ -135,6 +135,8 @@ The festival submission and correction endpoints use the submission salt (or aut
 
 The queue opens with the pending changes. The filter switches to conflicts or to the review history. Pending festival submissions come before approved and rejected ones. Both lists show 100 rows per page, and the numbers in the navigation count every pending row, not only the loaded page. A change or submission ignores further presses while its decision is being saved. After a decision the keyboard focus moves to the next pending card, or to the heading when the page has none left. In the reviews of paused editions and ticket categories it moves to the decided card. `GET /api/admin/` returns the newest 100 pending changes followed by the newest 100 decided ones; `queues` holds the totals.
 
+The import agent [decides on the requests of visitors](festival-requests.md) itself. An editor can still decide on one here.
+
 A submission from the [search for missing festivals](festival-suggestions.md) shows its country, genres, size, source and official page instead of notes. After its approval the form for a new festival starts with these values until a reviewer has saved a draft. The date and the numbers of the last search stand above the submissions.
 
 A draft must name the current revision of its resource. Read it with `GET /api/admin/?resourceKind=festival&resourceKey=<slug>`, which returns `{ "revision": 0 }` for a resource without approved changes. The `resources` list of the full response is limited to the 100 latest changes.

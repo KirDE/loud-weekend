@@ -11,6 +11,7 @@ import {
   sendImportEvent,
   transportConfigured,
 } from "../lib/ingestion/import-event-transport.mjs";
+import { festivalRequestPrompt } from "../lib/festival-requests/instructions.ts";
 import { eventPrompt } from "../lib/ingestion/import-event-instructions.ts";
 import { agentReply } from "./support/import-agent.mjs";
 import { receiveEvent } from "../scripts/import-event-receiver.mjs";
@@ -21,6 +22,13 @@ const event = {
   attemptId: "34b1ab24-1d97-4cc7-9724-0318cc2e723a",
   notice: "fetch_error",
 };
+const request = {
+  kind: "festivalRequest",
+  eventId: "c".repeat(64),
+  reference: "reference_1-A",
+  step: "decide",
+  round: 1,
+};
 test("receiver rejects arbitrary payloads and unconfigured transport fails closed", async () => {
   for (const e of [
     {},
@@ -29,6 +37,10 @@ test("receiver rejects arbitrary payloads and unconfigured transport fails close
     { ...event, kind: "health" },
     { eventId: event.eventId, kind: "source", sourceId: "source_1", issueId: "b".repeat(64) },
     { eventId: event.eventId, kind: "repair", repairId: "b".repeat(64) },
+    { ...request, reference: "$(command)" },
+    { ...request, step: "publish" },
+    { ...request, round: 0 },
+    { ...request, notes: "words of a visitor" },
   ])
     assert.equal(validDispatchEvent(e), false);
   assert.equal(transportConfigured({}), false);
@@ -102,11 +114,24 @@ test("probe, stale and inaccessible events invoke no model; repeated accepted ev
       submit,
     });
     assert.equal(calls, 1);
-    await receiveEvent({ ...event, eventId: "c".repeat(64) }, config, {
+    await receiveEvent({ ...event, eventId: "d".repeat(64) }, config, {
       fetch: async () => Response.json({ ready: false, obsolete: true }),
       submit,
     });
     assert.equal(calls, 1);
+    const started = [];
+    await receiveEvent(request, config, {
+      fetch: async () =>
+        Response.json({
+          ready: true,
+          instructions: festivalRequestPrompt(request, config.runbook),
+        }),
+      submit: async ({ message, idempotencyKey }) => {
+        started.push([message.includes(request.reference), idempotencyKey]);
+        return { runId: "run2", status: "accepted" };
+      },
+    });
+    assert.deepEqual(started, [[true, "festival-import-" + request.eventId]]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
