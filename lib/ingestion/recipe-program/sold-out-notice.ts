@@ -434,13 +434,23 @@ function applyStyles(html: ReturnType<typeof loadPage>) {
   }
 }
 
-/** The visible text of each block, read once and in the order of the page. */
+/**
+ * The visible text of each block, read once and in the order of the page. Text that follows other blocks inside its
+ * own block, as in "<div><h2>VIP</h2>Sold out</div>", has its place there as `start`.
+ */
 function visibleBlocks(html: ReturnType<typeof loadPage>) {
-  const blocks: { node: AnyNode; text: string }[] = [];
+  const blocks: { node: AnyNode; text: string; start?: AnyNode }[] = [];
   let text = "";
+  let first: AnyNode | undefined;
   const close = (node: AnyNode) => {
-    if (text.trim()) blocks.push({ node, text });
+    if (text.trim()) {
+      let start = first;
+      while (start?.parent && start.parent !== node) start = start.parent;
+      const follows = start && html(start).prevAll(`${blockElements},summary`).length > 0;
+      blocks.push({ node, text, ...(follows && { start }) });
+    }
     text = "";
+    first = undefined;
   };
   const read = (parent: AnyNode, block: AnyNode) => {
     // A closed element with details shows its summary only.
@@ -450,7 +460,10 @@ function visibleBlocks(html: ReturnType<typeof loadPage>) {
         ? parent.children
         : [];
     for (const node of shown) {
-      if (node.type === "text") text += node.data.replace(/\s+/gu, " ");
+      if (node.type === "text") {
+        if (node.data.trim()) first ??= node;
+        text += node.data.replace(/\s+/gu, " ");
+      }
       if (!("children" in node)) continue;
       const element = html(node);
       if (element.is(hidden) || !admissionVisible(html, element)) continue;
@@ -594,24 +607,26 @@ function namesOtherTickets(title: string, read: (text: string) => string) {
  */
 function belongsToOtherOffer(
   html: ReturnType<typeof loadPage>,
-  node: AnyNode,
+  { node, text, start = node }: ReturnType<typeof visibleBlocks>[number],
   read: (text: string) => string,
   { editionYear, checkedAt }: { editionYear: number; checkedAt: string },
 ) {
   // A notice in a heading belongs under the headings above its own level, not under its neighbour.
   const own = html(node).closest(headings).prop("tagName");
   let level = own ? Number(own.slice(1)) : 7;
-  let years: string[] | null = null;
+  // The block also holds the titles above such a text, so the years of the text itself come first.
+  let years: string[] | null = start === node ? null : text.match(/(?<!\d)20\d{2}(?!\d)/gu);
   const otherYear = (part: AnyNode) => {
     years ??= yearsIn(html, part, checkedAt);
     return years !== null && !years.includes(String(editionYear));
   };
+  if (years && otherYear(node)) return true;
   for (
-    let branch: AnyNode = node;
+    let branch: AnyNode = start;
     branch.type !== "root" && branch.parent;
     branch = branch.parent
   ) {
-    if (otherYear(branch)) return true;
+    if (branch.type !== "text" && otherYear(branch)) return true;
     for (const title of headingsBefore(html, branch)) {
       if (title.level >= level) continue;
       level = title.level;
@@ -682,8 +697,8 @@ function soldOutSentence(
   const name = festivalName(festivalSlug);
   const year = new RegExp(`\\b${editionYear}\\b`, "g");
   const read = (text: string) => plain(text).replace(year, YEAR).replace(name, NAME);
-  for (const { node, text } of visibleBlocks(html)) {
-    for (const wrapped of text.split(/(?<=[.!?…])\s+|[|•·]/u)) {
+  for (const block of visibleBlocks(html)) {
+    for (const wrapped of block.text.split(/(?<=[.!?…])\s+|[|•·]/u)) {
       // A line break can end a notice, or only wrap it.
       for (const sentence of new Set([...wrapped.split("\n"), wrapped])) {
         if (sentence.length > 500 || sentence.trim().endsWith("?")) continue;
@@ -703,7 +718,9 @@ function soldOutSentence(
             !leavesPass(wrapped.slice(start, start + 1000), rule),
         );
         if (!found || underOtherTitle(wrapped.slice(0, start), read)) continue;
-        if (!belongsToOtherOffer(html, node, read, { editionYear, checkedAt: document.observedAt }))
+        if (
+          !belongsToOtherOffer(html, block, read, { editionYear, checkedAt: document.observedAt })
+        )
           return sentence.replace(/\s+/gu, " ").trim().slice(0, 200);
       }
     }
