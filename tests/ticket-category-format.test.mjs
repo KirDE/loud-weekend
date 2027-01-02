@@ -152,3 +152,24 @@ test("a price uses the decimal places of ISO 4217, not the default of the runtim
       currency,
     );
 });
+
+test("a price says whether the source includes its ticket fees", () => {
+  const price = (fees) => ({ price: { amountMinor: 25000, currency: "CHF", fees } });
+  const show = (locale, fees) =>
+    renderToStaticMarkup(
+      React.createElement(FestivalTicketOffers, {
+        locale,
+        value: batch([category("full_pass", price(fees))]),
+      }),
+    );
+  for (const [locale, included, unknown] of [
+    ["en", "Ticket fees included", "Fees: unknown"],
+    ["de", "Inklusive Ticketgebühren", "Gebühren: unbekannt"],
+    ["ru", "Включая билетные сборы", "Комиссии неизвестны"],
+  ]) {
+    assert.ok(show(locale, "included").includes(included));
+    assert.ok(!show(locale, "included").includes(unknown));
+    assert.ok(show(locale, "unknown").includes(unknown));
+  }
+  assert.equal(accepted([category("vip", price("none"))]), false);
+});

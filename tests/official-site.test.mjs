@@ -4,6 +4,7 @@ import { publicArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { publicCampingFacts } from "../lib/catalog/camping-facts.ts";
 import { summarizeDataQuality } from "../lib/catalog/data-quality.ts";
 import { readFestivalOverview } from "../lib/catalog/festival-overviews.ts";
+import { readSaleStart } from "../lib/catalog/sale-start.ts";
 import { publicFestivalVenue } from "../lib/catalog/festival-venues.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
 import { readEditionHistory } from "../lib/catalog/public-history.ts";
@@ -126,6 +127,11 @@ const callers = {
       { editionOverview: { findFirst: async () => ({ ...fact, sourceUrls: [sourceUrl] }) } },
       { ...place, officialUrl },
     ),
+  saleStart: (sourceUrl, officialUrl) =>
+    readSaleStart(
+      { editionSaleStart: { findFirst: async () => ({ ...fact, opensOn: day, sourceUrl }) } },
+      { ...place, officialUrl, ticketStatus: "not_on_sale" },
+    ),
   correction: (sourceUrl, officialUrl) => officialCorrectionUrl(sourceUrl, [null, officialUrl]),
   submission: sameOfficialSite,
   // The stored row uses the official address, so the import also compares the two sources.
@@ -195,6 +201,7 @@ test("every official-site check accepts exactly the addresses that it documents"
     arrival: facts,
     camping: facts,
     venue: facts,
+    saleStart: facts,
     overview: [...everywhere, "emptyQueryPage", "outsideOfficialPath"],
     correction: [...lineup, "httpOfficial"],
     submission: [

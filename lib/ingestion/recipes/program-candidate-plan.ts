@@ -5,7 +5,12 @@ import { reviewedLineupNameConflicts } from "../../catalog/publication.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { APPROVED_SCOPE_REVIEW, evaluateCandidate, PROVIDER_REVIEW_WARNING } from "../policy.ts";
-import { editionFactKinds, editionFactsIn, editionFactsReview } from "../edition-facts.ts";
+import {
+  editionFactKinds,
+  editionFactsIn,
+  editionFactsReview,
+  renewsEditionFacts,
+} from "../edition-facts.ts";
 import { officialSiteHost } from "../../official-site.ts";
 import {
   matchesDatedAnnouncement,
@@ -248,7 +253,7 @@ export async function planProgramCandidate(
       return { status: "blocked" as const, reason: "catalogueChanged" as const };
     return {
       status: "planned" as const,
-      result: editionFactsReview(candidate, facts.kind),
+      result: editionFactsReview(candidate, facts.kind, await renewsEditionFacts(tx, candidate)),
       artists: [],
       notificationEvents: [],
     };

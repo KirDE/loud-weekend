@@ -16,6 +16,7 @@ import { legacyPlannerYear } from "@/lib/planner-storage";
 import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
 import { CollapsibleSection } from "./CollapsibleSection";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
+import type { PublicSaleStart } from "@/lib/catalog/sale-start";
 import type { SharedPlanFestival } from "@/lib/catalog/shared-plan-festivals";
 import { FestivalExplorer } from "./FestivalExplorer";
 import { EditionAttendance, SeasonCalendar } from "./SeasonPlan";
@@ -24,6 +25,7 @@ import { useLanguage } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
 import { CorrectionReportForm } from "./CorrectionReportForm";
+import { TicketSaleStart } from "./TicketSaleStart";
 import { ticketsCheckedAt } from "@/lib/tickets";
 import { pluralForm } from "@/lib/festival-count";
 
@@ -376,6 +378,7 @@ export function FestivalEditionContent({
   legacyFavoriteSlugs,
   arrivalFacts = [],
   overview,
+  saleStart,
   campingFacts = [],
   fieldChanges = [],
   playlist,
@@ -392,6 +395,7 @@ export function FestivalEditionContent({
   legacyFavoriteSlugs?: Readonly<Record<string, string>>;
   arrivalFacts?: readonly PublicArrivalFact[];
   overview?: PublicFestivalOverview;
+  saleStart?: PublicSaleStart;
   campingFacts?: readonly PublicCampingFact[];
   fieldChanges?: readonly FieldChange[];
   playlist?: PlaylistStatus;
@@ -431,6 +435,7 @@ export function FestivalEditionContent({
         alertsAvailable={alertsAvailable}
         links={hasCurrentEdition && <Link href={`/festivals/${slug}/`}>{t.mainPage}</Link>}
       >
+        <TicketSaleStart value={saleStart} />
         {recordState === "tracking" && !hasAnnouncedLineup(item) && (
           <p>
             {t.noArtists}. {t.trackingNotice}

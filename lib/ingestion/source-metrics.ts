@@ -15,6 +15,8 @@ export const fieldGroups = {
   camping: ["camping"],
   arrival: ["arrival"],
   overview: ["overview"],
+  saleStart: ["saleStart"],
+  ticketCategories: ["ticketCategories"],
 };
 const groupNames = Object.keys(fieldGroups) as (keyof typeof fieldGroups)[];
 const groupsOf = (fields: readonly string[]) =>

@@ -17,6 +17,20 @@ export const arrivalObservation = z.strictObject({
 
 export type ArrivalObservation = z.infer<typeof arrivalObservation>;
 
+export const arrivalRows = (record: ArrivalObservation) =>
+  record.facts.map(({ kind, description }) => ({
+    editionId: record.editionId,
+    kind,
+    editionYear: record.editionYear,
+    countryCode: record.countryCode,
+    organizerHost: record.organizerHost,
+    descriptionEn: description.en,
+    descriptionDe: description.de,
+    descriptionRu: description.ru,
+    sourceUrl: record.sourceUrl,
+    checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
+  }));
+
 export async function publishArrivalObservation(
   tx: Prisma.TransactionClient,
   record: ArrivalObservation,
@@ -24,20 +38,11 @@ export async function publishArrivalObservation(
   if (new Set(record.facts.map((fact) => fact.kind)).size !== record.facts.length)
     throw new Error("Each arrival kind must appear once per import");
   await readReviewedEdition(tx, record);
-  const { editionId, editionYear, countryCode, organizerHost, sourceUrl } = record;
+  const { editionId } = record;
   const stored = await tx.editionArrivalFact.findMany({ where: { editionId } });
   let changed = false;
-  for (const { kind, description } of record.facts) {
-    const reviewed = {
-      editionYear,
-      countryCode,
-      organizerHost,
-      descriptionEn: description.en,
-      descriptionDe: description.de,
-      descriptionRu: description.ru,
-      sourceUrl,
-      checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
-    };
+  for (const reviewed of arrivalRows(record)) {
+    const { kind } = reviewed;
     const change = reviewedRowChange(
       stored.find((row) => row.kind === kind),
       reviewed,
@@ -46,7 +51,7 @@ export async function publishArrivalObservation(
     changed ||= change === "guidance";
     await tx.editionArrivalFact.upsert({
       where: { editionId_kind: { editionId, kind } },
-      create: { editionId, kind, ...reviewed },
+      create: reviewed,
       update: reviewed,
     });
   }
