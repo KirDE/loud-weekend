@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -127,17 +128,26 @@ test(
       assert.equal(await auditEntries(), auditCount + 1);
       assert.equal((await runSpotifyStats(options)).fresh, 1);
       assert.equal(calls, 1);
-      assert.equal(await publishSpotifyIdentity(db, lease, "synthetic", observed), "unchanged");
+      assert.equal(
+        await publishSpotifyIdentity(databaseOf(db), lease, "synthetic", observed),
+        "unchanged",
+      );
       await db.artistIdentity.update({
         where: { artistId_provider: { artistId: artist.id, provider: "spotify" } },
         data: { externalId: "2234567890123456789012" },
       });
-      assert.equal(await publishSpotifyIdentity(db, lease, "synthetic", observed), "conflict");
+      assert.equal(
+        await publishSpotifyIdentity(databaseOf(db), lease, "synthetic", observed),
+        "conflict",
+      );
       await db.operationalState.update({
         where: { key: lease.key },
         data: { leaseExpiresAt: new Date(0) },
       });
-      await assert.rejects(publishSpotifyIdentity(db, lease, "synthetic", observed), /lease lost/);
+      await assert.rejects(
+        publishSpotifyIdentity(databaseOf(db), lease, "synthetic", observed),
+        /lease lost/,
+      );
       assert.equal(
         (await db.operationalState.findUniqueOrThrow({ where: { key: lease.key } })).payload.work
           .completed[0],

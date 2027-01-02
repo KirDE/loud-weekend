@@ -86,7 +86,7 @@ test("the catalogue marks a festival that has a stored logo", async () => {
   };
   assert.deepEqual(await read(), [undefined, undefined, undefined]);
   const { bytes, mimeType, sha256 } = await logoFixture();
-  await saveFestivalLogo(db, "synthetic-fest", bytes, mimeType);
+  await saveFestivalLogo(databaseOf(db), "synthetic-fest", bytes, mimeType);
   try {
     assert.deepEqual(await read(), [true, true, true]);
   } finally {
@@ -1331,7 +1331,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
       create: { ...data, editionId },
       update: data,
     });
-    await createPublication(db, {
+    await createPublication(databaseOf(db), {
       source: "INGESTION",
       sourceId: `${slug}:${name}`,
       festivalSlug: slug,

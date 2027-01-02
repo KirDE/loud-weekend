@@ -1,7 +1,6 @@
-import type { UserRole } from "@prisma/client";
 import { currentUser } from "@/lib/auth";
 import { currentOperatorAdmin } from "@/lib/admin-operator-access";
-import { ADMIN_ROLES, adminEmailAllowed, roleAllowed } from "@/lib/admin-policy";
+import { ADMIN_ROLES, adminEmailAllowed, roleAllowed, type UserRole } from "@/lib/admin-policy";
 
 export async function currentAdmin(allowedRoles: readonly UserRole[] = ADMIN_ROLES) {
   const user = await currentUser();

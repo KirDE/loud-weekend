@@ -61,6 +61,7 @@ import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { registerRecipeSource } from "../lib/ingestion/recipes/source-move.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 import { assertFirstCheck, firstCheckCommand } from "./support/first-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -2303,16 +2304,10 @@ for (const mode of [
     await evidenceRow("Changed after inspection");
     assert.equal((await reviewProgramRosterEvent(db, approval)).status, "blocked");
     await evidenceRow(evidence.excerpt);
-    const failedPublication = db.$extends({
-      query: {
-        catalogPublication: {
-          create() {
-            throw new Error("Injected failure after roster and artist creation");
-          },
-        },
-      },
-    }) as unknown as typeof db;
-    await assert.rejects(reviewProgramRosterEvent(failedPublication, approval), /Injected failure/);
+    await assert.rejects(
+      withRefusedInserts(db, "CatalogPublication", () => reviewProgramRosterEvent(db, approval)),
+      /injected insert failure/,
+    );
     assert.deepEqual(await baseline(), before);
     assert.equal(await db.artist.count({ where: { name: act } }), 0);
     assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);

@@ -2,7 +2,6 @@ import { databaseOf } from "../lib/database.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
 import { db } from "../lib/db.ts";
 import {
   publishLockedProgramCandidate,
@@ -13,6 +12,7 @@ import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { readFreshnessEvidence } from "../lib/catalog/freshness.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
@@ -83,18 +83,6 @@ test("the first lineup of a new edition queues one playlist refresh, also after 
   assert.deepEqual(unchanged.result.changes, []);
 });
 
-function withFailingQueue(tx: Prisma.TransactionClient): Prisma.TransactionClient {
-  return Object.create(tx, {
-    catalogPlaylistRefresh: {
-      value: {
-        create: async () => {
-          throw new Error("injected queue failure");
-        },
-      },
-    },
-  });
-}
-
 test("a queue insertion failure rolls back roster, provenance and publication", async () => {
   const edition = await shell();
   const first = await observe(edition, [`Rolled Back ${randomUUID()}`]);
@@ -103,15 +91,17 @@ test("a queue insertion failure rolls back roster, provenance and publication", 
     include: { recipeCapture: true },
   });
   await assert.rejects(
-    db.$transaction(async (tx) =>
-      publishLockedProgramCandidate(withFailingQueue(tx), {
-        ...first,
-        captureId: recipeCapture!.id,
-        editionId: edition.id,
-        notificationEvents: [],
-      }),
+    withRefusedInserts(db, "CatalogPlaylistRefresh", () =>
+      db.$transaction(async (tx) =>
+        publishLockedProgramCandidate(tx, {
+          ...first,
+          captureId: recipeCapture!.id,
+          editionId: edition.id,
+          notificationEvents: [],
+        }),
+      ),
     ),
-    /injected queue failure/,
+    /injected insert failure/,
   );
   const where = { editionId: edition.id };
   assert.equal(await db.lineupEntry.count({ where }), 0);
@@ -140,12 +130,12 @@ const act = () =>
 /** Publish one more act as a signed roster decision does. */
 async function decide(
   edition: Awaited<ReturnType<typeof shell>>,
-  { failQueue = false, evidence = {}, readable = true } = {},
+  { evidence = {}, readable = true } = {},
 ) {
   const { id } = await act();
   const publication = await db.$transaction(
     (tx) =>
-      publishReviewedRosterAdditions(failQueue ? withFailingQueue(tx) : tx, {
+      publishReviewedRosterAdditions(tx, {
         sourceId: `recipe-review:${randomUUID()}`,
         editionId: edition.id,
         editionYear: edition.year,
@@ -214,7 +204,10 @@ test("a signed decision queues nothing for an edition with an earlier lineup or 
 
 test("a signed first lineup is not published without its playlist job", async () => {
   const edition = await shell();
-  await assert.rejects(decide(edition, { failQueue: true }), /injected queue failure/);
+  await assert.rejects(
+    withRefusedInserts(db, "CatalogPlaylistRefresh", () => decide(edition)),
+    /injected insert failure/,
+  );
   const where = { editionId: edition.id };
   assert.equal(await db.lineupEntry.count({ where }), 0);
   assert.equal(await db.editionProvenance.count({ where }), 0);

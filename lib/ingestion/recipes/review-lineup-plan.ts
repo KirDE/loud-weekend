@@ -109,7 +109,7 @@ function hasRosterOnlyIdentityProof(
   artists: RosterProofArtist[],
 ) {
   if (artists.length > MAX_ROSTER_PROOF_ARTISTS) return false;
-  const lookup = artistAliasIndex(artists, { orthography: true });
+  const lookup = artistAliasIndex<AliasArtist>(artists, { orthography: true });
   const states = new Map(artists.map(({ id, identityState }) => [id, identityState]));
   return entries.every(({ artistId, billingText }) => {
     const owners = lookup(billingText);
@@ -213,7 +213,7 @@ export function planLineupReview(
     return blocked("rosterIdentityNotEstablished");
 
   const identityById = new Map(identities.map((identity) => [identity.id, identity]));
-  const aliases = artistAliasIndex([...identities], { orthography: true });
+  const aliases = artistAliasIndex<AliasArtist>([...identities], { orthography: true });
   if (partial) {
     for (const artist of policy.globalArtists) {
       if (policy.createdArtistIds?.has(artist.id)) aliases.add(artist);

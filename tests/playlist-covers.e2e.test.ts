@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -89,7 +90,7 @@ async function playlist(
       },
     },
   });
-  if (options.logo) await saveFestivalLogo(db, slug, options.logo, "image/png");
+  if (options.logo) await saveFestivalLogo(databaseOf(db), slug, options.logo, "image/png");
   return { slug, url };
 }
 
@@ -139,7 +140,7 @@ test("a playlist gets one cover, and only another logo replaces it", async () =>
 
   for (let run = 0; run < 2; run++) assert.deepEqual(await pass(), nothing);
 
-  await saveFestivalLogo(db, slug, await logo("#884422"), "image/png");
+  await saveFestivalLogo(databaseOf(db), slug, await logo("#884422"), "image/png");
   const next = await pass();
   assert.equal(next.uploads.length, 1);
   assert.notEqual(next.uploads[0].image, first.uploads[0].image);
@@ -160,7 +161,7 @@ test("playlists without a usable logo keep their artwork and name the reason", a
   assert.deepEqual(await pass(), nothing);
   assert.deepEqual(await readState(), state);
 
-  await saveFestivalLogo(db, missing.slug, await logo("#336699"), "image/png");
+  await saveFestivalLogo(databaseOf(db), missing.slug, await logo("#336699"), "image/png");
   assert.equal((await pass()).result?.festivalSlug, missing.slug);
 });
 

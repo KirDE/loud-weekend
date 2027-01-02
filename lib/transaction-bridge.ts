@@ -3,7 +3,8 @@ import postgres from "@prisma/orm-postgres/runtime";
 import { contract, type Database } from "./database.ts";
 import { openConnections } from "./prisma-client.mjs";
 
-const bridges = new WeakMap<Prisma.TransactionClient, Promise<Database>>();
+/** Exported for a test that replaces the whole database. */
+export const bridges = new WeakMap<Prisma.TransactionClient, Promise<Database>>();
 
 /**
  * Prisma 8 inside an open transaction of version 7, so that a function can move before the callers that own its

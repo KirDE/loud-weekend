@@ -1,6 +1,6 @@
-import type { Festival, FestivalEdition, LineupBilling, Prisma } from "@prisma/client";
 import { catalogueConflict, invalidValues } from "../admin-request-error";
 import { countryList } from "../country-names";
+import type { DatabaseReader, EnumValue, Row } from "../database";
 import { isFestivalLink, isRemovalNotice, parseCoordinates, removedActs } from "../festival-input";
 import {
   festivalStatus,
@@ -13,13 +13,11 @@ import {
 
 import { checkAddressChange } from "../ingestion/edition-lifecycle-proposal-store";
 
-const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
-
 /** Check the typed values and return them in the form that the approval publishes. */
 function draftValues(
   values: Record<string, unknown>,
-  festival: Festival,
-  edition: FestivalEdition,
+  festival: Pick<Row<"Festival">, "city" | "country">,
+  edition: Parameters<typeof newDatesProblem>[0],
 ) {
   const { coordinates, ...result } = values;
   for (const field of ["name", "city"] as const)
@@ -63,40 +61,36 @@ function removalEvidence(before: unknown, after: unknown, notice: unknown, offic
 
 /** Read what a draft replaces, in the form that publishAdminFestivalChange compares on approval. */
 export async function prepareFestivalDraft(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   slug: string,
   { removalNotice, ...values }: Record<string, unknown>,
 ) {
-  const festival = await tx.festival.findUnique({
-    where: { slug },
-    include: {
-      editions: {
-        where: { recordState: "CURRENT" },
-        include: {
-          lineup: {
-            where: { status: "ANNOUNCED" },
-            orderBy: { position: "asc" },
-            select: { billing: true, artist: { select: { name: true } } },
-          },
-        },
-      },
-    },
-  });
+  const festival = await tx.orm.public.Festival.where({ slug })
+    .include("editions", (editions) =>
+      editions.where({ recordState: "CURRENT" }).include("lineup", (lineup) =>
+        lineup
+          .where({ status: "ANNOUNCED" })
+          .orderBy((entry) => entry.position.asc())
+          .select("billing")
+          .include("artist", (artist) => artist.select("name")),
+      ),
+    )
+    .first();
   if (!festival) return null;
   if (festival.editions.length !== 1)
     throw catalogueConflict("Select a festival with exactly one current edition");
   const [edition] = festival.editions;
   await checkAddressChange(tx, edition.id, festival.officialUrl, values.officialUrl);
-  const roster = (billing: LineupBilling) =>
-    edition.lineup.filter((entry) => entry.billing === billing).map(({ artist }) => artist.name);
+  const roster = (billing: EnumValue<"LineupBilling">) =>
+    edition.lineup.filter((entry) => entry.billing === billing).map(({ artist }) => artist!.name);
   const current: Record<string, unknown> = {
     name: festival.name,
     city: festival.city,
     country: festival.country,
     coordinates: storedCoordinates(festival),
     officialUrl: festival.officialUrl,
-    startDate: isoDate(edition.startDate),
-    endDate: isoDate(edition.endDate),
+    startDate: edition.startDate,
+    endDate: edition.endDate,
     status: edition.status.toLowerCase(),
     ticketStatus: edition.ticketStatus.toLowerCase(),
     ticketsUrl: edition.ticketsUrl,

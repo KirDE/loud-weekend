@@ -1,17 +1,26 @@
+import { listValues } from "../database-values.ts";
 import { artistOrthographyKey } from "./artist-orthography.ts";
 
-export type AliasArtist = { id: string; slug: string; name: string; aliases: string[] };
+export type AliasArtist = {
+  id: string;
+  slug: string;
+  name: string;
+  aliases: readonly (string | null)[] | null;
+};
 
 /** Global DB identities, including archived/unlisted artists. Never fuzzy-match. */
-export function artistAliasIndex(artists: AliasArtist[], options: { orthography?: boolean } = {}) {
+export function artistAliasIndex<T extends AliasArtist>(
+  artists: T[],
+  options: { orthography?: boolean } = {},
+) {
   const identityKey = options.orthography
     ? (name: string) => artistOrthographyKey(name.normalize("NFC"))
     : (name: string) => name.trim().normalize("NFC").toLocaleLowerCase();
-  const index = new Map<string, Map<string, AliasArtist>>();
-  const add = (artist: AliasArtist) => {
-    for (const name of [artist.name, ...artist.aliases]) {
+  const index = new Map<string, Map<string, T>>();
+  const add = (artist: T) => {
+    for (const name of [artist.name, ...listValues(artist.aliases)]) {
       const key = identityKey(name);
-      const owners = index.get(key) ?? new Map<string, AliasArtist>();
+      const owners = index.get(key) ?? new Map<string, T>();
       owners.set(artist.id, artist);
       index.set(key, owners);
     }

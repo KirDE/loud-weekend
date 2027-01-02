@@ -17,6 +17,8 @@ import {
 import { publishVenueObservation, type VenueObservation } from "./venue-import.ts";
 import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
+import { listValues } from "../database-values.ts";
+import { within } from "../transaction-bridge.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import type { Coordinates } from "../festival-discovery.ts";
 import { isFestivalLink, removedActs } from "../festival-input.ts";
@@ -39,7 +41,6 @@ import {
   Prisma,
   TicketStatus,
   type Festival,
-  type FestivalEdition,
   type PrismaClient,
 } from "@prisma/client";
 import {
@@ -106,7 +107,10 @@ const same = (left: unknown, right: unknown) =>
 const trimFact = (value: unknown) => (typeof value === "string" ? value.trim() : value);
 const optionalLink = (value: unknown) => (typeof value === "string" ? value.trim() || null : value);
 
-export const storedCoordinates = ({ latitude, longitude }: Festival) =>
+export const storedCoordinates = ({
+  latitude,
+  longitude,
+}: Pick<Festival, "latitude" | "longitude">) =>
   latitude === null || longitude === null ? null : { latitude, longitude };
 
 /**
@@ -149,9 +153,13 @@ export const festivalStatus = (value: unknown) =>
 export const ticketStatus = (value: unknown) => statusOf(ticketStatuses, value, "ticket status");
 
 /** What is wrong with new dates. An empty one removes the stored date, and a missing one keeps it. */
-export function newDatesProblem(edition: FestivalEdition, dates: Record<string, unknown>) {
+export function newDatesProblem(
+  edition: { year: number; startDate: Date | string | null; endDate: Date | string | null },
+  dates: Record<string, unknown>,
+) {
   const date = (field: "startDate" | "endDate") => {
-    if (!Object.hasOwn(dates, field)) return isoDate(edition[field]);
+    const stored = edition[field];
+    if (!Object.hasOwn(dates, field)) return stored instanceof Date ? isoDate(stored) : stored;
     return dates[field] === "" ? null : dates[field];
   };
   return editionDateProblem(edition.year, date("startDate"), date("endDate"));
@@ -507,7 +515,12 @@ async function applyFestivalChanges(
       case "country":
       case "officialUrl": {
         if (change.field === "officialUrl")
-          await checkAddressChange(db, edition.id, festival.officialUrl, change.after);
+          await checkAddressChange(
+            await within(db),
+            edition.id,
+            festival.officialUrl,
+            change.after,
+          );
         current = trimFact(festival[change.field]);
         const before = trimFact(change.before);
         const next = requiredText(change.after, change.field);
@@ -688,7 +701,7 @@ async function commitIngestionPublication(
   },
 ) {
   const { candidate, result, sourceCommit, applied, effects, reviewedSourceId } = input;
-  const publication = await createPublication(db, {
+  const publication = await createPublication(await within(db), {
     source: CatalogPublicationSource.INGESTION,
     sourceId: reviewedSourceId ?? `ingestion:${candidate.id}`,
     festivalSlug: result.festivalSlug,
@@ -1322,7 +1335,7 @@ export async function publishAdminFestivalChange(
     throw new CanonicalReviewConflict(
       "This draft removes acts without an official page. Queue the edit again.",
     );
-  const other = await readOtherHalf(db, input.change);
+  const other = await readOtherHalf(await within(db), input.change);
   const applied = await applyFestivalChanges(
     db,
     {
@@ -1345,7 +1358,7 @@ export async function publishAdminFestivalChange(
       changes: [await appliedAdminChange(db, applied, input.change.field, afterValue)],
     },
   };
-  return createPublication(db, {
+  return createPublication(await within(db), {
     source: CatalogPublicationSource.ADMIN,
     sourceId,
     festivalSlug: input.change.resourceKey,
@@ -1357,12 +1370,14 @@ export async function publishAdminFestivalChange(
     // A correction is no news, and an artist from the other list of the draft is not new.
     previousArtistIds: input.correction
       ? undefined
-      : applied.previousArtistIds?.concat(other?.publication?.affectedArtistIds ?? []),
+      : applied.previousArtistIds?.concat(
+          listValues(other?.publication?.affectedArtistIds ?? null),
+        ),
     evidence: receipt.evidence,
     effects: {
       sourceNote: { none: "The edition page reads the source from this receipt" },
       sourceClock: observedAt,
-      festivalAlert: await adminFestivalAlert(db, receipt, other),
+      festivalAlert: await adminFestivalAlert(await within(db), receipt, other),
       playlist: "refresh",
     },
   });
@@ -1563,7 +1578,7 @@ async function publishReviewedRoster(
   }
   if (await markPartialRecord(db, input.editionId, ["COMPLETE"])) fields.push("completeness");
   const festivalAlert = await reviewedRosterAlert(db, input, groups);
-  return createPublication(db, {
+  return createPublication(await within(db), {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug: input.festivalSlug,
@@ -1676,7 +1691,7 @@ export async function publishReviewedDateInterval(
     changes.map(({ evidence: _evidence, ...change }) => change),
     input.observedAt,
   );
-  const publication = await createPublication(db, {
+  const publication = await createPublication(await within(db), {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug,
@@ -1722,7 +1737,7 @@ export async function publishAgentEditionFacts(
               ? await publishSaleStartObservation(db, value)
               : await publishTicketCategories(db, value, input);
   if (!changed) return null;
-  return createPublication(db, {
+  return createPublication(await within(db), {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug: value.festivalSlug,

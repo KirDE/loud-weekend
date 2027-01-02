@@ -2,7 +2,7 @@ import { requireAdminActor, rejectUntrustedOrigin } from "@/lib/admin-auth";
 import { adminFailure, readAdminBody } from "@/lib/admin-responses";
 import { invalidValues } from "@/lib/admin-request-error";
 import { officialLogoInput, publishOfficialLogo } from "@/lib/catalog/official-logo";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 
 /** Publish the logo of a festival from its official site: docs/db-logo-serving.md. */
 export async function POST(request: Request) {
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const input = officialLogoInput.safeParse(await readAdminBody(request));
     if (!input.success)
       throw invalidValues(`Check these fields: ${input.error.issues.map(({ path }) => path[0])}`);
-    const result = await publishOfficialLogo(db, input.data, actor);
+    const result = await publishOfficialLogo(database, input.data, actor);
     return Response.json(result, {
       status: result.status === "published" ? 201 : 200,
       headers: { "cache-control": "private, no-store" },

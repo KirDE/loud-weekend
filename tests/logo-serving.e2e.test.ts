@@ -1,4 +1,5 @@
 // test-suite: logo-serving-db
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -36,7 +37,7 @@ test.before(
           genres: [],
         },
       });
-      await saveFestivalLogo(db, row.slug, row.bytes, row.mimeType);
+      await saveFestivalLogo(databaseOf(db), row.slug, row.bytes, row.mimeType);
     }
     app = spawn(
       process.execPath,

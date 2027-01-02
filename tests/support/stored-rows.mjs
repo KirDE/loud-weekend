@@ -7,21 +7,24 @@ const nativeEnums = Object.fromEntries(
 
 /**
  * A Prisma 8 client without a database. Every query of a model finds the given rows, whatever its conditions:
- * the tests with a database check those. A model can also be a function that returns its rows at each read, or an
- * object of `rows` and of the methods that the test checks itself, such as `create`.
+ * the tests with a database check those. A model can also be a function that receives the plain conditions and
+ * returns its rows at each read, or an object of `rows` and of the methods that the test checks itself, such as
+ * `create`.
  * `raw` answers the raw queries and receives the bound values.
  */
 export function storedRows(models = {}, raw = () => []) {
-  const query = (model) => {
+  const query = (model, conditions = {}) => {
     const entry = models[model];
     const { rows, ...methods } =
       Array.isArray(entry) || typeof entry === "function" ? { rows: entry } : (entry ?? {});
-    const all = async () => (typeof rows === "function" ? await rows() : rows) ?? [];
+    const all = async () => (typeof rows === "function" ? await rows(conditions) : rows) ?? [];
     const chain = new Proxy(
       {
         all,
         first: async () => (await all())[0] ?? null,
         groupBy: () => ({ aggregate: all }),
+        where: (more) =>
+          typeof more === "function" ? chain : query(model, { ...conditions, ...more }),
         ...methods,
       },
       { get: (reads, name) => reads[name] ?? (() => chain) },

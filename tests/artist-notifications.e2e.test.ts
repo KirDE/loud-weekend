@@ -209,7 +209,7 @@ test("homonymous IDs are not guessed and unlinked, cancelled and archived entrie
   await publish([], [`Other Artist ${prefix}`, `Unknown Artist ${prefix}`]);
   assert.equal(await db.notificationEvent.count({ where: { artistId: unresolved.id } }), 0);
   await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "ARCHIVED" } });
-  await db.$transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
+  await database.transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
   assert.equal(await db.notificationEvent.count({ where: { artistId: otherId } }), 1);
   await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "CURRENT" } });
   await db.lineupEntry.update({
@@ -217,7 +217,7 @@ test("homonymous IDs are not guessed and unlinked, cancelled and archived entrie
     data: { status: "CANCELLED" },
   });
   const count = await db.notificationEvent.count({ where: { artistId: otherId } });
-  await db.$transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
+  await database.transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
   assert.equal(await db.notificationEvent.count({ where: { artistId: otherId } }), count);
 });
 
@@ -235,7 +235,9 @@ test("an artist of a TBA edition alerts only when the edition has a date", async
     await db.lineupEntry.deleteMany({ where: { artistId: id } });
   });
   const alerts = async () => {
-    await db.$transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
+    await database.transaction((tx) =>
+      recordArtistLineupAdditions(tx, editionId, [], randomUUID()),
+    );
     return db.notificationEvent.count({ where: { artistId: id } });
   };
   await setEdition({ status: "TBA", startDate: null });

@@ -1,5 +1,5 @@
-import type { AdminChange, Prisma } from "@prisma/client";
 import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
+import type { DatabaseReader, Row } from "../database";
 import { YOUTUBE_URL } from "./youtube-playlist-queue";
 
 const spotifyUrl = /^https:\/\/open\.spotify\.com\/playlist\/[A-Za-z0-9]{22}$/;
@@ -13,7 +13,7 @@ function playlistValue(value: unknown, provider: string) {
   return value;
 }
 
-async function readScope(tx: Prisma.TransactionClient, key: string) {
+async function readScope(tx: DatabaseReader, key: string) {
   const [slug, year, provider, extra] = key.split(":");
   if (
     !slug ||
@@ -22,20 +22,19 @@ async function readScope(tx: Prisma.TransactionClient, key: string) {
     (provider !== "spotify" && provider !== "youtube_music")
   )
     throw invalidValues("Select a festival edition and playlist provider");
-  const edition = await tx.festivalEdition.findFirst({
-    where: { festival: { slug }, year: Number(year), recordState: "CURRENT" },
-    select: { id: true },
-  });
+  const { FestivalEdition, FestivalPlaylistLink } = tx.orm.public;
+  const edition = await FestivalEdition.where({ year: Number(year), recordState: "CURRENT" })
+    .where((row) => row.festival.some({ slug }))
+    .select("id")
+    .first();
   if (!edition) return null;
   const scope = { editionId: edition.id, provider };
-  const existing = await tx.festivalPlaylistLink.findUnique({
-    where: { editionId_provider: scope },
-  });
+  const existing = await FestivalPlaylistLink.where(scope).select("url").first();
   return { scope, url: existing?.url ?? null };
 }
 
 export async function preparePlaylistDraft(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   key: string,
   values: Record<string, unknown>,
 ) {
@@ -52,10 +51,7 @@ export async function preparePlaylistDraft(
   };
 }
 
-export async function publishAdminPlaylistChange(
-  tx: Prisma.TransactionClient,
-  change: AdminChange,
-) {
+export async function publishAdminPlaylistChange(tx: DatabaseReader, change: Row<"AdminChange">) {
   const evidence = change.sourceEvidence as { kind?: string; editionId?: string } | null;
   if (change.field !== "url" || evidence?.kind !== "playlist-draft" || !evidence.editionId)
     throw catalogueConflict("Resubmit this playlist edit for a specific edition and provider");
@@ -68,15 +64,15 @@ export async function publishAdminPlaylistChange(
   if (url !== change.beforeValue)
     throw new CanonicalReviewConflict("The public playlist link changed after review was queued");
 
-  const where = { editionId_provider: scope };
+  const links = tx.orm.public.FestivalPlaylistLink;
   if (next === null) {
-    await tx.festivalPlaylistLink.delete({ where });
+    await links.where(scope).deleteAll();
     return "removed";
   }
-  await tx.festivalPlaylistLink.upsert({
-    where,
+  await links.upsert({
     create: { ...scope, url: next },
     update: { url: next },
+    conflictOn: ["editionId", "provider"],
   });
   return "published";
 }

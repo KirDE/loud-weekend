@@ -1,8 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
 import postgres, { type PostgresClient } from "@prisma/orm-postgres/runtime";
+import type { Scalars } from "@prisma/orm-postgres/components/runtime";
 import type { ModelAccessor } from "@prisma/orm-postgres/orm-client";
 import { contractFromJson } from "@prisma/orm-postgres/static";
-import type { Contract } from "./contract/contract.d.ts";
+import type { Contract, models } from "./contract/contract.d.ts";
 import contractJson from "./contract/contract.json" with { type: "json" };
 import { db } from "./db.ts";
 import { clientPools } from "./prisma-client.mjs";
@@ -17,6 +18,8 @@ export type DatabaseReader = Pick<Transaction, "orm" | "sql" | "raw" | "query" |
 type Enums = Database["nativeEnums"]["public"];
 /** One of the values of a PostgreSQL enum. */
 export type EnumValue<Name extends keyof Enums> = Enums[Name]["values"][number];
+/** A stored row of a model, without its relations. */
+export type Row<Model extends keyof typeof models.public> = Scalars<(typeof models.public)[Model]>;
 /** The fields of a model inside a condition. */
 export type Fields<Model extends keyof Database["orm"]["public"] & string> = ModelAccessor<
   Contract,

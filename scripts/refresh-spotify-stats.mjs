@@ -78,7 +78,9 @@ export async function runSpotifyStats({
       continue;
     }
     if (proof) {
-      const result = await publishSpotifyIdentity(db, lease, artist.slug, observation);
+      const { databaseOf } = await import("../lib/database.ts");
+      const database = databaseOf(db);
+      const result = await publishSpotifyIdentity(database, lease, artist.slug, observation);
       if (result === "conflict" || result === "unverified") {
         summary[result]++;
         continue;

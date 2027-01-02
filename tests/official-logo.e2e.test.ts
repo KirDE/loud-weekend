@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
-import type { AdminChange } from "@prisma/client";
+
 import sharp from "sharp";
 import { AdminRequestError } from "../lib/admin-request-error.ts";
 import { publishAdminLogoChange } from "../lib/catalog/admin-logo-publication.ts";
@@ -12,7 +12,7 @@ import {
   prepareOfficialLogo,
   publishOfficialLogo,
 } from "../lib/catalog/official-logo.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf, type Row } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
@@ -98,7 +98,7 @@ test("a logo that one theme would swallow gets the ground of the other theme", a
 });
 
 test("a logo is published with its source and replaced only on purpose", async () => {
-  const first = await publishOfficialLogo(db, request(await logo("#e03020")), actor);
+  const first = await publishOfficialLogo(databaseOf(db), request(await logo("#e03020")), actor);
   assert.equal(first.status, "published");
   assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, first.sha256);
   assert.partialDeepStrictEqual(
@@ -114,16 +114,20 @@ test("a logo is published with its source and replaced only on purpose", async (
       },
     },
   );
-  const again = await publishOfficialLogo(db, request(await logo("#e03020")), actor);
+  const again = await publishOfficialLogo(databaseOf(db), request(await logo("#e03020")), actor);
   assert.equal(again.status, "unchanged");
 
   const next = await logo("#3050e0");
   await assert.rejects(
-    publishOfficialLogo(db, request(next), actor),
+    publishOfficialLogo(databaseOf(db), request(next), actor),
     refused("catalogue_conflict"),
   );
   assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, first.sha256);
-  const replaced = await publishOfficialLogo(db, request(next, { replaces: first.sha256 }), actor);
+  const replaced = await publishOfficialLogo(
+    databaseOf(db),
+    request(next, { replaces: first.sha256 }),
+    actor,
+  );
   assert.equal(replaced.status, "published");
   assert.equal((await readFestivalLogo(databaseOf(db), slug))?.sha256, replaced.sha256);
   assert.equal(await db.adminAuditEntry.count({ where: { resourceKey: slug } }), 2);
@@ -139,7 +143,10 @@ test("a foreign page, an unreadable file and an unknown festival are refused", a
     [{ image: image.subarray(0, 200).toString("base64") }, "invalid_values"],
     [{ festivalSlug: "unknown-festival" }, "not_found"],
   ] as const)
-    await assert.rejects(publishOfficialLogo(db, request(image, change), actor), refused(code));
+    await assert.rejects(
+      publishOfficialLogo(databaseOf(db), request(image, change), actor),
+      refused(code),
+    );
   assert.equal(await db.adminAuditEntry.count({ where: { resourceKey: slug } }), 2);
 });
 
@@ -150,7 +157,8 @@ test("a replacement does not overwrite a draft that is approved at the same time
     const current = (await readFestivalLogo(databaseOf(db), slug))?.sha256;
     const image = await logo(colour, { ground: "#ffffff" });
     hashes.push(
-      (await publishOfficialLogo(db, request(image, { replaces: current }), actor)).sha256,
+      (await publishOfficialLogo(databaseOf(db), request(image, { replaces: current }), actor))
+        .sha256,
     );
   }
   const [draft, current] = hashes;
@@ -160,13 +168,13 @@ test("a replacement does not overwrite a draft that is approved at the same time
     beforeValue: current,
     afterValue: draft,
     sourceEvidence: { kind: "logo-draft", festivalId },
-  } as unknown as AdminChange;
+  } as unknown as Row<"AdminChange">;
   const image = await logo("#2222aa", { ground: "#ffffff" });
   let replacement: Promise<unknown> | undefined;
-  await db.$transaction(async (tx) => {
+  await databaseOf(db).transaction(async (tx) => {
     assert.equal(await publishAdminLogoChange(tx, change), "published");
     replacement = assert.rejects(
-      publishOfficialLogo(db, request(image, { replaces: current }), actor),
+      publishOfficialLogo(databaseOf(db), request(image, { replaces: current }), actor),
       refused("catalogue_conflict"),
     );
     // Give the replacement the time to reach the comparison.

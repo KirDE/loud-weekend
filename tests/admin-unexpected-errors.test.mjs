@@ -41,7 +41,8 @@ registerHooks({
 
 const database = {};
 globalThis.prisma = database;
-globalThis.prisma8 = storedRows();
+const models = {};
+globalThis.prisma8 = storedRows(models);
 test.before(() => {
   process.env.APP_URL = origin;
   process.env.ADMIN_EMAILS = admin.email;
@@ -175,10 +176,13 @@ test("a refresh that fails unexpectedly keeps its answer and is logged once", as
     $transaction: (run) => run(database),
     $queryRaw: async () => [{ id: admin.id }],
     operationalState: { findUnique: async () => null },
-    festivalEdition: { findMany: async () => [edition] },
-    festivalSource: { findMany: async () => [source] },
-    adminParserRun: { create: async () => ({ id: "run", startedAt: new Date() }), update() {} },
+    adminParserRun: { create: async () => ({ id: "run", startedAt: new Date() }) },
     adminAuditEntry: { create() {} },
+  });
+  Object.assign(models, {
+    FestivalEdition: [edition],
+    FestivalSource: [source],
+    AdminParserRun: { updateAll: async () => [] },
   });
   const logged = t.mock.method(console, "error", () => {});
 
@@ -188,7 +192,7 @@ test("a refresh that fails unexpectedly keeps its answer and is logged once", as
   assertLogged(logged, "festival.refresh-source");
 
   logged.mock.resetCalls();
-  database.festivalSource.findMany = fail;
+  models.FestivalSource = fail;
   const failedRequest = await refresh();
   assert.deepEqual(
     [failedRequest.status, failedRequest.body],
@@ -197,7 +201,7 @@ test("a refresh that fails unexpectedly keeps its answer and is logged once", as
   assertLogged(logged, "festival.refresh");
 
   logged.mock.resetCalls();
-  database.festivalEdition.findMany = async () => [];
+  models.FestivalEdition = [];
   assert.equal((await refresh()).status, 404);
   assert.equal(logged.mock.callCount(), 0);
 });

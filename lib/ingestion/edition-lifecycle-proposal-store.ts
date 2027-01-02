@@ -48,14 +48,15 @@ function validateTarget(edition: Target, proposal: z.infer<typeof schema>) {
 /** Refuse a new official address while the current edition has a proposal, decided or not: validateTarget
  * would fail every catalogue read. The lock waits for a proposal that is being stored at the same time. */
 export async function checkAddressChange(
-  tx: Pick<Prisma.TransactionClient, "$queryRaw" | "editionLifecycleProposalSnapshot">,
+  tx: DatabaseReader,
   editionId: string,
   officialUrl: string,
   next: unknown,
 ) {
   if (typeof next !== "string" || next.trim() === officialUrl.trim()) return;
-  await tx.$queryRaw`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${editionId} FOR UPDATE`;
-  if (await tx.editionLifecycleProposalSnapshot.findFirst({ where: { editionId } }))
+  const { EditionLifecycleProposalSnapshot, FestivalEdition } = tx.orm.public;
+  await FestivalEdition.where({ id: editionId }).forUpdate().select("id").first();
+  if (await EditionLifecycleProposalSnapshot.where({ editionId }).select("id").first())
     throw new AdminRequestError(
       "pause_proposal_conflict",
       "The official address cannot change while the current edition has a pause proposal",

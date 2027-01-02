@@ -1,7 +1,8 @@
 import { z } from "zod";
-import type { AdminChange, Prisma } from "@prisma/client";
 import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
 import { linkNetwork } from "../artist-links";
+import type { DatabaseReader, Row } from "../database";
+import { listValues } from "../database-values";
 import { artistAliasIndex } from "./artist-aliases";
 
 const officialSite = { label: "Official site", source: "official" } as const;
@@ -28,11 +29,10 @@ function urlValue(value: unknown) {
   return url.href;
 }
 
-async function readArtist(tx: Prisma.TransactionClient, slug: string) {
-  return tx.artist.findUnique({
-    where: { slug },
-    include: { links: { orderBy: { position: "asc" } } },
-  });
+async function readArtist(tx: DatabaseReader, slug: string) {
+  return tx.orm.public.Artist.where({ slug })
+    .include("links", (links) => links.orderBy((link) => link.position.asc()))
+    .first();
 }
 
 type Artist = NonNullable<Awaited<ReturnType<typeof readArtist>>>;
@@ -98,16 +98,18 @@ function officialObservation(artist: Artist, proof: { sourceUrl: string; observe
   return { site, sourceUrl: evidence.href, observedAt: observedAt.toISOString() };
 }
 
-async function reviewBiography(tx: Prisma.TransactionClient, artist: Artist, value: unknown) {
+async function reviewBiography(tx: DatabaseReader, artist: Artist, value: unknown) {
   const { text, ...observation } = parseProof(biographyProof, value);
   if (artist.identityState === "AMBIGUOUS")
     throw catalogueConflict("Resolve the artist identity before reviewing a biography");
   const { site, sourceUrl, observedAt } = officialObservation(artist, observation);
-  const previous = await tx.artistProvenance.findFirst({
-    where: { artistId: artist.id, field: "biography" },
-    orderBy: [{ checkedAt: "desc" }, { position: "desc" }, { id: "desc" }],
-    select: { id: true, checkedAt: true, url: true, source: true },
-  });
+  const previous = await tx.orm.public.ArtistProvenance.where({
+    artistId: artist.id,
+    field: "biography",
+  })
+    .orderBy([(row) => row.checkedAt.desc(), (row) => row.position.desc(), (row) => row.id.desc()])
+    .select("id", "checkedAt", "url", "source")
+    .first();
   const unchanged =
     artist.biography === text &&
     previous?.url === sourceUrl &&
@@ -129,26 +131,24 @@ async function reviewBiography(tx: Prisma.TransactionClient, artist: Artist, val
 }
 
 async function appendOfficialProof(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   artistId: string,
   field: string,
   url: string,
   checkedAt: Date,
 ) {
-  const previous = await tx.artistProvenance.findFirst({
-    where: { artistId },
-    orderBy: { position: "desc" },
-    select: { position: true },
-  });
-  await tx.artistProvenance.create({
-    data: {
-      artistId,
-      field,
-      source: "official",
-      url,
-      checkedAt,
-      position: (previous?.position ?? -1) + 1,
-    },
+  const { ArtistProvenance } = tx.orm.public;
+  const previous = await ArtistProvenance.where({ artistId })
+    .orderBy((row) => row.position.desc())
+    .select("position")
+    .first();
+  await ArtistProvenance.create({
+    artistId,
+    field,
+    source: "official",
+    url,
+    checkedAt,
+    position: (previous?.position ?? -1) + 1,
   });
 }
 
@@ -175,21 +175,15 @@ function reviewSocialLink(artist: Artist, value: unknown) {
   return { candidate, site, proof: { ...proof, sourceUrl, observedAt } };
 }
 
-async function nameBelongsToAnotherArtist(
-  tx: Prisma.TransactionClient,
-  artist: Artist,
-  name: string,
-) {
-  const identities = await tx.artist.findMany({
-    select: { id: true, slug: true, name: true, aliases: true },
-  });
+async function nameBelongsToAnotherArtist(tx: DatabaseReader, artist: Artist, name: string) {
+  const identities = await tx.orm.public.Artist.select("id", "slug", "name", "aliases").all();
   return artistAliasIndex(identities, { orthography: true })(name).some(
     ({ id }) => id !== artist.id,
   );
 }
 
 export async function prepareArtistDraft(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   slug: string,
   values: Record<string, unknown>,
 ) {
@@ -239,13 +233,14 @@ export async function prepareArtistDraft(
   return { artistId: artist.id, changes };
 }
 
-export async function publishAdminArtistChange(tx: Prisma.TransactionClient, change: AdminChange) {
+export async function publishAdminArtistChange(tx: DatabaseReader, change: Row<"AdminChange">) {
   const evidence = change.sourceEvidence as { kind?: string; artistId?: string } | null;
   if (evidence?.kind !== "artist-draft" || typeof evidence.artistId !== "string")
     throw catalogueConflict("Resubmit this artist edit using the canonical artist editor");
   const artist = await readArtist(tx, change.resourceKey);
   if (artist?.id !== evidence.artistId)
     throw new CanonicalReviewConflict("The reviewed artist identity has changed");
+  const { Artist, ArtistLink } = tx.orm.public;
 
   switch (change.field) {
     case "canonicalName": {
@@ -259,10 +254,8 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
         throw new CanonicalReviewConflict(
           "The reviewed name now belongs to another artist identity",
         );
-      const aliases = artist.aliases.includes(artist.name)
-        ? artist.aliases
-        : [...artist.aliases, artist.name];
-      await tx.artist.update({ where: { id: artist.id }, data: { name, aliases } });
+      const aliases = [...new Set([...listValues(artist.aliases), artist.name])];
+      await Artist.where({ id: artist.id }).updateAll({ name, aliases });
       return "published";
     }
     case "officialUrl": {
@@ -276,16 +269,22 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
       // A reviewed official site must not overwrite an independent provider link.
       if (hasConflictingLink(artist, url, existing?.id))
         throw new CanonicalReviewConflict(conflictingLinkMessage);
-      await tx.artistLink.deleteMany({ where: { artistId: artist.id, url, ...unconfirmed } });
+      await ArtistLink.where({ artistId: artist.id, url, ...unconfirmed }).deleteAll();
       if (existing) {
-        await tx.artistLink.update({
-          where: { id: existing.id },
-          data: { url, verified: true, automatic: false, withdrawnReason: null },
+        await ArtistLink.where({ id: existing.id }).updateAll({
+          url,
+          verified: true,
+          automatic: false,
+          withdrawnReason: null,
         });
       } else {
         const position = (artist.links.at(-1)?.position ?? -1) + 1;
-        await tx.artistLink.create({
-          data: { artistId: artist.id, url, ...officialSite, verified: true, position },
+        await ArtistLink.create({
+          artistId: artist.id,
+          url,
+          ...officialSite,
+          verified: true,
+          position,
         });
       }
       await appendOfficialProof(tx, artist.id, "officialUrl", url, new Date());
@@ -303,7 +302,7 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
         throw catalogueConflict("The biography or official source changed after review was queued");
       }
       if (unchanged) return "unchanged";
-      await tx.artist.update({ where: { id: artist.id }, data: { biography: proof.text } });
+      await Artist.where({ id: artist.id }).updateAll({ biography: proof.text });
       await appendOfficialProof(
         tx,
         artist.id,
@@ -327,7 +326,7 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
       if (candidate.verified) return "unchanged";
       if (before.verified !== candidate.verified)
         throw catalogueConflict("Artist link changed after review was queued");
-      await tx.artistLink.update({ where: { id: candidate.id }, data: { verified: true } });
+      await ArtistLink.where({ id: candidate.id }).updateAll({ verified: true });
       await appendOfficialProof(
         tx,
         artist.id,

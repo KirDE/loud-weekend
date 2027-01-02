@@ -1,7 +1,7 @@
-import type { AdminChange, Prisma } from "@prisma/client";
 import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
+import { lockInTransaction, type DatabaseReader, type Row } from "../database";
 import sharp from "sharp";
-import { lockFestivalLogo, validateLogo, type LogoMimeType } from "./logo-assets";
+import { festivalLogoLock, validateLogo, type LogoMimeType } from "./logo-assets";
 
 function hashValue(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
@@ -9,15 +9,15 @@ function hashValue(value: unknown) {
   return value;
 }
 
-async function readFestival(tx: Prisma.TransactionClient, slug: string) {
-  return tx.festival.findUnique({
-    where: { slug },
-    select: { id: true, logo: { select: { assetHash: true } } },
-  });
+async function readFestival(tx: DatabaseReader, slug: string) {
+  return tx.orm.public.Festival.where({ slug })
+    .select("id")
+    .include("logo", (logo) => logo.select("assetHash"))
+    .first();
 }
 
-async function readLogo(tx: Prisma.TransactionClient, hash: string) {
-  const asset = await tx.assetBlob.findUnique({ where: { sha256: hash } });
+async function readLogo(tx: DatabaseReader, hash: string) {
+  const asset = await tx.orm.public.AssetBlob.where({ sha256: hash }).first();
   if (!asset) throw invalidValues("The reviewed logo is not in the catalogue asset store");
   const logo = validateLogo(asset.bytes, asset.mimeType as LogoMimeType);
   if (logo.sha256 !== hash || logo.sizeBytes !== asset.sizeBytes)
@@ -26,7 +26,7 @@ async function readLogo(tx: Prisma.TransactionClient, hash: string) {
 }
 
 export async function prepareLogoDraft(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   slug: string,
   values: Record<string, unknown>,
 ) {
@@ -44,11 +44,11 @@ export async function prepareLogoDraft(
   };
 }
 
-export async function publishAdminLogoChange(tx: Prisma.TransactionClient, change: AdminChange) {
+export async function publishAdminLogoChange(tx: DatabaseReader, change: Row<"AdminChange">) {
   const evidence = change.sourceEvidence as { kind?: string; festivalId?: string } | null;
   if (change.field !== "logoAssetHash" || evidence?.kind !== "logo-draft" || !evidence.festivalId)
     throw catalogueConflict("Resubmit this logo edit with the hash of a reviewed stored asset");
-  await lockFestivalLogo(tx, change.resourceKey);
+  await lockInTransaction(tx, festivalLogoLock(change.resourceKey));
   const festival = await readFestival(tx, change.resourceKey);
   if (festival?.id !== evidence.festivalId)
     throw new CanonicalReviewConflict("The reviewed festival identity has changed");
@@ -60,10 +60,10 @@ export async function publishAdminLogoChange(tx: Prisma.TransactionClient, chang
   // A content hash and signature alone do not prove the image can be decoded.
   await sharp(image, { limitInputPixels: 4_194_304, failOn: "warning" }).raw().toBuffer();
   if (current === assetHash) return "unchanged";
-  await tx.festivalLogo.upsert({
-    where: { festivalId: festival.id },
+  await tx.orm.public.FestivalLogo.upsert({
     create: { festivalId: festival.id, assetHash },
     update: { assetHash },
+    conflictOn: ["festivalId"],
   });
   return "published";
 }

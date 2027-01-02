@@ -40,10 +40,12 @@ export default async function AdminPage({
   const missingFacts = await missingFactDiagnostics(db);
   const missingActs = await missingActDiagnostics(db);
   const festivalSearch = await readLastFestivalSearch(database);
-  const lifecycleTargets = await db.festivalEdition.findMany({
-    where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
-    select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
-  });
+  const targets = await database.orm.public.FestivalEdition.where({ recordState: "CURRENT" })
+    .where((edition) => edition.lifecycleProposals.some())
+    .select("id", "year")
+    .include("festival", (festival) => festival.select("slug", "officialUrl"))
+    .all();
+  const lifecycleTargets = targets.map((target) => ({ ...target, festival: target.festival! }));
   return (
     <AdminConsole
       initialSection={params.section === "diagnostics" ? "diagnostics" : "review"}
