@@ -178,7 +178,7 @@ test("administrator changes keep refresh evidence and never expose drafts", asyn
   });
   const changes = await readFieldChanges(db, slug, 2027);
   assert.deepEqual(changes.slice(-2), [
-    { field: "ticketStatus", checkedAt: draft!.createdAt.toISOString() },
+    { field: "ticketStatus", checkedAt: draft!.createdAt.toISOString(), publishedOnly: true },
     { field: "ticketsUrl", checkedAt: observedAt, url: sourceUrl },
   ]);
   assert.doesNotMatch(JSON.stringify(changes), /private/);

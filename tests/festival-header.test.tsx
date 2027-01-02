@@ -148,6 +148,7 @@ test("the ticket date is the newest evidence for the ticket state", () => {
     { field: "ticketStatus", checkedAt: "2026-12-05T00:00:00.000Z" },
     { field: "ticketStatus", checkedAt: "2026-12-02T00:00:00.000Z" },
     { field: "lineup", checkedAt: "2026-12-20T00:00:00.000Z" },
+    { field: "ticketStatus", checkedAt: "2026-12-21T00:00:00.000Z", publishedOnly: true as const },
   ];
   assert.equal(ticketsCheckedAt({}, evidence), "2026-12-05T00:00:00.000Z");
   assert.equal(ticketsCheckedAt({}, evidence.slice(3)), undefined);
