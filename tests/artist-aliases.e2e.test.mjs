@@ -70,13 +70,13 @@ test("verified aliases survive independent client read, audit once and leave fac
   const auditsBefore = await db.adminAuditEntry.count({
     where: { action: "artist.aliases.add", resourceKey: input.slug },
   });
-  const first = await addArtistAliases(db, input);
+  const first = await addArtistAliases(databaseOf(db), input);
   assert.equal(first.changed, true);
   const stored = await other.artist.findUniqueOrThrow({ where: { slug: input.slug } });
   assert.deepEqual(stored.aliases, input.aliases);
   assert.equal(stored.name, "Sample Artist");
   assert.equal(stored.id, first.id);
-  assert.equal((await addArtistAliases(db, input)).changed, false);
+  assert.equal((await addArtistAliases(databaseOf(db), input)).changed, false);
   assert.equal(
     await db.adminAuditEntry.count({
       where: { action: "artist.aliases.add", resourceKey: input.slug },
@@ -107,11 +107,11 @@ test("collision and invalid input roll back aliases and audit atomically", async
   const audits = await db.adminAuditEntry.count();
   for (const alias of ["Other Identity", "Taken Name"])
     await assert.rejects(
-      addArtistAliases(db, { ...input, aliases: ["Safe Name", alias] }),
+      addArtistAliases(databaseOf(db), { ...input, aliases: ["Safe Name", alias] }),
       /collision/,
     );
-  await assert.rejects(addArtistAliases(db, { ...input, aliases: [""] }), /Invalid/);
-  await assert.rejects(addArtistAliases(db, { ...input, evidence: "" }), /evidence/);
+  await assert.rejects(addArtistAliases(databaseOf(db), { ...input, aliases: [""] }), /Invalid/);
+  await assert.rejects(addArtistAliases(databaseOf(db), { ...input, evidence: "" }), /evidence/);
   assert.deepEqual(
     (await db.artist.findUniqueOrThrow({ where: { slug: input.slug } })).aliases,
     before.aliases,
@@ -167,7 +167,7 @@ test("valid aliases beat unrelated derived slugs and a roster reads identities o
     data: { slug: "a-b", name: "A B", aliases: [] },
   });
   try {
-    await addArtistAliases(db, { ...input, aliases: ["A/B"] });
+    await addArtistAliases(databaseOf(db), { ...input, aliases: ["A/B"] });
     let reads = 0;
     const measured = db.$extends({
       query: {
@@ -206,13 +206,16 @@ test("valid aliases beat unrelated derived slugs and a roster reads identities o
       where: { slug: "a-b" },
       data: { slug: "archived-other", name: "Other Identity" },
     });
-    await addArtistAliases(db, input);
+    await addArtistAliases(databaseOf(db), input);
   }
 });
 test("Unicode-normalized registration collision rolls back audit", async () => {
   await db.artist.update({ where: { slug: "archived-other" }, data: { name: "Beyoncé" } });
   const count = await db.adminAuditEntry.count();
-  await assert.rejects(addArtistAliases(db, { ...input, aliases: ["Beyonce\u0301"] }), /collision/);
+  await assert.rejects(
+    addArtistAliases(databaseOf(db), { ...input, aliases: ["Beyonce\u0301"] }),
+    /collision/,
+  );
   assert.equal(await db.adminAuditEntry.count(), count);
 });
 test("persisted observed artist list retains the exact extracted alias", async () => {

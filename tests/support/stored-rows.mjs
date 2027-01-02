@@ -22,12 +22,18 @@ export function storedRows(models = {}, raw = () => []) {
       {
         all,
         first: async () => (await all())[0] ?? null,
+        firstOrThrow: async () => {
+          const [row] = await all();
+          if (!row) throw new Error(`No row of ${model}`);
+          return row;
+        },
         groupBy: () => ({ aggregate: all }),
         where: (more) =>
           typeof more === "function" ? chain : query(model, { ...conditions, ...more }),
         ...methods,
       },
-      { get: (reads, name) => reads[name] ?? (() => chain) },
+      // Without the exception for "then", a test that awaits an unfinished query would hang.
+      { get: (reads, name) => reads[name] ?? (name === "then" ? undefined : () => chain) },
     );
     return chain;
   };

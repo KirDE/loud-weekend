@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../database.ts";
 import type { Language } from "../language-preference.ts";
 import { linkIdentity } from "./artist-link-publication.ts";
 import type { LinkIdentity } from "./artist-link-sources.ts";
 import type { CommonsPicture } from "./artist-media-sources.ts";
+import { type Lease, requireLease } from "./operational-state.ts";
 
 export type PictureCopy = { bytes: Uint8Array; width: number; height: number };
 type Text = { text: string; title: string; revisionId: number };
@@ -16,21 +17,35 @@ export type ArtistMedia = {
 };
 
 /** Deletes a stored copy that nothing uses any more. */
-export async function deleteUnusedPicture(tx: Prisma.TransactionClient, sha256?: string) {
-  await tx.assetBlob.deleteMany({
-    where: { sha256, logos: { none: {} }, artistPictures: { none: {} } },
-  });
+export async function deleteUnusedPicture({ orm }: DatabaseReader, sha256: string) {
+  await orm.public.AssetBlob.where({ sha256 })
+    .where((blob) => blob.logos.none())
+    .where((blob) => blob.artistPictures.none())
+    .deleteAndCount();
 }
 
-const stored = {
-  identities: true,
-  links: true,
-  picture: { omit: { artistId: true } },
-  texts: { omit: { artistId: true }, orderBy: { language: "asc" } },
-} satisfies Prisma.ArtistInclude;
+const readArtist = ({ orm }: DatabaseReader, slugOrId: { slug: string } | { id: string }) =>
+  orm.public.Artist.where(slugOrId)
+    .include("identities")
+    .include("links")
+    .include("picture", (picture) =>
+      picture.select(
+        "assetHash",
+        "width",
+        "height",
+        "author",
+        "license",
+        "licenseUrl",
+        "sourceUrl",
+        "fileSha1",
+      ),
+    )
+    .include("texts", (texts) => texts.orderBy((text) => text.language.asc()))
+    .first();
+type StoredArtist = NonNullable<Awaited<ReturnType<typeof readArtist>>>;
 
 /** What the audit entry names. The texts are in the article histories. */
-const auditValue = ({ picture, texts }: Prisma.ArtistGetPayload<{ include: typeof stored }>) => ({
+const auditValue = ({ picture, texts }: StoredArtist) => ({
   picture,
   texts: texts.map(({ language, title, revisionId }) => ({
     language,
@@ -41,8 +56,8 @@ const auditValue = ({ picture, texts }: Prisma.ArtistGetPayload<{ include: typeo
 
 /** Replaces the picture and the texts of an artist with the result of one check. */
 export async function publishArtistMedia(
-  db: PrismaClient,
-  lease: { key: string; owner: string },
+  database: Database,
+  lease: Lease,
   check: {
     artistId: string;
     identity: LinkIdentity | null;
@@ -52,14 +67,11 @@ export async function publishArtistMedia(
   },
 ) {
   const { artistId, identity, wikidataItem, media, checkedAt } = check;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const held = await tx.$queryRaw<{ key: string }[]>`
-        SELECT key FROM "OperationalState" WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-        AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
-      if (held.length !== 1) throw new Error("Operational state lease lost");
-      const where = { id: artistId };
-      const before = await tx.artist.findUnique({ where, include: stored });
+      const { AdminAuditEntry, Artist, ArtistText } = tx.orm.public;
+      await requireLease(tx, lease);
+      const before = await readArtist(tx, { id: artistId });
       // The identity or the decision to show media changed after the sources were read.
       if (
         !before ||
@@ -69,26 +81,27 @@ export async function publishArtistMedia(
         return false;
       await storePicture(tx, before.picture, artistId, media.picture);
       for (const [language, text] of Object.entries(media.texts)) {
-        await tx.artistText.deleteMany({ where: { artistId, language } });
-        if (text) await tx.artistText.create({ data: { artistId, language, ...text } });
+        await ArtistText.where({ artistId, language }).deleteAll();
+        if (text)
+          await ArtistText.create({
+            artistId,
+            language,
+            ...text,
+            revisionId: BigInt(text.revisionId),
+          });
       }
-      const after = await tx.artist.update({
-        where,
-        data: { mediaCheckedAt: checkedAt },
-        include: stored,
-      });
-      const [beforeValue, afterValue] = [before, after].map(auditValue);
+      await Artist.where({ id: artistId }).updateAll({ mediaCheckedAt: checkedAt });
+      const after = await readArtist(tx, { id: artistId });
+      const [beforeValue, afterValue] = [before, after!].map(auditValue);
       if (isDeepStrictEqual(beforeValue, afterValue)) return false;
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel: "automatic-artist-media",
-          action: "ARTIST_MEDIA_PUBLICATION",
-          resourceKind: "ARTIST",
-          resourceKey: before.slug,
-          beforeValue,
-          afterValue,
-          evidence: { ...identity, wikidataItem },
-        },
+      await AdminAuditEntry.create({
+        actorLabel: "automatic-artist-media",
+        action: "ARTIST_MEDIA_PUBLICATION",
+        resourceKind: "ARTIST",
+        resourceKey: before.slug,
+        beforeValue,
+        afterValue,
+        evidence: { ...identity, wikidataItem },
       });
       return true;
     },
@@ -97,14 +110,14 @@ export async function publishArtistMedia(
 }
 
 async function storePicture(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   before: { assetHash: string; fileSha1: string } | null,
   artistId: string,
   picture: ArtistMedia["picture"],
 ) {
-  const where = { artistId };
+  const { ArtistPicture, AssetBlob } = tx.orm.public;
   if (!picture) {
-    await tx.artistPicture.deleteMany({ where });
+    await ArtistPicture.where({ artistId }).deleteAll();
   } else {
     const { copy, sha1, author, license, licenseUrl, sourceUrl } = picture;
     const names = { fileSha1: sha1, author, license, licenseUrl, sourceUrl };
@@ -112,15 +125,17 @@ async function storePicture(
       const { width, height } = copy;
       const bytes = Buffer.from(copy.bytes);
       const assetHash = createHash("sha256").update(bytes).digest("hex");
-      await tx.assetBlob.createMany({
-        data: { sha256: assetHash, mimeType: "image/webp", sizeBytes: bytes.length, bytes },
-        skipDuplicates: true,
-      });
+      const blob = { sha256: assetHash, mimeType: "image/webp", sizeBytes: bytes.length, bytes };
+      await AssetBlob.createAndCount([blob], { onConflict: "skip" });
       const data = { ...names, assetHash, width, height };
-      await tx.artistPicture.upsert({ where, create: { artistId, ...data }, update: data });
+      await ArtistPicture.upsert({
+        create: { artistId, ...data },
+        update: data,
+        conflictOn: ["artistId"],
+      });
     } else {
       if (before?.fileSha1 !== sha1) throw new Error("Artist picture without a copy");
-      await tx.artistPicture.update({ where, data: names });
+      await ArtistPicture.where({ artistId }).updateAll(names);
     }
   }
   if (before) await deleteUnusedPicture(tx, before.assetHash);
@@ -131,31 +146,28 @@ async function storePicture(
  * publishing them again. Without a reason the next run may publish them again.
  */
 export async function withholdArtistMedia(
-  db: PrismaClient,
+  database: Database,
   { slug, reason, actorLabel }: { slug: string; reason: string | null; actorLabel: string },
 ) {
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const before = await tx.artist.findUniqueOrThrow({ where: { slug }, include: stored });
+      const { AdminAuditEntry, Artist, ArtistText } = tx.orm.public;
+      const before = await readArtist(tx, { slug });
+      if (!before) throw new Error(`Unknown artist slug: ${slug}`);
       const { id: artistId, picture, mediaWithheldReason } = before;
       if (mediaWithheldReason === reason) return { status: "unchanged" as const };
       if (reason) {
-        await tx.artistText.deleteMany({ where: { artistId } });
+        await ArtistText.where({ artistId }).deleteAll();
         await storePicture(tx, picture, artistId, null);
       }
-      await tx.artist.update({
-        where: { slug },
-        data: { mediaWithheldReason: reason, mediaCheckedAt: null },
-      });
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel,
-          action: "ARTIST_MEDIA_WITHHELD",
-          resourceKind: "ARTIST",
-          resourceKey: slug,
-          beforeValue: { ...auditValue(before), mediaWithheldReason },
-          afterValue: { mediaWithheldReason: reason },
-        },
+      await Artist.where({ slug }).updateAll({ mediaWithheldReason: reason, mediaCheckedAt: null });
+      await AdminAuditEntry.create({
+        actorLabel,
+        action: "ARTIST_MEDIA_WITHHELD",
+        resourceKind: "ARTIST",
+        resourceKey: slug,
+        beforeValue: { ...auditValue(before), mediaWithheldReason },
+        afterValue: { mediaWithheldReason: reason },
       });
       return { status: reason ? ("withheld" as const) : ("allowed" as const) };
     },

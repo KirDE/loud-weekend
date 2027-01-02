@@ -1,8 +1,12 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
 import { boundedEnrichmentEvidence, readEnrichmentState } from "./artist-enrichment-state.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
+import { type Lease, requireLease, saveLeasedState } from "./operational-state.ts";
 import { spotifyIdentityField } from "./spotify-identity-publication.ts";
 
+type JsonObject = { [key: string]: JsonValue };
 type Proof = { field: string; source: string; url: string; checkedAt: string };
 type Profile = {
   identities: { musicbrainz: string; setlistFm?: string };
@@ -197,18 +201,25 @@ export function validateEnrichmentProfile(name: string, rawProfile: unknown, raw
 
 // Publication owns no files and accepts no caller-supplied result. The lease row
 // supplies both the durable result and its atomic publication receipt.
-export async function publishArtistEnrichment(
-  client: PrismaClient,
-  lease: { key: string; owner: string },
-) {
+export async function publishArtistEnrichment(database: Database, lease: Lease) {
   if (lease.key !== "artist-enrichment") throw new Error("Invalid enrichment lease key");
-  return client.$transaction(
+  return database.transaction(
     async (tx) => {
-      const held = await tx.$queryRaw<Array<{ payload: Prisma.JsonObject }>>`
-      SELECT payload FROM "OperationalState" WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
-      if (held.length !== 1) throw new Error("Operational state lease lost");
-      const payload = readEnrichmentState(held[0].payload) as Prisma.JsonObject;
+      const {
+        AdminAuditEntry,
+        AdminChange,
+        AdminResourceState,
+        Artist,
+        ArtistIdentity,
+        ArtistLink,
+        ArtistProvenance,
+        OperationalState,
+      } = tx.orm.public;
+      await requireLease(tx, lease);
+      const held = await OperationalState.where({ key: lease.key })
+        .select("payload")
+        .firstOrThrow();
+      const payload = readEnrichmentState(held.payload) as JsonObject;
       if (!payload.result) return null;
       if (
         Buffer.byteLength(JSON.stringify({ result: payload.result, cache: payload.cache })) >
@@ -224,14 +235,14 @@ export async function publishArtistEnrichment(
         cache: payload.cache ?? {},
         importedEvidence: payload.importedEvidence ?? null,
       });
-      const prior = payload.publication as Prisma.JsonObject | undefined;
+      const prior = payload.publication as JsonObject | undefined;
       if (prior?.resultHash === resultHash && prior?.policyVersion === 2)
         return { ...prior, changed: 0, repeated: true };
       const reviews: EnrichmentReview[] = result.manualReview.map(({ slug, reason }) => ({
         slug,
         reason,
       }));
-      const importedProof = payload.importedEvidence as Prisma.JsonObject | undefined;
+      const importedProof = payload.importedEvidence as JsonObject | undefined;
       if (importedProof) {
         const imported = parseResult(importedProof.evidence);
         for (const slug of Object.keys(imported.profiles)) {
@@ -240,19 +251,18 @@ export async function publishArtistEnrichment(
         }
       }
       const manualSlugs = new Set(reviews.map(({ slug }) => slug));
-      const artists = await tx.artist.findMany({
-        select: { id: true, slug: true, name: true, aliases: true },
-      });
+      const artists = await Artist.select("id", "slug", "name", "aliases").all();
       let changed = 0;
       const resolved = new Set<string>();
       const applied: Array<{ slug: string; fields: string[]; spotifyAddress?: string }> = [];
       for (const [slug, rawProfile] of Object.entries(result.profiles)) {
         const review = (reason: string, field?: string) =>
           reviews.push({ slug, reason, ...(field ? { field } : {}) });
-        const artist = await tx.artist.findUnique({
-          where: { slug },
-          include: { identities: true, provenance: true, links: true },
-        });
+        const artist = await Artist.where({ slug })
+          .include("identities")
+          .include("provenance")
+          .include("links")
+          .first();
         if (!artist) {
           review("unknown_canonical_artist");
           continue;
@@ -266,7 +276,9 @@ export async function publishArtistEnrichment(
           continue;
         }
         const canonical = artists.filter((a) =>
-          [a.name, ...a.aliases].some((n) => exactArtistName(n) === exactArtistName(artist.name)),
+          [a.name, ...listValues(a.aliases)].some(
+            (n) => exactArtistName(n) === exactArtistName(artist.name),
+          ),
         );
         if (canonical.length !== 1) {
           review("multiple_canonical_matches");
@@ -277,7 +289,7 @@ export async function publishArtistEnrichment(
           verified = validateEnrichmentProfile(
             artist.name,
             rawProfile,
-            (payload.cache as Prisma.JsonObject | undefined)?.[slug],
+            (payload.cache as JsonObject | undefined)?.[slug],
           );
         } catch (error) {
           review((error as Error).message);
@@ -291,8 +303,7 @@ export async function publishArtistEnrichment(
         }
         if (
           profile.provenance.some(
-            (p) =>
-              p.checkedAt > String((payload.result as Prisma.JsonObject).generatedAt).slice(0, 10),
+            (p) => p.checkedAt > String((payload.result as JsonObject).generatedAt).slice(0, 10),
           )
         ) {
           review("future_provenance");
@@ -300,24 +311,20 @@ export async function publishArtistEnrichment(
         }
         const id = profile.identities.musicbrainz;
         const identity = artist.identities.find((i) => i.provider === "musicbrainz");
-        const owner = await tx.artistIdentity.findUnique({
-          where: { provider_externalId: { provider: "musicbrainz", externalId: id } },
-        });
+        const owner = await ArtistIdentity.where({
+          provider: "musicbrainz",
+          externalId: id,
+        }).first();
         if ((identity && identity.externalId !== id) || (owner && owner.artistId !== artist.id)) {
           review("identity_conflict");
           continue;
         }
-        const state = await tx.adminResourceState.findUnique({
-          where: { resourceKind_resourceKey: { resourceKind: "ARTIST", resourceKey: slug } },
-        });
-        const decisions = await tx.adminChange.findMany({
-          where: {
-            resourceKind: "ARTIST",
-            resourceKey: slug,
-            status: { in: ["PENDING", "APPROVED", "CONFLICT"] },
-          },
-          select: { field: true },
-        });
+        const row = { resourceKind: "ARTIST" as const, resourceKey: slug };
+        const state = await AdminResourceState.where(row).first();
+        const decisions = await AdminChange.where(row)
+          .where((change) => change.status.in(["PENDING", "APPROVED", "CONFLICT"]))
+          .select("field")
+          .all();
         const protectedFields = new Set([
           ...Object.keys((state?.values as object) ?? {}),
           ...decisions.map((d) => d.field),
@@ -326,15 +333,13 @@ export async function publishArtistEnrichment(
           protectedFields.has(field) || artist.provenance.some((p) => p.field === field);
         const fields: string[] = [];
         const addProof = async (field: string, source = proof(field)) => {
-          await tx.artistProvenance.create({
-            data: {
-              artistId: artist.id,
-              field,
-              source: "musicbrainz",
-              url,
-              checkedAt: new Date(source.checkedAt),
-              position: nextPosition(artist.provenance) + fields.length,
-            },
+          await ArtistProvenance.create({
+            artistId: artist.id,
+            field,
+            source: "musicbrainz",
+            url,
+            checkedAt: new Date(source.checkedAt),
+            position: nextPosition(artist.provenance) + fields.length,
           });
           fields.push(field);
         };
@@ -353,13 +358,11 @@ export async function publishArtistEnrichment(
             review("protected_field", "identity");
             continue;
           }
-          await tx.artistIdentity.create({
-            data: {
-              artistId: artist.id,
-              provider: "musicbrainz",
-              externalId: id,
-              position: nextPosition(artist.identities),
-            },
+          await ArtistIdentity.create({
+            artistId: artist.id,
+            provider: "musicbrainz",
+            externalId: id,
+            position: nextPosition(artist.identities),
           });
           await addProof("identity", identityProof);
         }
@@ -368,12 +371,12 @@ export async function publishArtistEnrichment(
           const value = profile[field];
           if (!value || (Array.isArray(value) && !value.length) || same(artist[field], value))
             continue;
-          const empty = field === "origin" ? artist.origin === null : artist.genres.length === 0;
+          const empty = field === "origin" ? artist.origin === null : !artist.genres?.length;
           if (!empty || protectedField(field)) {
             review("protected_field", field);
             continue;
           }
-          await tx.artist.update({ where: { id: artist.id }, data: { [field]: value } });
+          await Artist.where({ id: artist.id }).updateAll({ [field]: value });
           await addProof(field);
         }
         // Provider relations are evidence of a URL, not a manual verification.
@@ -383,15 +386,13 @@ export async function publishArtistEnrichment(
             review("protected_field", "links");
             break;
           }
-          await tx.artistLink.create({
-            data: {
-              artistId: artist.id,
-              label: link.label,
-              url: link.url,
-              source: "musicbrainz",
-              verified: false,
-              position: nextPosition(artist.links) + fields.filter((f) => f === "links").length,
-            },
+          await ArtistLink.create({
+            artistId: artist.id,
+            label: link.label,
+            url: link.url,
+            source: "musicbrainz",
+            verified: false,
+            position: nextPosition(artist.links) + fields.filter((f) => f === "links").length,
           });
           await addProof("links", identityProof);
         }
@@ -402,16 +403,16 @@ export async function publishArtistEnrichment(
       }
       // These artists were checked: the next batch continues with the others.
       const searched = Object.keys(result.profiles).filter((slug) =>
-        Object.hasOwn((payload.cache as Prisma.JsonObject | undefined) ?? {}, slug),
+        Object.hasOwn((payload.cache as JsonObject | undefined) ?? {}, slug),
       );
       const checked = Map.groupBy(
         [...searched, ...result.manualReview.map(({ slug }) => slug)],
         (slug) => (resolved.has(slug) ? null : reviews.find((r) => r.slug === slug)!.reason),
       );
       for (const [enrichmentReason, slugs] of checked)
-        await tx.artist.updateMany({
-          where: { slug: { in: slugs } },
-          data: { enrichmentCheckedAt: result.checkedAt, enrichmentReason },
+        await Artist.where((artist) => artist.slug.in(slugs)).updateAndCount({
+          enrichmentCheckedAt: result.checkedAt,
+          enrichmentReason,
         });
       const publication = {
         policyVersion: 2,
@@ -424,37 +425,23 @@ export async function publishArtistEnrichment(
       // Retain review evidence after the next provider run replaces its result.
       // Artist approval in the generic admin store does not publish canonical
       // artist rows, so these candidates must not masquerade as approvable changes.
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel: "automatic-artist-enrichment",
-          action: "ARTIST_ENRICHMENT_PUBLICATION",
-          resourceKind: "ARTIST",
-          evidence: {
-            result: payload.result,
-            ...(importedProof ? { importedEvidence: importedProof } : {}),
-            reviewSearches: Object.fromEntries(
-              [...new Set(reviews.map((r) => r.slug))].map((slug) => [
-                slug,
-                (payload.cache as Prisma.JsonObject | undefined)?.[slug] ?? null,
-              ]),
-            ),
-          } as Prisma.InputJsonValue,
-          metadata: publication,
+      await AdminAuditEntry.create({
+        actorLabel: "automatic-artist-enrichment",
+        action: "ARTIST_ENRICHMENT_PUBLICATION",
+        resourceKind: "ARTIST",
+        evidence: {
+          result: payload.result,
+          ...(importedProof ? { importedEvidence: importedProof } : {}),
+          reviewSearches: Object.fromEntries(
+            [...new Set(reviews.map((r) => r.slug))].map((slug) => [
+              slug,
+              (payload.cache as JsonObject | undefined)?.[slug] ?? null,
+            ]),
+          ),
         },
+        metadata: publication,
       });
-      const count = await tx.$executeRaw`
-UPDATE "OperationalState" SET payload =
-${JSON.stringify({ ...payload, publication })}
-::jsonb,
-      "updatedAt" = (clock_timestamp() AT TIME ZONE 'UTC') WHERE key =
-
-${lease.key}
- AND "leaseOwner" =
-${lease.owner}
-
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
-`;
-      if (count !== 1) throw new Error("Operational state lease lost");
+      await saveLeasedState(tx, lease, { ...payload, publication });
       return publication;
     },
     { isolationLevel: "Serializable", timeout: 30_000 },

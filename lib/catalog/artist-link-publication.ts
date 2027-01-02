@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { linkNetwork, officialSiteLabel } from "../artist-links.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
+import type { Database, DatabaseReader } from "../database.ts";
 import type { LinkAnswer } from "./artist-link-check.ts";
 import {
   agreedAddresses,
@@ -9,6 +9,7 @@ import {
   type ArtistLinkKind,
   type LinkIdentity,
 } from "./artist-link-sources.ts";
+import { type Lease, requireLease } from "./operational-state.ts";
 
 export type LinkSources = {
   identity: LinkIdentity;
@@ -58,15 +59,12 @@ function withdrawal(answer: LinkAnswer | undefined, before: Link | undefined) {
  * The website or the network that an editor has decided or is about to decide, also before a join, and
  * whether an automatic link shows an address that an editor has refused on the other record.
  */
-async function editorialDecisions(tx: Prisma.TransactionClient, slugs: string[], links: Link[]) {
-  const changes = await tx.adminChange.findMany({
-    where: {
-      resourceKind: "ARTIST",
-      resourceKey: { in: slugs },
-      field: { in: ["officialUrl", "socialProfile"] },
-    },
-    select: { field: true, afterValue: true, status: true },
-  });
+async function editorialDecisions({ orm }: DatabaseReader, slugs: string[], links: Link[]) {
+  const changes = await orm.public.AdminChange.where({ resourceKind: "ARTIST" })
+    .where((change) => change.resourceKey.in(slugs))
+    .where((change) => change.field.in(["officialUrl", "socialProfile"]))
+    .select("field", "afterValue", "status")
+    .all();
   const decisions = changes.map(({ field, afterValue, status }) => {
     const website = field === "officialUrl";
     const url = String(website ? afterValue : (afterValue as { url?: unknown } | null)?.url);
@@ -93,8 +91,8 @@ async function editorialDecisions(tx: Prisma.TransactionClient, slugs: string[],
  * Without sources it keeps the stored links and only applies the answers.
  */
 export async function publishArtistLinks(
-  db: PrismaClient,
-  lease: { key: string; owner: string },
+  database: Database,
+  lease: Lease,
   check: {
     artistId: string;
     sources: LinkSources | null;
@@ -103,20 +101,15 @@ export async function publishArtistLinks(
   },
 ) {
   const { artistId, sources, answers, checkedAt } = check;
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const held = await tx.$queryRaw<{ key: string }[]>`
-        SELECT key FROM "OperationalState" WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-        AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
-      if (held.length !== 1) throw new Error("Operational state lease lost");
-      const artist = await tx.artist.findUnique({
-        where: { id: artistId },
-        include: {
-          identities: true,
-          links: { orderBy: { position: "asc" } },
-          formerArtists: { select: { slug: true } },
-        },
-      });
+      const { AdminAuditEntry, Artist, ArtistLink, ArtistProvenance } = tx.orm.public;
+      await requireLease(tx, lease);
+      const artist = await Artist.where({ id: artistId })
+        .include("identities")
+        .include("links", (rows) => rows.orderBy((link) => link.position.asc()))
+        .include("formerArtists", (rows) => rows.select("slug"))
+        .first();
       // The identity changed after the sources were read.
       if (!artist || !isDeepStrictEqual(linkIdentity(artist), sources?.identity ?? null))
         return false;
@@ -147,51 +140,45 @@ export async function publishArtistLinks(
         });
       }
       const urls = new Set(after.map(({ url }) => url));
-      await tx.artistLink.deleteMany({
-        where: { id: { in: before.filter(({ url }) => !urls.has(url)).map(({ id }) => id) } },
-      });
+      const gone = before.filter(({ url }) => !urls.has(url)).map(({ id }) => id);
+      await ArtistLink.where((link) => link.id.in(gone)).deleteAll();
       let position = Math.max(-1, ...artist.links.map((link) => link.position));
       for (const link of after)
-        await tx.artistLink.upsert({
-          where: { artistId_url: { artistId, url: link.url } },
+        await ArtistLink.upsert({
           create: { artistId, ...link, position: ++position },
           update: link,
+          conflictOn: ["artistId", "url"],
         });
       const proof = { artistId, field: "links" };
       if (sources)
-        await tx.artistProvenance.deleteMany({
-          where: { ...proof, source: { in: ["musicbrainz", "wikidata"] } },
-        });
+        await ArtistProvenance.where(proof)
+          .where((row) => row.source.in(["musicbrainz", "wikidata"]))
+          .deleteAll();
       if (sources && agreed.some(({ kind }) => !editorial.has(kind))) {
-        const last = await tx.artistProvenance.aggregate({
-          where: { artistId },
-          _max: { position: true },
-        });
-        const next = (last._max.position ?? -1) + 1;
+        const { last } = await ArtistProvenance.where({ artistId }).aggregate((rows) => ({
+          last: rows.max("position"),
+        }));
+        const next = (last ?? -1) + 1;
         const musicBrainzUrl = `https://musicbrainz.org/artist/${sources.identity.musicBrainzId}`;
         const wikidataUrl = `https://www.wikidata.org/wiki/${sources.wikidataItem}`;
-        await tx.artistProvenance.createMany({
-          data: [
-            { ...proof, source: "musicbrainz", url: musicBrainzUrl, checkedAt, position: next },
-            { ...proof, source: "wikidata", url: wikidataUrl, checkedAt, position: next + 1 },
-          ],
-        });
+        await ArtistProvenance.createAll([
+          { ...proof, source: "musicbrainz", url: musicBrainzUrl, checkedAt, position: next },
+          { ...proof, source: "wikidata", url: wikidataUrl, checkedAt, position: next + 1 },
+        ]);
       }
-      await tx.artist.update({ where: { id: artistId }, data: { linksCheckedAt: checkedAt } });
+      await Artist.where({ id: artistId }).updateAll({ linksCheckedAt: checkedAt });
       const byUrl = (links: Link[]) =>
         links.map(shown).toSorted((a, b) => (a.url < b.url ? -1 : 1));
       const [beforeValue, afterValue] = [byUrl(before), byUrl(after)];
       if (JSON.stringify(beforeValue) === JSON.stringify(afterValue)) return false;
-      await tx.adminAuditEntry.create({
-        data: {
-          actorLabel: "automatic-artist-links",
-          action: "ARTIST_LINK_PUBLICATION",
-          resourceKind: "ARTIST",
-          resourceKey: artist.slug,
-          beforeValue,
-          afterValue,
-          evidence: { ...sources, answers },
-        },
+      await AdminAuditEntry.create({
+        actorLabel: "automatic-artist-links",
+        action: "ARTIST_LINK_PUBLICATION",
+        resourceKind: "ARTIST",
+        resourceKey: artist.slug,
+        beforeValue,
+        afterValue,
+        evidence: { ...sources, answers },
       });
       return true;
     },

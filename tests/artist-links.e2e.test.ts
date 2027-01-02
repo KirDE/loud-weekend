@@ -88,10 +88,10 @@ async function checkOnDay(
 ) {
   requested.length = 0;
   const now = new Date(Date.UTC(2027, 0, 1 + day));
-  const store = await claimOperationalState(db, key);
+  const store = await claimOperationalState(databaseOf(db), key);
   try {
     return await runArtistLinks({
-      db,
+      database: databaseOf(db),
       store,
       fetchMusicBrainz: async (id) => {
         requested.push(id);

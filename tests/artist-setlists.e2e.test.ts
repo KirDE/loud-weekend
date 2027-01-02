@@ -116,7 +116,7 @@ async function run(
 ) {
   let clock = start + days * dayMs;
   const requested: string[] = [];
-  const lease = await claimOperationalState(db, "artist-setlists");
+  const lease = await claimOperationalState(databaseOf(client), "artist-setlists");
   try {
     const summary = await refreshArtistSetlists({
       db,

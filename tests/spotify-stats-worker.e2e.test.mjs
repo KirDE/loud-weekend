@@ -95,7 +95,7 @@ test(
       await db.operationalState.create({
         data: { key: "artist-identities", payload: { artists: { Synthetic: evidence } } },
       });
-      lease = await claimOperationalState(db, "artist-enrichment");
+      lease = await claimOperationalState(databaseOf(db), "artist-enrichment");
       await lease.save({
         work: { complete: false, completed: ["synthetic"] },
         cache: { synthetic: {} },
@@ -105,7 +105,7 @@ test(
         db.adminAuditEntry.count({ where: { action: "ARTIST_SPOTIFY_IDENTITY_PUBLICATION" } });
       const auditCount = await auditEntries();
       const options = {
-        db,
+        database: databaseOf(db),
         lease,
         fetchArtist: async (requested) => {
           calls++;
@@ -175,7 +175,7 @@ const failedJob = (databaseUrl) => {
 test("a failed run logs its reason without connection details", () => {
   const log = failedJob("postgresql://stats-user:stats-secret@127.0.0.1:1/stats-database");
   assert.match(log, /^Spotify statistics refresh failed; snapshots retained: [\w ]+\n$/);
-  assert.match(log, /DatabaseNotReachable/);
+  assert.match(log, /SqlConnectionError ECONNREFUSED/);
   assert.doesNotMatch(log, /stats-|127\.0\.0\.1/);
   assert.equal(
     failedJob("postgresql://127.0.0.1:1/stats-database?connection_limit=stats-secret"),
@@ -205,10 +205,10 @@ test("real DB: artists are checked in bounded batches, oldest check first", asyn
         { status: status(Number(requestedId)) },
       );
     };
-    const lease = await claimOperationalState(db, "artist-enrichment");
+    const lease = await claimOperationalState(databaseOf(db), "artist-enrichment");
     try {
       const summary = await runSpotifyStats({
-        db,
+        database: databaseOf(db),
         lease,
         fetchArtist: spotifyArtistFetcher(transport, () => ({ clientId: "id", secret: "key" })),
         now: () => new Date(start + hours * hour),
@@ -297,7 +297,7 @@ test("real DB: artists are checked in bounded batches, oldest check first", asyn
     assert.equal(last.updated, 3);
     assert.equal(last.deferred, 0);
 
-    const lease = await claimOperationalState(db, "artist-enrichment");
+    const lease = await claimOperationalState(databaseOf(db), "artist-enrichment");
     assert.equal(
       failedJob(url),
       "Spotify statistics refresh failed; snapshots retained: Operational task already running\n",

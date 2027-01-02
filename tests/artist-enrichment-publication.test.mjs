@@ -1,4 +1,5 @@
 // test-suite: artist-enrichment
+import { storedRows } from "./support/stored-rows.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
@@ -103,59 +104,59 @@ function database(f = fixture()) {
     // Apart from the canonical fields that the tests compare.
     checks: {},
   });
-  const db = {
-    get state() {
-      return state;
+  const isMatch = (conditions) => (row) =>
+    Object.entries(conditions).every(([field, value]) => row[field] === value);
+  const added = (field) => ({
+    create: async (row) => state.artists.find(({ id }) => id === row.artistId)[field].push(row),
+  });
+  const db = storedRows(
+    {
+      Artist: {
+        rows: () => structuredClone(state.artists.map((a) => ({ ...a, ...state.checks[a.slug] }))),
+        where(condition) {
+          if (typeof condition === "function")
+            return {
+              async updateAndCount(check) {
+                const slugs = condition({ slug: { in: (values) => values } });
+                for (const slug of slugs) state.checks[slug] = check;
+              },
+            };
+          const found = state.artists.filter(isMatch(condition));
+          const updateAll = async (values) => found.forEach((row) => Object.assign(row, values));
+          const models = { Artist: { rows: structuredClone(found), updateAll } };
+          return storedRows(models).orm.public.Artist;
+        },
+      },
+      ArtistIdentity: {
+        rows: (conditions) =>
+          state.artists.flatMap((a) => a.identities).filter(isMatch(conditions)),
+        ...added("identities"),
+      },
+      ArtistLink: added("links"),
+      ArtistProvenance: added("provenance"),
+      AdminResourceState: () => [{ values: state.adminValues }],
+      AdminChange: () => state.decisions,
+      AdminAuditEntry: { create: async (entry) => state.audits.push(entry) },
+      OperationalState: () => [{ payload: structuredClone(state.payload) }],
     },
-    artist: {
-      findMany: async () =>
-        structuredClone(state.artists.map((a) => ({ ...a, ...state.checks[a.slug] }))),
+    // The check of the lease binds two values, and the write under the lease also the new payload.
+    (values) => {
+      if (values.length === 2) return state.lease ? [{ key: values[0] }] : [];
+      if (state.finalLease) state.payload = JSON.parse(values[0]);
+      return { affectedRows: state.finalLease ? 1 : 0 };
     },
-    async $transaction(fn, options) {
-      assert.equal(options.isolationLevel, "Serializable");
-      const snapshot = structuredClone(state);
-      const artist = () => state.artists[0];
-      try {
-        return await fn({
-          $queryRaw: async () => (state.lease ? [{ payload: structuredClone(state.payload) }] : []),
-          $executeRaw: async (_sql, payload) => {
-            if (!state.finalLease) return 0;
-            state.payload = JSON.parse(payload);
-            return 1;
-          },
-          artist: {
-            findMany: async () => structuredClone(state.artists),
-            findUnique: async ({ where }) =>
-              structuredClone(state.artists.find((a) => a.slug === where.slug) ?? null),
-            update: async ({ data }) => Object.assign(artist(), data),
-            updateMany: async ({ where, data }) => {
-              for (const slug of where.slug.in) state.checks[slug] = data;
-            },
-          },
-          artistIdentity: {
-            findUnique: async ({ where }) =>
-              state.artists
-                .flatMap((a) => a.identities)
-                .find(
-                  (i) =>
-                    i.provider === where.provider_externalId.provider &&
-                    i.externalId === where.provider_externalId.externalId,
-                ) ?? null,
-            create: async ({ data }) => artist().identities.push(data),
-          },
-          artistLink: { create: async ({ data }) => artist().links.push(data) },
-          artistProvenance: { create: async ({ data }) => artist().provenance.push(data) },
-          adminResourceState: { findUnique: async () => ({ values: state.adminValues }) },
-          adminChange: { findMany: async () => state.decisions },
-          adminAuditEntry: { create: async ({ data }) => state.audits.push(data) },
-        });
-      } catch (error) {
-        state = snapshot;
-        throw error;
-      }
-    },
+  );
+  db.transaction = async (run, options) => {
+    assert.equal(options.isolationLevel, "Serializable");
+    const snapshot = structuredClone(state);
+    try {
+      return await run(db);
+    } catch (error) {
+      state = snapshot;
+      throw error;
+    }
   };
-  return db;
+  return Object.defineProperty(db, "state", { get: () => state });
 }
 const lease = { key: "artist-enrichment", owner: "test-owner" };
 
@@ -351,7 +352,7 @@ test("receipt is invalidated by changed, absent, truncated or ambiguous search e
 
 function workerOptions(db, fetchSearch, saveHook) {
   return {
-    db,
+    database: db,
     store: {
       ...lease,
       payload: structuredClone(db.state.payload),

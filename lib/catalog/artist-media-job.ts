@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import { type Language, supportedLanguages } from "../language-preference.ts";
 import { artistBatch } from "./artist-batch.ts";
 import { linkIdentity } from "./artist-link-publication.ts";
@@ -36,7 +36,7 @@ export type MediaSources = {
  * the confirmed identity that docs/db-artist-enrichment-publication.md#official-links describes.
  */
 export async function runArtistMedia({
-  db,
+  database,
   store,
   sources,
   pause,
@@ -45,7 +45,7 @@ export async function runArtistMedia({
   longestWaitMs,
   maxArtists = 40,
 }: {
-  db: PrismaClient;
+  database: Database;
   store: Pick<Awaited<ReturnType<typeof claimOperationalState>>, "key" | "owner" | "save">;
   sources: MediaSources;
   /** Keeps the request distance of MusicBrainz. */
@@ -55,22 +55,18 @@ export async function runArtistMedia({
   longestWaitMs: number;
   maxArtists?: number;
 }) {
-  const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: store.key } });
+  const { Artist, OperationalState } = database.orm.public;
+  const { payload } = await OperationalState.where({ key: store.key }).firstOrThrow();
   const state = payload as State;
   let pausedUntil = state.enrichmentRun?.pausedUntil ?? null;
-  const artists = await db.artist.findMany({
-    where: { mediaWithheldReason: null },
-    select: {
-      id: true,
-      mediaCheckedAt: true,
-      identityState: true,
-      identities: { select: { provider: true, externalId: true } },
-      links: { select: { source: true, url: true, verified: true } },
-      picture: { select: { fileSha1: true } },
-      texts: { select: { language: true } },
-    },
-    orderBy: { slug: "asc" },
-  });
+  const artists = await Artist.where((artist) => artist.mediaWithheldReason.isNull())
+    .orderBy((artist) => artist.slug.asc())
+    .select("id", "mediaCheckedAt", "identityState")
+    .include("identities", (rows) => rows.select("provider", "externalId"))
+    .include("links", (rows) => rows.select("source", "url", "verified"))
+    .include("picture", (rows) => rows.select("fileSha1"))
+    .include("texts", (rows) => rows.select("language"))
+    .all();
   const batch = artistBatch({
     // Without its identity an artist also loses what was published for it.
     artists: artists.filter(
@@ -123,7 +119,7 @@ export async function runArtistMedia({
         }
       }
       const check = { artistId: artist.id, identity, wikidataItem, media, checkedAt: now() };
-      if (await publishArtistMedia(db, store, check)) run.changed++;
+      if (await publishArtistMedia(database, store, check)) run.changed++;
     } catch (error) {
       // Never log provider text. The next runs request this artist again.
       run.failed++;
@@ -139,7 +135,7 @@ export async function runArtistMedia({
     enrichmentRun: { ...state.enrichmentRun, pausedUntil },
     mediaRun: { ...run, checkedAt: now().toISOString(), failedChecks: batch.failedChecks() },
   });
-  return { ...run, ...(await mediaCoverage(db)) };
+  return { ...run, ...(await mediaCoverage(database)) };
 }
 
 async function readPicture(
@@ -177,10 +173,12 @@ async function readTexts(
 }
 
 /** How many artists have a picture and a text in each language. */
-async function mediaCoverage(db: PrismaClient) {
-  const texts = await db.artistText.groupBy({ by: ["language"], _count: true });
+async function mediaCoverage({ orm }: Database) {
+  const { ArtistPicture, ArtistText } = orm.public;
+  const pictures = await ArtistPicture.aggregate((rows) => ({ count: rows.count() }));
+  const texts = await ArtistText.groupBy("language").aggregate((rows) => ({ count: rows.count() }));
   return {
-    withPicture: await db.artistPicture.count(),
-    withText: Object.fromEntries(texts.map(({ language, _count }) => [language, _count])),
+    withPicture: pictures.count,
+    withText: Object.fromEntries(texts.map(({ language, count }) => [language, count])),
   };
 }

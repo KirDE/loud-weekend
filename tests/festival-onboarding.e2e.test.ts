@@ -610,7 +610,7 @@ test("the submission review adds the first festival of a country once", async ()
 });
 
 test("an approved suggestion becomes the onboarding request without retyping", async (t) => {
-  const lease = await claimOperationalState(db, `suggestion-${run}`);
+  const lease = await claimOperationalState(databaseOf(db), `suggestion-${run}`);
   t.after(async () => {
     await lease.release();
     await db.operationalState.delete({ where: { key: lease.key } });

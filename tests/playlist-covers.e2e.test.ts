@@ -302,8 +302,8 @@ test("an exhausted YouTube quota also stops the playlist jobs", async () => {
   const refusal = { reason: "youtube_rejected_403_quotaExceeded" };
   const { result, uploads } = await pass(refusal, "youtube_music", []);
   assert.deepEqual([result?.status, uploads[0].url], ["FAILED", url]);
-  assert.equal(await isProviderPaused(db, "youtube_music"), true);
-  assert.equal(await isProviderPaused(db, "spotify"), false);
+  assert.equal(await isProviderPaused(databaseOf(db), "youtube_music"), true);
+  assert.equal(await isProviderPaused(databaseOf(db), "spotify"), false);
   const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key: pauseKeys[1] } });
   const reset = new Date((payload as { resetAt: string }).resetAt);
   assert.equal(reset.toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" }), "00:00:00");
