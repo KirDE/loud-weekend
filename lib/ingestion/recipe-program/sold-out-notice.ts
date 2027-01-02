@@ -367,13 +367,17 @@ function resolvedBy(
   const declared = (body: string) =>
     [...body.matchAll(new RegExp(pattern, "giu"))].map(([, value, important]) => ({
       hides: /^(?:none|hidden|collapse)$/iu.test(value),
+      // The part is as visible as the one around it. For display, these values show it.
+      inherits: property === "visibility" && /^(?:inherit|unset|revert(?:-layer)?)$/iu.test(value),
       weight: important ? 1e9 : 0,
     }));
   const declarations = rules.flatMap(({ selector, body }) =>
-    declared(body).flatMap(({ hides, weight }) =>
-      selector
-        .split(/,(?![^([]*[)\]])/u)
-        .map((one) => ({ selector: one.trim(), hides, weight: weight + selectorWeight(one) })),
+    declared(body).flatMap((declaration) =>
+      selector.split(/,(?![^([]*[)\]])/u).map((one) => ({
+        ...declaration,
+        selector: one.trim(),
+        weight: declaration.weight + selectorWeight(one),
+      })),
     ),
   );
   const matches = (selector: string, among?: AnyNode[]) => {
@@ -387,8 +391,8 @@ function resolvedBy(
   const styled = html(`[style*=${property} i]`).toArray();
   const hiding = declarations.filter(({ hides }) => hides);
   const parts = new Set([...styled, ...hiding.flatMap(({ selector }) => matches(selector))]);
-  const winners = new Map<AnyNode, { hides: boolean; weight: number }>();
-  const apply = (part: AnyNode, declaration: { hides: boolean; weight: number }) => {
+  const winners = new Map<AnyNode, ReturnType<typeof declared>[number]>();
+  const apply = (part: AnyNode, declaration: ReturnType<typeof declared>[number]) => {
     if (declaration.weight >= (winners.get(part)?.weight ?? 0)) winners.set(part, declaration);
   };
   if (parts.size)
@@ -399,8 +403,9 @@ function resolvedBy(
       ))
         apply(part, declaration);
   for (const part of styled)
-    for (const { hides, weight } of declared(html(part).attr("style")!))
-      apply(part, { hides, weight: weight + 1e8 });
+    for (const declaration of declared(html(part).attr("style")!))
+      apply(part, { ...declaration, weight: declaration.weight + 1e8 });
+  for (const [part, { inherits }] of winners) if (inherits) winners.delete(part);
   return winners;
 }
 
