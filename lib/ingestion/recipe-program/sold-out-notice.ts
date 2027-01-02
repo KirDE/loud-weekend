@@ -297,6 +297,8 @@ const rules = languages.map(
       part: new RegExp(
         `\\b(?:${sold}) (?:(?:${only}) (?:${of}|${at})|(?:${of}|${at})\\b.* (?:${only})$)`,
       ),
+      // A title for one seller: "At our reseller only".
+      seller: new RegExp(`^(?:(?:${only}) (?:${at})\\b|(?:${at})\\b.* (?:${only})$)|\\breseller`),
       notice: new RegExp(
         `^${adverbs}(?:(?:${every}|${usual}|${whole}) (?:${be}) ${adverbs}|` +
           `(?:${every}|${named}) ${adverbs}|(?:${we}) ${adverbs})(?:${sold})(?: (?:${adverb}))*$`,
@@ -605,6 +607,10 @@ function namesOtherTickets(title: string, read: (text: string) => string) {
   return products.length > 0 && products.every(isOtherTicket);
 }
 
+/** Whether what stands under this title is not about the ordinary pass everywhere. */
+const limitsOffer = (title: string, read: (text: string) => string) =>
+  namesOtherTickets(title, read) || rules.some(({ seller }) => seller.test(plain(title)));
+
 /**
  * Whether the text is about another year, another festival or only other tickets.
  * The closest text or heading with a year decides, not the whole page: an old notice stands beside its year.
@@ -635,7 +641,7 @@ function belongsToOtherOffer(
       if (title.level >= level) continue;
       level = title.level;
       if (otherYear(title.node) || namesOtherFestival(read(title.text))) return true;
-      if (namesOtherTickets(title.text, read)) return true;
+      if (limitsOffer(title.text, read)) return true;
     }
   }
   return false;
@@ -668,7 +674,7 @@ function underOtherTitle(before: string, read: (text: string) => string) {
   const title = before.split("\n").findLast((line) => line.trim());
   return (
     title !== undefined &&
-    (namesOtherTickets(title, read) ||
+    (limitsOffer(title, read) ||
       // A name has no word in lower case, unlike "Thanks for a great festival".
       (!/(?<!\p{L})\p{Ll}/u.test(title) && namesOtherFestival(read(title))) ||
       (/:\s*$/u.test(title) && !opening.test(read(title))))
