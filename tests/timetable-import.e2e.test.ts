@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -73,7 +74,7 @@ async function readRecords(editionYear: number) {
     alerts: publications.flatMap(({ notificationOutbox }) =>
       notificationOutbox.map(({ event }) => event as { [key: string]: unknown }),
     ),
-    history: await readEditionHistory(db, slug, editionYear, officialUrl),
+    history: await readEditionHistory(databaseOf(db), slug, editionYear, officialUrl),
   };
 }
 const counts = ({

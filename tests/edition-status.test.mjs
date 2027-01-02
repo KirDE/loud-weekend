@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { storedRows } from "./support/stored-rows.mjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transform } from "esbuild";
@@ -123,7 +124,7 @@ function loadPage(
     "@/lib/catalog/field-changes": {
       readFieldChanges: async (client, slug, year) => {
         assert.notEqual(observations.denyReads, true);
-        assert.equal(client, db);
+        assert.equal(client, database);
         assert.ok(
           editions.some((edition) => edition.slug === slug && edition.editionYear === year),
         );
@@ -149,7 +150,7 @@ function loadPage(
     "@/lib/catalog/public-history": {
       readEditionHistory: async (client, slug, year, officialUrl) => {
         assert.notEqual(observations.denyReads, true);
-        assert.equal(client, db);
+        assert.equal(client, database);
         assert.ok(
           editions.some(
             (edition) =>
@@ -703,15 +704,7 @@ test("edition history redacts unrelated and non-public evidence", async () => {
     { ...base, evidence: { sourceUrl: "invalid-url" } },
     { ...base, evidence: null },
   ];
-  const database = {
-    catalogPublication: {
-      findMany: async ({ where }) => {
-        assert.equal(where.festivalSlug, "fixture");
-        assert.equal(where.editionYear, 2027);
-        return rows;
-      },
-    },
-  };
+  const database = storedRows({ CatalogPublication: rows });
   const redacted = { publishedAt: createdAt.toISOString(), categories: ["lineup"] };
   assert.deepEqual(await readEditionHistory(database, "fixture", 2027, officialUrl), [
     { ...redacted, sourceUrl },

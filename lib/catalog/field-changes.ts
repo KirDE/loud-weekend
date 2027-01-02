@@ -1,5 +1,6 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
+import type { Database } from "../database.ts";
 import type { FieldChange } from "../edition-source-notes.ts";
 import { publicPage } from "../public-page.ts";
 
@@ -22,36 +23,35 @@ const refreshReceipt = z.object({
  * a pending candidate, a preview or an unchanged check is no change. Confirmed dates have their own note.
  */
 export async function readFieldChanges(
-  database: Pick<PrismaClient, "$queryRaw" | "ingestionEvidence">,
+  database: Database,
   festivalSlug: string,
   editionYear: number,
 ): Promise<FieldChange[]> {
-  const receipts = await database.$queryRaw<
-    { field: string; publishedAt: Date; sourceId: string; evidence: Prisma.JsonValue }[]
-  >`
+  const { createdAt, sourceId, evidence } = database.sql.public.CatalogPublication.columns;
+  const newest = database.raw.sql`
     SELECT DISTINCT ON (changed.field) changed.field, publication."createdAt" AS "publishedAt",
            publication."sourceId", publication.evidence
     FROM "CatalogPublication" publication
     CROSS JOIN LATERAL unnest(publication.fields) AS changed(field)
     WHERE publication."festivalSlug" = ${festivalSlug} AND publication."editionYear" = ${editionYear}
     ORDER BY changed.field, publication."createdAt" DESC, publication.id DESC
-  `;
+  `.returnsRow({ field: "pg/text@1", publishedAt: createdAt, sourceId, evidence });
+  const receipts = await database.query(newest.build());
   const ingested = receipts.flatMap(({ field, evidence }) => {
     const receipt = ingestionReceipt.safeParse(evidence).data;
     return receipt ? [{ field, ...receipt }] : [];
   });
   const observations = ingested.length
-    ? await database.ingestionEvidence.findMany({
-        where: {
-          OR: ingested.map(({ field, candidateId, evidenceIds }) => ({
-            field,
-            candidateId,
-            id: { in: evidenceIds },
-          })),
-        },
-        select: { field: true, sourceUrl: true, observedAt: true },
-        orderBy: [{ observedAt: "asc" }, { id: "asc" }],
-      })
+    ? await database.orm.public.IngestionEvidence.where((row) =>
+        or(
+          ...ingested.map(({ field, candidateId, evidenceIds }) =>
+            and(row.field.eq(field), row.candidateId.eq(candidateId), row.id.in(evidenceIds)),
+          ),
+        ),
+      )
+        .select("field", "sourceUrl", "observedAt")
+        .orderBy([(row) => row.observedAt.asc(), (row) => row.id.asc()])
+        .all()
     : [];
   return receipts.flatMap(({ field, publishedAt, sourceId, evidence }) => {
     const receipt = ingested.find((item) => item.field === field);

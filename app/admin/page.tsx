@@ -10,6 +10,7 @@ import { parseAdminQueue } from "@/lib/admin-queue";
 import { adminSnapshot } from "@/lib/admin-store";
 import { readPlaylistGaps } from "@/lib/catalog/playlist-gaps";
 import { getCatalog } from "@/lib/catalog/repository";
+import { database } from "@/lib/database";
 import { db } from "@/lib/db";
 import { lineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
 import { missingActDiagnostics } from "@/lib/ingestion/missing-acts";
@@ -38,7 +39,7 @@ export default async function AdminPage({
   const playlistGaps = await readPlaylistGaps(db, catalog);
   const missingFacts = await missingFactDiagnostics(db);
   const missingActs = await missingActDiagnostics(db);
-  const festivalSearch = await readLastFestivalSearch(db);
+  const festivalSearch = await readLastFestivalSearch(database);
   const lifecycleTargets = await db.festivalEdition.findMany({
     where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },

@@ -69,8 +69,8 @@ export default async function FestivalEditionPage({ params }: { params: Params }
   ] = await Promise.all([
     item.editionYear === undefined
       ? []
-      : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
-    readFieldChanges(db, item.slug, item.editionYear),
+      : readEditionHistory(database, item.slug, item.editionYear, item.officialUrl),
+    readFieldChanges(database, item.slug, item.editionYear),
     readArrivalFacts(db, item),
     publishable ? readCampingFacts(db, item) : [],
     publishable ? readFestivalOverview(database, item) : undefined,

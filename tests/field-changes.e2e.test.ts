@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -95,7 +96,7 @@ async function publish(result: IngestionResult) {
 }
 
 test("only published changes of the exact edition date a field", async () => {
-  const changes = (year = 2027) => readFieldChanges(db, slug, year);
+  const changes = (year = 2027) => readFieldChanges(databaseOf(db), slug, year);
   const [headliner, addition, unpublished] = artistNames;
   assert.deepEqual(await changes(), []);
 
@@ -175,7 +176,7 @@ test("administrator changes keep refresh evidence and never expose drafts", asyn
     kind: "operator-draft",
     draftId: "private-draft",
   });
-  const changes = await readFieldChanges(db, slug, 2027);
+  const changes = await readFieldChanges(databaseOf(db), slug, 2027);
   assert.deepEqual(changes.slice(-2), [
     { field: "ticketStatus", checkedAt: draft!.createdAt.toISOString(), publishedOnly: true },
     { field: "ticketsUrl", checkedAt: observedAt, url: sourceUrl },

@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { announcementsFeed } from "@/lib/catalog/announcements-feed";
 import { announcementFilters, readPublicAnnouncements } from "@/lib/catalog/public-history";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 
 export const dynamic = "force-dynamic";
 
 const FEED_SIZE = 50;
 
 export async function GET(request: Request) {
-  const { entries } = await readPublicAnnouncements(db, announcementFilters({}), FEED_SIZE);
+  const { entries } = await readPublicAnnouncements(database, announcementFilters({}), FEED_SIZE);
   // Atom requires the time of the last change. Without a published change there is none to report.
   if (!entries.length)
     return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });

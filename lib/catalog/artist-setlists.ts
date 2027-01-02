@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import type { ArtistLiveSets } from "../domain/artist.ts";
 import {
   recentEvidenceSchema,
@@ -60,17 +60,19 @@ export function mostPlayedLive(
 
 export async function readArtistSetlists(
   slug: string,
-  database?: PrismaClient,
+  stored?: Database,
   now = new Date(),
 ): Promise<ArtistLiveSets | undefined> {
-  const db = database ?? (await import("../db.ts")).db;
-  const artist = await db.artist.findUnique({
-    where: { slug },
-    select: { id: true, identityState: true, identities: true },
-  });
+  const database = stored ?? (await import("../database.ts")).database;
+  const artist = await database.orm.public.Artist.where({ slug })
+    .select("id", "identityState")
+    .include("identities")
+    .first();
   const mbid = artist && verifiedSetlistMbid(artist);
   if (!mbid) return;
-  const row = await db.operationalState.findUnique({ where: { key: setlistKey(artist.id, mbid) } });
+  const row = await database.orm.public.OperationalState.where({
+    key: setlistKey(artist.id, mbid),
+  }).first();
   const evidence = recentEvidenceSchema.safeParse(row?.payload).data;
   if (!evidence || now.getTime() - Date.parse(evidence.checkedAt) > setlistRetentionMs) return;
   const shows = recentShows(evidence, now);

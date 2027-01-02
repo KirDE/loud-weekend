@@ -72,8 +72,8 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
     item.editionYear === undefined
       ? [[], []]
       : await Promise.all([
-          readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
-          readFieldChanges(db, item.slug, item.editionYear),
+          readEditionHistory(database, item.slug, item.editionYear, item.officialUrl),
+          readFieldChanges(database, item.slug, item.editionYear),
         ]);
   const provenance = editions.find(
     ({ slug, editionYear }) => slug === item.slug && editionYear === item.editionYear,

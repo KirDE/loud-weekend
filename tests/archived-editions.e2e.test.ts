@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -127,7 +128,7 @@ test("a new name, place and website leave an archived edition unchanged", async 
   const archivedViews = async () => {
     const item = await edition(2027);
     const announcements = await readPublicAnnouncements(
-      db,
+      databaseOf(db),
       { country: "", artist: "", days: null, page: 1 },
       100,
     );

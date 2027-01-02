@@ -27,8 +27,11 @@ export function databaseOf(client: PrismaClient): Database {
   return database;
 }
 
+const globalForPrisma = globalThis as unknown as { prisma8?: Database };
+
 /** Not in db.ts: loading Prisma 8 takes about half a second, and most scripts do not need it yet. */
-export const database = databaseOf(db);
+export const database = globalForPrisma.prisma8 ?? databaseOf(db);
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma8 = database;
 
 /** A PostgreSQL list column can hold null, and Prisma 8 shows that in its type. Version 7 hid it. */
 export function listValues<T>(values: readonly (T | null)[] | null): T[] {

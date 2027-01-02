@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import {
   announcementFilters,
   readEditionHistory,
@@ -60,7 +61,7 @@ function result(artist: string, overrides: Partial<IngestionResult> = {}): Inges
 }
 
 const publishedChanges = async (slug: string, take: number) =>
-  (await readEditionHistory(db, slug, 2027, "https://festival.example.test/"))
+  (await readEditionHistory(databaseOf(db), slug, 2027, "https://festival.example.test/"))
     .slice(0, take)
     .map(({ changes }) => changes);
 
@@ -277,8 +278,8 @@ test("commits catalog rows, candidate state, audit snapshot and playlist request
   assert.ok(lineup);
   assert.deepEqual(publication.affectedArtistIds, [lineup.artistId]);
   const [added, untouched] = await Promise.all([
-    readPublicAnnouncements(db, announcementFilters({ artist: createdArtists.at(-1) })),
-    readPublicAnnouncements(db, announcementFilters({ artist: "sample-artist" })),
+    readPublicAnnouncements(databaseOf(db), announcementFilters({ artist: createdArtists.at(-1) })),
+    readPublicAnnouncements(databaseOf(db), announcementFilters({ artist: "sample-artist" })),
   ]);
   assert.deepEqual(
     added.entries.filter(({ slug }) => slug === "synthetic-fest"),
@@ -450,12 +451,12 @@ test("admin roster edits preserve retained and cancelled rows without reinstatin
       { lineup: [{ field: "actsAdded", acts: [names[1], names[0]] }] },
     ]);
     const removedHistory = await readPublicAnnouncements(
-      db,
+      databaseOf(db),
       announcementFilters({ artist: removed.artist.slug }),
     );
     assert.equal(removedHistory.entries.filter(({ slug }) => slug === "synthetic-fest").length, 2);
     const unknown = await readPublicAnnouncements(
-      db,
+      databaseOf(db),
       announcementFilters({ artist: "unknown-fixture-artist" }),
     );
     assert.deepEqual(unknown.entries, []);

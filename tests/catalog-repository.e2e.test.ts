@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
@@ -569,7 +570,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     assert.equal(receipt.lineupChanged, false);
     assert.equal((await read()).freshness?.lastPublishedAt, receipt.createdAt.toISOString());
     const officialUrl = "https://festival.example.test/";
-    const history = (year = 2027) => readEditionHistory(db, slug, year, officialUrl);
+    const history = (year = 2027) => readEditionHistory(databaseOf(db), slug, year, officialUrl);
     const expectedHistory = [
       {
         publishedAt: receipt.createdAt.toISOString(),
@@ -581,7 +582,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     assert.deepEqual(await history(), expectedHistory);
     assert.deepEqual(await history(2026), []);
     const artistAnnouncements = async (artistSlug: string) => {
-      const { entries } = await readPublicAnnouncements(db, {
+      const { entries } = await readPublicAnnouncements(databaseOf(db), {
         artist: artistSlug,
         country: "",
         days: null,
