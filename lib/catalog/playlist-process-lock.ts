@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
-/** Held through durable provider acknowledgement. */
+const takenCode = 75;
+
+/** Held through durable provider acknowledgement. Null if another process has the lock. */
 async function acquireLock(name: string) {
   const directory = path.join(
     process.env.APP_ROOT ?? "/opt/festival-radar",
@@ -14,6 +16,7 @@ async function acquireLock(name: string) {
     [
       "--exclusive",
       "--nonblock",
+      `--conflict-exit-code=${takenCode}`,
       path.join(directory, name),
       "sh",
       "-c",
@@ -26,7 +29,7 @@ async function acquireLock(name: string) {
   });
   const exited = new Promise<void>((resolve) => holder.once("close", () => resolve()));
   try {
-    await new Promise<void>((resolve, reject) => {
+    const taken = await new Promise<boolean>((resolve, reject) => {
       let output = "";
       const timeout = setTimeout(() => {
         holder.kill();
@@ -37,15 +40,16 @@ async function acquireLock(name: string) {
         cleanup();
         reject(new Error("Playlist lock unavailable"));
       });
-      holder.once("close", () => {
+      holder.once("close", (code) => {
         cleanup();
-        reject(new Error("Playlist operation already running"));
+        if (code === takenCode) resolve(true);
+        else reject(new Error("Playlist lock unavailable"));
       });
       holder.stdout.on("data", (chunk) => {
         output += chunk.toString();
         if (output === "LOCKED\n") {
           cleanup();
-          resolve();
+          resolve(false);
         } else if (output.length > 16) {
           cleanup();
           holder.kill();
@@ -53,6 +57,7 @@ async function acquireLock(name: string) {
         }
       });
     });
+    if (taken) return null;
   } catch (error) {
     holder.stdin.end();
     throw error;
