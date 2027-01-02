@@ -79,7 +79,7 @@ try {
     where: { id: { startsWith: "mobile-fest-" } },
   });
   if (existingFixtureCount === 0) {
-    assert.equal(await db.festival.count(), 1, "Use a freshly migrated dedicated test database");
+    assert.equal(await db.festival.count(), 0, "Use a freshly migrated dedicated test database");
     assert.equal(await db.artist.count(), 0, "Use a freshly migrated dedicated test database");
     // This is a large isolated fixture import, not an application transaction.
     // Keep all rows atomic while allowing time for 13,200 synthetic billing rows.
