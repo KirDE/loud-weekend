@@ -6,12 +6,19 @@ import ece from "http_ece";
 import { db } from "../lib/db.ts";
 import { dispatchDue, maxSubscriptions } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { watchStatements } from "./support/shared-connection.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 process.env.AUTH_SECRET = "fixture secret with at least 32 characters";
 const fixture = `dispatch-memory-${randomUUID()}`;
 const email = `${fixture}@example.test`;
 let userId: string;
+const statements: string[] = [];
+// Before the first query: it follows only the connections that open later.
+watchStatements(db, (text) => {
+  statements.push(text);
+  return () => {};
+});
 
 /** One change at each of this many festivals, so that each alert is a message of its own. */
 async function queue(count: number) {
@@ -65,31 +72,20 @@ test("the stored subscriptions of a user are read per message, never per alert",
   // Without a secret there is no provider, so every message only counts its attempt.
   const secret = process.env.AUTH_SECRET;
   process.env.AUTH_SECRET = "";
-  const { findMany } = db.notificationSubscription;
-  const limits: (number | undefined)[] = [];
-  const recording = (query: { take?: number }) => {
-    limits.push(query.take);
-    return findMany(query);
-  };
-  Object.assign(db.notificationSubscription, { findMany: recording });
-  const readDeliveries = db.notificationDelivery.findMany;
-  const queries: unknown[] = [];
-  Object.assign(db.notificationDelivery, {
-    findMany: (query: object) => {
-      queries.push(query);
-      return readDeliveries(query);
-    },
-  });
+  statements.length = 0;
   t.after(() => {
     process.env.AUTH_SECRET = secret;
-    Object.assign(db.notificationSubscription, { findMany });
-    Object.assign(db.notificationDelivery, { findMany: readDeliveries });
   });
   assert.equal((await dispatchDue(undefined, 500)).length, 5);
   // One copy of all rows for each alert once filled the memory of the server.
-  assert.deepEqual(limits, Array(5).fill(maxSubscriptions));
-  assert.equal(queries.length, 5);
-  assert.doesNotMatch(JSON.stringify(queries), /subscription/i);
+  const read = (table: string) =>
+    statements.filter((text) => new RegExp(`^SELECT.* FROM "public"."${table}"`, "s").test(text));
+  const subscriptions = read("NotificationSubscription");
+  assert.equal(subscriptions.length, 5);
+  for (const text of subscriptions) assert.match(text, new RegExp(`LIMIT ${maxSubscriptions}$`));
+  const messages = read("NotificationDelivery");
+  assert.equal(messages.length, 5);
+  for (const text of messages) assert.doesNotMatch(text, /subscription/i);
   const states = new Set((await deliveries()).map((item) => `${item.status} ${item.attempts}`));
   assert.deepEqual([...states], ["PENDING 1"]);
 });

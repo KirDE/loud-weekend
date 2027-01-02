@@ -1,4 +1,5 @@
-import { databaseWithin, watchStatements } from "./support/shared-connection.ts";
+import { within } from "../lib/transaction-bridge.ts";
+import { watchStatements } from "./support/shared-connection.ts";
 import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
@@ -54,8 +55,8 @@ test("real DB content mutations invalidate ETag; timestamps alone do not; missin
   await assert.rejects(
     db.$transaction(
       async (tx) => {
-        const within = await databaseWithin(db, tx);
-        const read = () => readOfflineCatalog(within);
+        const snapshot = await within(tx);
+        const read = () => readOfflineCatalog(snapshot);
         const before = await serveOfflineCatalog(request(), read);
         assert.equal(before.status, 200);
         const etag = before.headers.get("etag");
@@ -134,8 +135,8 @@ test("one festival with a 2028 edition does not hide the festivals that are stil
   await assert.rejects(
     db.$transaction(
       async (tx) => {
-        const within = await databaseWithin(db, tx);
-        const before = await readOfflineCatalog(within);
+        const snapshot = await within(tx);
+        const before = await readOfflineCatalog(snapshot);
         await tx.festival.create({
           data: {
             slug: "offline-next-year",
@@ -157,10 +158,10 @@ test("one festival with a 2028 edition does not hide the festivals that are stil
             },
           },
         });
-        const offline = await readOfflineCatalog(within);
+        const offline = await readOfflineCatalog(snapshot);
         assert.equal(offline.editionYear, 2028);
         assert.equal(offline.festivals.length, before.festivals.length + 1);
-        const online = await new DatabaseCatalogRepository(databaseOf(db)).readInSnapshot(within);
+        const online = await new DatabaseCatalogRepository(databaseOf(db)).readInSnapshot(snapshot);
         assert.deepEqual(
           offline.festivals.map(({ slug }) => slug),
           online.festivals
@@ -188,10 +189,10 @@ test("additional festivals do not add queries to the offline catalogue read", as
     await assert.rejects(
       logged.$transaction(
         async (tx) => {
-          const within = await databaseWithin(logged, tx);
+          const snapshot = await within(tx);
           const measure = async () => {
             queries = 0;
-            const { festivals } = await readOfflineCatalog(within);
+            const { festivals } = await readOfflineCatalog(snapshot);
             return { festivals: festivals.length, queries };
           };
           // The first query of a connection also sets its session.
@@ -236,7 +237,7 @@ test("offline catalogue and trip omit performances outside the edition dates", a
   await assert.rejects(
     db.$transaction(
       async (tx) => {
-        const within = await databaseWithin(db, tx);
+        const snapshot = await within(tx);
         const edition = await tx.festivalEdition.findFirstOrThrow({
           where: { festival: { slug: "synthetic-fest" }, year: 2027, recordState: "CURRENT" },
         });
@@ -261,8 +262,8 @@ test("offline catalogue and trip omit performances outside the edition dates", a
             { ...proof, date: new Date("2028-01-03"), artistName: "Too late" },
           ],
         });
-        const catalogue = await readOfflineCatalog(within);
-        const trip = await readPublishedOfflineTrip("synthetic-fest", 2027, within);
+        const catalogue = await readOfflineCatalog(snapshot);
+        const trip = await readPublishedOfflineTrip("synthetic-fest", 2027, snapshot);
         for (const timetable of [
           catalogue.festivals.find(({ slug }) => slug === "synthetic-fest")?.timetable,
           trip?.timetable,
@@ -285,7 +286,7 @@ test("offline catalogue and trip omit schedules checked in the future", async ()
   await assert.rejects(
     db.$transaction(
       async (tx) => {
-        const within = await databaseWithin(db, tx);
+        const snapshot = await within(tx);
         const edition = await tx.festivalEdition.findFirstOrThrow({
           where: { festival: { slug: "synthetic-fest" }, year: 2027, recordState: "CURRENT" },
         });
@@ -312,8 +313,8 @@ test("offline catalogue and trip omit schedules checked in the future", async ()
             },
           ],
         });
-        const catalogue = await readOfflineCatalog(within);
-        const trip = await readPublishedOfflineTrip("synthetic-fest", 2027, within);
+        const catalogue = await readOfflineCatalog(snapshot);
+        const trip = await readPublishedOfflineTrip("synthetic-fest", 2027, snapshot);
         for (const timetable of [
           catalogue.festivals.find(({ slug }) => slug === "synthetic-fest")?.timetable,
           trip?.timetable,
@@ -336,7 +337,7 @@ test("trip download refuses a bounded query that could hide valid performances",
   await assert.rejects(
     db.$transaction(
       async (tx) => {
-        const within = await databaseWithin(db, tx);
+        const snapshot = await within(tx);
         const edition = await tx.festivalEdition.findFirstOrThrow({
           where: { festival: { slug: "synthetic-fest" }, year: 2027, recordState: "CURRENT" },
         });
@@ -355,7 +356,7 @@ test("trip download refuses a bounded query that could hide valid performances",
             timeZone: "City/Unknown",
           })),
         });
-        const atLimit = await readPublishedOfflineTrip("synthetic-fest", 2027, within);
+        const atLimit = await readPublishedOfflineTrip("synthetic-fest", 2027, snapshot);
         assert.ok(atLimit);
         assert.equal(atLimit.timetable.length, 0);
         await tx.timetablePerformance.create({
@@ -367,7 +368,7 @@ test("trip download refuses a bounded query that could hide valid performances",
           },
         });
         await assert.rejects(
-          readPublishedOfflineTrip("synthetic-fest", 2027, within),
+          readPublishedOfflineTrip("synthetic-fest", 2027, snapshot),
           /timetable exceeds the download limit/,
         );
         throw rollback;

@@ -1,6 +1,6 @@
-import { Prisma } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
-import { db } from "./db.ts";
+import { database, lockInTransaction } from "./database.ts";
 import { channels, eventTypes, frequencies } from "./notifications.ts";
 import { batchSize, maxBatchAlerts } from "./saved-alerts.ts";
 
@@ -25,18 +25,20 @@ export const alertBatch = z
 /** Saves every alert of the batch, or none if a festival is unknown or an artist is not verified. */
 export async function saveAlertBatch(userId: string, batch: z.infer<typeof alertBatch>) {
   const { festivalIds, artistSlugs, channel, frequency } = batch;
-  return db.$transaction(async (tx) => {
-    const lockKey = `${userId}:alert-batch`;
-    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
-    const festivals = await tx.festival.count({ where: { slug: { in: festivalIds } } });
-    const artists = await tx.artist.findMany({
-      where: { slug: { in: artistSlugs }, identityState: "LINKED" },
-      select: { id: true },
-    });
+  return database.transaction(async (tx) => {
+    const { Artist, ArtistWatch, Festival, NotificationPreference } = tx.orm.public;
+    await lockInTransaction(tx, `${userId}:alert-batch`);
+    const { festivals } = await Festival.where((row) => row.slug.in(festivalIds)).aggregate(
+      (count) => ({ festivals: count.count() }),
+    );
+    const artists = await Artist.where({ identityState: "LINKED" })
+      .where((row) => row.slug.in(artistSlugs))
+      .select("id")
+      .all();
     if (festivals !== festivalIds.length || artists.length !== artistSlugs.length) return false;
     // Insert first: rows that another request adds meanwhile then get this frequency as well.
-    await tx.notificationPreference.createMany({
-      data: festivalIds.flatMap((festivalId) =>
+    await NotificationPreference.createAndCount(
+      festivalIds.flatMap((festivalId) =>
         batch.eventTypes.map((eventType) => ({
           userId,
           festivalId,
@@ -45,38 +47,33 @@ export async function saveAlertBatch(userId: string, batch: z.infer<typeof alert
           frequency,
         })),
       ),
-      skipDuplicates: true,
-    });
-    await tx.notificationPreference.updateMany({
-      where: {
-        userId,
-        channel,
-        festivalId: { in: festivalIds },
-        eventType: { in: batch.eventTypes },
-      },
-      data: { frequency, enabled: true },
-    });
-    const artistId = { in: artists.map(({ id }) => id) };
-    await tx.artistWatch.createMany({
-      data: artistId.in.map((id) => ({ userId, artistId: id, channel, frequency })),
-      skipDuplicates: true,
-    });
-    await tx.artistWatch.updateMany({
-      where: { userId, channel, artistId },
-      data: { frequency, enabled: true },
-    });
+      { onConflict: "skip" },
+    );
+    await NotificationPreference.where({ userId, channel })
+      .where((row) => and(row.festivalId.in(festivalIds), row.eventType.in(batch.eventTypes)))
+      .updateAndCount({ frequency, enabled: true });
+    const artistIds = artists.map(({ id }) => id);
+    await ArtistWatch.createAndCount(
+      artistIds.map((artistId) => ({ userId, artistId, channel, frequency })),
+      { onConflict: "skip" },
+    );
+    await ArtistWatch.where({ userId, channel })
+      .where((row) => row.artistId.in(artistIds))
+      .updateAndCount({ frequency, enabled: true });
     return true;
   });
 }
 
 /** Turns off the alerts for single festivals and artists; alerts for all festivals stay on. */
 export async function turnOffScopedAlerts(userId: string) {
-  const [preferences, watches] = await db.$transaction([
-    db.notificationPreference.updateMany({
-      where: { userId, festivalId: { not: null }, enabled: true },
-      data: { enabled: false },
-    }),
-    db.artistWatch.updateMany({ where: { userId, enabled: true }, data: { enabled: false } }),
-  ]);
-  return preferences.count + watches.count;
+  return database.transaction(async ({ orm }) => {
+    const { ArtistWatch, NotificationPreference } = orm.public;
+    const preferences = await NotificationPreference.where({ userId, enabled: true })
+      .where((row) => row.festivalId.isNotNull())
+      .updateAndCount({ enabled: false });
+    const watches = await ArtistWatch.where({ userId, enabled: true }).updateAndCount({
+      enabled: false,
+    });
+    return preferences + watches;
+  });
 }

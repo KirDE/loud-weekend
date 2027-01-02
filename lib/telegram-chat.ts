@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { NotificationChannel } from "@prisma/client";
-import { db } from "./db.ts";
+import { database } from "./database.ts";
 import { isLanguage } from "./language-preference.ts";
 
 /** The settings page and the guide name this lifetime. */
@@ -57,29 +56,30 @@ export async function issueTelegramCode(userId: string) {
     codeDigest: codeDigest(code),
     expiresAt: new Date(Date.now() + codeLifetimeMs),
   };
-  await db.telegramConnectCode.upsert({
-    where: { userId },
+  await database.orm.public.TelegramConnectCode.upsert({
     create: { userId, ...data },
     update: data,
+    conflictOn: ["userId"],
   });
   return code;
 }
 
 /** Uses up the code and makes this chat the only Telegram chat of its account. */
 async function connectChat(code: string, endpoint: string) {
-  return db.$transaction(async (tx) => {
-    const [used] = await tx.$queryRaw<{ userId: string }[]>`
+  return database.transaction(async (tx) => {
+    // One statement: of two chats with the same link, only the first one finds the code.
+    const use = tx.raw.sql`
       DELETE FROM "TelegramConnectCode"
       WHERE "codeDigest" = ${codeDigest(code)}
         AND "expiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       RETURNING "userId"
-    `;
+    `.returnsRow({ userId: "pg/text@1" });
+    const [used] = await tx.query(use.build());
     if (!used) return false;
-    const telegram = { userId: used.userId, channel: NotificationChannel.TELEGRAM };
-    await tx.notificationSubscription.deleteMany({ where: telegram });
-    await tx.notificationSubscription.create({
-      data: { ...telegram, endpoint, confirmedAt: new Date() },
-    });
+    const { NotificationSubscription } = tx.orm.public;
+    const telegram = { userId: used.userId, channel: "TELEGRAM" } as const;
+    await NotificationSubscription.where(telegram).deleteAndCount();
+    await NotificationSubscription.create({ ...telegram, endpoint, confirmedAt: new Date() });
     return true;
   });
 }
@@ -93,9 +93,10 @@ export async function answerTelegramMessage({ chat, from, text = "" }: TelegramM
   const endpoint = String(chat.id);
   const [command, code] = text.trim().split(/\s+/);
   if (command === "/stop") {
-    await db.notificationSubscription.deleteMany({
-      where: { channel: NotificationChannel.TELEGRAM, endpoint },
-    });
+    await database.orm.public.NotificationSubscription.where({
+      channel: "TELEGRAM",
+      endpoint,
+    }).deleteAndCount();
     return reply.stopped;
   }
   const settings = new URL("/notifications/", process.env.APP_URL);

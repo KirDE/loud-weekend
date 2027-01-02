@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { readApprovedEditionLifecycleInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import { recordChange } from "../notifications.ts";
 import { absolutePublicUrl } from "../seo.ts";
+import { within } from "../transaction-bridge.ts";
 
 export async function recordArtistLineupAdditions(
   db: Prisma.TransactionClient,
@@ -39,7 +40,7 @@ export async function recordArtistLineupAdditions(
         occurredAt: new Date(),
         payload: { publicationId, editionId, artistId: artist.id },
       },
-      db,
+      await within(db),
     );
   }
 }

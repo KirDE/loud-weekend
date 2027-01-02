@@ -1,4 +1,4 @@
-import { databaseWithin } from "./support/shared-connection.ts";
+import { within } from "../lib/transaction-bridge.ts";
 import { databaseOf } from "../lib/database.ts";
 import sitemap from "../app/sitemap.ts";
 import assert from "node:assert/strict";
@@ -571,10 +571,7 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
         where: { year: 2027 },
         data: { recordState: "ARCHIVED" },
       });
-      assert.ok(
-        await issueCalendarKey(await databaseWithin(db, tx), user.id),
-        "no current 2027 edition",
-      );
+      assert.ok(await issueCalendarKey(await within(tx), user.id), "no current 2027 edition");
       throw new Error("Undo the archived season");
     });
     await assert.rejects(undone, /Undo the archived season/);
@@ -1068,10 +1065,10 @@ test(
             where: { id: { not: editionId }, year: 2027, recordState: "CURRENT" },
             data: { recordState: "TRACKING" },
           });
-          const within = await databaseWithin(db, tx);
-          assert.deepEqual((await readOfflineCatalog(within)).festivals, []);
+          const snapshot = await within(tx);
+          assert.deepEqual((await readOfflineCatalog(snapshot)).festivals, []);
           assert.equal(
-            (await serveOfflineCatalog(req(), () => readOfflineCatalog(within))).status,
+            (await serveOfflineCatalog(req(), () => readOfflineCatalog(snapshot))).status,
             200,
           );
           throw rollback;
@@ -1180,8 +1177,8 @@ test("batched public lifecycle agrees with the single-edition reader in one snap
   await db.$transaction(
     async (tx) => {
       const one = await singleSnapshot(tx, editionId);
-      const within = await databaseWithin(db, tx);
-      const batch = await batchSnapshot(within, [editionId, "missing-fixture-edition"]);
+      const snapshot = await within(tx);
+      const batch = await batchSnapshot(snapshot, [editionId, "missing-fixture-edition"]);
       assert.deepEqual(batch.get(editionId) ?? null, one);
       assert.equal(batch.has("missing-fixture-edition"), false);
     },
