@@ -1033,7 +1033,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   alongside `expectedGeneration`. Use the current selection's `receipt.id`
   from `selectionReceipt`. The replacement requires verified start and end
   dates, headliners, lineup and status. Its scope also covers ordinary
-  admission. Ticket status and URL can be omitted when evidence is missing.
+  admission. The program may return an additive announcement or the whole
+  bill. Ticket status and URL can be omitted when evidence is missing.
   Keep the warning for review and never infer a sellout from missing stock.
   Supply fresh captures and the target's own registration and source authority.
   Rollback uses the full selection's receipt ID and restores only the

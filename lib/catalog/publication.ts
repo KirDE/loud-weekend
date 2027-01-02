@@ -754,7 +754,10 @@ async function readStoredProgramPublication(
   )
     return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
-  const full = !!selection && hasVerifiedFestivalProgram(selection);
+  const { artistListMode, lineupScope } = result.candidate;
+  // A program that returns the whole bill publishes like any other page sequence.
+  const announced = artistListMode === "additive" && lineupScope === "announcement";
+  const full = announced && !!selection && hasVerifiedFestivalProgram(selection);
   const announcement = full || (!ticket && !!selection && hasVerifiedPageRoster(selection));
   if (!announcement && (!ticket || (sequence && !inventory))) return;
   if (

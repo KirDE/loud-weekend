@@ -2093,7 +2093,7 @@ for (const mode of [
     const complete = mode.includes("complete");
     const first = mode.includes("first");
     // A page may show no artists yet, so its approved scope cannot require them.
-    const optional = first ? ["status", "lineup"] : ["status"];
+    const optional = first ? ["status", "lineup"] : complete ? [] : ["status"];
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
@@ -2373,6 +2373,14 @@ for (const mode of [
     if (complete) {
       await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
       assert.equal((await scheduledRun(scope, request())()).status, "unchanged");
+      assert.deepEqual(await baseline(), after);
+      // A later change of the whole bill publishes without an announcement.
+      await db.festivalEdition.update({
+        where: { id: edition.id },
+        data: { ticketStatus: "UNKNOWN" },
+      });
+      await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+      assert.equal((await scheduledRun(scope, request())()).status, "published");
       assert.deepEqual(await baseline(), after);
     }
     if (!first) return;
