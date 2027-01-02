@@ -494,7 +494,10 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       },
     });
     assert.equal((await read()).lineupDays, undefined);
-    assert.deepEqual(await importLineupDays(db, input), { checkOnly: true, changed: 1 });
+    assert.deepEqual(await importLineupDays(databaseOf(db), input), {
+      checkOnly: true,
+      changed: 1,
+    });
     assert.equal(await db.adminAuditEntry.count({ where: auditScope }), 0);
     assert.equal(await db.catalogPublication.count({ where: receiptScope }), 0);
     assert.equal(
@@ -502,20 +505,28 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       0,
     );
     await assert.rejects(
-      importLineupDays(db, { ...input, editionYear: 2026 }, false),
+      importLineupDays(databaseOf(db), { ...input, editionYear: 2026 }, false),
       /match the selected edition/,
     );
     await assert.rejects(
-      importLineupDays(db, { ...input, sourceUrl: "https://other.example.test/lineup" }, false),
+      importLineupDays(
+        databaseOf(db),
+        { ...input, sourceUrl: "https://other.example.test/lineup" },
+        false,
+      ),
       /official origin/,
     );
     await assert.rejects(
-      importLineupDays(db, { ...input, sourceUrl: input.sourceUrl + "?private=1" }, false),
+      importLineupDays(
+        databaseOf(db),
+        { ...input, sourceUrl: input.sourceUrl + "?private=1" },
+        false,
+      ),
       /public HTTPS source/,
     );
     await assert.rejects(
       importLineupDays(
-        db,
+        databaseOf(db),
         {
           ...input,
           entries: [
@@ -531,7 +542,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     );
     await assert.rejects(
       importLineupDays(
-        db,
+        databaseOf(db),
         {
           ...input,
           entries: [
@@ -551,13 +562,16 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     );
 
     const results = await Promise.allSettled([
-      importLineupDays(db, input, false),
-      importLineupDays(db, input, false),
+      importLineupDays(databaseOf(db), input, false),
+      importLineupDays(databaseOf(db), input, false),
     ]);
     assert.ok(
       results.some((result) => result.status === "fulfilled" && result.value.changed === 1),
     );
-    assert.deepEqual(await importLineupDays(db, input, false), { checkOnly: false, changed: 0 });
+    assert.deepEqual(await importLineupDays(databaseOf(db), input, false), {
+      checkOnly: false,
+      changed: 0,
+    });
     assert.equal(await db.adminAuditEntry.count({ where: auditScope }), 1);
     const receipt = await db.catalogPublication.findFirstOrThrow({ where: receiptScope });
     assert.equal(await db.catalogPublication.count({ where: receiptScope }), 1);
@@ -594,8 +608,11 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     assert.deepEqual(await artistAnnouncements(spare.slug), []);
 
     const reobservation = { ...input, observedAt: "2026-10-01T12:00:00Z" };
-    assert.deepEqual(await importLineupDays(db, reobservation), { checkOnly: true, changed: 0 });
-    assert.deepEqual(await importLineupDays(db, reobservation, false), {
+    assert.deepEqual(await importLineupDays(databaseOf(db), reobservation), {
+      checkOnly: true,
+      changed: 0,
+    });
+    assert.deepEqual(await importLineupDays(databaseOf(db), reobservation, false), {
       checkOnly: false,
       changed: 0,
     });
@@ -643,10 +660,10 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       observedAt: "2026-10-02T12:00:00Z",
     };
     await assert.rejects(
-      importLineupDays(db, { ...revision, observedAt: "2026-10-01T06:00:00Z" }, false),
+      importLineupDays(databaseOf(db), { ...revision, observedAt: "2026-10-01T06:00:00Z" }, false),
       /newer official observation/,
     );
-    assert.equal((await importLineupDays(db, revision, false)).changed, 1);
+    assert.equal((await importLineupDays(databaseOf(db), revision, false)).changed, 1);
     assert.equal(await db.catalogPublication.count({ where: receiptScope }), 2);
     assert.equal((await artistAnnouncements(artist.slug)).length, 2);
     assert.deepEqual(await artistAnnouncements(spare.slug), []);
@@ -661,7 +678,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     });
     await assert.rejects(
       importLineupDays(
-        db,
+        databaseOf(db),
         {
           ...input,
           observedAt: "2026-10-03T10:00:00Z",
@@ -690,7 +707,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       };
       for (const checkOnly of [true, false]) {
         await assert.rejects(
-          importLineupDays(db, rejectedReannouncement, checkOnly),
+          importLineupDays(databaseOf(db), rejectedReannouncement, checkOnly),
           /requires an announced roster entry/,
         );
       }
@@ -707,7 +724,7 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
         entries: [{ artistSlug: artist.slug, dates: ["2027-08-02"], status: "cancelled" }],
         observedAt: "2026-10-03T12:00:00Z",
       };
-      assert.equal((await importLineupDays(db, corrected, false)).changed, 1);
+      assert.equal((await importLineupDays(databaseOf(db), corrected, false)).changed, 1);
       const afterCorrection = await read();
       assert.deepEqual(
         afterCorrection.lineupDays?.find((row) => row.artistSlug === artist.slug)?.dates,
@@ -1125,7 +1142,7 @@ test("public freshness separates edition-bound checks, publication and source fa
       /private-error-fixture/,
     );
 
-    const publication = await db.$transaction((tx) =>
+    const publication = await databaseOf(db).transaction((tx) =>
       publishAdminFestivalChange(tx, {
         actorLabel: "private-actor-fixture",
         change: {

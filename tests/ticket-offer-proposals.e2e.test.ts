@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 import { storeTicketOffers } from "./support/stored-proposals.ts";
 import { TICKET_OFFER_MAX_AGE_MS } from "../lib/domain/ticket-offer-proposal.ts";
 import {
@@ -79,10 +80,12 @@ test("a stored observation is listed and read as pending without catalogue or pr
   const pubs = await db.catalogPublication.count();
   const jobs = await db.catalogPlaylistRefresh.count();
   const notifications = await db.ingestionNotificationOutbox.count();
-  assert.deepEqual(await listTicketOfferReviewEditions(db), []);
+  assert.deepEqual(await listTicketOfferReviewEditions(databaseOf(db)), []);
   await storeTicketOffers(db, input());
-  assert.deepEqual(await listTicketOfferReviewEditions(db), [{ id: editionId, year: 2027 }]);
-  const pending = await readPendingTicketOffers(db, editionId);
+  assert.deepEqual(await listTicketOfferReviewEditions(databaseOf(db)), [
+    { id: editionId, year: 2027 },
+  ]);
+  const pending = await readPendingTicketOffers(databaseOf(db), editionId);
   assert.equal(pending!.reviewState, "pending");
   assert.deepEqual(
     pending!.proposal.offers.map((o) => o.status),
@@ -101,7 +104,8 @@ test("the newest observation wins without rewriting history", async () => {
   await storeTicketOffers(db, { ...input(2), amountMinor: 39900 });
   assert.equal(await db.ticketOfferProposalSnapshot.count(), 3);
   assert.equal(
-    (await readPendingTicketOffers(db, editionId))!.proposal.offers[0].price!.amountMinor,
+    (await readPendingTicketOffers(databaseOf(db), editionId))!.proposal.offers[0].price!
+      .amountMinor,
     39900,
   );
 });
@@ -116,7 +120,7 @@ test("readback rejects stored value/time/source/hash drift instead of falling ba
     { observedAt: new Date(time + 50) },
   ]) {
     await db.ticketOfferProposalSnapshot.update({ where: { id: row.id }, data: patch });
-    await assert.rejects(readPendingTicketOffers(db, editionId));
+    await assert.rejects(readPendingTicketOffers(databaseOf(db), editionId));
     await db.ticketOfferProposalSnapshot.update({
       where: { id: row.id },
       data: {
@@ -129,7 +133,7 @@ test("readback rejects stored value/time/source/hash drift instead of falling ba
     });
   }
   await db.festivalEdition.update({ where: { id: editionId }, data: { year: 2028 } });
-  await assert.rejects(readPendingTicketOffers(db, editionId));
+  await assert.rejects(readPendingTicketOffers(databaseOf(db), editionId));
   await db.festivalEdition.update({ where: { id: editionId }, data: { year: 2027 } });
   assert.equal(await db.ticketOfferProposalSnapshot.count(), 3);
 });
@@ -137,11 +141,11 @@ test("readback rejects stored value/time/source/hash drift instead of falling ba
 test("rejects slug and current-edition target drift", async () => {
   const e = await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } });
   await db.festival.update({ where: { id: e.festivalId }, data: { slug: "foreign-festival" } });
-  await assert.rejects(readPendingTicketOffers(db, editionId));
+  await assert.rejects(readPendingTicketOffers(databaseOf(db), editionId));
   await db.festival.update({ where: { id: e.festivalId }, data: { slug } });
   await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "ARCHIVED" } });
-  await assert.rejects(readPendingTicketOffers(db, editionId));
-  assert.deepEqual(await listTicketOfferReviewEditions(db), []);
+  await assert.rejects(readPendingTicketOffers(databaseOf(db), editionId));
+  assert.deepEqual(await listTicketOfferReviewEditions(databaseOf(db)), []);
   await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "CURRENT" } });
   assert.equal(await db.ticketOfferProposalSnapshot.count(), 3);
 });
@@ -177,14 +181,17 @@ test("explicit review validates revision and authorization, audits and supports 
     assert.equal(await readApproved(), null, "pending is never public");
     assert.equal((await publicItem()).ticketOffers, undefined);
     process.env.ADMIN_EMAILS = actor.email;
-    await assert.rejects(decideTicketOffers(db, review), /Authorized/);
+    await assert.rejects(decideTicketOffers(databaseOf(db), review), /Authorized/);
     await db.user.update({ where: { id: actor.id }, data: { role: "EDITOR" } });
     process.env.ADMIN_EMAILS = "";
-    await assert.rejects(decideTicketOffers(db, review), /Authorized/);
+    await assert.rejects(decideTicketOffers(databaseOf(db), review), /Authorized/);
     process.env.ADMIN_EMAILS = actor.email;
-    await assert.rejects(decideTicketOffers(db, { ...review, actorId: "missing" }), /Authorized/);
     await assert.rejects(
-      decideTicketOffers(db, { ...review, expectedContentHash: "0".repeat(64) }),
+      decideTicketOffers(databaseOf(db), { ...review, actorId: "missing" }),
+      /Authorized/,
+    );
+    await assert.rejects(
+      decideTicketOffers(databaseOf(db), { ...review, expectedContentHash: "0".repeat(64) }),
       /revision/,
     );
     const old = await db.ticketOfferProposalSnapshot.findFirstOrThrow({
@@ -192,7 +199,7 @@ test("explicit review validates revision and authorization, audits and supports 
       orderBy: { observedAt: "asc" },
     });
     await assert.rejects(
-      decideTicketOffers(db, {
+      decideTicketOffers(databaseOf(db), {
         ...review,
         snapshotId: old.id,
         expectedContentHash: old.contentHash,
@@ -202,36 +209,16 @@ test("explicit review validates revision and authorization, audits and supports 
     assert.equal(await db.ticketOfferReviewDecision.count(), 0);
     assert.equal(await db.adminAuditEntry.count({ where: { actorId: actor.id } }), 0);
     // A real transaction with an injected audit failure must roll back the decision.
-    const failAuditDb = new Proxy(db, {
-      get(target, key) {
-        if (key === "$transaction")
-          return (
-            fn: (tx: import("@prisma/client").Prisma.TransactionClient) => Promise<unknown>,
-          ) =>
-            db.$transaction(async (tx) => {
-              const wrapped = new Proxy(tx, {
-                get(inner, name) {
-                  if (name === "adminAuditEntry")
-                    return {
-                      create: async () => {
-                        throw new Error("injected audit failure");
-                      },
-                    };
-                  return Reflect.get(inner, name);
-                },
-              });
-              return (fn as (value: typeof tx) => Promise<unknown>)(wrapped);
-            });
-        return Reflect.get(target, key);
-      },
-    });
-    await assert.rejects(decideTicketOffers(failAuditDb, review), /injected audit failure/);
+    await assert.rejects(
+      withRefusedInserts(db, "AdminAuditEntry", () => decideTicketOffers(databaseOf(db), review)),
+      /injected insert failure/,
+    );
     assert.equal(await db.ticketOfferReviewDecision.count(), 0);
     assert.equal(await readApproved(), null);
     assert.deepEqual(await sitemapDates(), baseline, "pending and rolled-back reviews are private");
     const [first, second] = await Promise.all([
-      decideTicketOffers(db, review),
-      decideTicketOffers(db, review),
+      decideTicketOffers(databaseOf(db), review),
+      decideTicketOffers(databaseOf(db), review),
     ]);
     assert.equal(first.id, second.id);
     const published = await sitemapDates();
@@ -245,10 +232,13 @@ test("explicit review validates revision and authorization, audits and supports 
         path,
       );
     }
-    await decideTicketOffers(db, review);
+    await decideTicketOffers(databaseOf(db), review);
     assert.deepEqual(await sitemapDates(), published, "decision replay leaves freshness unchanged");
     assert.equal(await db.adminAuditEntry.count({ where: { actorId: actor.id } }), 1);
-    assert.equal((await readPendingTicketOffers(db, editionId))!.reviewState, "approved");
+    assert.equal(
+      (await readPendingTicketOffers(databaseOf(db), editionId))!.reviewState,
+      "approved",
+    );
     const publicOffers = (await publicItem()).ticketOffers!;
     assert.deepEqual(
       publicOffers.offers.map((o) => o.status),
@@ -272,12 +262,12 @@ test("explicit review validates revision and authorization, audits and supports 
     await shift(-2);
     assert.equal((await readApproved())!.proposal.observedAt, row.observedAt.toISOString());
     assert.equal(
-      (await approvedTicketOffers(db, editionId))!.proposal.observedAt,
+      (await approvedTicketOffers(databaseOf(db), editionId))!.proposal.observedAt,
       row.observedAt.toISOString(),
     );
     await shift(2);
     await assert.rejects(
-      decideTicketOffers(db, { ...review, decision: "reject" }),
+      decideTicketOffers(databaseOf(db), { ...review, decision: "reject" }),
       /already decided/,
     );
     // Newer pending and rejected proposals must not replace explicit approval.
@@ -286,7 +276,10 @@ test("explicit review validates revision and authorization, audits and supports 
       observedAt: new Date(Math.max(Date.now(), row.observedAt.getTime() + 1)).toISOString(),
       amountMinor: 40900,
     });
-    assert.equal((await readPendingTicketOffers(db, editionId))!.reviewState, "pending");
+    assert.equal(
+      (await readPendingTicketOffers(databaseOf(db), editionId))!.reviewState,
+      "pending",
+    );
     assert.equal((await readApproved())!.proposal.observedAt, row.observedAt.toISOString());
     const reject = {
       ...review,
@@ -295,9 +288,12 @@ test("explicit review validates revision and authorization, audits and supports 
       decision: "reject" as const,
     };
     assert.deepEqual(await sitemapDates(), published, "new staging stays private");
-    await decideTicketOffers(db, reject);
+    await decideTicketOffers(databaseOf(db), reject);
     assert.deepEqual(await sitemapDates(), published, "rejection leaves freshness unchanged");
-    assert.equal((await readPendingTicketOffers(db, editionId))!.reviewState, "rejected");
+    assert.equal(
+      (await readPendingTicketOffers(databaseOf(db), editionId))!.reviewState,
+      "rejected",
+    );
     assert.deepEqual((await publicItem()).ticketOffers, publicOffers);
     await db.festivalEdition.update({
       where: { id: editionId },
@@ -388,7 +384,7 @@ test("actual HTTP handlers: session-derived review through durable DB audit and 
     const deps = {
       "@/lib/admin-access": { currentAdmin: async () => ({ id: actor.id }) },
       "@/lib/admin-responses": adminResponses,
-      "@/lib/db": { db },
+      "@/lib/database": { database: databaseOf(db) },
       "@/lib/request-origin": { rejectUntrustedOrigin },
       "@/lib/ingestion/ticket-offer-proposal-store": store,
     };
@@ -479,12 +475,12 @@ test("verified resale stays pending until exact approval and expires with its ti
       more: [camping],
     });
     assert.equal((await publicItem()).ticketOffers?.resale, undefined);
-    const pending = await readPendingTicketOffers(db, editionId);
+    const pending = await readPendingTicketOffers(databaseOf(db), editionId);
     assert.equal(pending?.reviewState, "pending");
     assert.equal(pending?.proposal.resale?.url, resale);
     assert.match(pending?.proposal.resale?.pageHash ?? "", /^[a-f0-9]{64}$/);
     await assert.rejects(
-      decideTicketOffers(db, {
+      decideTicketOffers(databaseOf(db), {
         snapshotId,
         expectedContentHash: previous.contentHash,
         decision: "approve",
@@ -492,7 +488,7 @@ test("verified resale stays pending until exact approval and expires with its ti
       }),
       /revision conflict/,
     );
-    await decideTicketOffers(db, {
+    await decideTicketOffers(databaseOf(db), {
       snapshotId,
       expectedContentHash: contentHash,
       decision: "approve",

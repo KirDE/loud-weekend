@@ -32,7 +32,7 @@ export default async function AdminPage({
   const [snapshot, catalog, ticketOfferEditions, lineupPages] = await Promise.all([
     adminSnapshot(queueQuery),
     getCatalog(),
-    listTicketOfferReviewEditions(db),
+    listTicketOfferReviewEditions(database),
     lineupPageDiagnostics(db),
   ]);
   const { festivals, editions, artists } = catalog;

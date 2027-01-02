@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { arrivalObservation, publishArrivalObservation } from "../lib/catalog/arrival-import.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const shuttle = {
   kind: "shuttle",
@@ -30,17 +31,17 @@ const edition = {
 
 function store(current = edition) {
   const rows = new Map();
-  return {
-    rows,
-    festivalEdition: { findUniqueOrThrow: async () => current },
-    editionArrivalFact: {
-      findMany: async () => [...rows.values()],
-      upsert: async ({ where, create, update }) => {
-        const { kind } = where.editionId_kind;
+  const database = storedRows({
+    FestivalEdition: [current],
+    EditionArrivalFact: {
+      rows: () => [...rows.values()],
+      upsert: async ({ create, update }) => {
+        const { kind } = create;
         rows.set(kind, rows.has(kind) ? { ...rows.get(kind), ...update } : create);
       },
     },
-  };
+  });
+  return { ...database, rows };
 }
 
 test("arrival facts are stored once, refreshed without a change and never overwritten by an older check", async () => {
@@ -50,7 +51,7 @@ test("arrival facts are stored once, refreshed without a change and never overwr
 
   const later = { ...record, checkedOn: "2026-12-22" };
   assert.equal(await publishArrivalObservation(tx, later), false);
-  assert.deepEqual(tx.rows.get("shuttle").checkedOn, new Date("2026-12-22"));
+  assert.deepEqual(tx.rows.get("shuttle").checkedOn, "2026-12-22");
   await assert.rejects(publishArrivalObservation(tx, record), /more recently reviewed/);
 
   const description = { ...shuttle.description, de: "Shuttle ab dem Bahnhof" };

@@ -12,6 +12,7 @@ import {
   storedEditionFacts,
 } from "../edition-facts.ts";
 import type { FestivalCandidate } from "../types.ts";
+import { within } from "../../transaction-bridge.ts";
 import type { ProgramCandidateReviewEvent } from "./import-event.ts";
 import { approvalSource, lockProgramReviewEvent } from "./program-candidate-event.ts";
 import {
@@ -83,9 +84,8 @@ export async function reviewProgramFactsEvent(
         ])
       )
         return unproven;
-      const rows = await storedEditionFacts(tx, candidate);
-      if (rows.some((row) => row.checkedOn.toISOString().slice(0, 10) > observation.checkedOn))
-        return unproven;
+      const rows = await storedEditionFacts(await within(tx), candidate);
+      if (rows.some((row) => row.checkedOn > observation.checkedOn)) return unproven;
       const documents = [
         {
           url: evidence.sourceUrl,
@@ -128,7 +128,7 @@ export async function reviewProgramFactsEvent(
         };
       if (intent.decisionSha256 !== decisionSha256)
         return { status: "blocked", reason: "intentMismatch" } as const;
-      const publication = await publishAgentEditionFacts(tx, {
+      const publication = await publishAgentEditionFacts(await within(tx), {
         sourceId: recipeReviewPublicationKey(candidateId),
         ...facts,
         observedAt: candidate.fetchedAt,

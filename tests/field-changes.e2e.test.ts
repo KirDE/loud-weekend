@@ -146,7 +146,7 @@ test("administrator changes keep refresh evidence and never expose drafts", asyn
     sourceEvidence: object,
     parserRunId?: string,
   ) =>
-    db.$transaction((tx) =>
+    databaseOf(db).transaction((tx) =>
       publishAdminFestivalChange(tx, {
         change: {
           id: randomUUID(),

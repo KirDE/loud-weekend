@@ -332,7 +332,7 @@ async function applyLineupPlan(
   if (!lineupSource) return blocked("unsupportedClaims");
   const publication = !additions.length
     ? null
-    : await publishReviewedLineupAdditions(tx, {
+    : await publishReviewedLineupAdditions(await within(tx), {
         sourceId: recipeReviewPublicationKey(candidateId),
         editionId: attempt.editionId,
         festivalSlug,
@@ -516,7 +516,11 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
     if (newArtists.length) {
       // Reusing the canonical resolver rechecks the zero-owner and slug conditions.
       // Throw on any later inconsistency so no identity outlives a failed decision.
-      creation = await createReviewedLineupArtists(tx, pendingNames, lineup.evidence.observedAt);
+      creation = await createReviewedLineupArtists(
+        await within(tx),
+        pendingNames,
+        lineup.evidence.observedAt,
+      );
       const { artists: created } = creation;
       const createdArtistIds = new Set(created.map(({ id }) => id));
       created.forEach(({ id }, index) => {

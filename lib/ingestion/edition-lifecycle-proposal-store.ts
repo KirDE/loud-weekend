@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { PrismaClient, Prisma } from "@prisma/client";
 import { and, or } from "@prisma/orm-postgres/orm-client";
-import type { DatabaseReader, Fields } from "../database.ts";
+import type { Database, DatabaseReader, Fields } from "../database.ts";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { AdminRequestError } from "../admin-request-error.ts";
@@ -33,13 +32,13 @@ const fresh = (observedAt: string) => {
 type Target = {
   year: number;
   recordState: string;
-  festival: { slug: string; officialUrl: string };
-};
+  festival: { slug: string; officialUrl: string } | null;
+} | null;
 function validateTarget(edition: Target, proposal: z.infer<typeof schema>) {
   if (
-    edition.year !== proposal.editionYear ||
+    edition?.year !== proposal.editionYear ||
     edition.recordState !== "CURRENT" ||
-    edition.festival.slug !== proposal.festivalSlug ||
+    edition.festival?.slug !== proposal.festivalSlug ||
     edition.festival.officialUrl !== proposal.sourceUrl
   ) {
     throw new Error("Lifecycle target identity mismatch");
@@ -62,7 +61,6 @@ export async function checkAddressChange(
       "The official address cannot change while the current edition has a pause proposal",
     );
 }
-/** What a proof check reads, from either Prisma version (#1524). */
 type Snapshot = {
   id: string;
   editionId: string;
@@ -91,23 +89,20 @@ function validateSnapshot(row: Snapshot) {
  * A repeated announcement stays as it is. Only an undecided one is recorded again after it expired,
  * because a decision needs a fresh observation. The caller holds the lock on the edition. */
 export async function stageEditionLifecycle(
-  tx: Pick<Prisma.TransactionClient, "editionLifecycleProposalSnapshot" | "festivalEdition">,
+  tx: DatabaseReader,
   input: { editionId: string; parserVersion: string; proposal: LifecycleProposal },
 ) {
   const { editionId, parserVersion } = input;
   const proposal = schema.parse(input.proposal);
   const { sourceUrl } = proposal;
   const observedAt = new Date(proposal.observedAt);
-  const edition = await tx.festivalEdition.findUniqueOrThrow({
-    where: { id: editionId },
-    include: { festival: true },
-  });
+  const { EditionLifecycleProposalSnapshot, FestivalEdition } = tx.orm.public;
+  const edition = await FestivalEdition.where({ id: editionId }).include("festival").firstOrThrow();
   validateTarget(edition, proposal);
-  const prior = await tx.editionLifecycleProposalSnapshot.findFirst({
-    where: { editionId },
-    orderBy: { observedAt: "desc" },
-    include: { decision: true },
-  });
+  const prior = await EditionLifecycleProposalSnapshot.where({ editionId })
+    .orderBy((row) => row.observedAt.desc())
+    .include("decision")
+    .first();
   if (prior) {
     // A damaged record is an error. A new observation must not hide it.
     const known = validateSnapshot(prior);
@@ -115,35 +110,30 @@ export async function stageEditionLifecycle(
     if (observedAt <= new Date(known.observedAt)) return;
     if (repeated && (prior.decision || fresh(known.observedAt))) return;
   }
-  await tx.editionLifecycleProposalSnapshot.create({
-    data: {
-      editionId,
-      sourceUrl,
-      finalUrl: sourceUrl,
-      httpStatus: 200,
-      observedAt,
-      parserVersion,
-      contentHash: digest(editionId, proposal, parserVersion),
-      proposal,
-    },
+  await EditionLifecycleProposalSnapshot.create({
+    editionId,
+    sourceUrl,
+    finalUrl: sourceUrl,
+    httpStatus: 200,
+    observedAt,
+    parserVersion,
+    contentHash: digest(editionId, proposal, parserVersion),
+    proposal,
   });
 }
 
 /** INTERNAL reviewer read, not a public lifecycle. Reports an audited decision
  * when present; historical or already-decided evidence is ineligible for review. */
-export async function readPendingEditionLifecycle(db: PrismaClient, editionId: string) {
-  const row = await db.editionLifecycleProposalSnapshot.findFirst({
-    where: { editionId },
-    orderBy: { observedAt: "desc" },
-    include: { edition: { include: { festival: true } } },
-  });
+export async function readPendingEditionLifecycle({ orm }: DatabaseReader, editionId: string) {
+  const row = await orm.public.EditionLifecycleProposalSnapshot.where({ editionId })
+    .orderBy((snapshot) => snapshot.observedAt.desc())
+    .include("edition", (edition) => edition.include("festival"))
+    .include("decision", (decision) => decision.include("audit"))
+    .first();
   if (!row) return null;
   const proposal = validateSnapshot(row);
   validateTarget(row.edition, proposal);
-  const decision = await db.editionLifecycleReviewDecision.findUnique({
-    where: { snapshotId: row.id },
-    include: { audit: true },
-  });
+  const { decision } = row;
   if (decision) validateDecision(row, decision);
   return {
     id: row.id,
@@ -213,7 +203,7 @@ function evidence(row: Snapshot) {
  * validated session, never the request body. Rechecks role/allowlist under lock.
  * Decision+immutable admin audit commit atomically; no catalogue or public write. */
 export async function decideEditionLifecycle(
-  db: PrismaClient,
+  database: Database,
   input: {
     snapshotId: string;
     expectedContentHash: string;
@@ -227,106 +217,60 @@ export async function decideEditionLifecycle(
   ) {
     throw new Error("Invalid lifecycle decision or revision");
   }
-  return db.$transaction(async (tx) => {
+  return database.transaction(async (tx) => {
+    const {
+      AdminAuditEntry,
+      EditionLifecycleProposalSnapshot,
+      EditionLifecycleReviewDecision,
+      FestivalEdition,
+      User,
+    } = tx.orm.public;
     // Shared lock prevents concurrent role revocation from crossing this decision.
-    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.actorId} FOR SHARE`;
-    const actor = await tx.user.findUnique({ where: { id: input.actorId } });
+    const actor = await User.where({ id: input.actorId }).forShare().first();
     if (!proposalReviewerAllowed(actor)) {
       throw new AdminRequestError("concurrent_change", "Authorized lifecycle reviewer required");
     }
-    const initial = await tx.editionLifecycleProposalSnapshot.findUniqueOrThrow({
-      where: { id: input.snapshotId },
-    });
-    await tx.$queryRaw`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${initial.editionId} FOR UPDATE`;
-    const row = await tx.editionLifecycleProposalSnapshot.findUniqueOrThrow({
-      where: { id: input.snapshotId },
-      include: { edition: { include: { festival: true } } },
-    });
+    const snapshot = EditionLifecycleProposalSnapshot.where({ id: input.snapshotId });
+    const { editionId } = await snapshot.select("editionId").firstOrThrow();
+    await FestivalEdition.where({ id: editionId }).select("id").forUpdate().first();
+    const row = await snapshot
+      .include("edition", (edition) => edition.include("festival"))
+      .include("decision", (decision) => decision.include("audit"))
+      .firstOrThrow();
     const proposal = validateSnapshot(row);
     validateTarget(row.edition, proposal);
     if (row.contentHash !== input.expectedContentHash)
       throw new AdminRequestError("revision_conflict", "Lifecycle revision conflict");
-    const prior = await tx.editionLifecycleReviewDecision.findUnique({
-      where: { snapshotId: row.id },
-      include: { audit: true },
-    });
+    const prior = row.decision;
     if (prior) {
       validateDecision(row, prior);
       if (prior.decision === input.decision && prior.actorId === actor.id) return prior;
       throw new AdminRequestError("already_decided", "Lifecycle snapshot already decided");
     }
-    const latest = await tx.editionLifecycleProposalSnapshot.findFirstOrThrow({
-      where: { editionId: row.editionId },
-      orderBy: { observedAt: "desc" },
-    });
+    const latest = await EditionLifecycleProposalSnapshot.where({ editionId })
+      .orderBy((stored) => stored.observedAt.desc())
+      .select("id")
+      .firstOrThrow();
     if (latest.id !== row.id || !fresh(proposal.observedAt))
       throw new AdminRequestError("revision_conflict", "Superseded or expired lifecycle proposal");
-    const audit = await tx.adminAuditEntry.create({
-      data: {
-        actorId: actor.id,
-        actorLabel: actor.id,
-        action:
-          input.decision === "approve"
-            ? "EDITION_LIFECYCLE_APPROVED"
-            : "EDITION_LIFECYCLE_REJECTED",
-        resourceKind: "FESTIVAL",
-        resourceKey: schema.parse(row.proposal).festivalSlug,
-        target: row.id,
-        evidence: evidence(row),
-      },
+    const audit = await AdminAuditEntry.select("id").create({
+      actorId: actor.id,
+      actorLabel: actor.id,
+      action:
+        input.decision === "approve" ? "EDITION_LIFECYCLE_APPROVED" : "EDITION_LIFECYCLE_REJECTED",
+      resourceKind: "FESTIVAL",
+      resourceKey: proposal.festivalSlug,
+      target: row.id,
+      evidence: evidence(row),
     });
-    return tx.editionLifecycleReviewDecision.create({
-      data: {
-        snapshotId: row.id,
-        contentHash: row.contentHash,
-        decision: input.decision,
-        actorId: actor.id,
-        auditId: audit.id,
-      },
-      include: { audit: true },
+    return EditionLifecycleReviewDecision.create({
+      snapshotId: row.id,
+      contentHash: row.contentHash,
+      decision: input.decision,
+      actorId: actor.id,
+      auditId: audit.id,
     });
   });
-}
-
-/** Approved-only minimal public projection, not a catalogue mutation. New pending
- * or rejected observations do not inherit approval or erase the last approved
- * notice. The approved observation/audit times remain unchanged (no restamp).
- * Lifecycle facts remain historical after 24h; only new decisions require fresh
- * evidence. Unknown is null, never an inferred active edition. Any corrupt latest
- * or approved proof throws rather than presenting an older healthy fallback.
- * Not wired to the catalogue until all public CTA/SEO consumers honour hiatus. */
-export async function readApprovedEditionLifecycle(db: PrismaClient, editionId: string) {
-  return db.$transaction((tx) => readApprovedEditionLifecycleInSnapshot(tx, editionId), {
-    isolationLevel: "RepeatableRead",
-  });
-}
-
-/** Compose with another public projection in the caller's RepeatableRead snapshot. */
-export async function readApprovedEditionLifecycleInSnapshot(
-  tx: Pick<Prisma.TransactionClient, "editionLifecycleProposalSnapshot">,
-  editionId: string,
-) {
-  const latest = await tx.editionLifecycleProposalSnapshot.findFirst({
-    where: { editionId },
-    orderBy: { observedAt: "desc" },
-    include: { edition: { include: { festival: true } }, decision: { include: { audit: true } } },
-  });
-  if (!latest) return null;
-  validateLatestLifecycle(latest);
-  const approved = await tx.editionLifecycleProposalSnapshot.findFirst({
-    // Include immutable approval audits as well: mutating a decision to
-    // "reject" must not silently hide that approval and revive an older one.
-    where: {
-      editionId,
-      OR: [
-        { decision: { decision: "approve" } },
-        { decision: { audit: { action: "EDITION_LIFECYCLE_APPROVED" } } },
-      ],
-    },
-    orderBy: { observedAt: "desc" },
-    include: { decision: { include: { audit: true } } },
-  });
-  return projectApprovedLifecycle(approved);
 }
 
 function validateLatestLifecycle(row: Snapshot & { edition: Target; decision: Decision | null }) {
@@ -351,7 +295,14 @@ function projectApprovedLifecycle(approved: (Snapshot & { decision: Decision | n
   });
 }
 
-/** Batch the same fail-closed reads in the caller's RepeatableRead snapshot.
+/** Approved-only minimal public projection, not a catalogue mutation. New pending
+ * or rejected observations do not inherit approval or erase the last approved
+ * notice. The approved observation/audit times remain unchanged (no restamp).
+ * Lifecycle facts remain historical after 24h; only new decisions require fresh
+ * evidence. Unknown is null, never an inferred active edition. Any corrupt latest
+ * or approved proof throws rather than presenting an older healthy fallback.
+ * Not wired to the catalogue until all public CTA/SEO consumers honour hiatus.
+ * Reads in the caller's RepeatableRead snapshot.
  * Group maxima are evaluated by PostgreSQL, so historical observations are not
  * all materialized merely to choose one record per current edition. */
 export async function readApprovedEditionLifecyclesInSnapshot(
@@ -374,7 +325,7 @@ export async function readApprovedEditionLifecyclesInSnapshot(
     .all();
   // Validate every tied latest proof rather than allowing a corrupt observation
   // to disappear behind arbitrary ordering at the same observation timestamp.
-  for (const row of latest) validateLatestLifecycle({ ...row, edition: row.edition! });
+  for (const row of latest) validateLatestLifecycle(row);
   const approvals = snapshots
     .where((row) => row.editionId.in(latestGroups.map(({ editionId }) => editionId)))
     .where((row) =>

@@ -1,5 +1,5 @@
-import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { DatabaseReader } from "../database.ts";
 import {
   readReviewedEdition,
   reviewedEditionShape,
@@ -31,21 +31,26 @@ export const saleStartRow = (record: SaleStartObservation) => {
     countryCode,
     organizerHost,
     sourceUrl,
-    opensOn: new Date(opensOn + "T00:00:00Z"),
+    opensOn,
     opensAt,
-    checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
+    checkedOn: record.checkedOn,
   };
 };
 
 export async function publishSaleStartObservation(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   record: SaleStartObservation,
 ) {
   await readReviewedEdition(tx, record);
   const reviewed = saleStartRow(record);
-  const where = { editionId: record.editionId };
-  const stored = await tx.editionSaleStart.findUnique({ where });
+  const { EditionSaleStart } = tx.orm.public;
+  const stored = await EditionSaleStart.where({ editionId: record.editionId }).first();
   const change = reviewedRowChange(stored ?? undefined, reviewed);
-  if (change) await tx.editionSaleStart.upsert({ where, create: reviewed, update: reviewed });
+  if (change)
+    await EditionSaleStart.upsert({
+      create: reviewed,
+      update: reviewed,
+      conflictOn: ["editionId"],
+    });
   return change === "guidance";
 }

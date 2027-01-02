@@ -7,6 +7,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { campingDescriptionFields } from "../lib/camping-fields.ts";
 import { campingObservation, publishCampingObservation } from "../lib/catalog/camping-import.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
+import { within } from "../lib/transaction-bridge.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 test(
@@ -62,8 +63,14 @@ test(
           },
         })),
       });
-      assert.equal(await db.$transaction((tx) => publishCampingObservation(tx, record)), true);
-      assert.equal(await db.$transaction((tx) => publishCampingObservation(tx, record)), false);
+      assert.equal(
+        await databaseOf(db).transaction((tx) => publishCampingObservation(tx, record)),
+        true,
+      );
+      assert.equal(
+        await databaseOf(db).transaction((tx) => publishCampingObservation(tx, record)),
+        false,
+      );
       const item = {
         slug: festival.slug,
         editionYear: 2027,
@@ -91,7 +98,10 @@ test(
           },
         ],
       };
-      assert.equal(await db.$transaction((tx) => publishCampingObservation(tx, changed)), true);
+      assert.equal(
+        await databaseOf(db).transaction((tx) => publishCampingObservation(tx, changed)),
+        true,
+      );
       const after = await readCampingFacts(databaseOf(db), item);
       assert.equal(after.length, campingDescriptionFields.length);
       assert.deepEqual(
@@ -104,13 +114,13 @@ test(
         /Medical equipment only/,
       );
       await assert.rejects(
-        db.$transaction((tx) =>
+        databaseOf(db).transaction((tx) =>
           publishCampingObservation(tx, { ...changed, checkedOn: "2026-11-28" }),
         ),
         /more recently reviewed/,
       );
       await assert.rejects(
-        db.$transaction((tx) =>
+        databaseOf(db).transaction((tx) =>
           publishCampingObservation(tx, {
             ...changed,
             sourceUrl: "https://foreign.example.test/conditions",
@@ -121,7 +131,7 @@ test(
       const rollback = new Error("Abort synthetic amenity update");
       await assert.rejects(
         db.$transaction(async (tx) => {
-          await publishCampingObservation(tx, record);
+          await publishCampingObservation(await within(tx), record);
           throw rollback;
         }),
         rollback,

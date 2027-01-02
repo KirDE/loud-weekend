@@ -1,5 +1,5 @@
-import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { DatabaseReader } from "../database.ts";
 import {
   readReviewedEdition,
   reviewedDescription,
@@ -26,19 +26,21 @@ export const overviewRow = (record: OverviewObservation) => {
     summaryEn: en,
     summaryDe: de,
     summaryRu: ru,
-    checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
+    checkedOn: record.checkedOn,
   };
 };
 
-export async function publishOverviewObservation(
-  tx: Prisma.TransactionClient,
-  record: OverviewObservation,
-) {
+export async function publishOverviewObservation(tx: DatabaseReader, record: OverviewObservation) {
   await readReviewedEdition(tx, record);
   const reviewed = overviewRow(record);
-  const where = { editionId: record.editionId };
-  const stored = await tx.editionOverview.findUnique({ where });
+  const { EditionOverview } = tx.orm.public;
+  const stored = await EditionOverview.where({ editionId: record.editionId }).first();
   const change = reviewedRowChange(stored ?? undefined, reviewed);
-  if (change) await tx.editionOverview.upsert({ where, create: reviewed, update: reviewed });
+  if (change)
+    await EditionOverview.upsert({
+      create: reviewed,
+      update: reviewed,
+      conflictOn: ["editionId"],
+    });
   return change === "guidance";
 }

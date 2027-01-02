@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
 import { chooseLanguage } from "../support/browser-language.mjs";
@@ -34,7 +35,7 @@ test("explicit mobile trip download keeps only public proof and works offline", 
   const api = "/api/offline/trips/synthetic-fest/2027/";
   try {
     await importTimetable(
-      db,
+      databaseOf(db),
       { festivalSlug: "synthetic-fest", editionYear: 2027, entries: [entry] },
       false,
     );
@@ -101,7 +102,7 @@ test("explicit mobile trip download keeps only public proof and works offline", 
     expect(JSON.parse(await saved()).trip.timetable[0].status).toBe("scheduled");
 
     await importTimetable(
-      db,
+      databaseOf(db),
       {
         festivalSlug: "synthetic-fest",
         editionYear: 2027,

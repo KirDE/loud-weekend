@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { currentAdmin } from "@/lib/admin-access";
 import { adminFailure } from "@/lib/admin-responses";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { requestHasTrustedOrigin } from "@/lib/request-origin";
 import { decideEditionLifecycle } from "@/lib/ingestion/edition-lifecycle-proposal-store";
 
@@ -53,7 +53,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     void reader.cancel().catch(() => {});
   }
   try {
-    const result = await decideEditionLifecycle(db, {
+    const result = await decideEditionLifecycle(database, {
       ...body,
       snapshotId: (await params).id,
       actorId: admin.id,

@@ -628,8 +628,8 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
     completeness: "PARTIAL",
     ticketStatus: "SOLD_OUT",
     ticketsUrl: urls[0],
-    startDate: new Date(baseline.startDate),
-    endDate: new Date(baseline.endDate),
+    startDate: baseline.startDate,
+    endDate: baseline.endDate,
   };
   const festival = {
     id: "festival-id",
@@ -642,28 +642,31 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
     genres: [],
     editions: [edition],
   };
-  const tx = {
-    festival: { findUnique: async () => festival },
-    artist: { findMany: async () => [artist] },
-    editionProvenance: { findFirst: async () => null },
-    festivalEdition: {
-      update: async ({ data }) => updates.push(data),
-    },
-    catalogPublication: { findUnique: async () => null },
-  };
   const audits = { selection: [], registration: [], scope: [] };
   const database = storedRows(
     {
+      Festival: [festival],
+      Artist: [artist],
+      ImporterRecipeCaptureRun: () => [captureRun],
+      IngestionCandidate: { rows: () => [stored], updateAll: async () => [] },
       ImporterRecipeActivation: [{ revision: 1, generation: 1 }],
       ImporterRecipeDraft: [f.draft],
       FestivalSource: [source],
       AdminAuditEntry: ({ id }) => (id ? audits.registration : audits.scope),
-      FestivalEdition: { updateAll: async (data) => clocks.push(data) },
+      FestivalEdition: {
+        updateAll: async (data) => (data.sourceUpdatedAt ? clocks : updates).push(data),
+      },
       CatalogPublication: { create: async (data) => ({ id: "publication", ...data }) },
       IngestionNotificationOutbox: { createAll: async (rows) => effects.push(...rows) },
     },
     () => audits.selection,
   );
+  // The plan still takes the Prisma 7 transaction.
+  const tx = {
+    festival: { findUnique: async () => festival },
+    artist: { findMany: async () => [artist] },
+    editionProvenance: { findFirst: async () => null },
+  };
   bridges.set(tx, Promise.resolve(database));
   const plan = await planProgramCandidate(tx, catalogue, projected.programCandidate, policy);
   assert.equal(plan.announcementDecision, "ordinaryAdmission");
@@ -677,16 +680,14 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
     { payload, outcome: { status: "candidate", diagnostic: false } },
     f.chainProof,
   );
-  tx.importerRecipeCaptureRun = {
-    findFirst: async () => ({
-      revision: 1,
-      sourceId: source.id,
-      recordedBy: RECIPE_WORKER_LABEL,
-      manifest: sealed.manifest,
-      manifestSha256: sealed.sha256,
-      pin: { generation: 1 },
-      draft: { binding: f.binding },
-    }),
+  const captureRun = {
+    revision: 1,
+    sourceId: source.id,
+    recordedBy: RECIPE_WORKER_LABEL,
+    manifest: sealed.manifest,
+    manifestSha256: sealed.sha256,
+    pin: { generation: 1 },
+    draft: { binding: f.binding },
   };
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
@@ -750,7 +751,6 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
       reviewRequired,
     })),
   };
-  tx.ingestionCandidate = { findUnique: async () => stored, update: async () => undefined };
   const input = {
     result: plan.result,
     notificationEvents: plan.notificationEvents,
@@ -762,12 +762,12 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
   const entryProof = evidence.find(({ field }) => field === "ticketStatus");
   entryProof.contentHash = sealed.manifest.documents[2].sha256;
   await assert.rejects(
-    publishLockedProgramCandidate(tx, input),
+    publishLockedProgramCandidate(database, input),
     /does not match the persisted candidate evidence/,
   );
   assert.deepEqual(updates, []);
   entryProof.contentHash = sealed.manifest.documents[0].sha256;
-  const publication = await publishLockedProgramCandidate(tx, input);
+  const publication = await publishLockedProgramCandidate(database, input);
   assert.deepEqual(updates, [{ ticketStatus: "AVAILABLE" }]);
   assert.equal(clocks[0].sourceUpdatedAt.toISOString(), f.captures[0].observedAt);
   assert.deepEqual(publication.fields, ["ticketStatus"]);

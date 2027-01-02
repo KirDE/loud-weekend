@@ -20,6 +20,7 @@ import { catalogSeed } from "./support/catalog.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
+import { within } from "../lib/transaction-bridge.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !/(?:test|integration)/i.test(new URL(databaseUrl).pathname))
@@ -391,7 +392,7 @@ test("admin roster edits preserve retained and cancelled rows without reinstatin
     );
 
     const edit = (afterValue: string[]) =>
-      db.$transaction((tx) =>
+      databaseOf(db).transaction((tx) =>
         publishAdminFestivalChange(tx, {
           change: {
             id: randomUUID(),
@@ -492,7 +493,7 @@ test("malformed reviewed roster arrays cannot remove published artists", async (
   for (const invalid of [null, 7, "  "]) {
     const id = randomUUID();
     await assert.rejects(
-      db.$transaction((tx) =>
+      databaseOf(db).transaction((tx) =>
         publishAdminFestivalChange(tx, {
           change: {
             id,
@@ -529,7 +530,7 @@ test("a reviewed headliner text keeps a comma inside one artist name", async () 
   for (const name of [compound, ...compound.split(",").map((part) => part.trim())])
     createdArtists.push(name.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
   const names = [...(await roster()), compound];
-  await db.$transaction((tx) =>
+  await databaseOf(db).transaction((tx) =>
     publishAdminFestivalChange(tx, {
       change: {
         id: randomUUID(),
@@ -635,7 +636,11 @@ test("automatic and reviewed line-ups give accented and non-Latin acts the same 
   const rollback = new Error("rollback reviewed artists");
   await assert.rejects(
     db.$transaction(async (tx) => {
-      const created = await createReviewedLineupArtists(tx, names, new Date().toISOString());
+      const created = await createReviewedLineupArtists(
+        await within(tx),
+        names,
+        new Date().toISOString(),
+      );
       reviewed = created.artists.map(({ slug }) => slug);
       throw rollback;
     }),
@@ -878,8 +883,8 @@ test("a scoped refresh approval rejects invalid calendar dates and reversed rang
         },
         parserRunId: run.id,
       };
-      const approve = (afterValue: string) =>
-        publishAdminFestivalChange(tx, {
+      const approve = async (afterValue: string) =>
+        publishAdminFestivalChange(await within(tx), {
           change: { ...change, afterValue },
           actorLabel: "synthetic-date-review",
         });
@@ -1151,7 +1156,7 @@ test("explicit ticket states survive reviewed publication and canonical public r
       "unavailable",
       "unknown",
     ] as const) {
-      const publication = await db.$transaction((tx) =>
+      const publication = await databaseOf(db).transaction((tx) =>
         publishAdminFestivalChange(tx, {
           actorLabel: "synthetic-ticket-review",
           change: {
@@ -1251,7 +1256,7 @@ test("invalid dates cannot publish or replace the last verified edition range", 
 
   const adminId = randomUUID();
   await assert.rejects(
-    db.$transaction((tx) =>
+    databaseOf(db).transaction((tx) =>
       publishAdminFestivalChange(tx, {
         change: {
           id: adminId,
@@ -1598,7 +1603,7 @@ test("admin parser approval retains the source check time rather than the approv
       ]) {
         await tx.adminParserRun.update({ where: { id: run.id }, data });
         await assert.rejects(
-          publishAdminFestivalChange(tx, { actorLabel: "synthetic-review", change }),
+          publishAdminFestivalChange(await within(tx), { actorLabel: "synthetic-review", change }),
           /no completed source check for this festival/,
         );
         assert.equal(
@@ -1610,7 +1615,7 @@ test("admin parser approval retains the source check time rather than the approv
         where: { id: run.id },
         data: { status: "SUCCEEDED", festivalSlug: slug },
       });
-      const publication = await publishAdminFestivalChange(tx, {
+      const publication = await publishAdminFestivalChange(await within(tx), {
         actorLabel: "synthetic-review",
         change,
       });
@@ -1666,7 +1671,7 @@ test("publishing a changed festival city advances the current edition's source f
         },
         parserRunId: run.id,
       };
-      const publication = await publishAdminFestivalChange(tx, {
+      const publication = await publishAdminFestivalChange(await within(tx), {
         actorLabel: "synthetic-review",
         change,
       });
@@ -1678,7 +1683,7 @@ test("publishing a changed festival city advances the current edition's source f
       assert.equal(current.festival.city, change.afterValue);
       assert.deepEqual([current.festival.latitude, current.festival.longitude], [null, null]);
       assert.deepEqual(current.sourceUpdatedAt, finishedAt);
-      const noOp = await publishAdminFestivalChange(tx, {
+      const noOp = await publishAdminFestivalChange(await within(tx), {
         actorLabel: "synthetic-review",
         change: {
           ...change,
@@ -1727,7 +1732,10 @@ test("an already unknown date does not record a new catalogue publication", asyn
         parserRunId: null,
       };
       assert.equal(
-        await publishAdminFestivalChange(tx, { actorLabel: "synthetic-review", change }),
+        await publishAdminFestivalChange(await within(tx), {
+          actorLabel: "synthetic-review",
+          change,
+        }),
         null,
       );
       const unchanged = await tx.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
@@ -1736,7 +1744,7 @@ test("an already unknown date does not record a new catalogue publication", asyn
         [null, endDate, observedAt],
       );
 
-      const cleared = await publishAdminFestivalChange(tx, {
+      const cleared = await publishAdminFestivalChange(await within(tx), {
         actorLabel: "synthetic-review",
         change: { ...change, id: randomUUID(), field: "endDate", beforeValue: "2027-06-13" },
       });
@@ -1773,7 +1781,10 @@ test("blank ticket links do not publish a change unless a known link was cleared
         parserRunId: null,
       };
       assert.equal(
-        await publishAdminFestivalChange(tx, { actorLabel: "synthetic-review", change }),
+        await publishAdminFestivalChange(await within(tx), {
+          actorLabel: "synthetic-review",
+          change,
+        }),
         null,
       );
       const unchanged = await tx.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
@@ -1782,7 +1793,7 @@ test("blank ticket links do not publish a change unless a known link was cleared
       const ticketsUrl = "https://festival.example.test/tickets";
       await tx.festivalEdition.update({ where: { id: edition.id }, data: { ticketsUrl } });
       assert.equal(
-        await publishAdminFestivalChange(tx, {
+        await publishAdminFestivalChange(await within(tx), {
           actorLabel: "synthetic-review",
           change: {
             ...change,
@@ -1793,7 +1804,7 @@ test("blank ticket links do not publish a change unless a known link was cleared
         }),
         null,
       );
-      const cleared = await publishAdminFestivalChange(tx, {
+      const cleared = await publishAdminFestivalChange(await within(tx), {
         actorLabel: "synthetic-review",
         change: { ...change, id: randomUUID(), beforeValue: ticketsUrl },
       });
@@ -1847,8 +1858,8 @@ test("a parser proposal compares festival facts using their canonical whitespace
         },
         parserRunId: run.id,
       };
-      const publish = (patch: Partial<typeof change>) =>
-        publishAdminFestivalChange(tx, {
+      const publish = async (patch: Partial<typeof change>) =>
+        publishAdminFestivalChange(await within(tx), {
           actorLabel: "synthetic-review",
           change: { ...change, ...patch },
         });

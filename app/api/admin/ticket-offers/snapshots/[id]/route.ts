@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { currentAdmin } from "@/lib/admin-access";
 import { adminFailure } from "@/lib/admin-responses";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { decideTicketOffers } from "@/lib/ingestion/ticket-offer-proposal-store";
 
@@ -54,7 +54,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     void reader.cancel().catch(() => {});
   }
   try {
-    const result = await decideTicketOffers(db, {
+    const result = await decideTicketOffers(database, {
       ...body,
       snapshotId: (await params).id,
       actorId: admin.id,

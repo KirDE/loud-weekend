@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
 import { z } from "zod";
+import type { Database, DatabaseReader, EnumValue } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { timetableEntrySchema } from "../timetables.ts";
 import { createPublication } from "./publication-effects.ts";
-import { within } from "../transaction-bridge.ts";
 
 export const day = timetableEntrySchema.shape.date;
 const documentSchema = z.strictObject({
@@ -26,27 +27,30 @@ const documentSchema = z.strictObject({
     .max(1000),
 });
 
-const toDate = (value: string) => new Date(`${value}T00:00:00Z`);
-export const dateOnly = (value: Date) => value.toISOString().slice(0, 10);
-
 type Day = z.infer<typeof day>;
 type LineupDayEntry = z.infer<typeof documentSchema>["entries"][number];
 
 /** Locks one edition and reads its acts with their present days. */
-export async function lockLineupDayEdition(
-  tx: Prisma.TransactionClient,
-  where: Prisma.FestivalEditionWhereInput,
-) {
-  const { id } = await tx.festivalEdition.findFirstOrThrow({ where, select: { id: true } });
-  await tx.$queryRaw`SELECT id FROM "FestivalEdition" WHERE id = ${id} FOR UPDATE`;
-  return tx.festivalEdition.findUniqueOrThrow({
-    where: { id },
-    include: {
-      festival: true,
-      lineup: { include: { artist: true } },
-      lineupDays: { include: { artist: { select: { slug: true } } } },
-    },
-  });
+export async function lockLineupDayEdition(tx: DatabaseReader, id: string) {
+  const stored = tx.orm.public.FestivalEdition.where({ id });
+  await stored.select("id").forUpdate().firstOrThrow();
+  const { festival, lineup, lineupDays, ...edition } = await stored
+    .include("festival", (row) => row.select("slug", "officialUrl"))
+    .include("lineup", (entry) =>
+      entry.include("artist", (artist) => artist.select("id", "slug", "name", "aliases")),
+    )
+    .include("lineupDays", (day) => day.include("artist", (artist) => artist.select("slug")))
+    .firstOrThrow();
+  return {
+    ...edition,
+    festival: festival!,
+    lineup: lineup.map(({ artist, ...entry }) => ({ ...entry, artist: artist! })),
+    lineupDays: lineupDays.map(({ artist, dates, ...row }) => ({
+      ...row,
+      artist: artist!,
+      dates: listValues(dates),
+    })),
+  };
 }
 
 type WriteInput = {
@@ -60,12 +64,12 @@ type WriteInput = {
   /** Another reading of the same page may correct the days that the earlier one found. */
   sameObservation?: boolean;
   /** What the publication records beside the source and the time. */
-  evidence?: Prisma.InputJsonObject;
+  evidence?: { [key: string]: JsonValue };
 };
 
 /** Stores the days of the named acts with one audit entry per act and one publication. */
 export async function writeLineupDays(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   {
     edition,
     startDate,
@@ -79,18 +83,14 @@ export async function writeLineupDays(
   }: WriteInput,
   checkOnly = false,
 ) {
-  if (
-    !edition.startDate ||
-    !edition.endDate ||
-    dateOnly(edition.startDate) !== startDate ||
-    dateOnly(edition.endDate) !== endDate ||
-    startDate > endDate
-  ) {
+  if (edition.startDate !== startDate || edition.endDate !== endDate || startDate > endDate) {
     throw new Error("Reviewed date range must match the selected edition exactly");
   }
   if (!isOnOfficialSite(sourceUrl, edition.festival.officialUrl)) {
     throw new Error("Source must use the festival's official origin");
   }
+  const { AdminAuditEntry, EditionLineupDayAllocation } = tx.orm.public;
+  const { id: editionId } = edition;
   const editionArtists = new Map(edition.lineup.map(({ artist }) => [artist.slug, artist.id]));
   const announcedArtistIds = new Set(
     edition.lineup.filter(({ status }) => status === "ANNOUNCED").map(({ artistId }) => artistId),
@@ -116,7 +116,8 @@ export async function writeLineupDays(
       throw new Error("Allocation dates must be distinct and within the selected edition");
     }
     const previous = existing.get(artistId);
-    const status = entry.status === "cancelled" ? "CANCELLED" : "ANNOUNCED";
+    const status: EnumValue<"LineupEntryStatus"> =
+      entry.status === "cancelled" ? "CANCELLED" : "ANNOUNCED";
     const allocationContent = {
       dates,
       status,
@@ -126,20 +127,17 @@ export async function writeLineupDays(
     };
     const priorContent = previous
       ? {
-          dates: previous.dates.map(dateOnly),
+          dates: previous.dates,
           status: previous.status,
-          startDate: dateOnly(previous.startDate),
-          endDate: dateOnly(previous.endDate),
+          startDate: previous.startDate,
+          endDate: previous.endDate,
           sourceUrl: previous.sourceUrl,
         }
       : null;
     if (previous && JSON.stringify(priorContent) === JSON.stringify(allocationContent)) {
       // Advance the evidence fence without manufacturing a public publication.
       if (!checkOnly && observedAt > previous.observedAt) {
-        await tx.editionLineupDayAllocation.update({
-          where: { editionId_artistId: { editionId: edition.id, artistId } },
-          data: { observedAt },
-        });
+        await EditionLineupDayAllocation.where({ editionId, artistId }).updateAll({ observedAt });
       }
       continue;
     }
@@ -150,40 +148,30 @@ export async function writeLineupDays(
 
     changedArtistIds.push(artistId);
     if (checkOnly) continue;
-    const allocation = {
-      dates: dates.map(toDate),
-      status,
-      startDate: edition.startDate,
-      endDate: edition.endDate,
-      sourceUrl,
-      observedAt,
-    } as const;
-    await tx.editionLineupDayAllocation.upsert({
-      where: { editionId_artistId: { editionId: edition.id, artistId } },
-      create: { editionId: edition.id, artistId, ...allocation },
+    const allocation = { ...allocationContent, observedAt };
+    await EditionLineupDayAllocation.upsert({
+      create: { editionId, artistId, ...allocation },
       update: allocation,
+      conflictOn: ["editionId", "artistId"],
     });
-    await tx.adminAuditEntry.create({
-      data: {
-        action: "lineup_day_allocation.publish",
-        actorLabel,
-        target: edition.id,
-        resourceKey: artistId,
-        beforeValue:
-          priorContent && previous
-            ? { ...priorContent, observedAt: previous.observedAt.toISOString() }
-            : undefined,
-        afterValue: { ...allocationContent, observedAt: observedAt.toISOString() },
-      },
+    await AdminAuditEntry.create({
+      action: "lineup_day_allocation.publish",
+      actorLabel,
+      target: editionId,
+      resourceKey: artistId,
+      ...(previous && {
+        beforeValue: { ...priorContent, observedAt: previous.observedAt.toISOString() },
+      }),
+      afterValue: { ...allocationContent, observedAt: observedAt.toISOString() },
     });
   }
   const changed = changedArtistIds.length;
   if (!checkOnly && changed > 0) {
-    await createPublication(await within(tx), {
+    await createPublication(tx, {
       source: "ADMIN",
       sourceId: `lineup-days:${randomUUID()}`,
       festivalSlug: edition.festival.slug,
-      editionId: edition.id,
+      editionId,
       editionYear: edition.year,
       actorLabel,
       fields: ["lineupDays"],
@@ -200,7 +188,7 @@ export async function writeLineupDays(
   return changed;
 }
 
-export async function importLineupDays(db: PrismaClient, document: unknown, checkOnly = true) {
+export async function importLineupDays(database: Database, document: unknown, checkOnly = true) {
   const input = documentSchema.parse(document);
   const source = new URL(input.sourceUrl);
   if (
@@ -215,12 +203,13 @@ export async function importLineupDays(db: PrismaClient, document: unknown, chec
   const observedAt = new Date(input.observedAt);
   if (observedAt.getTime() > Date.now()) throw new Error("Observation cannot be in the future");
 
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const edition = await lockLineupDayEdition(tx, {
-        year: input.editionYear,
-        festival: { slug: input.festivalSlug },
-      });
+      const { id } = await tx.orm.public.FestivalEdition.where({ year: input.editionYear })
+        .where((edition) => edition.festival.some({ slug: input.festivalSlug }))
+        .select("id")
+        .firstOrThrow();
+      const edition = await lockLineupDayEdition(tx, id);
       const changed = await writeLineupDays(
         tx,
         {

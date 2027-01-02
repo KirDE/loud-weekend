@@ -151,7 +151,7 @@ test("a new name, place and website leave an archived edition unchanged", async 
   assert.equal(before.arrival.length, 1);
   assert.equal(before.sharedPlan.length, 1);
   for (const [field, afterValue] of Object.entries(next))
-    await db.$transaction((tx) =>
+    await databaseOf(db).transaction((tx) =>
       publishAdminFestivalChange(tx, {
         actorLabel: "fixture",
         change: {

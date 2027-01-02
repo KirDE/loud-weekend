@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { importTimetable } from "../../lib/catalog/timetable-import.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
@@ -76,11 +77,11 @@ test("published days and stages can be filtered without hiding cancellations or 
         },
       ],
     };
-    expect((await importTimetable(db, input, true)).changed).toBe(1);
+    expect((await importTimetable(databaseOf(db), input, true)).changed).toBe(1);
     expect(await db.timetablePerformance.count({ where: { editionId: edition.id } })).toBe(0);
-    expect((await importTimetable(db, input, false)).changed).toBe(1);
+    expect((await importTimetable(databaseOf(db), input, false)).changed).toBe(1);
     importedEditionId = edition.id;
-    expect((await importTimetable(db, input, false)).changed).toBe(0);
+    expect((await importTimetable(databaseOf(db), input, false)).changed).toBe(0);
     for (const [lang, title, dayLabel, stageLabel, zero, cancelled] of [
       [
         "en",
@@ -187,7 +188,7 @@ test("published days and stages can be filtered without hiding cancellations or 
     ).toBeVisible();
     const [identified, ...others] = input.entries;
     const replace = (entry) =>
-      importTimetable(db, { ...input, entries: [entry, ...others] }, false);
+      importTimetable(databaseOf(db), { ...input, entries: [entry, ...others] }, false);
     await expect(replace({ ...identified, sourcePerformanceId: undefined })).rejects.toThrow(
       "explicit retained or cancelled",
     );

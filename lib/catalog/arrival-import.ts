@@ -1,5 +1,5 @@
-import { EditionArrivalKind, type Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { DatabaseReader, EnumValue } from "../database.ts";
 import {
   readReviewedEdition,
   reviewedDescription,
@@ -7,12 +7,21 @@ import {
   reviewedRowChange,
 } from "./reviewed-edition.ts";
 
+const arrivalKinds = [
+  "venue",
+  "station",
+  "shuttle",
+  "railShuttle",
+  "parking",
+  "camper",
+] as const satisfies readonly EnumValue<"EditionArrivalKind">[];
+
 export const arrivalObservation = z.strictObject({
   ...reviewedEditionShape,
   facts: z
-    .array(z.strictObject({ kind: z.enum(EditionArrivalKind), description: reviewedDescription }))
+    .array(z.strictObject({ kind: z.enum(arrivalKinds), description: reviewedDescription }))
     .min(1)
-    .max(Object.keys(EditionArrivalKind).length),
+    .max(arrivalKinds.length),
 });
 
 export type ArrivalObservation = z.infer<typeof arrivalObservation>;
@@ -28,18 +37,16 @@ export const arrivalRows = (record: ArrivalObservation) =>
     descriptionDe: description.de,
     descriptionRu: description.ru,
     sourceUrl: record.sourceUrl,
-    checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
+    checkedOn: record.checkedOn,
   }));
 
-export async function publishArrivalObservation(
-  tx: Prisma.TransactionClient,
-  record: ArrivalObservation,
-) {
+export async function publishArrivalObservation(tx: DatabaseReader, record: ArrivalObservation) {
   if (new Set(record.facts.map((fact) => fact.kind)).size !== record.facts.length)
     throw new Error("Each arrival kind must appear once per import");
   await readReviewedEdition(tx, record);
   const { editionId } = record;
-  const stored = await tx.editionArrivalFact.findMany({ where: { editionId } });
+  const { EditionArrivalFact } = tx.orm.public;
+  const stored = await EditionArrivalFact.where({ editionId }).all();
   let changed = false;
   for (const reviewed of arrivalRows(record)) {
     const { kind } = reviewed;
@@ -49,10 +56,10 @@ export async function publishArrivalObservation(
     );
     if (!change) continue;
     changed ||= change === "guidance";
-    await tx.editionArrivalFact.upsert({
-      where: { editionId_kind: { editionId, kind } },
+    await EditionArrivalFact.upsert({
       create: reviewed,
       update: reviewed,
+      conflictOn: ["editionId", "kind"],
     });
   }
   return changed;

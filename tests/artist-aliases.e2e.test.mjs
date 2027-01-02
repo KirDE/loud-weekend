@@ -6,6 +6,7 @@ import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { catalogSeed } from "./support/catalog.ts";
+import { watchStatements } from "./support/shared-connection.ts";
 import { readNearArtists } from "../lib/catalog/artist-near-names.ts";
 import { databaseOf } from "../lib/database.ts";
 import { addArtistAliases } from "../lib/catalog/artist-alias-repository.ts";
@@ -142,7 +143,7 @@ test("replacement rosters reject duplicate alias IDs before any lineup writes", 
   const before = await db.lineupEntry.findMany({ orderBy: { id: "asc" } });
   const jobs = await db.catalogPlaylistRefresh.count();
   await assert.rejects(
-    db.$transaction((tx) =>
+    databaseOf(db).transaction((tx) =>
       publishAdminFestivalChange(tx, {
         actorLabel: "alias-test",
         change: {
@@ -166,18 +167,13 @@ test("valid aliases beat unrelated derived slugs and a roster reads identities o
     where: { slug: "archived-other" },
     data: { slug: "a-b", name: "A B", aliases: [] },
   });
+  const measured = createPrismaClient();
   try {
     await addArtistAliases(databaseOf(db), { ...input, aliases: ["A/B"] });
     let reads = 0;
-    const measured = db.$extends({
-      query: {
-        artist: {
-          async findMany({ args, query }) {
-            reads++;
-            return query(args);
-          },
-        },
-      },
+    watchStatements(measured, (text) => {
+      if (/^select .*"aliases".* from "public"."Artist"$/is.test(text)) reads++;
+      return () => {};
     });
     const value = result("A/B");
     value.candidate.headliners.push("Other New Act");
@@ -200,6 +196,7 @@ test("valid aliases beat unrelated derived slugs and a roster reads identities o
     });
     assert.deepEqual(entries.map((e) => e.artist.slug).sort(), ["other-new-act", "sample-artist"]);
   } finally {
+    await measured.$disconnect();
     await seedCatalog(db, catalogSeed);
     await db.artist.deleteMany({ where: { slug: "other-new-act" } });
     await db.artist.update({

@@ -1,4 +1,4 @@
-import type { EditionArrivalKind, EditionCampingField } from "@prisma/client";
+import type { EnumValue } from "../database.ts";
 import type { PublicEditionLifecycle } from "./edition-lifecycle-review.ts";
 import type { PublicTicketOffers } from "./ticket-offer-proposal.ts";
 import type { EditionFreshness } from "./freshness.ts";
@@ -48,11 +48,14 @@ type TripFactDescription = Record<"en" | "de" | "ru", string>;
 export type PublicCampingFact = TripFactSource &
   (
     | { field: "arrival"; earliestDate: string }
-    | { field: Exclude<EditionCampingField, "arrival">; description: TripFactDescription }
+    | {
+        field: Exclude<EnumValue<"EditionCampingField">, "arrival">;
+        description: TripFactDescription;
+      }
   );
 
 export type PublicArrivalFact = TripFactSource & {
-  kind: EditionArrivalKind;
+  kind: EnumValue<"EditionArrivalKind">;
   description: TripFactDescription;
 };
 

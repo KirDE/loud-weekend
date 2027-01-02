@@ -12,6 +12,7 @@ import type { IngestionResult } from "../lib/ingestion/types.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -77,7 +78,7 @@ const writers = {
   async "signed roster decision"() {
     const { id } = await db.artist.findUniqueOrThrow({ where: { slug: reviewed.slug } });
     await markComplete();
-    await db.$transaction((tx) =>
+    await databaseOf(db).transaction((tx) =>
       publishReviewedRosterAdditions(
         tx,
         {
@@ -105,7 +106,7 @@ const writers = {
       observedAt: hoursAgo(1),
       entries: [{ artistSlug: imported.slug, dates: [startDate], status: "announced" }],
     };
-    await importLineupDays(db, document, false);
+    await importLineupDays(databaseOf(db), document, false);
   },
   async "timetable import"() {
     const performance = {
@@ -118,11 +119,15 @@ const writers = {
       sourceUrl,
       observedAt: hoursAgo(1),
     };
-    await importTimetable(db, { festivalSlug: slug, editionYear, entries: [performance] }, false);
+    await importTimetable(
+      databaseOf(db),
+      { festivalSlug: slug, editionYear, entries: [performance] },
+      false,
+    );
   },
   async "administrator change"() {
     const beforeValue = [imported.name, reviewed.name];
-    await db.$transaction((tx) =>
+    await databaseOf(db).transaction((tx) =>
       publishAdminFestivalChange(tx, {
         change: {
           id: randomUUID(),

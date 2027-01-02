@@ -30,7 +30,7 @@ async function harness(actor = { id: "session-actor" }, service = {}) {
       },
     },
     "@/lib/admin-responses": adminResponses,
-    "@/lib/db": { db: {} },
+    "@/lib/database": { database: {} },
     "@/lib/request-origin": { rejectUntrustedOrigin },
     "@/lib/ingestion/ticket-offer-proposal-store": {
       decideTicketOffers: async (_db, input) => {
