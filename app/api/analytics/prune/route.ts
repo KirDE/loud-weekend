@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { pruneAnalytics } from "@/lib/analytics-retention";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    return Response.json(await pruneAnalytics(db, process.env.ANALYTICS_RETENTION_DAYS), {
+    return Response.json(await pruneAnalytics(database, process.env.ANALYTICS_RETENTION_DAYS), {
       headers,
     });
   } catch (cause) {

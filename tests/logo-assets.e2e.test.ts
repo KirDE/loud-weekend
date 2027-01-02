@@ -1,3 +1,5 @@
+import { watchStatements } from "./support/shared-connection.ts";
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -57,17 +59,20 @@ test("reviewed image bytes dedupe by hash, retain immutable ETag and replace fes
   assert.equal(first.sha256, second.sha256);
   assert.match(first.etag, /^"[0-9a-f]{64}"$/);
   assert.equal(await db.assetBlob.count({ where: { sha256: first.sha256 } }), 1);
-  assert.equal((await readFestivalLogo(db, slugs[0]))?.etag, first.etag);
-  assert.deepEqual(Buffer.from((await readFestivalLogo(db, slugs[1]))!.bytes), images[0]);
+  assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.etag, first.etag);
+  assert.deepEqual(
+    Buffer.from((await readFestivalLogo(databaseOf(db), slugs[1]))!.bytes),
+    images[0],
+  );
   const replaced = await saveFestivalLogo(db, slugs[0], images[1], "image/png");
   assert.notEqual(replaced.etag, first.etag);
-  assert.equal((await readFestivalLogo(db, slugs[1]))?.etag, first.etag);
-  assert.equal((await readFestivalLogo(db, slugs[0]))?.etag, replaced.etag);
+  assert.equal((await readFestivalLogo(databaseOf(db), slugs[1]))?.etag, first.etag);
+  assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.etag, replaced.etag);
   const jpeg = await saveFestivalLogo(db, slugs[0], images[2], "image/jpeg");
   assert.equal(jpeg.mimeType, "image/jpeg");
-  assert.equal((await readFestivalLogo(db, slugs[0]))?.etag, jpeg.etag);
-  assert.equal((await readFestivalLogo(db, slugs[0]))?.mimeType, "image/jpeg");
-  assert.equal(await readFestivalLogo(db, "does-not-exist"), null);
+  assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.etag, jpeg.etag);
+  assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.mimeType, "image/jpeg");
+  assert.equal(await readFestivalLogo(databaseOf(db), "does-not-exist"), null);
 });
 
 test("two independent clients save the same hash concurrently without a uniqueness race", async () => {
@@ -83,21 +88,21 @@ test("two independent clients save the same hash concurrently without a uniquene
     ]);
     assert.equal(first.sha256, second.sha256);
     assert.equal(await db.assetBlob.count({ where: { sha256: first.sha256 } }), 1);
-    assert.equal((await readFestivalLogo(db, slugs[0]))?.sha256, first.sha256);
-    assert.equal((await readFestivalLogo(other, slugs[1]))?.sha256, first.sha256);
+    assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.sha256, first.sha256);
+    assert.equal((await readFestivalLogo(databaseOf(other), slugs[1]))?.sha256, first.sha256);
   } finally {
     await other.$disconnect();
   }
 });
 
 test("invalid MIME, oversize, and malformed bytes are rejected before database writes", async () => {
-  const previous = (await readFestivalLogo(db, slugs[0]))?.sha256;
+  const previous = (await readFestivalLogo(databaseOf(db), slugs[0]))?.sha256;
   assert.throws(() => validateLogo(images[0], "image/jpeg"), /MIME/);
   assert.throws(() => validateLogo(images[0], "text/html" as never), /MIME/);
   assert.throws(() => validateLogo(Buffer.from("<svg><script/></svg>"), "image/png"), /MIME/);
   assert.throws(() => validateLogo(new Uint8Array(MAX_LOGO_BYTES + 1), "image/png"), /bytes/);
   await assert.rejects(saveFestivalLogo(db, slugs[0], images[0], "image/webp"), /MIME/);
-  const row = await readFestivalLogo(db, slugs[0]);
+  const row = await readFestivalLogo(databaseOf(db), slugs[0]);
   assert.equal(row?.sha256, previous);
 });
 
@@ -143,7 +148,7 @@ test("database constraints reject invalid MIME, lengths, and SHA-256 digest", as
 
 test("a preexisting hash with mismatched MIME cannot be bound", async () => {
   const hash = validateLogo(images[1], "image/png").sha256;
-  const previous = (await readFestivalLogo(db, slugs[0]))?.sha256;
+  const previous = (await readFestivalLogo(databaseOf(db), slugs[0]))?.sha256;
   await db.assetBlob.delete({ where: { sha256: hash } });
   try {
     await db.assetBlob.create({
@@ -158,7 +163,7 @@ test("a preexisting hash with mismatched MIME cannot be bound", async () => {
       saveFestivalLogo(db, slugs[0], images[1], "image/png"),
       /collision or corrupted/,
     );
-    assert.equal((await readFestivalLogo(db, slugs[0]))?.sha256, previous);
+    assert.equal((await readFestivalLogo(databaseOf(db), slugs[0]))?.sha256, previous);
   } finally {
     await db.assetBlob.deleteMany({ where: { sha256: hash } });
   }
@@ -166,7 +171,7 @@ test("a preexisting hash with mismatched MIME cannot be bound", async () => {
 
 test("an existing blob cannot be mutated after a festival binds to it", async () => {
   const hash = validateLogo(images[0], "image/png").sha256;
-  const original = await readFestivalLogo(db, slugs[0]);
+  const original = await readFestivalLogo(databaseOf(db), slugs[0]);
   await assert.rejects(
     db.assetBlob.update({
       where: { sha256: hash },
@@ -180,23 +185,24 @@ test("an existing blob cannot be mutated after a festival binds to it", async ()
     }),
   );
   assert.deepEqual(
-    Buffer.from((await readFestivalLogo(db, slugs[0]))!.bytes),
+    Buffer.from((await readFestivalLogo(databaseOf(db), slugs[0]))!.bytes),
     Buffer.from(original!.bytes),
   );
 });
 
 test("a current browser copy is confirmed from the stored hash without reading the image", async () => {
   const queries: string[] = [];
-  const logged = createPrismaClient({
-    log: [{ emit: "event", level: "query" }],
-  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
-  logged.$on("query", (event) => queries.push(event.query));
+  const logged = createPrismaClient();
+  watchStatements(logged, (text) => {
+    queries.push(text);
+    return () => {};
+  });
   const file = `${slugs[0]}.png`;
   const serve = (tag?: string) => {
     queries.length = 0;
     const headers = tag ? { "If-None-Match": tag } : undefined;
     const request = new Request(`http://localhost/api/logos/${file}`, { headers });
-    return serveFestivalLogo(request, file, databaseLogoReader(logged));
+    return serveFestivalLogo(request, file, databaseLogoReader(databaseOf(logged)));
   };
   const imageReads = () => queries.filter((query) => query.includes('"AssetBlob"')).length;
   try {

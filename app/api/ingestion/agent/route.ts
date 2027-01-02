@@ -1,3 +1,4 @@
+import { database } from "@/lib/database";
 import { db } from "@/lib/db";
 import { agentAuthorized } from "@/lib/ingestion/agent-contract";
 import { verifyFestivalRequest } from "@/lib/festival-requests/dispatch";
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
   if (runbook !== null && !/^[\w:./-]{1,300}$/.test(runbook))
     return reply({ error: "Invalid runbook" }, 400);
   try {
-    await recordImportReceiver(db, params.get("receiver"));
+    await recordImportReceiver(database, params.get("receiver"));
     const visitorRequest = event.kind === "festivalRequest";
     const state = await (visitorRequest ? verifyFestivalRequest : verifyDispatchEvent)(db, event);
     return reply({

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { requireUser } from "@/lib/api";
 import { readBoundedJson } from "@/lib/bounded-json";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import {
   acceptGroupTripInvite,
   addGroupTripComment,
@@ -83,8 +83,8 @@ export async function GET(request: Request) {
   try {
     return json(
       tripId === null
-        ? await listGroupTrips(db, user.id)
-        : await readGroupTrip(db, user.id, tripId),
+        ? await listGroupTrips(database, user.id)
+        : await readGroupTrip(database, user.id, tripId),
     );
   } catch (error) {
     return failure(error);
@@ -100,28 +100,34 @@ export async function POST(request: Request) {
   try {
     switch (input.kind) {
       case "create":
-        return json(await createGroupTrip(db, user.id, input.title, input.editionIds), 201);
+        return json(await createGroupTrip(database, user.id, input.title, input.editionIds), 201);
       case "accept":
-        return json(await acceptGroupTripInvite(db, user.id, input.secret, input.memberName));
+        return json(await acceptGroupTripInvite(database, user.id, input.secret, input.memberName));
       case "invite":
-        return json(await inviteToGroupTrip(db, user.id, input.tripId, input.role), 201);
+        return json(await inviteToGroupTrip(database, user.id, input.tripId, input.role), 201);
       case "revoke":
-        await revokeGroupTripInvite(db, user.id, input.tripId, input.inviteId, input.confirmed);
+        await revokeGroupTripInvite(
+          database,
+          user.id,
+          input.tripId,
+          input.inviteId,
+          input.confirmed,
+        );
         break;
       case "vote":
-        await setGroupTripVote(db, user.id, input.tripId, input.editionId, input.choice);
+        await setGroupTripVote(database, user.id, input.tripId, input.editionId, input.choice);
         break;
       case "comment":
-        await addGroupTripComment(db, user.id, input.tripId, input.editionId, input.body);
+        await addGroupTripComment(database, user.id, input.tripId, input.editionId, input.body);
         break;
       case "remove-comment":
-        await removeGroupTripComment(db, user.id, input.tripId, input.commentId);
+        await removeGroupTripComment(database, user.id, input.tripId, input.commentId);
         break;
       case "leave":
-        await leaveGroupTrip(db, user.id, input.tripId);
+        await leaveGroupTrip(database, user.id, input.tripId);
         break;
       case "delete":
-        await deleteGroupTrip(db, user.id, input.tripId);
+        await deleteGroupTrip(database, user.id, input.tripId);
         break;
     }
     return json({ ok: true });

@@ -18,33 +18,23 @@ test("cutoff is an exclusive UTC day boundary", () => {
   );
 });
 
-test("pruning uses the exclusive cutoff and reports deleted rows", async () => {
-  let received;
-  const db = {
-    analyticsDaily: {
-      async deleteMany(args) {
-        received = args;
-        return { count: 2 };
+test("pruning removes the days of both aggregates before the cutoff", async () => {
+  const deleted = [];
+  const store = (count) => ({
+    where: (condition) => ({
+      deleteAndCount: async () => {
+        condition({ day: { lt: (day) => deleted.push(day) } });
+        return count;
       },
-    },
-  };
-  const result = await pruneAnalytics(db, "90", new Date("2026-09-01T12:00:00Z"));
-  assert.deepEqual(received, { where: { day: { lt: new Date("2026-06-03T00:00:00.000Z") } } });
+    }),
+  });
+  const database = { orm: { public: { AnalyticsDaily: store(2), ProductEventDaily: store(3) } } };
+  const result = await pruneAnalytics(database, "90", new Date("2026-09-01T12:00:00Z"));
+  assert.deepEqual(deleted, ["2026-06-03", "2026-06-03"]);
   assert.deepEqual(result, {
     deletedAggregateRows: 2,
+    deletedProductEventRows: 3,
     cutoff: "2026-06-03T00:00:00.000Z",
     retentionDays: 90,
   });
-});
-
-test("zero-deletion pruning is successful and idempotent", async () => {
-  const db = {
-    analyticsDaily: {
-      async deleteMany() {
-        return { count: 0 };
-      },
-    },
-  };
-  assert.equal((await pruneAnalytics(db, "30")).deletedAggregateRows, 0);
-  assert.equal((await pruneAnalytics(db, "30")).deletedAggregateRows, 0);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { randomUUID } from "node:crypto";
 import { db } from "../lib/db.ts";
+import { databaseOf } from "../lib/database.ts";
 import { normalizePostalCode, searchOrigins } from "../lib/origin-gazetteer.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
@@ -58,7 +59,10 @@ test("late-imported country availability uses an indexed predicate instead of a 
       nodes.reduce((sum, node) => sum + (node["Rows Removed by Filter"] ?? 0), 0),
       0,
     );
-    const resultSet = await searchOrigins(db, { countryCode: "ZZ", query: "no matching place" });
+    const resultSet = await searchOrigins(databaseOf(db), {
+      countryCode: "ZZ",
+      query: "no matching place",
+    });
     assert.deepEqual(resultSet, { available: true, places: [] });
   } finally {
     await db.geographicOrigin.deleteMany({ where: { id: { startsWith: prefix } } });
@@ -69,7 +73,7 @@ test("a chosen country finds its postal codes with and without the country prefi
   const prefix = `postal-prefix-${randomUUID()}-`;
   const stored = ["LV LV-2103", "LT 62001", "EE 10111", "LU L-1009", "IE D02", "GB L1", "GB GL1"];
   const search = async (countryCode: string | null, query: string) =>
-    (await searchOrigins(db, { countryCode, query })).places.map(({ id }) =>
+    (await searchOrigins(databaseOf(db), { countryCode, query })).places.map(({ id }) =>
       id.slice(prefix.length),
     );
   try {

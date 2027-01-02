@@ -182,7 +182,7 @@ test("a new name, place and website leave an archived edition unchanged", async 
   for (const website of [past.officialUrl, next.officialUrl])
     assert.equal(
       await submitCorrection(
-        db,
+        databaseOf(db),
         {
           target: "edition",
           slug,
