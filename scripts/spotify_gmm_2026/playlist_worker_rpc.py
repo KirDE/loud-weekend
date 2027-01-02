@@ -17,6 +17,10 @@ SPOTIFY_REJECTIONS = {
     ("accounts.spotify.com", 400): "spotify_unauthorized",
     ("accounts.spotify.com", 401): "spotify_unauthorized",
     ("accounts.spotify.com", 429): "spotify_rate_limited",
+    **{
+        ("api.spotify.com", status): f"spotify_rejected_{status}"
+        for status in (400, 403, 500, 502, 503, 504)
+    },
 }
 
 
@@ -79,11 +83,18 @@ def execute(operation, value):
     raise ValueError("Unknown playlist operation")
 
 
-def spotify_rejection(error):
-    """Only the host and the HTTP status decide; the URL and the reply stay private."""
+def spotify_failure(error):
+    """Only the kind of error, the host and the HTTP status decide; the URL and the reply stay private."""
+    import requests
+    from lease_guard import LeaseRefused
+
+    if isinstance(error, LeaseRefused):
+        return "playlist_lease_refused"
     response = getattr(error, "response", None)
     if response is None:
-        return None
+        host = urlsplit(getattr(getattr(error, "request", None), "url", None) or "").hostname
+        lost = isinstance(error, (requests.ConnectionError, requests.Timeout))
+        return "spotify_unreachable" if lost and host == "api.spotify.com" else None
     return SPOTIFY_REJECTIONS.get((urlsplit(response.url).hostname, response.status_code))
 
 
@@ -117,9 +128,9 @@ if __name__ == "__main__":
         if isinstance(error, NoEligibleArtist):
             sys.stderr.write("playlist_no_eligible_artist\n")
             sys.exit(1)
-        rejection = spotify_rejection(error)
-        if rejection:
-            sys.stderr.write(rejection + "\n")
+        failure = spotify_failure(error)
+        if failure:
+            sys.stderr.write(failure + "\n")
             sys.exit(1)
         from youtube_playlist_plan import (
             QuotaBoundReached,

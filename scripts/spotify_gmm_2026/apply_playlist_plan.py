@@ -134,7 +134,7 @@ def apply_plan(plan, request, guard, sleep=time.sleep):
                 return result
             offset += len(page["items"])
             if not page["items"] or offset > 10000:
-                raise ValueError("Unbounded playlist read-back")
+                raise SpotifyReadbackMismatch("Unbounded playlist read-back")
 
     # A crash after success needs no further effects when desired content is present.
     if read_back() == uris:

@@ -94,6 +94,7 @@ A run normally writes one line with its `status`:
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
   - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
   - `spotify_not_found`: the requested item, usually the playlist, does not exist.
+  - Other reasons of Spotify: see [Spotify failure reasons](playlist-provider-workers.md#spotify-failure-reasons).
   - `youtube_credentials_missing`: a login file of YouTube Music is not set, missing, empty or unreadable.
   - `youtube_unauthorized`: Google refused the login. Renew the YouTube token as described above.
   - `youtube_search_unavailable`: the song search of YouTube Music failed. Start no extra run.
