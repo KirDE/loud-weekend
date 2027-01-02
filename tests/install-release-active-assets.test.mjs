@@ -588,11 +588,11 @@ test("a failure before the switch restores every asset of the active release", a
   const before = await fixture(t, { activation: "before" });
   assert.equal(before.result.status, 9, before.result.stderr);
   assert.equal(await readlink(before.root + "/current"), before.oldRelease);
+  for (const asset of assets)
+    assert.equal(await readFile(before.dir + "/" + asset, "utf8"), before.prior.get(asset));
+  await assertOff(before);
 });
 
-for (const asset of assets)
-  assert.equal(await readFile(before.dir + "/" + asset, "utf8"), before.prior.get(asset));
-await assertOff(before);
 for (const options of [
   { activation: "after" },
   { activation: "missing" },
