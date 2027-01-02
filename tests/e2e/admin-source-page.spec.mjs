@@ -10,7 +10,6 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The development server answers late while it compiles a route or the machine is busy.
 const expect = baseExpect.configure({ timeout: 30_000 });
 const db = createPrismaClient();
-const at = new Date(Date.now() - 3_600_000);
 let failing;
 let working;
 
@@ -39,6 +38,8 @@ test.beforeAll(async () => {
     });
     await select(1, null, 1);
   }
+  // A failure from before the selection says nothing about the selected recipe.
+  const at = new Date();
   const { sourceId } = failing;
   await db.festivalSource.update({
     where: { id: working.sourceId },

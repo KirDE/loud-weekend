@@ -122,6 +122,26 @@ async function loadReplacement(
   }
 }
 
+/** A separate review can change the programs and their evidence, but must preserve the source contract. */
+export async function reviewedReplacementAuthority(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  replacement: StoredProgramDraft,
+  prior: NonNullable<RepairCase["scopeApproval"]>,
+) {
+  const source = await readProgramSelectionSource(tx, sourceId, replacement);
+  const approval = source && (await readRecipeSourceAuthority(tx, source.scopeKey));
+  if (
+    !approval ||
+    !isDeepStrictEqual(approval.review.fields.toSorted(), prior.review.fields.toSorted()) ||
+    !isDeepStrictEqual(approval.review.effects.toSorted(), prior.review.effects.toSorted()) ||
+    approval.review.sourceSha256 !== prior.review.sourceSha256 ||
+    approval.review.transport !== prior.review.transport
+  )
+    return null;
+  return approval;
+}
+
 /** Bind a separately reviewed page pair to the current native failure and its retained control. */
 export async function readReviewedPageRepair(
   tx: Prisma.TransactionClient,
@@ -153,19 +173,8 @@ export async function readReviewedPageRepair(
     })
   )
     return repairBlocked("reviewedPageAuthorityChanged");
-  const source = await readProgramSelectionSource(tx, key.sourceId, replacement);
-  const approval = source && (await readRecipeSourceAuthority(tx, source.scopeKey));
-  if (
-    !approval ||
-    approval.id !== programEvidence.authorityAuditId ||
-    !isDeepStrictEqual(approval.review.fields.toSorted(), scopeApproval.review.fields.toSorted()) ||
-    !isDeepStrictEqual(
-      approval.review.effects.toSorted(),
-      scopeApproval.review.effects.toSorted(),
-    ) ||
-    approval.review.sourceSha256 !== scopeApproval.review.sourceSha256 ||
-    approval.review.transport !== scopeApproval.review.transport
-  )
+  const approval = await reviewedReplacementAuthority(tx, key.sourceId, replacement, scopeApproval);
+  if (!approval || approval.id !== programEvidence.authorityAuditId)
     return repairBlocked("reviewedPageAuthorityChanged");
   if (
     !isDeepStrictEqual(captures, failed.captures) ||

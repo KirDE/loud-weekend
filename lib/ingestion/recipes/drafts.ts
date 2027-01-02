@@ -353,8 +353,12 @@ export function recordRecipeSourceAuthority(
             "Source scope inventory does not match the current draft and source",
           );
         const current = await readRecipeSourceAuthority(tx, key);
-        if (current && matchesSourceAuthorityReview(current.review, review))
-          return { id: current.id };
+        if (current && matchesSourceAuthorityReview(current.review, review)) {
+          // Another administrator confirms the pair with an entry of their own. An active selection keeps its entry.
+          const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+          if (current.actorId === actorId || active?.revision === revision)
+            return { id: current.id };
+        }
         return appendRecipeSourceAuthority(tx, key, actorId, review);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
