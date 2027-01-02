@@ -453,13 +453,8 @@ function visibleBlocks(html: ReturnType<typeof loadPage>) {
     first = undefined;
   };
   const read = (parent: AnyNode, block: AnyNode) => {
-    // A closed element with details shows its summary only.
-    const shown = html(parent).is("details:not([open])")
-      ? html(parent).children("summary").first().toArray()
-      : "children" in parent
-        ? parent.children
-        : [];
-    for (const node of shown) {
+    if (!("children" in parent)) return;
+    for (const node of parent.children) {
       if (node.type === "text") {
         if (node.data.trim()) first ??= node;
         text += node.data.replace(/\s+/gu, " ");
@@ -505,7 +500,7 @@ const copyright = /(?:©|\(c\)|copyright)\D{0,40}(?:20\d{2}\s*[-–]\s*)?20\d{2}
 /** What a visitor reads as the content of this part. A footer or sidebar inside it has years of its own. */
 function contentOf(html: ReturnType<typeof loadPage>, node: AnyNode) {
   const content = html(node).clone();
-  content.find(`${beside},${hidden},details:not([open]) > :not(summary)`).remove();
+  content.find(`${beside},${hidden}`).remove();
   content
     .find("*")
     .filter((_index, part) => !admissionVisible(html, html(part)))
@@ -694,6 +689,14 @@ function soldOutSentence(
 ) {
   const html = loadPage(document.body);
   applyStyles(html);
+  // A closed element with details shows its summary only.
+  for (const closed of html("details:not([open])").toArray()) {
+    const [summary] = html(closed).children("summary").toArray();
+    html(closed)
+      .contents()
+      .filter((_index, part) => part !== summary)
+      .remove();
+  }
   const name = festivalName(festivalSlug);
   const year = new RegExp(`\\b${editionYear}\\b`, "g");
   const read = (text: string) => plain(text).replace(year, YEAR).replace(name, NAME);
