@@ -1,5 +1,6 @@
 import sitemap from "../app/sitemap.ts";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { decideChange, saveDraft } from "../lib/admin-store.ts";
@@ -26,7 +27,8 @@ import { readSharedPlan } from "../lib/plan-share.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const url = "https://pause-fixture.example/";
-const slug = "pause-fixture";
+const prefix = "lifecycle-";
+const slug = `${prefix}pause-fixture-${randomUUID()}`;
 let editionId: string;
 let festivalId: string;
 let artistId: string;
@@ -36,7 +38,7 @@ const input = (delta = 0) => ({
   observedAt: new Date(time + delta).toISOString(),
 });
 test.before(async () => {
-  assert.equal(await db.festival.count({ where: { slug } }), 0, "Requires isolated disposable DB");
+  await removeFixtures();
   const f = await db.festival.create({
     data: {
       slug,
@@ -80,12 +82,28 @@ test.before(async () => {
   await db.lineupEntry.create({ data: { editionId, artistId, billing: "HEADLINER", position: 0 } });
 });
 test.after(async () => {
-  if (editionId)
-    await db.editionLifecycleReviewDecision.deleteMany({ where: { snapshot: { editionId } } });
-  if (festivalId) await db.festival.deleteMany({ where: { id: festivalId } });
-  if (artistId) await db.artist.delete({ where: { id: artistId } });
+  await removeFixtures();
   await db.$disconnect();
 });
+/** Festivals with their drafts. Publications and audit entries are append-only and remain. */
+async function removeFestivals(slugPrefix: string) {
+  const resourceKey = { startsWith: slugPrefix };
+  const festival = { slug: resourceKey };
+  await db.adminChange.deleteMany({ where: { resourceKey } });
+  await db.adminDraft.deleteMany({ where: { resourceKey } });
+  await db.adminResourceState.deleteMany({ where: { resourceKey } });
+  await db.editionLifecycleReviewDecision.deleteMany({
+    where: { snapshot: { edition: { festival } } },
+  });
+  await db.festival.deleteMany({ where: festival });
+}
+/** Also the rows of an aborted run. The reviewer stays, because audit entries name this user. */
+async function removeFixtures() {
+  await db.$executeRaw`DROP FUNCTION IF EXISTS lifecycle_test_fail() CASCADE`;
+  await removeFestivals(prefix);
+  await db.artist.deleteMany({ where: { slug: { startsWith: prefix } } });
+  await db.user.deleteMany({ where: { email: { startsWith: prefix, not: email } } });
+}
 test("absent lifecycle evidence is not a confirmed active edition", async () => {
   assert.equal(await read(db, editionId), null);
   assert.equal(await publicRead(db, editionId), null);
@@ -169,7 +187,7 @@ test("persisted evidence drift fails every read without older healthy fallback",
   assert.equal(await db.editionLifecycleProposalSnapshot.count(), 2);
 });
 test("source and edition rebinding cannot authorize evidence", async () => {
-  for (const patch of [{ slug: "other" }, { officialUrl: "https://other.invalid/" }]) {
+  for (const patch of [{ slug: `${prefix}other` }, { officialUrl: "https://other.invalid/" }]) {
     await db.festival.update({ where: { id: festivalId }, data: patch });
     await assert.rejects(read(db, editionId));
     await assert.rejects(publicRead(db, editionId));
@@ -304,7 +322,7 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
   await db.catalogPublication.create({
     data: {
       source: "ADMIN",
-      sourceId: "lifecycle-sitemap-fixture",
+      sourceId: slug,
       festivalSlug: slug,
       editionYear: 2027,
       actorLabel: "fixture",
@@ -497,7 +515,7 @@ test("shared plan rows carry the hiatus notice and only publicly listed 2027 edi
 test("a feed and a new plan link carry attendance for other seasons, an earlier link does not", async () => {
   const festival = await db.festival.create({
     data: {
-      slug: "season-choices",
+      slug: "lifecycle-season-choices",
       name: "Season Choices",
       country: "France",
       countryCode: "FR",
@@ -520,7 +538,7 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
   const seasonAttendance = { [`2028:${festival.slug}`]: "maybe" };
   const user = await db.user.create({
     data: {
-      email: "season-choices@example.invalid",
+      email: "lifecycle-season-choices@example.invalid",
       documents: {
         create: [
           { kind: "FESTIVAL_PLANS", payload: { attendance } },
@@ -612,14 +630,7 @@ async function savedAddressChange(t: TestContext) {
     },
     include: { editions: true },
   });
-  t.after(async () => {
-    const snapshot = { edition: { festivalId: festival.id } };
-    await db.adminChange.deleteMany({ where: { resourceKey } });
-    await db.adminDraft.deleteMany({ where: { resourceKey } });
-    await db.adminResourceState.deleteMany({ where: { resourceKey } });
-    await db.editionLifecycleReviewDecision.deleteMany({ where: { snapshot } });
-    await db.festival.delete({ where: { id: festival.id } });
-  });
+  t.after(() => removeFestivals(resourceKey));
   const editor = { id: actorId, email };
   const save = async (values: Record<string, string>, baseRevision = 0) => {
     const draft = { resourceKind: "link", resourceKey, baseRevision, values };
@@ -956,7 +967,7 @@ test(
   async () => {
     const other = await db.festival.create({
       data: {
-        slug: "offline-synthetic-other",
+        slug: "lifecycle-offline-other",
         name: "Other offline fixture",
         country: "France",
         countryCode: "FR",

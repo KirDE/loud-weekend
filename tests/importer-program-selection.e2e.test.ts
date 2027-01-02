@@ -190,12 +190,14 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
     return registered.auditId;
   };
   const registrations = new Map([[2, await register(2)]]);
+  // A publication creates these artists, and only an unknown artist may be created.
+  const acts = ["First Artist", "Second Artist"].map((name) => `${name} ${key}`);
   const body = `<head><link rel="canonical" href="${sourceUrl}"></head><body>
     <p class="range">7 - 10 July 2027</p><p class="edition-year">2027</p>
     <main><h1>Festival 2027</h1><p class="note">${continuationText}</p>
     <p class="organizer">Fixture Organizer</p><div class="acts">
-    <div class="only-first"><a href="/artists/first">First Artist</a></div>
-    <a href="/artists/second">Second Artist</a></div></main>
+    <div class="only-first"><a href="/artists/first">${acts[0]}</a></div>
+    <a href="/artists/second">${acts[1]}</a></div></main>
     </body>`;
   const baseline = await readRecipeCatalogueContext(db, edition.id, 3);
   const target = async (archive = body, revision = 2) => {
@@ -247,6 +249,7 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
     edition,
     source,
     editor,
+    acts,
     body,
     baseline,
     target,
@@ -273,7 +276,7 @@ test("the verified direct program selects and claims V3 without mutating schedul
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
   const auditBody = JSON.stringify(audit.afterValue);
   assert(auditBody.includes(target.programEvidence.outputSha256));
-  assert(auditBody.includes("First Artist"));
+  assert(auditBody.includes(f.acts[0]));
   assert(!auditBody.includes(target.captures[0].body));
   const intent = audit.metadata as Record<string, unknown>;
   assert.match(String(intent[programSelectionReceiptKey]), /^[0-9a-f]{64}$/);
@@ -509,7 +512,7 @@ test("the ordinary program attempt can publish and replay its exact lineup event
   });
   assert.deepEqual(
     lineup.map(({ artist }) => artist.name),
-    ["First Artist", "Second Artist"],
+    f.acts,
   );
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 1);
 });
