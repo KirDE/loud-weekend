@@ -23,7 +23,7 @@ test("main pushes build a container and verify release health without manual dis
 
 test("verify the loaded image before migrations and migrate before the current-release switch", () => {
   const image = installer.indexOf("docker load --input");
-  const migrate = installer.indexOf("node_modules/prisma/build/index.js migrate deploy");
+  const migrate = installer.indexOf("node_modules/@prisma/prisma7/build/prisma7.js migrate deploy");
   const switchRelease = installer.indexOf('ln -sfn "$release" "$app_root/current"');
   assert.ok(image >= 0 && image < migrate && migrate < switchRelease);
   assert.ok(installer.indexOf("sha256sum --check --status") < image);

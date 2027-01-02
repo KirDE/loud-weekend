@@ -12,7 +12,7 @@ node --input-type=module -e '
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
 '
 args=(--rm --pull=never --network host --user 33:33 --cap-drop=ALL --security-opt=no-new-privileges)
-migrate=(/app/.runtime/node node_modules/prisma/build/index.js migrate deploy)
+migrate=(/app/.runtime/node node_modules/@prisma/prisma7/build/prisma7.js migrate deploy)
 docker run "${args[@]}" --env DATABASE_URL "$image" "${migrate[@]}"
 docker run "${args[@]}" --env DATABASE_URL "$image" "${migrate[@]}"
 docker run "${args[@]}" --env DATABASE_URL "$image" /app/.runtime/node scripts/deploy/check-prisma-release.mjs

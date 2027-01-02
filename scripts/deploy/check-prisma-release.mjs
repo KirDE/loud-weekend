@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const adapterPackage = JSON.parse(
   readFileSync(resolve(dirname(require.resolve("@prisma/adapter-pg")), "../package.json"), "utf8"),
 );
-const versions = ["prisma", "@prisma/client"]
+const versions = ["@prisma/prisma7", "@prisma/client"]
   .map((name) => require(`${name}/package.json`).version)
   .concat(adapterPackage.version);
 assert.equal(new Set(versions).size, 1, "CLI, client and adapter must match");

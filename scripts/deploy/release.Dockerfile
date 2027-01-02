@@ -7,7 +7,7 @@ COPY app/ ./
 ENV PATH="/app/.runtime:${PATH}" PYTHONPATH=/app/.python PYTHONDONTWRITEBYTECODE=1
 RUN .runtime/node .runtime/npm/bin/npm-cli.js ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build \
-       .runtime/node node_modules/prisma/build/index.js generate \
+       .runtime/node node_modules/@prisma/prisma7/build/prisma7.js generate \
     && chown -R 33:33 /app/.next
 USER 33:33
 CMD ["/app/.runtime/node", "server.js"]

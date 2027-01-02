@@ -12,7 +12,7 @@ test("installer invokes only the bundled npm for production dependencies", async
   assert.doesNotMatch(installer, /^npm\s+ci/m);
   assert.ok(
     installer.indexOf(".runtime/npm/bin/npm-cli.js") <
-      installer.indexOf("node_modules/prisma/build/index.js generate"),
+      installer.indexOf("node_modules/@prisma/prisma7/build/prisma7.js generate"),
     "bundled npm must install dependencies before Prisma activation",
   );
 });

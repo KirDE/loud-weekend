@@ -38,7 +38,7 @@ test("packager builds a DB-only archive from a tree with no Git catalogue inputs
       await cp(directory, path.join(root, directory), { recursive: true });
     }
     for (const file of [
-      "prisma.config.ts",
+      "prisma7.config.ts",
       "package.json",
       "package-lock.json",
       "requirements.txt",
