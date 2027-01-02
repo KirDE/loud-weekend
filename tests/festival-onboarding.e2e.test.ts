@@ -9,6 +9,8 @@ import { readCatalog } from "../lib/catalog/repository.ts";
 import { publicEditionWhere } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
 import { db } from "../lib/db.ts";
+import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
+import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";
 import {
   festivalSuggestion,
@@ -631,6 +633,33 @@ test("an approved suggestion becomes the onboarding request without retyping", a
   const [submission, ...others] = await db.festivalSubmission.findMany({ where: { name: f.name } });
   assert.equal(others.length, 0);
   assert.equal(submission.publicReference, reference);
+});
+
+test("the agent accepts a visitor's request and its onboarding closes it", async () => {
+  const f = festival("visitor-request");
+  const form = new Request("https://app.example.test/", {
+    method: "POST",
+    headers: { "x-real-ip": `2001:db8:1::${run.slice(0, 4)}` },
+    body: JSON.stringify({ name: f.name, year, officialUrl: f.url }),
+  });
+  const { reference } = await (await sendForm(form)).json();
+  const waitsFor = async () => (await readOpenRequests(db, { reference }))[0]?.step;
+  assert.equal(await waitsFor(), "decide");
+  const accept = {
+    decision: "accept" as const,
+    reason: "The organizer announced it",
+    evidenceUrl: f.url,
+  };
+  const decide = () => decideFestivalRequest(db, reference, accept, admin.id);
+  assert.deepEqual(await decide(), { status: "completed" });
+  assert.equal(await waitsFor(), "finish");
+  const first = await f.onboard();
+  assert(first.status === "completed", JSON.stringify(first));
+  assert.equal(first.visibility, "hidden");
+  assert.equal(await waitsFor(), undefined, "the importer publishes the festival now");
+  assert.deepEqual(await decide(), { status: "unchanged" });
+  const [{ publicReference }, ...others] = await submissions(f);
+  assert.deepEqual([publicReference, others.length], [reference, 0]);
 });
 
 test("a rejected form entry does not stop the operation, but a rejected request does", async () => {

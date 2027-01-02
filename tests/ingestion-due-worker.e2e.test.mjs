@@ -318,6 +318,7 @@ test("a published event waits in the outbox and the independent drain records it
     assert.deepEqual(JSON.parse(recovered.stdout), {
       delivered: 1,
       importEvents: { delivered: 0, failed: 0 },
+      festivalRequests: { delivered: 0, failed: 0 },
     });
     assert.equal(await drainIngestionNotificationOutbox(db), 0);
     const recorded = await db.notificationEvent.findMany({

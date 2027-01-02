@@ -9,6 +9,9 @@ disabled without it. It returns readiness and the [instructions](#instructions-o
 All other commands of this address belonged to the retired importer and answer 410. Decisions go through the
 [recipe API](ingestion-persistence.md#administrator-recipe-api) and the scoped review commands below.
 
+Requests from the public form use the same transport, but another queue: see
+[Requests from the public form](festival-requests.md).
+
 ## Outbox and transport
 
 Completing an attempt writes a small durable event into `OperationalState` in the same transaction. The
@@ -71,6 +74,7 @@ event starts no run, and the event is sent again later.
 The receiver sends the number of its version. `GET /api/health/import-receiver/` compares the last one with
 `importReceiverVersion` and answers 503 with `outdated` when the file on the agent's host must be replaced. Raise the
 number only for a change that needs a new receiver. Version 1 sent no number and holds instructions of its own.
+Version 3 accepts [festival requests](festival-requests.md).
 
 ### Recipe collection failures
 

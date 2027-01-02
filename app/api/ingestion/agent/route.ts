@@ -1,5 +1,7 @@
 import { db } from "@/lib/db";
 import { agentAuthorized } from "@/lib/ingestion/agent-contract";
+import { verifyFestivalRequest } from "@/lib/festival-requests/dispatch";
+import { festivalRequestPrompt } from "@/lib/festival-requests/instructions";
 import { verifyDispatchEvent } from "@/lib/ingestion/import-events";
 import { eventPrompt } from "@/lib/ingestion/import-event-instructions";
 import { recordImportReceiver } from "@/lib/ingestion/import-receiver";
@@ -36,13 +38,16 @@ export async function GET(request: Request) {
     return reply({ error: "Invalid runbook" }, 400);
   try {
     await recordImportReceiver(db, params.get("receiver"));
-    const state = await verifyDispatchEvent(db, event);
+    const visitorRequest = event.kind === "festivalRequest";
+    const state = await (visitorRequest ? verifyFestivalRequest : verifyDispatchEvent)(db, event);
     return reply({
       ...state,
       // An older receiver has instructions of its own and sends no runbook.
       ...(state.ready &&
         runbook && {
-          instructions: eventPrompt(event, runbook, params.get("lineupTool") === "true"),
+          instructions: visitorRequest
+            ? festivalRequestPrompt(event, runbook)
+            : eventPrompt(event, runbook, params.get("lineupTool") === "true"),
         }),
     });
   } catch {
