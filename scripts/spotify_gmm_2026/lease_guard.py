@@ -8,6 +8,10 @@ import threading
 _guard = None
 
 
+class LeaseRefused(RuntimeError):
+    pass
+
+
 def ask(action="read", payload=None):
     """The guard checks the lease in the database again for each question. It ends when it refuses one."""
     global _guard
@@ -35,6 +39,6 @@ def ask(action="read", payload=None):
         _guard = None
         guard.kill()
         guard.wait()
-        raise RuntimeError("Lease guard refused the request") from None
+        raise LeaseRefused("Lease guard refused the request") from None
     finally:
         deadline.cancel()

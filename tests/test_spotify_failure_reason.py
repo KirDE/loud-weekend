@@ -15,15 +15,23 @@ import requests
 
 def answer(method, url, **kwargs):
     rejected = url.startswith(f"https://{os.environ['REJECTING_HOST']}/")
+    if rejected and os.environ["REJECTED_STATUS"] == "timeout":
+        raise requests.ReadTimeout("PRIVATE_URL", request=requests.Request(method, url).prepare())
     reply = requests.Response()
     reply.url = url
-    reply.status_code = int(os.environ["REJECTED_STATUS"]) if rejected else 200
+    status = os.environ["REJECTED_STATUS"]
+    reply.status_code = int(status) if rejected and status.isdigit() else 200
     reply._content = b'{"error": "PRIVATE_REPLY", "access_token": "PRIVATE_TOKEN"}'
     return reply
 
 requests.request = answer
 requests.post = lambda url, **kwargs: answer("POST", url, **kwargs)
-lease_guard.ask = lambda *question: {}
+def ask(*question):
+    if os.environ["REJECTED_STATUS"] == "lease":
+        raise lease_guard.LeaseRefused("PRIVATE")
+    return {}
+
+lease_guard.ask = ask
 time.sleep = lambda seconds: None
 sys.argv = ["playlist_worker_rpc.py", os.environ["RPC_OPERATION"]]
 runpy.run_path(os.environ["RPC_SCRIPT"], run_name="__main__")
@@ -61,7 +69,12 @@ class SpotifyFailureReasonTests(unittest.TestCase):
             ("discover-spotify", API, 401, "spotify_unauthorized"),
             # A revoked refresh token; the same status from the API is a faulty request.
             ("apply-spotify", LOGIN, 400, "spotify_unauthorized"),
-            ("apply-spotify", API, 400, "playlist_rpc_failed"),
+            ("apply-spotify", API, 400, "spotify_rejected_400"),
+            ("apply-spotify", API, 502, "spotify_rejected_502"),
+            ("apply-spotify", API, "timeout", "spotify_unreachable"),
+            # The login did not answer: that says nothing about the playlist request.
+            ("apply-spotify", LOGIN, "timeout", "playlist_rpc_failed"),
+            ("apply-spotify", API, "lease", "playlist_lease_refused"),
             # An accepted reply without the expected fields raises a KeyError.
             ("apply-spotify", API, 200, "playlist_rpc_failed"),
         ]:

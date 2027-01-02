@@ -181,6 +181,10 @@ the reply is never logged. These reasons do not change the retry delay.
 - `spotify_rate_limited`: too many requests (429). Do not start extra runs.
 - `spotify_not_found`: the requested item does not exist (404). At stage `spotify_apply` this is usually the
   playlist.
+- `spotify_rejected_<status>`: Spotify answered with 400, 403, 500, 502, 503 or 504. At stage `spotify_apply` the
+  playlist may already hold the first songs of the new plan. The next run writes it again from the start.
+- `spotify_unreachable`: the connection to the Spotify API failed or timed out.
+- `playlist_lease_refused`: the lease of the job, its playlist or its plan changed during the run.
 - `playlist_no_eligible_artist`: the line-up has no act for a playlist, because each one is excluded by its track
   policy or looks like a tribute act. The next retry reads the line-up and the policies again.
 - `playlist_rpc_failed`: an error without its own reason, for example another HTTP status or a programming error.

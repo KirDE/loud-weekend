@@ -42,7 +42,15 @@ test("a failure keeps the provider stage and an exact allowlisted reason, not ra
   );
 });
 
-for (const reason of ["spotify_unauthorized", "spotify_rate_limited", "spotify_not_found"]) {
+for (const reason of [
+  "spotify_unauthorized",
+  "spotify_rate_limited",
+  "spotify_not_found",
+  "spotify_rejected_403",
+  "spotify_rejected_502",
+  "spotify_unreachable",
+  "playlist_lease_refused",
+]) {
   test(`Spotify rejection ${reason} is a named refresh failure without provider text`, () => {
     for (const stage of ["spotify_discovery", "spotify_apply"]) {
       const line = playlistFailure(stage, {
