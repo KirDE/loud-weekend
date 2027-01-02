@@ -1,7 +1,7 @@
-import { Prisma, PrismaClient, type FestivalSource as SourceRow } from "@prisma/client";
+import { listValues } from "../database-values.ts";
+import type { DatabaseReader, Row } from "../database.ts";
 import type { FestivalSource, ParserStrategy, RefreshPolicy } from "../ingestion/types.ts";
 
-type Database = PrismaClient | Prisma.TransactionClient;
 const strategies: ParserStrategy[] = [
   "json_ld_event",
   "html_fallback",
@@ -108,7 +108,7 @@ export type ConfiguredSource = FestivalSource & {
 };
 
 export function mapSource(
-  row: SourceRow & { edition?: { festivalId: string; year: number } | null },
+  row: Row<"FestivalSource"> & { edition?: { festivalId: string; year: number } | null },
 ): ConfiguredSource {
   const headers = row.requestHeaders;
   if (
@@ -121,7 +121,7 @@ export function mapSource(
   const source: FestivalSource = {
     festivalSlug: row.festivalSlug,
     url: row.url,
-    strategies: row.strategies as ParserStrategy[],
+    strategies: listValues(row.strategies) as ParserStrategy[],
     refreshPolicy: row.refreshPolicy as RefreshPolicy,
     enabled: row.enabled,
     editionYear: row.editionYear,
@@ -156,13 +156,12 @@ export function mapSource(
 }
 
 export async function listConfiguredSources(
-  db: Database,
+  { orm }: DatabaseReader,
   festivalSlug?: string,
 ): Promise<ConfiguredSource[]> {
-  const rows = await db.festivalSource.findMany({
-    where: { festivalSlug },
-    include: { edition: { select: { festivalId: true, year: true } } },
-    orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
-  });
+  const rows = await orm.public.FestivalSource.where(festivalSlug ? { festivalSlug } : {})
+    .include("edition", (edition) => edition.select("festivalId", "year"))
+    .orderBy([(source) => source.festivalSlug.asc(), (source) => source.url.asc()])
+    .all();
   return rows.map(mapSource);
 }

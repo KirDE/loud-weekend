@@ -1,9 +1,9 @@
 import { currentAdmin } from "@/lib/admin-access";
 import { adminFailure } from "@/lib/admin-responses";
 import { error } from "@/lib/api";
-import { db } from "@/lib/db";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { followOnAction, reviewFollowOnEdition } from "@/lib/submission-follow-on-edition";
+import { database } from "@/lib/database";
 
 export async function POST(
   request: Request,
@@ -16,7 +16,12 @@ export async function POST(
   const input = followOnAction.safeParse(await request.json().catch(() => null));
   if (!input.success) return error("Valid reviewed edition evidence is required", 422);
   try {
-    const result = await reviewFollowOnEdition(db, (await params).reference, input.data, editor.id);
+    const result = await reviewFollowOnEdition(
+      database,
+      (await params).reference,
+      input.data,
+      editor.id,
+    );
     if (!result) return error("No eligible approved submission or review draft", 409);
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (cause) {

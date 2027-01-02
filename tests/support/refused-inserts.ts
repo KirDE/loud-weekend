@@ -3,7 +3,12 @@ import type { PrismaClient } from "@prisma/client";
 /** Run a step while the database refuses every new row of a table. */
 export async function withRefusedInserts<T>(
   db: PrismaClient,
-  table: "AdminAuditEntry" | "CatalogPlaylistRefresh" | "CatalogPublication" | "RecipeAttemptPin",
+  table:
+    | "AdminAuditEntry"
+    | "CatalogPlaylistRefresh"
+    | "CatalogPublication"
+    | "ImporterRecipeDraft"
+    | "RecipeAttemptPin",
   step: () => Promise<T>,
 ) {
   await db.$executeRawUnsafe(`CREATE FUNCTION fixture_refusal() RETURNS trigger LANGUAGE plpgsql AS

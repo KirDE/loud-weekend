@@ -110,15 +110,19 @@ test("every form of a write conflict between parallel transactions is recognized
     assert.equal(isPrismaSerializationConflict(second.reason), true);
   });
 
+  /** The same two steps for a transaction of Prisma 8. */
+  const withPrisma8 =
+    (add) =>
+    ({ orm }) => {
+      const { OperationalState } = orm.public;
+      const count = () => OperationalState.aggregate((states) => ({ all: states.count() }));
+      return add({
+        operationalState: { count, create: ({ data }) => OperationalState.create(data) },
+      });
+    };
   await t.test("at commit in Prisma 8", async () => {
     const [first, second] = await addInParallel("commit-8", (add) =>
-      databaseOf(db).transaction(({ orm }) => {
-        const { OperationalState } = orm.public;
-        const count = () => OperationalState.aggregate((states) => ({ all: states.count() }));
-        return add({
-          operationalState: { count, create: ({ data }) => OperationalState.create(data) },
-        });
-      }, serializable),
+      databaseOf(db).transaction(withPrisma8(add), serializable),
     );
     assert.equal(first.status, "fulfilled");
     assert.equal(isPrismaSerializationConflict(second.reason), true, second.reason);
@@ -189,7 +193,9 @@ test("every form of a write conflict between parallel transactions is recognized
   );
 
   await t.test("and a repair transaction refused at commit is repeated", async () => {
-    const results = await addInParallel("repair", (add) => repairTransaction(db, add));
+    const results = await addInParallel("repair", (add) =>
+      repairTransaction(databaseOf(db), withPrisma8(add)),
+    );
     assert.deepEqual(results, [
       { status: "fulfilled", value: "first" },
       { status: "fulfilled", value: "second" },

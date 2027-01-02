@@ -1,8 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../database.ts";
 import { z } from "zod";
-import { databaseOf } from "../database.ts";
 import { isDuplicate } from "../database-errors.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
@@ -14,7 +13,6 @@ import {
   readNewFestivalDraft,
   reviewNewFestival,
 } from "../submission-new-festival.ts";
-import { within } from "../transaction-bridge.ts";
 import { programCandidateField } from "./recipe-program/candidate-result.ts";
 import {
   hasLinkedVerificationRole,
@@ -35,6 +33,7 @@ import {
   validateStoredRecipeDraft,
 } from "./recipes/drafts.ts";
 import { jsonDigest } from "./recipes/json-digest.ts";
+import { readRegistrationAuditId } from "./recipes/drafts.ts";
 import { createNativeRecipeRequest } from "./recipes/native-transport.ts";
 import { observeRecipeDraft } from "./recipes/observe-draft.ts";
 import { programCatalogueVersion } from "./recipes/program-selection.ts";
@@ -140,12 +139,13 @@ const formEntry = z.object({ source: z.literal("public-form") });
  * Find the submission that decides here. A rejected entry of the public form does not. The form still finds
  * it by its unique fingerprint, so the operation derives another one from it for a submission of its own.
  */
-async function readSubmission(tx: Prisma.TransactionClient, { festival, editionYear }: Command) {
+async function readSubmission(tx: DatabaseReader, { festival, editionYear }: Command) {
   const find = (fingerprint: string) =>
-    tx.festivalSubmission.findUnique({
-      where: { fingerprint },
-      include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-    });
+    tx.orm.public.FestivalSubmission.where({ fingerprint })
+      .include("audit", (audit) =>
+        audit.orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()]),
+      )
+      .first();
   const shared = submissionFingerprint(festival.name, editionYear, festival.officialUrl);
   const submission = await find(shared);
   // The first audit entry tells the origin.
@@ -160,10 +160,10 @@ async function readSubmission(tx: Prisma.TransactionClient, { festival, editionY
 }
 
 /** Find the festival of an earlier call, or prove that the catalogue does not have it. */
-function readProgress(db: PrismaClient, command: Command, actorId: string) {
+function readProgress(database: Database, command: Command, actorId: string) {
   const { festival, editionYear } = command;
-  return db.$transaction(async (tx) => {
-    await requireRecipeAdministrator(await within(tx), actorId);
+  return database.transaction(async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
     const found = await readSubmission(tx, command);
     const { submission } = found;
     if (submission?.status === "PENDING") refuse("submissionPending", submission.publicReference);
@@ -178,7 +178,7 @@ function readProgress(db: PrismaClient, command: Command, actorId: string) {
       return { ...found, editionId: link.editionId };
     }
     const checked = await checkNewFestival(
-      await within(tx),
+      tx,
       { officialUrl: submission?.officialUrl ?? festival.officialUrl, editionYear },
       festival,
       { hidden: true },
@@ -192,12 +192,12 @@ function readProgress(db: PrismaClient, command: Command, actorId: string) {
 
 /** Read the official page as the importer does and require a first observation that needs no review. */
 async function observe(
-  db: PrismaClient,
+  database: Database,
   { festival, editionYear, source }: Command,
   { draft, allowedFields, storedVerification }: Recipe,
   requestForBinding: typeof createNativeRecipeRequest,
 ) {
-  const observed = await observeRecipeDraft(databaseOf(db), draft, requestForBinding);
+  const observed = await observeRecipeDraft(database, draft, requestForBinding);
   if (observed.status === "refused") return refuse(observed.reason, observed.detail);
   const { binding } = draft;
   const { input, sealed, acquisition, expiresAt, result, verification } = observed;
@@ -229,15 +229,16 @@ async function observe(
 
 /** Store the evidence as an approved submission and create the festival with a hidden edition from it. */
 async function createFestival(
-  db: PrismaClient,
+  database: Database,
   { festival, editionYear, reason, access }: Command,
   actorId: string,
   { submission, fingerprint, rejectedSubmission }: Awaited<ReturnType<typeof readSubmission>>,
 ) {
   const reference = submission?.publicReference ?? randomBytes(18).toString("base64url");
   if (!submission)
-    await db.festivalSubmission.create({
-      data: {
+    await database.transaction(async (tx) => {
+      const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
+      const { id: submissionId } = await FestivalSubmission.select("id").create({
         publicReference: reference,
         fingerprint,
         name: festival.name,
@@ -248,59 +249,49 @@ async function createFestival(
         reviewedAt: new Date(),
         reviewedById: actorId,
         reviewNote: reason,
-        audit: {
-          create: {
-            action: "APPROVED",
-            actorId,
-            detail: {
-              source: access ?? "administrator",
-              ...(rejectedSubmission && { rejectedSubmission }),
-            },
-          },
+      });
+      await FestivalSubmissionAudit.create({
+        submissionId,
+        action: "APPROVED",
+        actorId,
+        detail: {
+          source: access ?? "administrator",
+          ...(rejectedSubmission && { rejectedSubmission }),
         },
-      },
+      });
     });
   const hidden = { hidden: true };
   const stage = { action: "stage" as const, ...festival };
-  const staged = await reviewNewFestival(databaseOf(db), reference, stage, actorId, hidden);
+  const staged = await reviewNewFestival(database, reference, stage, actorId, hidden);
   if (staged?.state !== "staged") return refuse("concurrentChange");
   const publish = { action: "publish" as const, draftId: staged.draft.id };
-  const linked = await reviewNewFestival(databaseOf(db), reference, publish, actorId, hidden);
+  const linked = await reviewNewFestival(database, reference, publish, actorId, hidden);
   if (linked?.state !== "linked") return refuse("concurrentChange");
   return linked.link.editionId;
 }
 
 /** Register the draft once. A stored revision is immutable, so other content needs a newer revision. */
 async function registerDraft(
-  db: PrismaClient,
+  database: Database,
   scope: { sourceId: string; editionId: string; actorId: string },
   { binding, recipe, revision }: Recipe["draft"],
 ) {
   const { sourceId } = scope;
-  const stored = await db.importerRecipeDraft.findUnique({
-    where: { sourceId_revision: { sourceId, revision } },
-    select: { binding: true, recipe: true },
-  });
+  const stored = await database.orm.public.ImporterRecipeDraft.where({ sourceId, revision })
+    .select("binding", "recipe")
+    .first();
   if (!stored)
     await step("draftConflict", () =>
-      registerRecipeDraft(databaseOf(db), { ...scope, draftRevision: revision }, binding, recipe),
+      registerRecipeDraft(database, { ...scope, draftRevision: revision }, binding, recipe),
     );
   else if (!isDeepStrictEqual(stored, JSON.parse(JSON.stringify({ binding, recipe }))))
     refuse("draftConflict", `Revision ${revision} has other content. Use a newer revision`);
-  const { id } = await db.adminAuditEntry.findFirstOrThrow({
-    where: {
-      action: "importer.recipe.draft.registered",
-      resourceKey: sourceId,
-      afterValue: { path: ["revision"], equals: revision },
-    },
-    select: { id: true },
-  });
-  return id;
+  return readRegistrationAuditId(database, sourceId, revision);
 }
 
 /** Select the recipe with the pages of this call as its evidence. The existing rules check it again. */
 async function selectRecipe(
-  db: PrismaClient,
+  database: Database,
   { festival, editionYear, source: page, reason }: Command,
   { draft, allowedFields, storedVerification }: Recipe,
   scope: { sourceId: string; editionId: string; actorId: string },
@@ -309,8 +300,8 @@ async function selectRecipe(
   const { sourceId, editionId, actorId } = scope;
   const { revision, programSha256 } = draft;
   const { sealed, acquisition, expiresAt, outputSha256 } = observed;
-  const registrationAuditId = await registerDraft(db, scope, draft);
-  const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+  const registrationAuditId = await registerDraft(database, scope, draft);
+  const source = await database.orm.public.FestivalSource.where({ id: sourceId }).firstOrThrow();
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
     revision,
@@ -320,7 +311,7 @@ async function selectRecipe(
     fields.some((field) => allowedFields.includes(field));
   const admission = allowedFields.includes("ticketsUrl") && allowedFields.includes("ticketStatus");
   const { id: authorityAuditId } = await step("selectionRefused", () =>
-    recordRecipeSourceAuthority(databaseOf(db), {
+    recordRecipeSourceAuthority(database, {
       sourceId,
       revision,
       actorId,
@@ -353,12 +344,12 @@ async function selectRecipe(
     evidenceAuthority: { storedVerification },
   };
   const baseline = await readRecipeCatalogueContext(
-    databaseOf(db),
+    database,
     editionId,
     programCatalogueVersion(authority),
   );
   await step("selectionRefused", () =>
-    changeRecipeActivation(db, {
+    changeRecipeActivation(database, {
       sourceId,
       actorId,
       expectedGeneration: 0,
@@ -385,37 +376,29 @@ async function selectRecipe(
 
 /** Record the finished operation once and report what the importer does with the festival now. */
 function readResult(
-  db: PrismaClient,
+  database: Database,
   { festival, reason, access }: Command,
   { sourceId, editionId, actorId }: { sourceId: string; editionId: string; actorId: string },
 ) {
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const source = await tx.festivalSource.findUniqueOrThrow({
-        where: { id: sourceId },
-        select: {
-          nextRunAt: true,
-          lastAttemptAt: true,
-          lastError: true,
-          reviewPinId: true,
-          edition: { select: { recordState: true } },
-          recipeActivation: { select: { revision: true, generation: true } },
-        },
-      });
+      const { AdminAuditEntry, FestivalSource } = tx.orm.public;
+      const source = await FestivalSource.where({ id: sourceId })
+        .select("nextRunAt", "lastAttemptAt", "lastError", "reviewPinId")
+        .include("edition", (row) => row.select("recordState"))
+        .include("recipeActivation", (row) => row.select("revision", "generation"))
+        .firstOrThrow();
       const { recipeActivation, edition, reviewPinId, ...schedule } = source;
       const where = { action: onboardingAction, resourceKey: sourceId };
-      const previous = await tx.adminAuditEntry.findFirst({ where, select: { id: true } });
+      const previous = await AdminAuditEntry.where(where).select("id").first();
       const audit =
         previous ??
-        (await tx.adminAuditEntry.create({
-          data: {
-            ...where,
-            actorId,
-            actorLabel: access ?? "administrator",
-            afterValue: { editionId, ...recipeActivation },
-            metadata: { festivalSlug: festival.slug, reason },
-          },
-          select: { id: true },
+        (await AdminAuditEntry.select("id").create({
+          ...where,
+          actorId,
+          actorLabel: access ?? "administrator",
+          afterValue: { editionId, ...recipeActivation },
+          metadata: { festivalSlug: festival.slug, reason },
         }));
       return {
         status: previous ? ("unchanged" as const) : ("completed" as const),
@@ -429,7 +412,7 @@ function readResult(
         auditId: audit.id,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
@@ -439,7 +422,7 @@ function readResult(
  * the last one. The festival stays hidden until the importer publishes its first observation.
  */
 export async function onboardFestival(
-  db: PrismaClient,
+  database: Database,
   command: Command,
   actorId: string,
   requestForBinding = createNativeRecipeRequest,
@@ -447,15 +430,16 @@ export async function onboardFestival(
   const { festival, source, reason } = command;
   try {
     const recipe = readRecipe(command);
-    const { editionId: existing, ...found } = await readProgress(db, command, actorId);
-    const registered = await db.festivalSource.findUnique({
-      where: { festivalSlug_url: { festivalSlug: festival.slug, url: source.url } },
-      select: { id: true, recipeActivation: { select: { revision: true } } },
-    });
+    const { editionId: existing, ...found } = await readProgress(database, command, actorId);
+    const { FestivalSource } = database.orm.public;
+    const registered = await FestivalSource.where({ festivalSlug: festival.slug, url: source.url })
+      .select("id")
+      .include("recipeActivation", (row) => row.select("revision"))
+      .first();
     if (existing && registered?.recipeActivation) {
       if (registered.recipeActivation.revision === null)
         refuse("selectionRefused", "An administrator stopped the checks of this source");
-      return await readResult(db, command, {
+      return await readResult(database, command, {
         sourceId: registered.id,
         editionId: existing,
         actorId,
@@ -464,23 +448,24 @@ export async function onboardFestival(
     // A second page would add another publishing source or restart the checks that an administrator stopped.
     const selected =
       existing &&
-      (await db.festivalSource.findFirst({
-        where: { editionId: existing, url: { not: source.url }, recipeActivation: { isNot: null } },
-        select: { url: true },
-      }));
+      (await FestivalSource.where({ editionId: existing })
+        .where((row) => row.url.neq(source.url))
+        .where((row) => row.recipeActivation.some())
+        .select("url")
+        .first());
     if (selected) refuse("sourceConflict", selected.url);
-    const observed = await observe(db, command, recipe, requestForBinding);
-    const editionId = existing ?? (await createFestival(db, command, actorId, found));
+    const observed = await observe(database, command, recipe, requestForBinding);
+    const editionId = existing ?? (await createFestival(database, command, actorId, found));
     const { sourceId } = await step("sourceConflict", () =>
       registerRecipeSource(
-        db,
+        database,
         { operation: "registerSource", festivalSlug: festival.slug, editionId, ...source, reason },
         actorId,
       ),
     );
     const scope = { sourceId, editionId, actorId };
-    await selectRecipe(db, command, recipe, scope, observed);
-    return await readResult(db, command, scope);
+    await selectRecipe(database, command, recipe, scope, observed);
+    return await readResult(database, command, scope);
   } catch (error) {
     if (error instanceof OnboardingRefusal)
       return {
@@ -488,11 +473,7 @@ export async function onboardFestival(
         reason: error.reason,
         ...(error.message && { detail: error.message }),
       };
-    if (
-      isPrismaSerializationConflict(error) ||
-      isDuplicate(error) ||
-      (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
-    )
+    if (isPrismaSerializationConflict(error) || isDuplicate(error))
       return { status: "refused" as const, reason: "concurrentChange" };
     throw error;
   }

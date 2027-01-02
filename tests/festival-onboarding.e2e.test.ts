@@ -1,4 +1,4 @@
-import { database, databaseOf } from "../lib/database.ts";
+import { database, databaseOf, type Database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -10,7 +10,6 @@ import { readCatalog } from "../lib/catalog/repository.ts";
 import { isPublicEdition } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
 import { db } from "../lib/db.ts";
-import { clientPools } from "../lib/prisma-client.mjs";
 import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
 import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";
@@ -40,6 +39,7 @@ import { readSharedPlan } from "../lib/plan-share.ts";
 import { submissionFingerprint } from "../lib/submission-fingerprint.ts";
 import { reviewNewFestival } from "../lib/submission-new-festival.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 process.env.SUBMISSION_HASH_SALT = "synthetic-submission-salt";
@@ -103,8 +103,8 @@ function festival(label: string) {
       { value: target },
     );
   };
-  const onboard = (change: Partial<typeof command> = {}, database = db, body = page()) =>
-    onboardFestival(database, { ...command, ...change }, admin.id, answer(body));
+  const onboard = (change: Partial<typeof command> = {}, client = databaseOf(db), body = page()) =>
+    onboardFestival(client, { ...command, ...change }, admin.id, answer(body));
   /** The next scheduled check, with this page as the answer of the official site. */
   async function check(body: string) {
     const now = new Date();
@@ -242,7 +242,7 @@ test("one call prepares a hidden festival that its first observation makes publi
   const secondPage = { reason: "sourceConflict", detail: f.url };
   assert.deepEqual(await refusal(f.onboard(englishPage(f.command))), secondPage);
   const stop = { sourceId, actorId: admin.id, reason: "Stop the checks", target: null };
-  await changeRecipeActivation(db, { ...stop, expectedGeneration: 1 });
+  await changeRecipeActivation(databaseOf(db), { ...stop, expectedGeneration: 1 });
   assert.equal((await refusal(f.onboard())).reason, "selectionRefused");
   assert.deepEqual(await refusal(f.onboard(englishPage(f.command))), secondPage);
   assert.equal(await db.festivalSource.count({ where: { festivalSlug } }), 1);
@@ -250,14 +250,10 @@ test("one call prepares a hidden festival that its first observation makes publi
 
 test("a corrected page replaces a source that never had a recipe", async () => {
   const f = festival("corrected-page");
-  const interrupted = new Proxy(db, {
-    get(target, key) {
-      if (key === "importerRecipeDraft") throw new Error("Connection lost");
-      return Reflect.get(target, key, target);
-    },
-  });
-  clientPools.set(interrupted, clientPools.get(db)!);
-  await assert.rejects(f.onboard({}, interrupted), /Connection lost/);
+  await assert.rejects(
+    withRefusedInserts(db, "ImporterRecipeDraft", () => f.onboard()),
+    /injected insert failure/,
+  );
   assert.equal(await db.festivalSource.count({ where: { festivalSlug: f.slug } }), 1);
   const corrected = await f.onboard(englishPage(f.command));
   assert.equal(corrected.status, "completed", JSON.stringify(corrected));
@@ -271,11 +267,11 @@ test("a corrected page replaces a source that never had a recipe", async () => {
   });
   const reason = "Exercise the source operations of a hidden festival";
   const scope = { sourceId: unused.id, editionId: unused.editionId!, expectedUrl: f.url, reason };
-  await retireRecipeSource(db, { operation: "retireSource", ...scope }, admin.id);
+  await retireRecipeSource(databaseOf(db), { operation: "retireSource", ...scope }, admin.id);
   const enable = { operation: "enableSource", refreshPolicy: "daily", ...scope } as const;
-  assert.ok((await enableRecipeSource(db, enable, admin.id)).nextRunAt);
+  assert.ok((await enableRecipeSource(databaseOf(db), enable, admin.id)).nextRunAt);
   const url = `${f.url}de/`;
-  await moveRecipeSource(db, { operation: "moveSource", ...scope, url }, admin.id);
+  await moveRecipeSource(databaseOf(db), { operation: "moveSource", ...scope, url }, admin.id);
   assert.equal((await db.festivalSource.findUniqueOrThrow({ where: { id: unused.id } })).url, url);
   assert.equal(await visible(f.slug), false);
 });
@@ -307,16 +303,11 @@ test("a repeated call continues after every interrupted step", async () => {
         await connected();
         return result;
       };
-    const client = new Proxy(db, {
-      get: (target, key) =>
-        key === "$transaction"
-          ? watched((...input: Parameters<typeof db.$transaction>) => target.$transaction(...input))
-          : Reflect.get(target, key, target),
-    });
-    clientPools.set(client, clientPools.get(db)!);
-    const prisma8 = databaseOf(client);
-    Object.assign(prisma8, { transaction: watched(prisma8.transaction.bind(prisma8)) });
-    return client;
+    const client = databaseOf(db);
+    const transaction = watched((...input: Parameters<Database["transaction"]>) =>
+      client.transaction(...input),
+    );
+    return { ...client, transaction } as Database;
   };
   const states = [await state()];
   for (;;) {
@@ -405,7 +396,7 @@ test("a large page and a declared ticket page pass the database guards while hid
     [large, {}, `${large.page()}<!--${" ".repeat(600_000)}-->`],
     [linked, { recipe: withTicketPage(linked.command) }, linked.page()],
   ] as const) {
-    const first = await f.onboard(change, db, page);
+    const first = await f.onboard(change, undefined, page);
     assert.equal(first.status, "completed", JSON.stringify(first));
     assert.equal(await visible(f.slug), false);
     assert.equal((await f.check(page)).result.status, "published");
@@ -479,7 +470,9 @@ test("missing rights, a wrong edition and weak evidence leave nothing behind", a
   const { festival: identity, recipe, source } = f.command;
   for (const actorId of [(await user("EDITOR")).id, "nobody"])
     await assert.rejects(
-      onboardFestival(db, f.command, actorId, () => assert.fail("No request without rights")),
+      onboardFestival(databaseOf(db), f.command, actorId, () =>
+        assert.fail("No request without rights"),
+      ),
       RecipeAdministratorRequiredError,
     );
   const binding = recipe.binding as Record<string, unknown>;
@@ -514,7 +507,7 @@ test("missing rights, a wrong edition and weak evidence leave nothing behind", a
     ["needsReview", {}, f.page(year, '<p class="notice"></p>')],
     ["needsReview", evidence({ city: undefined }), f.page()],
   ] as const)
-    assert.equal((await refusal(f.onboard(change, db, body))).reason, reason);
+    assert.equal((await refusal(f.onboard(change, undefined, body))).reason, reason);
   assert.deepEqual(await submissions(f), []);
   assert.equal(await db.festival.count({ where: { slug: f.slug } }), 0);
 

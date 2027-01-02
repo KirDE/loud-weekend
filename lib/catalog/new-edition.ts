@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import { and, or } from "@prisma/orm-postgres/orm-client";
 import type { DatabaseReader, Fields } from "../database.ts";
 
@@ -8,12 +7,6 @@ import type { DatabaseReader, Fields } from "../database.ts";
  */
 export const hiddenEditionField = "onboarding";
 
-export const hiddenEditionWhere = {
-  recordState: "TRACKING",
-  provenance: { some: { field: hiddenEditionField } },
-} satisfies Prisma.FestivalEditionWhereInput;
-
-/** The same rule for Prisma 8. */
 export const isHiddenEdition = (edition: Fields<"FestivalEdition">) =>
   and(edition.recordState.eq("TRACKING"), edition.provenance.some({ field: hiddenEditionField }));
 
@@ -21,11 +14,6 @@ export const isHiddenEdition = (edition: Fields<"FestivalEdition">) =>
  * The editions that a selected recipe may read and publish: the current ones and hidden new ones.
  * The database guards of large and declared pages repeat this rule (migration importer_hidden_edition_pages).
  */
-export const importedEditionWhere = {
-  OR: [{ recordState: "CURRENT" }, hiddenEditionWhere],
-} satisfies Prisma.FestivalEditionWhereInput;
-
-/** The same rule for Prisma 8. */
 export const isImportedEdition = (edition: Fields<"FestivalEdition">) =>
   or(edition.recordState.eq("CURRENT"), isHiddenEdition(edition));
 
@@ -34,7 +22,6 @@ export const importedEditionText = (edition: string) =>
   `(${edition}."recordState" = 'CURRENT' OR ${edition}."recordState" = 'TRACKING'
     AND EXISTS (SELECT 1 FROM "EditionProvenance" evidence
       WHERE evidence."editionId" = ${edition}.id AND evidence.field = '${hiddenEditionField}'))`;
-export const importedEditionSql = (alias: string) => Prisma.raw(importedEditionText(alias));
 
 /** The first published observation makes a hidden edition the current one, together with its facts. */
 export async function openHiddenEdition(tx: DatabaseReader, id: string) {

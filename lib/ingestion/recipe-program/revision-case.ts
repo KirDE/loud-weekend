@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { editionFactsIn } from "../edition-facts.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { sha256Text } from "../recipes/capture.ts";
@@ -25,7 +25,6 @@ import {
 import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readCurrentRepairFailure, readRepairCapture, repairBlocked } from "./repair-case.ts";
 import { reviewsPageSequenceRoster } from "./stored-verification.ts";
-import { within } from "../../transaction-bridge.ts";
 
 export type ProgramRevisionEvent = ProgramCandidateReviewEvent | ProgramRepairEvent;
 export const programRevisionAction = "ingestion.recipe.program-revision.prepared";
@@ -35,13 +34,13 @@ const noReply = (reason: string) => ({ ...repairBlocked(reason), noReply: true a
 
 /** Load the observation named by an event together with the exact recipe that produced it. */
 export async function readProgramRevisionCase(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { actorId, event }: { actorId: string; event: ProgramRevisionEvent },
 ) {
   const { sourceId } = event;
-  await lockRecipeReviewAdministrator(await within(tx), actorId);
+  await lockRecipeReviewAdministrator(tx, actorId);
   if (event.profile === "program-repair") {
-    if (!(await readProgramRepairEvent(await within(tx), event))) return noReply("eventNotCurrent");
+    if (!(await readProgramRepairEvent(tx, event))) return noReply("eventNotCurrent");
     const { failureAuditId } = event;
     const failure = await readCurrentRepairFailure(tx, { actorId, sourceId, failureAuditId });
     if (failure.status === "blocked") return failure;
@@ -58,10 +57,10 @@ export async function readProgramRevisionCase(
     });
   }
 
-  const completedAt = await readProgramCandidateEvent(await within(tx), event);
+  const completedAt = await readProgramCandidateEvent(tx, event);
   if (!completedAt) return noReply("eventNotCurrent");
   const { candidateId, captureId, manifestSha256 } = event;
-  const match = await lockCompletedRecipeCandidate(await within(tx), {
+  const match = await lockCompletedRecipeCandidate(tx, {
     actorId,
     candidateId,
     captureId,
@@ -79,9 +78,9 @@ export async function readProgramRevisionCase(
   )
     return noReply("eventNotCurrent");
   const { revision, generation, editionId } = attempt;
-  const draft = await loadApplicableStoredRecipeDraft(await within(tx), { sourceId, revision });
-  const proof = await readProgramSelectionProof(await within(tx), sourceId, draft, generation);
-  const source = await readProgramSelectionSource(await within(tx), sourceId, draft);
+  const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+  const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
+  const source = await readProgramSelectionSource(tx, sourceId, draft);
   const capture = await readRepairCapture(tx, actorId, captureId, match.checkedAt);
   if (!proof || !source || !capture) return repairBlocked("captureUnavailable");
   return bindRevisionCase({
@@ -89,10 +88,10 @@ export async function readProgramRevisionCase(
     reason: event.decision ?? "candidateReview",
     draft,
     authority: proof.authority,
-    scopeApproval: await readRecipeSourceAuthority(await within(tx), source.scopeKey),
+    scopeApproval: await readRecipeSourceAuthority(tx, source.scopeKey),
     capture,
     baseline: await readRecipeCatalogueContext(
-      await within(tx),
+      tx,
       editionId,
       programCatalogueVersion(proof.authority),
     ),
@@ -166,7 +165,7 @@ export function revisedAuthority(
 
 /** Recheck a prepared revision while the selection is locked. It replaces the reviewed recipe only. */
 export async function checkPreparedProgramRevision(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   {
     actorId,
     sourceId,
@@ -181,16 +180,15 @@ export async function checkPreparedProgramRevision(
     target: unknown;
   },
 ) {
-  const audit = await tx.adminAuditEntry.findUnique({
-    where: {
-      id: preparationId,
-      resourceKey: sourceId,
-      action: programRevisionAction,
-      actorId,
-      actorLabel: revisionActorLabel,
-    },
-    select: { afterValue: true, metadata: true },
-  });
+  const audit = await tx.orm.public.AdminAuditEntry.where({
+    id: preparationId,
+    resourceKey: sourceId,
+    action: programRevisionAction,
+    actorId,
+    actorLabel: revisionActorLabel,
+  })
+    .select("afterValue", "metadata")
+    .first();
   const prepared = audit?.afterValue as { caseSha256: string; targetSha256: string } | undefined;
   const { event } = (audit?.metadata ?? {}) as { event?: ProgramRevisionEvent };
   if (!prepared || event?.sourceId !== sourceId) return false;

@@ -165,7 +165,7 @@ async function lineupEventFixture(t: TestContext) {
     source,
     edition,
     rollback: () =>
-      changeRecipeActivation(db, {
+      changeRecipeActivation(databaseOf(db), {
         ...scope,
         expectedGeneration: 1,
         reason: "Rollback the exact fixture wake-up generation",

@@ -187,7 +187,7 @@ async function createFixture(name: string) {
   const select = (revision = 1, draft: Draft = pair(revision)) =>
     selectProgram(db, scope, draft, page, authority);
   const deselect = (expectedGeneration: number) =>
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration,
       reason: "Deselect the fixture program",
@@ -314,7 +314,7 @@ test("a retired declarative draft stays readable as history and no operation run
     authority,
   );
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration: selected.generation,
       reason: "Return to the retired draft",
@@ -329,7 +329,7 @@ test("a retired declarative draft stays readable as history and no operation run
   await assert.rejects(active(), retired);
   await assert.rejects(
     observeRecipeEarly(
-      db,
+      databaseOf(db),
       {
         operation: "observeEarly",
         requestId: randomUUID(),
@@ -881,7 +881,7 @@ test("selection and rollback are audited without catalogue writes", async () => 
   });
   const original = change(1, 2);
   const [capture] = original.target.captures;
-  assert.equal(await findRecipeActivationReceipt(db, original), null);
+  assert.equal(await findRecipeActivationReceipt(databaseOf(db), original), null);
   for (const [changed, message] of [
     [{ reason: " " }, /audit reason/],
     [{ actorId: user.id }, /administrator/],
@@ -898,45 +898,51 @@ test("selection and rollback are audited without catalogue writes", async () => 
       /./,
     ],
   ] as const)
-    await assert.rejects(changeRecipeActivation(db, { ...original, ...changed }), message);
+    await assert.rejects(
+      changeRecipeActivation(databaseOf(db), { ...original, ...changed }),
+      message,
+    );
   assert.equal((await active())?.revision, 1);
   assert.deepEqual(await readState(), before);
 
   const updates = await Promise.allSettled([
-    changeRecipeActivation(db, original),
-    changeRecipeActivation(db, original),
+    changeRecipeActivation(databaseOf(db), original),
+    changeRecipeActivation(databaseOf(db), original),
   ]);
   assert.equal(updates.filter((result) => result.status === "fulfilled").length, 1);
-  const receipt = await findRecipeActivationReceipt(db, original);
+  const receipt = await findRecipeActivationReceipt(databaseOf(db), original);
   assert.equal(receipt?.generation, 2);
   assert.equal(receipt?.revision, 2);
   assert.equal(receipt?.sourceId, source.id);
   assert.equal((await active())?.recipe.revision, 2);
 
-  await changeRecipeActivation(db, change(2, 1));
+  await changeRecipeActivation(databaseOf(db), change(2, 1));
   assert.equal((await active())?.recipe.revision, 1);
-  await assert.rejects(changeRecipeActivation(db, original), /activation has changed/);
+  await assert.rejects(changeRecipeActivation(databaseOf(db), original), /activation has changed/);
   await deselect(3);
   assert.equal(await active(), null);
 
   const beforeLookup = await readState();
-  assert.deepEqual(await findRecipeActivationReceipt(db, original), receipt);
+  assert.deepEqual(await findRecipeActivationReceipt(databaseOf(db), original), receipt);
   for (const changed of [
     { reason: "Different intent" },
     { expectedGeneration: 2 },
     { sourceId: "other-source" },
     { target: { ...original.target, captures: [{ ...capture, body: page + " " }] } },
   ])
-    assert.equal(await findRecipeActivationReceipt(db, { ...original, ...changed }), null);
+    assert.equal(
+      await findRecipeActivationReceipt(databaseOf(db), { ...original, ...changed }),
+      null,
+    );
   const otherAdmin = await db.user.create({
     data: { email: `recipe-other-admin-${randomUUID()}@example.test`, role: "ADMIN" },
   });
   assert.equal(
-    await findRecipeActivationReceipt(db, { ...original, actorId: otherAdmin.id }),
+    await findRecipeActivationReceipt(databaseOf(db), { ...original, actorId: otherAdmin.id }),
     null,
   );
   await assert.rejects(
-    findRecipeActivationReceipt(db, { ...original, actorId: user.id }),
+    findRecipeActivationReceipt(databaseOf(db), { ...original, actorId: user.id }),
     /requires an administrator/,
   );
   const rollback = {
@@ -945,7 +951,7 @@ test("selection and rollback are audited without catalogue writes", async () => 
     reason: "Deselect the fixture program",
     target: null,
   };
-  const inactive = await findRecipeActivationReceipt(db, rollback);
+  const inactive = await findRecipeActivationReceipt(databaseOf(db), rollback);
   assert.equal(inactive?.generation, 4);
   assert.equal(inactive?.revision, null);
 
@@ -975,8 +981,8 @@ test("selection and rollback are audited without catalogue writes", async () => 
   // Reconcile a lost rollback response after a newer operator selection.
   await select(2);
   const later = await readState();
-  assert.deepEqual(await findRecipeActivationReceipt(db, rollback), inactive);
-  await assert.rejects(changeRecipeActivation(db, rollback), /activation has changed/);
+  assert.deepEqual(await findRecipeActivationReceipt(databaseOf(db), rollback), inactive);
+  await assert.rejects(changeRecipeActivation(databaseOf(db), rollback), /activation has changed/);
   const current = await active();
   assert.equal(current?.generation, 5);
   assert.equal(current?.recipe.revision, 2);
@@ -1026,7 +1032,7 @@ test("route revisions stay stored but only the currently registered route may be
   await assert.rejects(active(), /registered source and edition/);
   await deselect(3);
   await assert.rejects(
-    changeRecipeActivation(db, { ...change, expectedGeneration: 4 }),
+    changeRecipeActivation(databaseOf(db), { ...change, expectedGeneration: 4 }),
     /registered source and edition/,
   );
   await select(1);
@@ -1061,14 +1067,14 @@ test("keeps the submitted selection intent stable through asynchronous authoriza
     target: await target(2),
   };
   const change = structuredClone(original);
-  const pending = changeRecipeActivation(db, change);
+  const pending = changeRecipeActivation(databaseOf(db), change);
   change.actorId = user.id;
   change.reason = "Substituted reason";
   change.target.revision = 1;
   change.target.captures[0].body += "<!-- substituted evidence -->";
   assert.equal((await pending).revision, 2);
   const lookup = structuredClone(original);
-  const receiptPromise = findRecipeActivationReceipt(db, lookup);
+  const receiptPromise = findRecipeActivationReceipt(databaseOf(db), lookup);
   lookup.target.revision = 1;
   lookup.expectedGeneration = 2;
   const receipt = await receiptPromise;
@@ -1078,7 +1084,10 @@ test("keeps the submitted selection intent stable through asynchronous authoriza
   assert.equal(audit.actorId, scope.actorId);
   assert.equal((audit.metadata as { reason: string }).reason, original.reason);
   assert.deepEqual(documentsOf(audit.afterValue), original.target.captures.map(sealedDocument));
-  assert.equal(await findRecipeActivationReceipt(db, { ...change, actorId: scope.actorId }), null);
+  assert.equal(
+    await findRecipeActivationReceipt(databaseOf(db), { ...change, actorId: scope.actorId }),
+    null,
+  );
 });
 
 test("recipe completion fences stale generations and replacement leases after rollback", async () => {

@@ -249,7 +249,12 @@ test("the receipt of a decision outlives the selection and the stored page", asy
   const receipt = await operatorRequest(approve(event, proof.proofSha256));
   const reason = "Roll back the approved fixture selection";
   const expectedGeneration = activation.generation;
-  await changeRecipeActivation(db, { ...scope, expectedGeneration, reason, target: null });
+  await changeRecipeActivation(databaseOf(db), {
+    ...scope,
+    expectedGeneration,
+    reason,
+    target: null,
+  });
   await removeCaptures();
   assert.deepEqual(await operatorRequest(approve(event, proof.proofSha256)), receipt);
   assert.deepEqual(await operatorRequest(inspect(event)), receipt);

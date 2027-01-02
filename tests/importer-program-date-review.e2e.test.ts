@@ -246,7 +246,7 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
     baselineSha256: jsonDigest(await baseline()),
     outputSha256: jsonDigest(result.value),
   };
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...scope,
     expectedGeneration: 0,
     reason: "Confirm the unchanged edition dates",
@@ -649,7 +649,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   assert.equal(publication.notificationOutbox.length, 1);
   assert.deepEqual(await f.state(), staged.state);
   await dropCaptureBodies(db, staged.run.id);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: event.generation,
     target: null,
@@ -710,7 +710,7 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
         data: { lastSuccessAt: new Date(wrongTime), updatedAt },
       });
       try {
-        assert.deepEqual(await reviewProgramRepairEvent(db, inspect), {
+        assert.deepEqual(await reviewProgramRepairEvent(databaseOf(db), inspect), {
           status: "blocked",
           reason: "healthyCaptureUnavailable",
         });
@@ -718,7 +718,7 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
         await db.festivalSource.update({ where, data: { lastSuccessAt, updatedAt } });
       }
     }
-    const inspected = await reviewProgramRepairEvent(db, inspect);
+    const inspected = await reviewProgramRepairEvent(databaseOf(db), inspect);
     assert(inspected.status === "ready", JSON.stringify(inspected));
     assert.equal(inspected.failed.text, failedBody);
     assert.equal(inspected.healthy.text, f.html(interval));
@@ -760,11 +760,11 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
       caseId: inspected.caseId,
       source,
     };
-    const receipt = await reviewProgramRepairEvent(db, apply);
+    const receipt = await reviewProgramRepairEvent(databaseOf(db), apply);
     assert(receipt.status === "applied", JSON.stringify(receipt));
     assert.equal(receipt.generation, 2);
     assert.equal(receipt.programSha256, sha256Text(source));
-    assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+    assert.deepEqual(await reviewProgramRepairEvent(databaseOf(db), apply), receipt);
     const selected = await f.state();
     assert.deepEqual(
       { ...selected, legacyReviewAfter: failure.state.legacyReviewAfter },

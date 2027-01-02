@@ -4,6 +4,7 @@ import { RecipeSelectionConflictError } from "../../lib/ingestion/recipes/activa
 import { RecipeAdministratorRequiredError } from "../../lib/ingestion/recipes/drafts.ts";
 import { scheduleFirstCheck } from "../../lib/ingestion/recipes/early-observation.ts";
 import { earlyObservationPauseKey } from "../../lib/ingestion/recipes/early-observation-receipt.ts";
+import { databaseOf } from "../../lib/database.ts";
 
 type Scope = { sourceId: string; editionId: string };
 export function firstCheckCommand({ sourceId, editionId }: Scope) {
@@ -29,14 +30,14 @@ export async function assertFirstCheck(
   const nextRunAt = new Date((checkedAt?.getTime() ?? Date.now()) + 86400_000);
   const healthy = { lastSuccessAt: checkedAt, lastAttemptAt: checkedAt, nextRunAt };
   await db.festivalSource.update({ where, data: healthy });
-  const ask = () => scheduleFirstCheck(db, command, actorId);
+  const ask = () => scheduleFirstCheck(databaseOf(db), command, actorId);
   await assert.rejects(
-    scheduleFirstCheck(db, command, "no-admin"),
+    scheduleFirstCheck(databaseOf(db), command, "no-admin"),
     RecipeAdministratorRequiredError,
   );
   for (const change of [{ revision: 2 }, { generation: 2 }, { editionId: "other" }])
     await assert.rejects(
-      scheduleFirstCheck(db, { ...command, ...change }, actorId),
+      scheduleFirstCheck(databaseOf(db), { ...command, ...change }, actorId),
       RecipeSelectionConflictError,
     );
   for (const data of [
@@ -62,7 +63,7 @@ export async function assertFirstCheck(
   assert.equal(receipt.originalNextRunAt, nextRunAt.toISOString());
   assert.deepEqual(duplicate, receipt);
   await assert.rejects(
-    scheduleFirstCheck(db, { ...command, reason: "Again" }, actorId),
+    scheduleFirstCheck(databaseOf(db), { ...command, reason: "Again" }, actorId),
     RecipeSelectionConflictError,
   );
   const row = await db.festivalSource.findUniqueOrThrow({ where });

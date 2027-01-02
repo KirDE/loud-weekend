@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { listConfiguredSources } from "../lib/sources/repository.ts";
+import { databaseOf } from "../lib/database.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const slug = "synthetic-source";
@@ -50,17 +51,20 @@ test.after(async () => {
   await db.$disconnect();
 });
 test("DB source reader preserves operator changes and fails closed on an invalid binding", async () => {
-  const first = (await listConfiguredSources(db, slug))[0];
+  const first = (await listConfiguredSources(databaseOf(db), slug))[0];
   assert.deepEqual(first.headers, { "x-fixture": "yes" });
   assert.equal(first.parserKey, "json_ld_event");
   await db.festivalSource.update({
     where: { id: first.id },
     data: { enabled: false, fetchUrl: "https://feed.example.test/", consecutiveFailures: 2 },
   });
-  const edited = (await listConfiguredSources(db, slug))[0];
+  const edited = (await listConfiguredSources(databaseOf(db), slug))[0];
   assert.equal(edited.enabled, false);
   assert.equal(edited.fetchUrl, "https://feed.example.test/");
   assert.equal(edited.consecutiveFailures, 2);
   await db.festivalSource.update({ where: { id: first.id }, data: { editionYear: 2028 } });
-  await assert.rejects(listConfiguredSources(db, slug), /Invalid source edition binding/);
+  await assert.rejects(
+    listConfiguredSources(databaseOf(db), slug),
+    /Invalid source edition binding/,
+  );
 });

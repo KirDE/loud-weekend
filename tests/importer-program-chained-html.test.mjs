@@ -35,7 +35,6 @@ import {
   verifySealedProgramCaptures,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
-import { bridges } from "../lib/transaction-bridge.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 
 const origin = "https://festival.example.test";
@@ -332,12 +331,8 @@ test("protected chained preflight binds each claim to its role and requires a re
     ImporterRecipeDraft: [f.draft],
     // Only the selection names the edition of the source, and it finds none.
     FestivalSource: ({ editionId }) => (editionId ? [] : [source]),
+    ImporterRecipeActivation: [],
   });
-  const state = {
-    importerRecipeActivation: { findUnique: async () => null },
-    $executeRaw: async () => 0,
-  };
-  bridges.set(state, Promise.resolve(database));
   const preview = await previewRecipeDraft(
     database,
     { sourceId: "source", revision: 1 },
@@ -348,9 +343,8 @@ test("protected chained preflight binds each claim to its role and requires a re
     programSha256: f.draft.programSha256,
     verification: f.verification,
   });
-  const readOnly = { $transaction: (fn) => fn(state) };
   await assert.rejects(
-    changeRecipeActivation(readOnly, {
+    changeRecipeActivation(database, {
       sourceId: "source",
       actorId: "admin",
       expectedGeneration: 0,

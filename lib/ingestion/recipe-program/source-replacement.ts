@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../../database.ts";
 import { z } from "zod";
 import { changeRecipeActivation, RecipeSelectionConflictError } from "../recipes/activation.ts";
 import { readRecipeCatalogueContext } from "../recipes/catalogue-context.ts";
@@ -7,6 +7,7 @@ import {
   recordRecipeSourceAuthority,
   requireRecipeAdministrator,
 } from "../recipes/drafts.ts";
+import { readRegistrationAuditId } from "../recipes/drafts.ts";
 import { scheduleFirstCheck, scheduleFirstCheckInput } from "../recipes/early-observation.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
 import { createNativeRecipeRequest } from "../recipes/native-transport.ts";
@@ -28,8 +29,6 @@ import { factsMissingFromPages } from "./replacement-facts.ts";
 import { revisedAuthority } from "./revision-case.ts";
 import { writesFactsIntoCode } from "./revision-event.ts";
 import { replacementUnproven } from "./unproven-detail.ts";
-import { within } from "../../transaction-bridge.ts";
-import { databaseOf } from "../../database.ts";
 
 export const replaceRecipeInput = scheduleFirstCheckInput
   .pick({ sourceId: true, revision: true, reason: true })
@@ -47,42 +46,37 @@ type RecipeProgramValue = Extract<RecipeProgramResult, { status: "parsed" }>["va
 const blocked = (reason: string, detail: string) => ({ ...repairBlocked(reason), detail });
 
 /** The recipe that the source runs, or the one that ran last when its checks are stopped. */
-async function readPrevious(db: PrismaClient, sourceId: string, actorId: string) {
-  return repairTransaction(db, async (tx) => {
-    await requireRecipeAdministrator(await within(tx), actorId);
-    const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+async function readPrevious(database: Database, sourceId: string, actorId: string) {
+  return repairTransaction(database, async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    const { AdminAuditEntry, ImporterRecipeActivation } = tx.orm.public;
+    const active = await ImporterRecipeActivation.where({ sourceId }).first();
     if (!active) return null;
     const stopped =
       active.revision === null
-        ? await tx.adminAuditEntry.findFirst({
-            where: {
-              action: recipeSelectionAction,
-              resourceKey: sourceId,
-              afterValue: { path: ["generation"], equals: active.generation },
-            },
-            select: { beforeValue: true },
-          })
+        ? await AdminAuditEntry.where({ action: recipeSelectionAction, resourceKey: sourceId })
+            .where(({ afterValue }) =>
+              tx.raw.sql`${afterValue}->'generation' = to_jsonb(${active.generation}::int)`.returns(
+                "pg/bool@1",
+              ),
+            )
+            .select("beforeValue")
+            .first()
         : undefined;
     const last = (stopped?.beforeValue ?? active) as {
       revision: number | null;
       generation: number;
     };
     if (last.revision === null) return null;
-    const draft = await loadApplicableStoredRecipeDraft(await within(tx), {
+    const draft = await loadApplicableStoredRecipeDraft(tx, {
       sourceId,
       revision: last.revision,
     });
-    const proof = await readProgramSelectionProof(
-      await within(tx),
-      sourceId,
-      draft,
-      last.generation,
-    );
+    const proof = await readProgramSelectionProof(tx, sourceId, draft, last.generation);
     if (!proof || !("authorityAuditId" in proof) || !proof.authorityAuditId) return null;
-    const audit = await tx.adminAuditEntry.findUnique({
-      where: { id: proof.authorityAuditId },
-      select: { afterValue: true },
-    });
+    const audit = await AdminAuditEntry.where({ id: proof.authorityAuditId })
+      .select("afterValue")
+      .first();
     const review = recipeSourceAuthorityReview.safeParse(audit?.afterValue);
     const { authority } = proof;
     if (!("profile" in authority) || !review.success) return null;
@@ -92,27 +86,31 @@ async function readPrevious(db: PrismaClient, sourceId: string, actorId: string)
 
 /** Return the result of a decision that was already applied, and repeat only its first check. */
 async function readApplied(
-  db: PrismaClient,
+  database: Database,
   { sourceId, revision, reason, decisionSha256 }: Command,
   actorId: string,
 ) {
   if (!decisionSha256) return null;
-  const audit = await db.adminAuditEntry.findFirst({
-    where: {
-      action: recipeSelectionAction,
-      actorId,
-      resourceKey: sourceId,
-      metadata: { path: ["recipeReplacement", "decisionSha256"], equals: decisionSha256 },
-    },
-    select: { id: true, afterValue: true },
-    orderBy: { createdAt: "desc" },
-  });
+  const { orm, raw } = database;
+  const audit = await orm.public.AdminAuditEntry.where({
+    action: recipeSelectionAction,
+    actorId,
+    resourceKey: sourceId,
+  })
+    .where(({ metadata }) =>
+      raw.sql`${metadata}->'recipeReplacement'->>'decisionSha256' = ${decisionSha256}`.returns(
+        "pg/bool@1",
+      ),
+    )
+    .orderBy((entry) => entry.createdAt.desc())
+    .select("id", "afterValue")
+    .first();
   const selected = audit?.afterValue as
     { revision: number; generation: number; editionId: string } | undefined;
   if (!audit || selected?.revision !== revision) return null;
   const { generation, editionId } = selected;
   const scheduled = await scheduleFirstCheck(
-    db,
+    database,
     { operation: "scheduleFirstCheck", sourceId, editionId, revision, generation, reason },
     actorId,
   ).then(
@@ -147,24 +145,24 @@ function readFacts(value: RecipeProgramValue) {
  * they change a ticket status or stand on no page in a form that the service recognizes.
  */
 export async function replaceSourceRecipe(
-  db: PrismaClient,
+  database: Database,
   command: Command,
   actorId: string,
   requestForBinding = createNativeRecipeRequest,
 ) {
-  await requireRecipeAdministrator(databaseOf(db), actorId);
-  const applied = await readApplied(db, command, actorId);
+  await requireRecipeAdministrator(database, actorId);
+  const applied = await readApplied(database, command, actorId);
   if (applied) return applied;
   const { sourceId, revision, reason, decisionSha256 } = command;
-  const previous = await readPrevious(db, sourceId, actorId);
+  const previous = await readPrevious(database, sourceId, actorId);
   if (!previous)
     return blocked("unsupportedScope", "The source has no earlier candidate recipe with a scope");
   const { active, draft: before, review } = previous;
   if (active.revision === revision)
     return blocked("replacementUnchanged", "The source already runs this revision");
-  const draft = await loadApplicableStoredRecipeDraft(databaseOf(db), { sourceId, revision });
-  const source = await repairTransaction(db, async (tx) =>
-    readProgramSelectionSource(await within(tx), sourceId, draft),
+  const draft = await loadApplicableStoredRecipeDraft(database, { sourceId, revision });
+  const source = await repairTransaction(database, async (tx) =>
+    readProgramSelectionSource(tx, sourceId, draft),
   );
   if (!source)
     return blocked(
@@ -176,11 +174,11 @@ export async function replaceSourceRecipe(
     draft,
   );
 
-  const observed = await observeRecipeDraft(databaseOf(db), draft, requestForBinding);
+  const observed = await observeRecipeDraft(database, draft, requestForBinding);
   if (observed.status === "refused") return blocked(observed.reason, observed.detail);
   const { input, sealed, chainProof, acquisition, expiresAt, result, verification } = observed;
   const baseline = await readRecipeCatalogueContext(
-    databaseOf(db),
+    database,
     draft.editionId,
     programCatalogueVersion(authority),
   );
@@ -227,7 +225,7 @@ export async function replaceSourceRecipe(
       "The pages, the catalogue or the selection changed. Inspect again",
     );
 
-  const { id: authorityAuditId } = await recordRecipeSourceAuthority(databaseOf(db), {
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(database, {
     sourceId,
     revision,
     actorId,
@@ -239,21 +237,14 @@ export async function replaceSourceRecipe(
       inventoryEvidenceSha256: currentSha256,
     },
   });
-  const registration = await db.adminAuditEntry.findFirstOrThrow({
-    where: {
-      action: "importer.recipe.draft.registered",
-      resourceKey: sourceId,
-      afterValue: { path: ["revision"], equals: revision },
-    },
-    select: { id: true },
-  });
+  const registrationAuditId = await readRegistrationAuditId(database, sourceId, revision);
   const {
     sourceUrl: _url,
     festivalSlug: _slug,
     editionYear: _year,
     ...scope
   } = programAuthorityReceipt(authority);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(database, {
     sourceId,
     actorId,
     expectedGeneration: active.generation,
@@ -265,7 +256,7 @@ export async function replaceSourceRecipe(
       programEvidence: {
         version: 1,
         ...scope,
-        registrationAuditId: registration.id,
+        registrationAuditId,
         authorityAuditId,
         acquisition,
         expiresAt,
@@ -276,7 +267,7 @@ export async function replaceSourceRecipe(
       },
     }),
   });
-  const receipt = await readApplied(db, command, actorId);
+  const receipt = await readApplied(database, command, actorId);
   if (!receipt) throw new RecipeSelectionConflictError("Recipe replacement receipt disappeared");
   return receipt;
 }

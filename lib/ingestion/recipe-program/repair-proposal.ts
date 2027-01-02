@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../../database.ts";
 import { z } from "zod";
 import { editionFactsIn } from "../edition-facts.ts";
 import { jsonDigest } from "../recipes/json-digest.ts";
@@ -40,7 +40,6 @@ import { factsMissingFromPages } from "./replacement-facts.ts";
 import { runnerForBinding } from "./runner.ts";
 import { runStoredProgram, runStoredRecipeVerification } from "./stored-verification.ts";
 import { replacementUnproven } from "./unproven-detail.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -100,12 +99,12 @@ function selectionTargetDigest({ revision, captures, programEvidence }: RepairTa
 }
 
 async function loadReplacement(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   current: RepairCase,
   { sourceId, revision, registrationAuditId, replacementVerificationSha256 }: Proposal,
 ) {
   try {
-    const replacement = await loadApplicableStoredRecipeDraft(await within(tx), {
+    const replacement = await loadApplicableStoredRecipeDraft(tx, {
       sourceId,
       revision,
     });
@@ -117,12 +116,7 @@ async function loadReplacement(
         : !replacement.recipe.verification ||
           replacement.recipe.verification === draft.recipe.verification ||
           sha256Text(replacement.recipe.verification) !== replacementVerificationSha256) ||
-      !(await matchesProgramRegistration(
-        await within(tx),
-        sourceId,
-        replacement,
-        registrationAuditId,
-      ))
+      !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
     )
       return null;
     return replacement;
@@ -134,13 +128,13 @@ async function loadReplacement(
 
 /** A separate review can change the programs and their evidence, but must preserve the source contract. */
 export async function reviewedReplacementAuthority(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   replacement: StoredProgramDraft,
   prior: NonNullable<RepairCase["scopeApproval"]>,
 ) {
-  const source = await readProgramSelectionSource(await within(tx), sourceId, replacement);
-  const approval = source && (await readRecipeSourceAuthority(await within(tx), source.scopeKey));
+  const source = await readProgramSelectionSource(tx, sourceId, replacement);
+  const approval = source && (await readRecipeSourceAuthority(tx, source.scopeKey));
   if (
     !approval ||
     !isDeepStrictEqual(approval.review.fields.toSorted(), prior.review.fields.toSorted()) ||
@@ -154,7 +148,7 @@ export async function reviewedReplacementAuthority(
 
 /** Bind a separately reviewed page pair to the current native failure and its retained control. */
 export async function readReviewedPageRepair(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   key: CaseKey,
   replacement: StoredProgramDraft,
   { captures, programEvidence }: RepairTarget,
@@ -217,7 +211,7 @@ export async function readReviewedPageRepair(
   };
 }
 
-async function readProposal(tx: Prisma.TransactionClient, input: Proposal) {
+async function readProposal(tx: DatabaseReader, input: Proposal) {
   const current = await readBoundProgramRepairCase(tx, input);
   if (current.status === "blocked") return current;
   const replacement = await loadReplacement(tx, current, input);
@@ -305,14 +299,14 @@ function repairMatchesEdition(
 }
 
 export async function replacementSourceAuthority(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   current: { sourceId: string; scopeApproval: RepairCase["scopeApproval"] },
   replacement: StoredProgramDraft,
   actorId: string,
 ) {
   const prior = current.scopeApproval;
   if (!prior) return null;
-  const source = await readProgramSelectionSource(await within(tx), current.sourceId, replacement);
+  const source = await readProgramSelectionSource(tx, current.sourceId, replacement);
   if (!source || source.scopeKey.sourceSha256 !== prior.review.sourceSha256) return null;
   const key = source.scopeKey;
   // The repair changes the program, keeping the reviewed source fields and effects.
@@ -321,9 +315,9 @@ export async function replacementSourceAuthority(
     pairSha256: key.pairSha256,
     ...(key.verificationSha256 && { verificationSha256: key.verificationSha256 }),
   };
-  const existing = await readRecipeSourceAuthority(await within(tx), key);
+  const existing = await readRecipeSourceAuthority(tx, key);
   if (existing) return matchesSourceAuthorityReview(review, existing.review) ? existing.id : null;
-  return (await appendRecipeSourceAuthority(await within(tx), key, actorId, review)).id;
+  return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
 }
 
 function replayBlocked<Reason extends string>(reason: Reason, result?: RecipeProgramResult) {
@@ -436,8 +430,8 @@ export function replayReviewedPageRepair(
 }
 
 /** Rehearse the registered replacement and seal its selection target. */
-export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
-  const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
+export async function prepareProgramRepair(database: Database, input: Proposal) {
+  const snapshot = await repairTransaction(database, (tx) => readProposal(tx, input));
   if (snapshot.status === "blocked") return snapshot;
   const replay = await replayRepair(snapshot, snapshot.replacementAuthority);
   if (replay.status === "blocked") return replay;
@@ -492,7 +486,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   );
   const baselineSha256 = jsonDigest(baseline);
   const pairSha256 = programPairSha256(replacement);
-  return repairTransaction(db, async (tx) => {
+  return repairTransaction(database, async (tx) => {
     const current = await readProposal(tx, input);
     if (current.status === "blocked") return current;
     if (
@@ -557,19 +551,19 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       actorId,
       actorLabel: repairActorLabel,
     };
-    const [existing, duplicate] = await tx.adminAuditEntry.findMany({
-      where: { ...where, afterValue: { path: ["revision"], equals: target.revision } },
-      take: 2,
-      select: { id: true, afterValue: true },
-    });
+    const { AdminAuditEntry } = tx.orm.public;
+    const [existing, duplicate] = await AdminAuditEntry.where(where)
+      .where(({ afterValue }) =>
+        tx.raw.sql`${afterValue}->'revision' = to_jsonb(${target.revision}::int)`.returns(
+          "pg/bool@1",
+        ),
+      )
+      .select("id", "afterValue")
+      .limit(2)
+      .all();
     if (duplicate || (existing && !isDeepStrictEqual(existing.afterValue, afterValue)))
       return repairBlocked("preparationChanged");
-    const audit =
-      existing ??
-      (await tx.adminAuditEntry.create({
-        data: { ...where, afterValue },
-        select: { id: true },
-      }));
+    const audit = existing ?? (await AdminAuditEntry.select("id").create({ ...where, afterValue }));
     return {
       status: "prepared" as const,
       caseId,
@@ -584,7 +578,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
 
 /** Invoke in the activation transaction before changing its pointer, using the same repair target. */
 export async function checkPreparedProgramRepair(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   {
     actorId,
     sourceId,
@@ -601,17 +595,16 @@ export async function checkPreparedProgramRepair(
     replacementVerificationSha256?: string;
   },
 ) {
-  await lockRecipeReviewAdministrator(await within(tx), actorId);
-  const audit = await tx.adminAuditEntry.findUnique({
-    where: {
-      id: preparationId,
-      resourceKey: sourceId,
-      action: preparedAction,
-      actorId,
-      actorLabel: repairActorLabel,
-    },
-    select: { target: true, afterValue: true },
-  });
+  await lockRecipeReviewAdministrator(tx, actorId);
+  const audit = await tx.orm.public.AdminAuditEntry.where({
+    id: preparationId,
+    resourceKey: sourceId,
+    action: preparedAction,
+    actorId,
+    actorLabel: repairActorLabel,
+  })
+    .select("target", "afterValue")
+    .first();
   const parsed = preparation.safeParse(audit?.afterValue);
   const target = targetSchema.safeParse(submitted);
   if (!audit || !parsed.success || !target.success) return repairBlocked("invalidPreparation");

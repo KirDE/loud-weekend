@@ -73,7 +73,7 @@ import {
   datedLineupFixtureRecipe,
   datedLineupFixtureUrl,
 } from "./support/recipe-lineup-cards.ts";
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf, type Database } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -272,14 +272,14 @@ test("the verified direct program selects and claims V3 without mutating schedul
   await f.selectPredecessor();
   const target = await f.target(f.body.padEnd(524_289));
   const command = { ...f.scope, expectedGeneration: 1, target, reason: "Review executable lineup" };
-  assert.deepEqual(await changeRecipeActivation(db, command), {
+  assert.deepEqual(await changeRecipeActivation(databaseOf(db), command), {
     sourceId: f.source.id,
     revision: 2,
     generation: 2,
   });
   const source = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.deepEqual({ ...source, legacyReviewAfter: null }, f.source);
-  const receipt = await findRecipeActivationReceipt(db, command);
+  const receipt = await findRecipeActivationReceipt(databaseOf(db), command);
   assert(receipt);
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
   const auditBody = JSON.stringify(audit.afterValue);
@@ -325,17 +325,17 @@ test("the verified direct program selects and claims V3 without mutating schedul
   assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: f.edition.id } }), f.edition);
   const rollback = { ...f.scope, expectedGeneration: 2, reason: "Exercise generation rollback" };
   await assert.rejects(
-    changeRecipeActivation(db, { ...rollback, target: { ...target, revision: 1 } }),
+    changeRecipeActivation(databaseOf(db), { ...rollback, target: { ...target, revision: 1 } }),
     /registration or source did not match/,
   );
-  const restored = await changeRecipeActivation(db, {
+  const restored = await changeRecipeActivation(databaseOf(db), {
     ...rollback,
     target: await f.target(f.body, 1),
   });
   assert.equal(restored.generation, 3);
-  assert.deepEqual(await findRecipeActivationReceipt(db, command), receipt);
+  assert.deepEqual(await findRecipeActivationReceipt(databaseOf(db), command), receipt);
   assert.equal(
-    await findRecipeActivationReceipt(db, {
+    await findRecipeActivationReceipt(databaseOf(db), {
       ...command,
       target: {
         ...target,
@@ -361,7 +361,7 @@ test("admin refresh checks the selected program and queues a fenced review witho
   });
   const f = await fixture(t);
   await f.selectPredecessor();
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 1,
     target: await f.target(),
@@ -467,7 +467,7 @@ test("the ordinary program attempt can publish and replay its exact lineup event
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
   const target = await f.target();
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 1,
     target,
@@ -530,7 +530,7 @@ test("the ordinary program attempt can publish and replay its exact lineup event
 test("only a current sealed native parser failure emits its exact repair event", async (t) => {
   const f = await fixture(t);
   await f.selectPredecessor();
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 1,
     target: await f.target(),
@@ -685,7 +685,7 @@ test("only a current sealed native parser failure emits its exact repair event",
   assert.equal(dateEvent.notice, "recipeEditionDatesMismatch");
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), dateEvent), ready);
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), current), obsolete);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 2,
     target: null,
@@ -706,11 +706,11 @@ test("selection requires exact code, review, source evidence and the current V3 
     reason: "Review native program scope",
   };
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, actorId: f.editor.id }),
+    changeRecipeActivation(databaseOf(db), { ...command, actorId: f.editor.id }),
     /administrator/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...command,
       target: { ...target, programEvidence: undefined } as never,
     }),
@@ -725,7 +725,7 @@ test("selection requires exact code, review, source evidence and the current V3 
     [{ continuationText: "Other notice." }, /programLineupUnproven/],
   ] as const) {
     await assert.rejects(
-      changeRecipeActivation(db, {
+      changeRecipeActivation(databaseOf(db), {
         ...command,
         target: { ...target, programEvidence: { ...target.programEvidence, ...changes } },
       }),
@@ -734,11 +734,11 @@ test("selection requires exact code, review, source evidence and the current V3 
   }
   const drift = await f.target(f.body.replace("7 - 10 July", "8 - 11 July"));
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, target: drift }),
+    changeRecipeActivation(databaseOf(db), { ...command, target: drift }),
     /recipeEditionDatesMismatch/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...command,
       target: {
         ...target,
@@ -753,13 +753,10 @@ test("selection requires exact code, review, source evidence and the current V3 
     /selection transport/,
   );
 
-  const invoke = db.$transaction.bind(db) as (
-    callback: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
-  ) => Promise<unknown>;
+  const database = databaseOf(db);
   let baselineChanged = false;
-  const racedTransaction = async (...args: Parameters<typeof invoke>) => {
-    const result = await invoke(...args);
+  const racedTransaction = async (...args: Parameters<typeof database.transaction>) => {
+    const result = await database.transaction(...args);
     if (!baselineChanged && args[1]?.isolationLevel === "RepeatableRead") {
       baselineChanged = true;
       await db.festivalEdition.update({
@@ -770,7 +767,7 @@ test("selection requires exact code, review, source evidence and the current V3 
     return result;
   };
   await assert.rejects(
-    changeRecipeActivation({ $transaction: racedTransaction as typeof db.$transaction }, command),
+    changeRecipeActivation({ transaction: racedTransaction } as unknown as Database, command),
     /selection evidence is no longer current/,
   );
   assert(baselineChanged);
@@ -786,7 +783,7 @@ test("selection requires exact code, review, source evidence and the current V3 
 test("a line-up program needs a selected program with the same authority", async (t) => {
   const f = await fixture(t);
   const select = (expectedGeneration: number, target: Awaited<ReturnType<typeof f.target>>) =>
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...f.scope,
       expectedGeneration,
       target,
@@ -809,7 +806,7 @@ test("a line-up program needs a selected program with the same authority", async
 test("out-of-scope output and a stored pointer without an approval cannot gain native authority", async (t) => {
   const extra = await fixture(t, "extraOutput");
   await assert.rejects(
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...extra.scope,
       expectedGeneration: 0,
       target: await extra.target(),
@@ -877,7 +874,7 @@ async function observeProgram(f: Awaited<ReturnType<typeof fixture>>, body: stri
 async function programRepairFixture(t: TestContext, withHealthy = true) {
   const f = await fixture(t);
   await f.selectPredecessor();
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 1,
     target: await f.target(),
@@ -919,8 +916,8 @@ async function programRepairFixture(t: TestContext, withHealthy = true) {
 test("repair reproduces the failure and healthy control, yielding an exact selection target", async (t) => {
   const f = await programRepairFixture(t);
   const [opened, repeat] = await Promise.all([
-    openProgramRepairCase(db, f.key),
-    openProgramRepairCase(db, f.key),
+    openProgramRepairCase(databaseOf(db), f.key),
+    openProgramRepairCase(databaseOf(db), f.key),
   ]);
   assert.equal(opened.status, "opened", JSON.stringify(opened));
   assert.deepEqual(repeat, opened);
@@ -930,10 +927,10 @@ test("repair reproduces the failure and healthy control, yielding an exact selec
   assert.notEqual(opened.healthy.captureId, opened.failed.captureId);
   const caseKey = { ...f.scope, caseId: opened.caseId };
   await assert.rejects(
-    readProgramRepairCase(db, { ...caseKey, actorId: f.editor.id }),
+    readProgramRepairCase(databaseOf(db), { ...caseKey, actorId: f.editor.id }),
     /administrator/,
   );
-  const inspection = await readProgramRepairCase(db, caseKey);
+  const inspection = await readProgramRepairCase(databaseOf(db), caseKey);
   assert.equal(inspection.status, "ready", JSON.stringify(inspection));
   assert.equal(inspection.program.source, f.recipe.source);
   assert.equal(inspection.program.sha256, sha256Text(f.recipe.source));
@@ -943,19 +940,20 @@ test("repair reproduces the failure and healthy control, yielding an exact selec
   assert.equal(inspection.failed.body, f.failedBody);
   assert.equal(inspection.failed.documentSha256, sha256Text(f.failedBody));
   const input = { ...(await f.register(3, f.corrected)), caseId: opened.caseId };
-  const prepared = await prepareProgramRepair(db, input);
+  const prepared = await prepareProgramRepair(databaseOf(db), input);
   assert.equal(prepared.status, "prepared", JSON.stringify(prepared));
   assert.equal(prepared.expectedGeneration, 2);
   assert.equal(prepared.target.captures[0].body, f.failedBody);
   assert.equal(prepared.target.programEvidence.allowedFields.join(), "lineup");
-  assert.deepEqual(await prepareProgramRepair(db, input), prepared);
+  assert.deepEqual(await prepareProgramRepair(databaseOf(db), input), prepared);
   const command = {
     ...f.scope,
     preparationId: prepared.preparationId,
     expectedGeneration: prepared.expectedGeneration,
     target: prepared.target,
   };
-  const check = (args = command) => db.$transaction((tx) => checkPreparedProgramRepair(tx, args));
+  const check = (args = command) =>
+    databaseOf(db).transaction((tx) => checkPreparedProgramRepair(tx, args));
   assert.deepEqual(await check(), {
     status: "verified",
     caseId: opened.caseId,
@@ -1005,14 +1003,14 @@ test("repair reproduces the failure and healthy control, yielding an exact selec
 
 test("the prepared target works through protected selection and a removed body cannot be reused", async (t) => {
   const f = await programRepairFixture(t);
-  const opened = await openProgramRepairCase(db, f.key);
+  const opened = await openProgramRepairCase(databaseOf(db), f.key);
   assert.equal(opened.status, "opened", JSON.stringify(opened));
   const input = { ...(await f.register(3, f.corrected)), caseId: opened.caseId };
-  const prepared = await prepareProgramRepair(db, input);
+  const prepared = await prepareProgramRepair(databaseOf(db), input);
   assert.equal(prepared.status, "prepared", JSON.stringify(prepared));
   const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.deepEqual(
-    await changeRecipeActivation(db, {
+    await changeRecipeActivation(databaseOf(db), {
       ...f.scope,
       reason: "Apply protected executable repair",
       expectedGeneration: prepared.expectedGeneration,
@@ -1025,17 +1023,17 @@ test("the prepared target works through protected selection and a removed body c
   const { legacyReviewAfter: _old, ...scheduleBefore } = sourceBefore;
   assert.deepEqual(scheduleAfter, scheduleBefore);
   assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 3), f.baseline);
-  assert.deepEqual(await prepareProgramRepair(db, input), {
+  assert.deepEqual(await prepareProgramRepair(databaseOf(db), input), {
     status: "blocked",
     reason: "selectionChanged",
   });
 
   const expired = await programRepairFixture(t);
-  const expireCase = await openProgramRepairCase(db, expired.key);
+  const expireCase = await openProgramRepairCase(databaseOf(db), expired.key);
   assert.equal(expireCase.status, "opened");
   assert.deepEqual(await dropCaptureBodies(db, expireCase.healthy.captureId), { count: 2 });
   assert.deepEqual(
-    await readProgramRepairCase(db, { ...expired.scope, caseId: expireCase.caseId }),
+    await readProgramRepairCase(databaseOf(db), { ...expired.scope, caseId: expireCase.caseId }),
     { status: "blocked", reason: "healthyCaptureUnavailable" },
   );
   assert.equal(
@@ -1060,17 +1058,17 @@ test("the restricted event can repair the first native failure while preserving 
   );
   const inspect = { actorId: OPERATOR_ID, operation: "inspectProgramRepairEvent" as const, event };
   await assert.rejects(
-    reviewProgramRepairEvent(db, { ...inspect, actorId: f.scope.actorId }),
+    reviewProgramRepairEvent(databaseOf(db), { ...inspect, actorId: f.scope.actorId }),
     /require the operator/,
   );
   assert.deepEqual(
-    await reviewProgramRepairEvent(db, {
+    await reviewProgramRepairEvent(databaseOf(db), {
       ...inspect,
       event: { ...event, eventId: "a".repeat(64) },
     }),
     { status: "blocked", reason: "eventNotCurrent", noReply: true },
   );
-  const ready = await reviewProgramRepairEvent(db, inspect);
+  const ready = await reviewProgramRepairEvent(databaseOf(db), inspect);
   assert(ready.status === "ready", JSON.stringify(ready));
   assert.deepEqual(ready.healthy, { sha256: sha256Text(f.body), text: f.body });
   assert.deepEqual(ready.failed, { sha256: sha256Text(f.failedBody), text: f.failedBody });
@@ -1082,16 +1080,19 @@ test("the restricted event can repair the first native failure while preserving 
     caseId: ready.caseId,
     source: f.corrected,
   };
-  const receipt = await reviewProgramRepairEvent(db, apply);
+  const receipt = await reviewProgramRepairEvent(databaseOf(db), apply);
   assert(receipt.status === "applied", JSON.stringify(receipt));
   assert.equal(receipt.generation, ready.generation + 1);
   assert.equal(receipt.programSha256, sha256Text(f.corrected));
-  assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
-  assert.deepEqual(await reviewProgramRepairEvent(db, { ...apply, source: f.corrected + "\n" }), {
-    status: "blocked",
-    reason: "repairAlreadyApplied",
-    noReply: true,
-  });
+  assert.deepEqual(await reviewProgramRepairEvent(databaseOf(db), apply), receipt);
+  assert.deepEqual(
+    await reviewProgramRepairEvent(databaseOf(db), { ...apply, source: f.corrected + "\n" }),
+    {
+      status: "blocked",
+      reason: "repairAlreadyApplied",
+      noReply: true,
+    },
+  );
   const after = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.deepEqual({ ...after, legacyReviewAfter: before.legacyReviewAfter }, before);
   assert.deepEqual(await readRecipeCatalogueContext(databaseOf(db), f.edition.id, 3), f.baseline);
@@ -1100,31 +1101,36 @@ test("the restricted event can repair the first native failure while preserving 
 
 test("repair blocks missing healthy evidence, foreign authority, and changed or broadened output", async (t) => {
   const unavailable = await programRepairFixture(t, false);
-  const selectedControl = await openProgramRepairCase(db, unavailable.key);
+  const selectedControl = await openProgramRepairCase(databaseOf(db), unavailable.key);
   assert(selectedControl.status === "opened" && selectedControl.healthy.attemptPinId === null);
   assert.deepEqual(await dropCaptureBodies(db, selectedControl.healthy.captureId), { count: 1 });
-  assert.deepEqual(await openProgramRepairCase(db, unavailable.key), {
+  assert.deepEqual(await openProgramRepairCase(databaseOf(db), unavailable.key), {
     status: "blocked",
     reason: "healthyCaptureUnavailable",
   });
   const f = await programRepairFixture(t);
   await assert.rejects(
-    openProgramRepairCase(db, { ...f.key, actorId: f.editor.id }),
+    openProgramRepairCase(databaseOf(db), { ...f.key, actorId: f.editor.id }),
     /administrator/,
   );
   assert.deepEqual(
-    await openProgramRepairCase(db, { ...f.key, failureAuditId: unavailable.key.failureAuditId }),
+    await openProgramRepairCase(databaseOf(db), {
+      ...f.key,
+      failureAuditId: unavailable.key.failureAuditId,
+    }),
     {
       status: "blocked",
       reason: "invalidFailureAudit",
     },
   );
-  const opened = await openProgramRepairCase(db, f.key);
+  const opened = await openProgramRepairCase(databaseOf(db), f.key);
   assert.equal(opened.status, "opened", JSON.stringify(opened));
   const inspect = (revision: number, source: string) =>
     f
       .register(revision, source)
-      .then((proposal) => prepareProgramRepair(db, { ...proposal, caseId: opened.caseId }));
+      .then((proposal) =>
+        prepareProgramRepair(databaseOf(db), { ...proposal, caseId: opened.caseId }),
+      );
   const changesHealthy = f.corrected.replace(
     "field, sourceUrl:doc.url, observedAt:doc.observedAt",
     'field, sourceUrl:doc.url, observedAt:doc.observedAt, excerpt:"different"',
@@ -1380,7 +1386,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   const repairEvent = programRepairEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), failed.event)).event,
   );
-  const inspection = await reviewProgramRepairEvent(db, {
+  const inspection = await reviewProgramRepairEvent(databaseOf(db), {
     actorId: OPERATOR_ID,
     operation: "inspectProgramRepairEvent",
     event: repairEvent,
@@ -1392,7 +1398,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
       ' dateSelector: ".uk-padding-small > .el-content > h6" } }) },',
   );
   assert.notEqual(repaired, recipe.source);
-  const repair = await reviewProgramRepairEvent(db, {
+  const repair = await reviewProgramRepairEvent(databaseOf(db), {
     actorId: OPERATOR_ID,
     operation: "applyProgramRepairEvent",
     event: repairEvent,

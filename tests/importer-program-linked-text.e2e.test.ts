@@ -226,7 +226,7 @@ async function setup(t: TestContext, entryPath = "/") {
     outputSha256: jsonDigest(output.value),
   };
   const select = () =>
-    changeRecipeActivation(db, {
+    changeRecipeActivation(databaseOf(db), {
       ...scope,
       expectedGeneration: 0,
       reason: "Verify the bound example module under the existing source",
@@ -313,7 +313,7 @@ test("the ordinary composed attempt verifies child provenance and keeps city cor
   assert.deepEqual(changed.result, { status: "reviewPending" });
   assert.deepEqual(await f.baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
-  await changeRecipeActivation(db, {
+  await changeRecipeActivation(databaseOf(db), {
     ...f.scope,
     expectedGeneration: 1,
     reason: "Restore the registered example legacy route",
@@ -408,7 +408,7 @@ test("code-only repair receives and replays both sealed linked documents under t
   const diagnosticEvent = programRepairEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), diagnosticNotice)).event,
   );
-  const diagnosticCase = await reviewProgramRepairEvent(db, {
+  const diagnosticCase = await reviewProgramRepairEvent(databaseOf(db), {
     actorId: OPERATOR_ID,
     event: diagnosticEvent,
     operation: "inspectProgramRepairEvent",
@@ -425,14 +425,14 @@ test("code-only repair receives and replays both sealed linked documents under t
     (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
   );
   const request = { actorId: OPERATOR_ID, event };
-  const ready = await reviewProgramRepairEvent(db, {
+  const ready = await reviewProgramRepairEvent(databaseOf(db), {
     ...request,
     operation: "inspectProgramRepairEvent",
   });
   assert(ready.status === "ready", JSON.stringify(ready));
   assert.equal(ready.healthy.linkedText?.sha256, sha256Text(asset()));
   assert.equal(ready.failed.linkedText?.sha256, sha256Text(asset(city, "new")));
-  const replaced = await reviewProgramRepairEvent(db, {
+  const replaced = await reviewProgramRepairEvent(databaseOf(db), {
     ...request,
     operation: "applyProgramRepairEvent",
     caseId: ready.caseId,
@@ -616,7 +616,7 @@ test("an independently approved child route revision may update its compiled pre
     target: { revision: 2, captures, programEvidence },
   };
   await assert.rejects(
-    changeRecipeActivation(db, command),
+    changeRecipeActivation(databaseOf(db), command),
     /Executable recipe registration or source did not match/,
   );
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
@@ -640,7 +640,7 @@ test("an independently approved child route revision may update its compiled pre
       },
     })
   ).id;
-  await changeRecipeActivation(db, command);
+  await changeRecipeActivation(databaseOf(db), command);
   const active = await readActiveStoredRecipe(databaseOf(db), f.source.id, "preview");
   assert(active);
   assert.equal(active.generation, 2);
