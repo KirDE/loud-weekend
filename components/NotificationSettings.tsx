@@ -1,7 +1,7 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import { pushEndsOver } from "@/lib/browser-push";
+import { enableAfterEnds } from "@/lib/browser-push";
 import type { DeliveryReason } from "@/lib/notifications";
 import type { AlertCatalogue } from "@/lib/saved-alerts";
 import { useEffect, useRef, useState } from "react";
@@ -542,17 +542,16 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         setMessage(t.pushDenied);
         return;
       }
-      if (!(await pushEndsOver())) {
-        setMessage(t.failed);
-        return;
-      }
-      const { pushManager } = await navigator.serviceWorker.ready;
       const applicationServerKey = publicKey(vapid);
-      const existing = await pushManager.getSubscription();
-      const usedKey = new Uint8Array(existing?.options.applicationServerKey ?? []);
-      // The browser refuses a new subscription while it holds one for an earlier key of this site.
-      if (existing && usedKey.join() !== applicationServerKey.join()) await existing.unsubscribe();
-      push = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      push = await enableAfterEnds(async () => {
+        const { pushManager } = await navigator.serviceWorker.ready;
+        const existing = await pushManager.getSubscription();
+        const usedKey = new Uint8Array(existing?.options.applicationServerKey ?? []);
+        // The browser refuses a new subscription while it holds one for an earlier key of this site.
+        if (existing && usedKey.join() !== applicationServerKey.join())
+          await existing.unsubscribe();
+        return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      });
     } catch {
       setMessage(t.failed);
       return;

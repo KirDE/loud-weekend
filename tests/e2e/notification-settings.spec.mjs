@@ -415,4 +415,15 @@ test("push is enabled only after permission, and an old key is replaced", async 
   }
   const user = { email };
   expect(await db.notificationSubscription.count({ where: { user, channel: "WEB_PUSH" } })).toBe(1);
+
+  // All tabs share the subscription, so enabling it waits for a tab that still ends push.
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/about/");
+  await otherTab.evaluate(() => {
+    void navigator.locks.request("browser-push", () => new Promise(() => {}));
+  });
+  await page.getByRole("button", { name: "Включить push в браузере", exact: true }).click();
+  await expect(status).toContainText("Не удалось выполнить запрос.");
+  expect(await page.evaluate(() => window.pushCalls)).toEqual(["unsubscribe", 65]);
+  await otherTab.close();
 });

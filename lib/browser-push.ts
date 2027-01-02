@@ -18,11 +18,23 @@ export const findPushEndpoint = () =>
 /** The same address for an action that must not wait. `undefined` also if the browser does not tell it in time. */
 export const pushEndpoint = () => answerInTime(findPushEndpoint());
 
-/** Every end that was started. Nobody waits for a late one, but it can still unsubscribe this browser. */
-let ends: Promise<unknown> = Promise.resolve();
+/**
+ * All tabs share one subscription. Ends may overlap, but push is enabled only while none of them is under way.
+ * So a late end that nobody waits for any more cannot remove a subscription that is enabled after it.
+ */
+const withLock = <T>(options: LockOptions, work: () => Promise<T>): Promise<T> =>
+  navigator.locks ? navigator.locks.request("browser-push", options, work) : work();
 
-/** Whether every end is over, so that none can remove a new subscription. It waits at most three seconds. */
-export const pushEndsOver = async () => (await answerInTime(ends.then(() => true))) === true;
+/** Enables push when no tab is changing it. It fails if it has to wait longer than three seconds. */
+export async function enableAfterEnds<T>(enable: () => Promise<T>) {
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), 3_000);
+  try {
+    return await withLock({ signal: waiting.signal }, enable);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Unsubscribes this browser and closes the alerts that it still shows. It never fails.
@@ -39,7 +51,5 @@ export async function endBrowserPush() {
     ]);
     return !(await registration.pushManager.getSubscription());
   };
-  const ended = end().catch(() => false);
-  ends = Promise.all([ends, ended]);
-  return (await answerInTime(ended)) === true;
+  return (await answerInTime(withLock({ mode: "shared" }, end).catch(() => false))) === true;
 }

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
+  enableAfterEnds,
   endBrowserPush,
   findPushEndpoint,
   pushEndpoint,
-  pushEndsOver,
 } from "../lib/browser-push.ts";
 
 const endpoint = "https://fcm.googleapis.com/wp/test";
@@ -14,6 +14,22 @@ const fails = () => Promise.reject(new Error("The push function of the browser f
 
 /** The result of a call, or "waiting" if it has none yet. */
 const now = (call) => Promise.race([call, setImmediate("waiting")]);
+
+/** The lock of one browser: ends share it, and enabling push waits for the ends before it. */
+function createLocks() {
+  const held = [];
+  return {
+    request(_name, { mode, signal }, work) {
+      const aborted = new Promise((_resolve, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason)),
+      );
+      const before = mode === "shared" ? [] : [...held];
+      const result = Promise.race([Promise.allSettled(before), aborted]).then(work);
+      held.push(result);
+      return result;
+    },
+  };
+}
 
 /** Opens a browser with push. `answers` replaces single functions of its push API. */
 function openBrowser(t, answers = {}) {
@@ -31,7 +47,8 @@ function openBrowser(t, answers = {}) {
     ...answers,
   };
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.getter(globalThis, "navigator", () => ({ serviceWorker: api }));
+  const browser = { serviceWorker: api, locks: createLocks() };
+  t.mock.getter(globalThis, "navigator", () => browser);
   return state;
 }
 
@@ -41,17 +58,21 @@ test("push is enabled again only after a late end is over", async (t) => {
   const ended = endBrowserPush();
   t.mock.timers.tick(3_000);
   assert.equal(await now(ended), false);
-  const tooEarly = pushEndsOver();
+  const enable = async () => (state.subscribed = true);
+  // The lock belongs to the browser, so the end can also come from another tab.
+  const tooEarly = enableAfterEnds(enable).catch(({ name }) => name);
   assert.equal(await now(tooEarly), "waiting");
   t.mock.timers.tick(3_000);
-  assert.equal(await now(tooEarly), false);
+  assert.equal(await now(tooEarly), "AbortError");
+  const enabled = enableAfterEnds(enable);
 
   registration.resolve({
     pushManager: { getSubscription: () => navigator.serviceWorker.getSubscription() },
     getNotifications: async () => [],
   });
-  assert.equal(await now(pushEndsOver()), true);
-  assert.equal(state.subscribed, false);
+  await enabled;
+  await setImmediate();
+  assert.equal(state.subscribed, true);
 });
 
 test("a silent push function holds nobody back for more than three seconds", async (t) => {
