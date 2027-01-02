@@ -85,6 +85,7 @@ application log together with the error. An error that happened only in the brow
 Festival series and exact-year dossiers use the same public-fact description
 and MusicEvent projection. An exact-year dossier declares its own
 year URL in canonical metadata and, when present, in JSON-LD, not the series URL.
+A tracked next edition names no preview image, because only current and archived editions have one.
 Paused editions or editions without a valid start date and date range emit no
 MusicEvent; they retain their normal page, metadata and canonical URL. Unknown
 performers and ticket availability stay omitted. An act with a reviewed cancellation in the
