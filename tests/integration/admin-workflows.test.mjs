@@ -46,6 +46,8 @@ const db = createPrismaClient();
 const port = 3244;
 const origin = `http://127.0.0.1:${port}`;
 let app;
+/** While a test provokes a server error, its log entry goes here and not into the log of the run. */
+let expectedErrors;
 const sourceOrigin = "https://source.example.test";
 const ticketsUrl = "https://tickets.example.test/integration";
 
@@ -177,8 +179,11 @@ test.before(async () => {
       SPOTIFY_CLIENT_ID: "integration-spotify-client",
       SPOTIFY_CLIENT_SECRET: "integration-spotify-secret",
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "ignore", "pipe"],
   });
+  app.stderr.on("data", (chunk) =>
+    expectedErrors ? expectedErrors.push(chunk) : process.stderr.write(chunk),
+  );
   for (let attempt = 0; attempt < 120; attempt += 1) {
     try {
       if ((await fetch(origin)).status < 500) return;
@@ -2814,8 +2819,13 @@ test("reviewed Spotify identities are protected, atomic and replayable", async (
     ALTER TABLE "AdminAuditEntry" ADD CONSTRAINT "spotify_test_approval_failure"
     CHECK (action <> 'CHANGE_APPROVED' OR "resourceKey" <> 'reviewed-spotify-6')
   `;
+  expectedErrors = [];
   try {
     assert.equal((await approve(atomicChange.id)).code, 3);
+    assert.match(
+      Buffer.concat(expectedErrors).toString(),
+      /^admin_request_failed \{\s+operation: 'change\.decide'/,
+    );
     assert.equal(
       await db.artistIdentity.count({ where: { artistId: atomic.artist.id, provider: "spotify" } }),
       0,
@@ -2830,6 +2840,7 @@ test("reviewed Spotify identities are protected, atomic and replayable", async (
       "PENDING",
     );
   } finally {
+    expectedErrors = undefined;
     await db.$executeRaw`ALTER TABLE "AdminAuditEntry" DROP CONSTRAINT "spotify_test_approval_failure"`;
   }
   const retried = await approve(atomicChange.id);

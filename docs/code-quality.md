@@ -43,7 +43,8 @@ and fails if a test is longer. Make such a test smaller: fewer rows, one rule pe
 instead of a new process. Tests work on fixtures only and never ask a real site or provider.
 
 The Quality workflow runs all files in three parallel jobs with `--shard=1/3` and so on. There a test shares the
-processor with others, and the speed of the machines varies, so only a test over three seconds fails the job.
+processor with others, and the speed of the machines varies. So a test over three seconds runs again without other
+tests, and fails the job only if it is still over three seconds.
 
 `tests/over-budget.json` names the tests from before this rule that are still longer. Remove an entry when its test
 is fast enough, and add none.
