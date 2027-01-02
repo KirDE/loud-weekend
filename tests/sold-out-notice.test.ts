@@ -219,6 +219,8 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<style>.off{display:none} p{display:block}</style><p class=off>All tickets are sold out.</p>",
     "<style>p{display:none!important} #a{display:block}</style><p id=a>All tickets are sold out.</p>",
     "<style>p{display:none!important}</style><p style='display:block'>All tickets are sold out.</p>",
+    "<style>.a{display:none} p:nth-child(2){visibility:hidden}</style>" +
+      "<div><p class=a>Old</p><p>All tickets are sold out.</p></div>",
     "<style>a,p:not(.on){display:none} p{display:block}</style><p>All tickets are sold out.</p>",
     "<style>/* a */ @import 'x.css'; a:hover,b::after{display:none} .x p{color:red;visibility:hidden}</style>" +
       "<div class=x><p>All tickets are sold out.</p></div>",

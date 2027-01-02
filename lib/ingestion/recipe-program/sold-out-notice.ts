@@ -411,9 +411,10 @@ function applyStyles(html: ReturnType<typeof loadPage>) {
     .map((style) => html(style).text())
     .join("\n");
   const rules = styleRules(css);
-  for (const [part, { hides }] of resolvedBy(html, rules, "display"))
-    if (hides) html(part).remove();
+  // A selector such as :nth-child counts all parts, so both are read before one is taken away.
+  const display = resolvedBy(html, rules, "display");
   const visibility = resolvedBy(html, rules, "visibility");
+  for (const [part, { hides }] of display) if (hides) html(part).remove();
   // A part inside can be visible again, so only the text in between goes.
   const hideText = (part: AnyNode) => {
     if (!("children" in part)) return;
