@@ -163,9 +163,10 @@ export function FestivalLineup({
         {mine.length > 0 && (
           <p className="savedActs">
             {copy.mine}:
-            {mine.map(({ name, slug }) => (
+            {mine.map(({ name, slug, cancelled: off }) => (
               <Link key={slug} href={`/artists/${slug}/`}>
                 {name}
+                {off && <CancelledMark />}
               </Link>
             ))}
           </p>
