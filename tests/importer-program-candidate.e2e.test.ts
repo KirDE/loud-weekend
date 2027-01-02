@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { load } from "cheerio";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
@@ -109,6 +106,12 @@ import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import {
+  operatorRequest,
+  postRecipeCommand,
+  readiness,
+  throughOperator,
+} from "./support/operator-route.ts";
 import { ticketOfferProposalSchema } from "../lib/domain/ticket-offer-review.ts";
 import {
   readApprovedTicketOffers,
@@ -1451,7 +1454,6 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const camping = kind === "camping";
   const decision = camping ? "camping" : "editionFacts";
   const command = camping ? "candidate-camping" : "candidate-facts";
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t, undefined, "Town", kind);
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -1538,12 +1540,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     { ...input, decisionSha256: "0".repeat(64) },
   ])
     assert.equal((await reviewProgramFactsEvent(db, forged)).status, "blocked");
-  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
-  const reverseTransport = (_command: string, _args: string[], { input }: { input: string }) => ({
-    status: 0,
-    stdout: JSON.stringify(operatorRequest(JSON.parse(input))),
-  });
   const config = {
     target: "festival-radar-lineup@example.test",
     identityFile: "/keys/lineup",
@@ -1560,15 +1557,19 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     event.manifestSha256,
   ];
   assert.deepEqual(
-    runDateReviewClient([command + "-inspect", ...args], config, reverseTransport),
+    await throughOperator((transport) =>
+      runDateReviewClient([command + "-inspect", ...args], config, transport),
+    ),
     ready,
   );
   const approve = () =>
-    runDateReviewClient([command + "-approve", ...args, decisionSha256], config, reverseTransport);
-  const approved = approve();
+    throughOperator((transport) =>
+      runDateReviewClient([command + "-approve", ...args, decisionSha256], config, transport),
+    );
+  const approved = await approve();
   assert.equal(approved.status, "approved");
   assert(approved.publicationId);
-  assert.deepEqual(approve(), approved);
+  assert.deepEqual(await approve(), approved);
   assert.equal(
     (await inspectStagedRecipeReview(db, { actorId: f.admin.id, candidateId: event.candidateId }))
       .status,
@@ -2743,88 +2744,6 @@ for (const scenario of [
   });
 }
 
-async function candidateOperator(t: TestContext, localFetch: typeof fetch) {
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const address = socket.address();
-  assert(address && typeof address !== "string");
-  const { port } = address;
-  await new Promise<void>((resolve) => socket.close(() => resolve()));
-  const base = "http://127.0.0.1:" + port;
-  const agentSecret = randomBytes(32).toString("hex");
-  const env = {
-    ...process.env,
-    APP_URL: base,
-    PORT: String(port),
-    NEXT_TELEMETRY_DISABLED: "1",
-    AUTH_SECRET: randomBytes(32).toString("hex"),
-    SUBMISSION_HASH_SALT: randomBytes(32).toString("hex"),
-    IMPORT_AGENT_SECRET: agentSecret,
-    DEPLOYED_COMMIT: sourceCommit,
-  };
-  const args = [
-    "node_modules/next/dist/bin/next",
-    "dev",
-    "--webpack",
-    "--hostname",
-    "127.0.0.1",
-    "--port",
-    String(port),
-  ];
-  const app = spawn(process.execPath, args, { env, stdio: "ignore", windowsHide: true });
-  t.after(async () => {
-    if (app.exitCode === null && app.signalCode === null) {
-      const exited = once(app, "exit");
-      app.kill("SIGTERM");
-      await exited;
-    }
-  });
-  const deadline = Date.now() + 55_000;
-  let ready = false;
-  do {
-    assert.equal(app.exitCode, null, "Disposable app exited");
-    try {
-      const health = await localFetch(base + "/api/health/deployment/", {
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (health.ok && (await health.json()).commit === sourceCommit) {
-        ready = true;
-        break;
-      }
-    } catch {
-      /* Wait for the loopback server to listen. */
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  } while (Date.now() < deadline);
-  assert(ready, "Disposable app did not confirm the release");
-
-  const endpoint = "/api/admin/importer-recipes/";
-  function operatorRequest(command: object, expectedExit = 0) {
-    const result = spawnSync(process.execPath, ["scripts/admin-operator.mjs", "POST", endpoint], {
-      env,
-      input: JSON.stringify(command),
-      encoding: "utf8",
-      timeout: 50_000,
-      windowsHide: true,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, expectedExit, result.stderr + result.stdout);
-    return JSON.parse(result.stdout);
-  }
-  async function readiness(value: object) {
-    const url = new URL("/api/ingestion/agent/", base);
-    url.searchParams.set("mode", "event");
-    url.searchParams.set("event", JSON.stringify(value));
-    const response = await localFetch(url, {
-      headers: { authorization: "Bearer " + agentSecret },
-      signal: AbortSignal.timeout(15_000),
-    });
-    assert.equal(response.status, 200);
-    return response.json();
-  }
-  return { base, endpoint, operatorRequest, readiness };
-}
-
 test("protected chained selection, publication, repair and rollback retain all three roles", async (t) => {
   await exerciseChainedSelection(t, false);
 });
@@ -3020,11 +2939,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
       { editionId: edition.id, artistId: existing.id, billing: "LINEUP", position: 0 },
     ],
   });
-  const { operatorRequest, readiness } = await candidateOperator(
-    t,
-    globalThis.fetch.bind(globalThis),
-  );
-  const { auditId: registrationAuditId } = operatorRequest({
+  const { auditId: registrationAuditId } = await operatorRequest({
     operation: "register",
     sourceId: source.id,
     editionId: edition.id,
@@ -3035,7 +2950,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   const scoped = await readProgramSelectionSource(db, source.id, draft);
   assert(scoped);
   const { sourceSha256, pairSha256, verificationSha256 } = scoped.scopeKey;
-  const { id: authorityAuditId } = operatorRequest({
+  const { id: authorityAuditId } = await operatorRequest({
     operation: "recordSourceAuthority",
     sourceId: source.id,
     revision: 1,
@@ -3116,21 +3031,21 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
       target,
       reason: "Reviewed official fixture",
     };
-    operatorRequest({ ...select, target: { ...target, captures: captures.slice(0, 2) } }, 3);
+    await operatorRequest({ ...select, target: { ...target, captures: captures.slice(0, 2) } }, 3);
     assert.equal(
-      operatorRequest({ operation: "selection", sourceId: source.id }).selection.generation,
+      (await operatorRequest({ operation: "selection", sourceId: source.id })).selection.generation,
       expectedGeneration,
     );
-    const selected = operatorRequest(select);
+    const selected = await operatorRequest(select);
     assert.equal(selected.generation, expectedGeneration + 1);
     assert.equal(selected.revision, target.revision);
-    const { receipt } = operatorRequest({ ...select, operation: "selectionReceipt" });
+    const { receipt } = await operatorRequest({ ...select, operation: "selectionReceipt" });
     assert.equal(receipt.generation, selected.generation);
     const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
     const after = audit.afterValue as { documents: unknown[] };
     assert.equal(after.documents.length, 3);
     assert.deepEqual(
-      operatorRequest({ ...select, operation: "selectionReceipt" }).receipt,
+      (await operatorRequest({ ...select, operation: "selectionReceipt" })).receipt,
       receipt,
     );
   }
@@ -3200,7 +3115,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   );
   assert.equal((await readiness(event)).ready, true);
   const inspect = { operation: "inspectProgramCandidateEvent", event };
-  const ready = operatorRequest(inspect);
+  const ready = await operatorRequest(inspect);
   assert.equal(ready.status, "ready");
   assert.equal(ready.additions[0].artists[0].id, added.id);
   assert.equal(ready.additions[0].evidence.sourceUrl, origin + articlePath);
@@ -3227,13 +3142,13 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     decisionSha256: ready.intent.decisionSha256,
   };
   assert.equal(
-    operatorRequest({ ...approve, decisionSha256: "f".repeat(64) }, 3).reason,
+    (await operatorRequest({ ...approve, decisionSha256: "f".repeat(64) }, 3)).reason,
     "intentMismatch",
   );
   assert.deepEqual(await lineup(), original);
   if (creation) {
     await db.artist.update({ where: { id: added.id }, data: { aliases: [missing] } });
-    assert.equal(operatorRequest(approve, 3).status, "blocked");
+    assert.equal((await operatorRequest(approve, 3)).status, "blocked");
     await db.artist.update({ where: { id: added.id }, data: { aliases: [] } });
     const failing = db.$extends({
       query: {
@@ -3255,9 +3170,9 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     assert.deepEqual(await lineup(), original);
     assert.deepEqual(await publications(), []);
   }
-  const rosterReceipt = operatorRequest(approve);
+  const rosterReceipt = await operatorRequest(approve);
   assert.equal(rosterReceipt.status, "approved");
-  assert.deepEqual(operatorRequest(approve), rosterReceipt);
+  assert.deepEqual(await operatorRequest(approve), rosterReceipt);
   const canonical = await lineup();
   if (creation) {
     const [created, ...others] = await namesCreated();
@@ -3322,7 +3237,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   const repair = programRepairEvent.parse((await prepareRecipeImportEvent(db, fault.event)).event);
   assert.equal((await readiness(repair)).ready, true);
   const inspectRepair = { operation: "inspectProgramRepairEvent", event: repair };
-  const repairCase = operatorRequest(inspectRepair);
+  const repairCase = await operatorRequest(inspectRepair);
   assert.equal(repairCase.status, "readyChain");
   assert.deepEqual(
     repairCase.healthy.chainedHtml.map((item: { url: string }) => item.url),
@@ -3339,11 +3254,11 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
     caseId: repairCase.caseId,
     source: recipe.source.replace(failureMarker, ""),
   };
-  const applied = operatorRequest(apply);
+  const applied = await operatorRequest(apply);
   assert.equal(applied.status, "applied");
   assert.equal(applied.generation, 2);
   assert.equal(applied.revision, 2);
-  assert.deepEqual(operatorRequest(apply), applied);
+  assert.deepEqual(await operatorRequest(apply), applied);
   assert.deepEqual(
     (await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } })).nextRunAt,
     nextRunAt,
@@ -3363,7 +3278,6 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
 }
 
 test("complete candidate hold binds facts and policy reasons without approving any change", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t, undefined, undefined, "complete");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -3378,7 +3292,6 @@ test("complete candidate hold binds facts and policy reasons without approving a
   assert.deepEqual(pending.result, { status: "reviewPending" });
   assert(pending.capture.stagedAttempt?.candidate?.diffs.length);
   assert.equal(pending.event?.profile, "candidate");
-  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   async function inspect({ event: queued }: typeof pending) {
     assert(queued?.profile === "candidate");
     assert.equal(queued.decision, "completeCandidateHold");
@@ -3387,7 +3300,7 @@ test("complete candidate hold binds facts and policy reasons without approving a
     );
     assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
     const inspect = { operation: "inspectProgramCandidateEvent", event };
-    const proof = operatorRequest(inspect);
+    const proof = await operatorRequest(inspect);
     assert.equal(proof.status, "ready");
     assert.equal(proof.reason, "unresolvedCandidate");
     const hold = {
@@ -3414,7 +3327,7 @@ test("complete candidate hold binds facts and policy reasons without approving a
     where: candidateWhere,
     data: { warnings: ["Changed after staging"] },
   });
-  assert.equal(operatorRequest(first.hold, 3).reason, "candidateDecisionUnproven");
+  assert.equal((await operatorRequest(first.hold, 3)).reason, "candidateDecisionUnproven");
   await db.ingestionCandidate.update({
     where: candidateWhere,
     data: { warnings: ["Check poster"] },
@@ -3422,41 +3335,41 @@ test("complete candidate hold binds facts and policy reasons without approving a
   assert.deepEqual(first.proof.warnings, ["Check poster"]);
   assert.equal(first.proof.changeCount, 1);
   assert.deepEqual(
-    operatorRequest(
+    await operatorRequest(
       { ...first.hold, operation: "approveProgramCandidateEvent", confirmDateCorrection: true },
       3,
     ),
     { status: "blocked", reason: "eventMismatch" },
   );
   assert.equal(
-    operatorRequest({ ...first.hold, decisionSha256: "f".repeat(64) }, 3).reason,
+    (await operatorRequest({ ...first.hold, decisionSha256: "f".repeat(64) }, 3)).reason,
     "intentMismatch",
   );
-  const terminal = operatorRequest(first.hold);
+  const terminal = await operatorRequest(first.hold);
   assert.deepEqual(await readHeldCandidate(), heldCandidate);
   assert.equal(terminal.status, "held");
   assert.equal(terminal.reason, "unresolvedCandidate");
   assert.deepEqual(await readiness(first.event), { ready: false, obsolete: true });
   assert.deepEqual(await f.state(), pending.current);
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: first.event.captureId } });
-  assert.deepEqual(operatorRequest(first.hold), terminal);
-  assert.deepEqual(operatorRequest(first.inspect), terminal);
+  assert.deepEqual(await operatorRequest(first.hold), terminal);
+  assert.deepEqual(await operatorRequest(first.inspect), terminal);
   assert.equal(
-    operatorRequest({ ...first.hold, decisionSha256: "f".repeat(64) }, 3).reason,
+    (await operatorRequest({ ...first.hold, decisionSha256: "f".repeat(64) }, 3)).reason,
     "decisionConflict",
   );
   assert.equal((await f.observe({ ...warning, stockUnknown: true })).event, null);
   const noDiff = await inspect(await f.observe({ warningOnly: true }));
   assert.equal(noDiff.proof.changeCount, 0);
-  assert.equal(operatorRequest(noDiff.hold).status, "held");
+  assert.equal((await operatorRequest(noDiff.hold)).status, "held");
   assert.equal((await f.observe({ warningOnly: true })).event, null);
   const mixed = { range: warning.range, lineup: f.originalBill.slice(0, 2) };
   const withWarning = await inspect(await f.observe({ ...mixed, warningOnly: true }));
-  assert.equal(operatorRequest(withWarning.hold).status, "held");
+  assert.equal((await operatorRequest(withWarning.hold)).status, "held");
   const policyOnly = await inspect(await f.observe(mixed));
   assert.deepEqual(policyOnly.proof.warnings, []);
   assert(policyOnly.proof.reviewReasons.length >= 2);
-  assert.equal(operatorRequest(policyOnly.hold).status, "held");
+  assert.equal((await operatorRequest(policyOnly.hold)).status, "held");
   assert.equal((await f.observe(mixed)).event, null);
   const failed = await f.observe({ movedDateLocator: true });
   assert(failed.event?.profile === "program-repair");
@@ -3472,7 +3385,7 @@ test("complete candidate hold binds facts and policy reasons without approving a
   const returned = await inspect(await f.observe(warning));
   await db.festivalSource.update({ where: { id: f.source.id }, data: { enabled: false } });
   assert.deepEqual(await readiness(returned.event), { ready: false, obsolete: true });
-  assert.equal(operatorRequest(returned.hold, 3).status, "blocked");
+  assert.equal((await operatorRequest(returned.hold, 3)).status, "blocked");
   await assertDatesConfirmedOnce(f, healthy);
   assert.deepEqual(await f.baseline(), original);
   assert.deepEqual(await f.publications(), []);
@@ -3518,7 +3431,6 @@ test("complete candidate hold retains a review-only date and expires on rollback
 });
 
 test("a recognized holding page stays quiet and repairs only with independent confirmation", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t, undefined, undefined, "quiet");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -3536,14 +3448,13 @@ test("a recognized holding page stays quiet and repairs only with independent co
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
   const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
-  const { operatorRequest } = await candidateOperator(t, localFetch);
-  const opened = operatorRequest({ operation: "inspectProgramRepairEvent", event });
+  const opened = await operatorRequest({ operation: "inspectProgramRepairEvent", event });
   assert.equal(opened.status, "ready");
   const apply = { operation: "applyProgramRepairEvent", event, caseId: opened.caseId };
   const source = f.recipe.source.replace(".notice", ".notice, .revised");
-  const fixed = operatorRequest({ ...apply, source });
+  const fixed = await operatorRequest({ ...apply, source });
   assert.equal(fixed.status, "applied");
-  assert.deepEqual(operatorRequest({ ...apply, source }), fixed);
+  assert.deepEqual(await operatorRequest({ ...apply, source }), fixed);
   const replay = await f.observe({ movedDateLocator: true });
   assert.deepEqual(replay.result, { status: "unchanged" });
   assert.equal(replay.event, null);
@@ -3560,7 +3471,6 @@ test("a recognized holding page stays quiet and repairs only with independent co
 });
 
 test("a verified no-fact program holds once and repairs the parser with no publication authority", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t, undefined, undefined, "diagnostic");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -3576,19 +3486,18 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   const event = programCandidateReviewEvent.parse(
     (await prepareRecipeImportEvent(db, pending.event)).event,
   );
-  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
-  const inspected = operatorRequest({ operation: "inspectProgramCandidateEvent", event });
+  const inspected = await operatorRequest({ operation: "inspectProgramCandidateEvent", event });
   assert.deepEqual(inspected.warnings, ["Announcement 2027 pending"]);
   const hold = {
     operation: "holdProgramCandidateEvent",
     event,
     decisionSha256: inspected.decisionSha256,
   };
-  const receipt = operatorRequest(hold);
+  const receipt = await operatorRequest(hold);
   assert.equal(receipt.status, "held");
   assert.equal(receipt.reason, "noFacts");
-  assert.deepEqual(operatorRequest(hold), receipt);
+  assert.deepEqual(await operatorRequest(hold), receipt);
   assert.deepEqual(await f.state(), pending.current);
   const repeated = await f.observe();
   assert.equal(repeated.event, null);
@@ -3597,7 +3506,7 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
   const repair = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
-  const opened = operatorRequest({ operation: "inspectProgramRepairEvent", event: repair });
+  const opened = await operatorRequest({ operation: "inspectProgramRepairEvent", event: repair });
   assert.equal(opened.status, "ready");
   const apply = { operation: "applyProgramRepairEvent", event: repair, caseId: opened.caseId };
   const fixed = f.recipe.source.replace(".notice", ".notice, .revised");
@@ -3605,11 +3514,14 @@ test("a verified no-fact program holds once and repairs the parser with no publi
     "warnings:[notice]",
     'warnings:[notice],...(doc.body.includes("revised") && {ticketsUrl:doc.url})',
   );
-  assert.equal(operatorRequest({ ...apply, source: widened }, 3).reason, "replacementUnproven");
+  assert.equal(
+    (await operatorRequest({ ...apply, source: widened }, 3)).reason,
+    "replacementUnproven",
+  );
   assert.deepEqual(await f.state(), failed.current);
-  const applied = operatorRequest({ ...apply, source: fixed });
+  const applied = await operatorRequest({ ...apply, source: fixed });
   assert.equal(applied.status, "applied");
-  assert.deepEqual(operatorRequest({ ...apply, source: fixed }), applied);
+  assert.deepEqual(await operatorRequest({ ...apply, source: fixed }), applied);
   assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
   const restored = await f.observe({ movedDateLocator: true });
   assert.equal(restored.lease.pin.revision, applied.revision);
@@ -3621,11 +3533,15 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   const veto = programRepairEvent.parse(
     (await prepareRecipeImportEvent(db, disagreement.event)).event,
   );
-  const fault = operatorRequest({ operation: "inspectProgramRepairEvent", event: veto });
+  const fault = await operatorRequest({ operation: "inspectProgramRepairEvent", event: veto });
   assert.equal(fault.status, "ready");
   assert.equal(
-    operatorRequest({ ...apply, event: veto, caseId: fault.caseId, source: fixed + "\n;" }, 3)
-      .reason,
+    (
+      await operatorRequest(
+        { ...apply, event: veto, caseId: fault.caseId, source: fixed + "\n;" },
+        3,
+      )
+    ).reason,
     "replacementUnproven",
   );
   assert.deepEqual(await f.publications(), []);
@@ -3722,7 +3638,6 @@ test("a stored recipe proposes a pause for review and repeated runs change nothi
 });
 
 test("an exact no-fact diagnostic reaches the protected operator HTTP hold once per episode", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t);
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -3811,15 +3726,10 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     cadenceSeconds * 1_000,
   );
 
-  const { base, endpoint, operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
-  const anonymous = await localFetch(base + endpoint, {
-    method: "POST",
-    headers: { origin: base, "content-type": "application/json" },
-    body: JSON.stringify(inspect),
-  });
+  const anonymous = await postRecipeCommand(inspect, { origin: process.env.APP_URL! });
   assert.equal(anonymous.status, 401);
-  const proof = operatorRequest(inspect);
+  const proof = await operatorRequest(inspect);
   assert.equal(proof.status, "ready");
   assert.equal(proof.reason, "noFacts");
   assert.deepEqual(proof.warnings, ["Conflicting official edition notices"]);
@@ -3830,7 +3740,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     decisionSha256: proof.decisionSha256,
   };
   assert.deepEqual(
-    operatorRequest(
+    await operatorRequest(
       {
         operation: "approveProgramCandidateEvent",
         event,
@@ -3841,19 +3751,19 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     ),
     { status: "blocked", reason: "eventMismatch" },
   );
-  assert.deepEqual(operatorRequest({ ...hold, decisionSha256: "f".repeat(64) }, 3), {
+  assert.deepEqual(await operatorRequest({ ...hold, decisionSha256: "f".repeat(64) }, 3), {
     status: "blocked",
     reason: "intentMismatch",
   });
-  const terminal = operatorRequest(hold);
+  const terminal = await operatorRequest(hold);
   assert.equal(terminal.status, "held");
   assert.equal(terminal.reason, "noFacts");
   assert.deepEqual(await readiness(event), { ready: false, obsolete: true });
-  assert.deepEqual(operatorRequest(hold), terminal);
-  assert.deepEqual(operatorRequest(inspect), terminal);
+  assert.deepEqual(await operatorRequest(hold), terminal);
+  assert.deepEqual(await operatorRequest(inspect), terminal);
   assert.deepEqual(await f.state(), pending.current);
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: event.captureId } });
-  assert.deepEqual(operatorRequest(hold), terminal);
+  assert.deepEqual(await operatorRequest(hold), terminal);
 
   const repeated = await f.observe({ contradictoryEdition: true });
   assert.deepEqual(repeated.result, { status: "reviewPending" });
@@ -3884,7 +3794,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   const nextInspect = { ...inspect, event: nextEvent };
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: nextEvent.captureId } });
   assert.deepEqual(await readiness(nextEvent), { ready: false, obsolete: true });
-  assert.equal(operatorRequest(nextInspect, 3).reason, "replayUnavailable");
+  assert.equal((await operatorRequest(nextInspect, 3)).reason, "replayUnavailable");
 
   const unheld = await f.observe({ contradictoryEdition: true });
   assert(unheld.event?.profile === "candidate");
@@ -3899,7 +3809,10 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     reason: "Verify a previously queued warning cannot survive an actual selection change",
   });
   assert.deepEqual(await readiness(stale), { ready: false, obsolete: true });
-  assert.equal(operatorRequest({ ...inspect, event: stale }, 3).reason, "attemptNotCurrent");
+  assert.equal(
+    (await operatorRequest({ ...inspect, event: stale }, 3)).reason,
+    "attemptNotCurrent",
+  );
   assert.deepEqual(
     { lineup: await f.lineup(), context: await f.baseline(), publications: await f.publications() },
     original,
@@ -5329,7 +5242,6 @@ test("an undated verified announcement permits a parser repair without inventing
 });
 
 test("an undated announcement rechecks corrected credits before signed additions only", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t, undefined, undefined, "undated", "/tickets", "rosterAdditions");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -5365,9 +5277,8 @@ test("an undated announcement rechecks corrected credits before signed additions
   const event = programCandidateReviewEvent.parse(
     (await prepareRecipeImportEvent(db, reviewed.event)).event,
   );
-  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
-  const ready = operatorRequest({ operation: "inspectProgramCandidateEvent", event });
+  const ready = await operatorRequest({ operation: "inspectProgramCandidateEvent", event });
   assert.equal(ready.status, "ready");
   assert.deepEqual(ready.interval, { startDate: null, endDate: null });
   assert.equal(ready.additions[0].reviewedCredits[1].raw, raw);
@@ -5380,13 +5291,13 @@ test("an undated announcement rechecks corrected credits before signed additions
   const aliases = (aliases: string[]) =>
     db.artist.update({ where: { id: f.secondAddition.id }, data: { aliases } });
   await aliases([raw]);
-  assert.equal(operatorRequest(approval, 3).reason, "catalogueChanged");
+  assert.equal((await operatorRequest(approval, 3)).reason, "catalogueChanged");
   assert.deepEqual(await f.lineup(), before);
   assert.deepEqual(await f.publications(), []);
   await aliases(f.secondAddition.aliases);
-  const receipt = operatorRequest(approval);
+  const receipt = await operatorRequest(approval);
   assert.equal(receipt.status, "approved");
-  assert.deepEqual(operatorRequest(approval), receipt);
+  assert.deepEqual(await operatorRequest(approval), receipt);
   const roster = await f.lineup();
   assert.deepEqual(roster.slice(0, -1), before);
   assert.equal(roster.at(-1)?.artistId, f.addition.id);
@@ -5400,7 +5311,6 @@ test("an undated announcement rechecks corrected credits before signed additions
 });
 
 test("a dated unranked entry appends reviewed artists without changing billing or dates", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t, undefined, undefined, "unranked", "/tickets", "rosterAdditions");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -5436,10 +5346,9 @@ test("a dated unranked entry appends reviewed artists without changing billing o
   const event = programCandidateReviewEvent.parse(
     (await prepareRecipeImportEvent(db, reviewed.event)).event,
   );
-  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
   const inspection = { operation: "inspectProgramCandidateEvent", event };
-  const ready = operatorRequest(inspection);
+  const ready = await operatorRequest(inspection);
   assert.equal(ready.status, "ready");
   assert.deepEqual(ready.interval, { startDate, endDate });
   assert.equal(ready.additions.length, 1);
@@ -5456,14 +5365,14 @@ test("a dated unranked entry appends reviewed artists without changing billing o
     decisionSha256: ready.intent.decisionSha256,
   };
   assert.equal(
-    operatorRequest({ ...approval, decisionSha256: "f".repeat(64) }, 3).reason,
+    (await operatorRequest({ ...approval, decisionSha256: "f".repeat(64) }, 3)).reason,
     "intentMismatch",
   );
   assert.deepEqual(await f.lineup(), previous);
-  const receipt = operatorRequest(approval);
+  const receipt = await operatorRequest(approval);
   assert.equal(receipt.status, "approved");
   assert.equal(receipt.decisionSource, "candidateEvent");
-  assert.deepEqual(operatorRequest(approval), receipt);
+  assert.deepEqual(await operatorRequest(approval), receipt);
   const roster = await f.lineup();
   assert.deepEqual(roster.slice(0, previous.length), previous);
   assert.deepEqual(
@@ -5488,7 +5397,7 @@ test("a dated unranked entry appends reviewed artists without changing billing o
     reason: "Retire the disposable unranked approval after signed publication",
     target: null,
   });
-  assert.deepEqual(operatorRequest(approval), receipt);
+  assert.deepEqual(await operatorRequest(approval), receipt);
   assert.equal((await f.publications()).length, 1);
   assert.equal(publications[0].id, receipt.publicationId);
   assert.deepEqual(publications[0].fields, ["lineup"]);
@@ -5497,7 +5406,6 @@ test("a dated unranked entry appends reviewed artists without changing billing o
 });
 
 test("the stored reviewed roster capability adds only exact artists and replays its terminal receipt", async (t) => {
-  const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(
     t,
     undefined,
@@ -5557,26 +5465,12 @@ test("the stored reviewed roster capability adds only exact artists and replays 
       reason: "eventMismatch",
     },
   );
-  const { base, endpoint, operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
   const inspection = { operation: "inspectProgramCandidateEvent", event };
-  assert.equal(
-    (
-      await localFetch(base + endpoint, {
-        method: "POST",
-        headers: { origin: base, "content-type": "application/json" },
-        body: JSON.stringify(inspection),
-      })
-    ).status,
-    401,
-  );
+  assert.equal((await postRecipeCommand(inspection, { origin: process.env.APP_URL! })).status, 401);
   const ready = await reviewProgramRosterEvent(db, input);
-  assert.deepEqual(operatorRequest(inspection), ready);
+  assert.deepEqual(await operatorRequest(inspection), ready);
   assert(ready.status === "ready", JSON.stringify(ready));
-  const reverseTransport = (_command: string, _args: string[], { input }: { input: string }) => ({
-    status: 0,
-    stdout: JSON.stringify(operatorRequest(JSON.parse(input))),
-  });
   const reverseConfig = {
     target: "festival-radar-lineup@example.test",
     identityFile: "/keys/lineup",
@@ -5594,10 +5488,8 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   ];
   assert(ready.additions.every(({ evidence }) => evidence.excerpt.includes("\n\t")));
   assert.deepEqual(
-    runDateReviewClient(
-      ["candidate-roster-inspect", ...reverseArgs],
-      reverseConfig,
-      reverseTransport,
+    await throughOperator((transport) =>
+      runDateReviewClient(["candidate-roster-inspect", ...reverseArgs], reverseConfig, transport),
     ),
     ready,
   );
@@ -5623,7 +5515,9 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   assert.deepEqual(await f.publications(), []);
   const selection = { ...input, decisionSha256: ready.intent.decisionSha256 };
   const approval = ["candidate-roster-approve", ...reverseArgs, selection.decisionSha256];
-  const applied = runDateReviewClient(approval, reverseConfig, reverseTransport);
+  const applied = await throughOperator((transport) =>
+    runDateReviewClient(approval, reverseConfig, transport),
+  );
   assert.equal(applied.status, "approved");
   assert.deepEqual(await readiness(event), { ready: false, obsolete: true });
   assert.equal(applied.decisionSource, "candidateEvent");
@@ -5669,7 +5563,10 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: reviewed.capture.id } });
   assert.deepEqual(await reviewProgramRosterEvent(db, input), applied);
   assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
-  assert.deepEqual(runDateReviewClient(approval, reverseConfig, reverseTransport), applied);
+  assert.deepEqual(
+    await throughOperator((transport) => runDateReviewClient(approval, reverseConfig, transport)),
+    applied,
+  );
   assert.equal((await f.publications()).length, 1);
 });
 

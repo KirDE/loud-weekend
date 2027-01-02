@@ -67,7 +67,7 @@ and selected festival slugs/edition years. Neither export includes account or
 provider credentials.
 
 `npm run test:data` checks these rules with synthetic provider responses and the real
-policy RPC, `npm run test:catalog-db` with a disposable PostgreSQL database.
+policy RPC, `npm run test:database` with a disposable PostgreSQL database.
 
 
 ## Which recent songs count

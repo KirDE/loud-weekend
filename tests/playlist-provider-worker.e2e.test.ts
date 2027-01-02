@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { waitingLocks } from "./support/waiting-locks.ts";
 import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
 import {
   assertPlaylistRefreshLease,
@@ -440,9 +441,9 @@ async function startWhileLocked<T extends Promise<unknown>[]>(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
     const workers = start();
-    for (let waiting = 0; waiting < workers.length;)
-      [{ waiting }] = await tx.$queryRaw<{ waiting: number }[]>`
-        SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+    const waiting = async () =>
+      (await waitingLocks(tx)).filter(({ locktype }) => locktype === "advisory").length;
+    while ((await waiting()) < workers.length);
     await change(tx);
     return workers;
   });
@@ -831,34 +832,68 @@ test("128 older jobs that cannot start do not keep a newer job waiting", () =>
   stagedFixture(async ({ id: newer }) => {
     const provider = "youtube_music";
     const retryAt = new Date(Date.now() + 86400000).toISOString();
+    // In turn: finished for this provider, waiting for a retry, on hold, without a song report.
     const states = [
       { status: "SUCCEEDED", retryAt: null },
       { status: "FAILED", retryAt },
     ];
-    const occupy = async (count: number, run: () => Promise<void>): Promise<void> => {
-      if (!count) return run();
-      await fixture(async ({ id }) => {
-        // In turn: finished for this provider, waiting for a retry, on hold, without a song report.
-        const kind = count % 4;
-        await db.catalogPlaylistRefresh.update({
-          where: { id },
-          data: {
-            requestedAt: new Date("1800-01-01"),
-            status: kind === 2 ? "FAILED" : "PENDING",
-            desiredPlan: kind === 3 ? undefined : { edition_year: 2027 },
-          },
-        });
-        if (states[kind])
-          await db.operationalState.create({
-            data: {
-              key: `playlist-provider:v1:${provider}:${id}`,
-              payload: { version: 1, provider, jobId: id, attempts: 1, ...states[kind] },
-            },
-          });
-        await occupy(count - 1, run);
-      });
-    };
-    await occupy(128, async () => {
+    const prefix = "older-" + randomUUID();
+    const older = Array.from({ length: 128 }, (_, index) => ({
+      id: `${prefix}-${index}`,
+      kind: index % 4,
+    }));
+    const country = { country: "Test", countryCode: "DE", genres: [] };
+    await db.festival.createMany({
+      data: older.map(({ id }) => ({
+        id,
+        slug: id,
+        name: "Synthetic",
+        officialUrl: "https://example.test/",
+        ...country,
+      })),
+    });
+    await db.festivalEdition.createMany({
+      data: older.map(({ id }) => ({
+        festivalId: id,
+        year: 2027,
+        status: "PARTIAL" as const,
+        ticketStatus: "UNKNOWN" as const,
+        recordState: "CURRENT" as const,
+        completeness: "PARTIAL" as const,
+        sourceUpdatedAt: new Date(),
+      })),
+    });
+    await db.catalogPublication.createMany({
+      data: older.map(({ id }) => ({
+        id,
+        source: "ADMIN" as const,
+        sourceId: id,
+        festivalSlug: id,
+        editionYear: 2027,
+        actorLabel: "test",
+        fields: ["lineup"],
+        lineupChanged: true,
+        evidence: { providers: ["spotify", provider] },
+      })),
+    });
+    await db.catalogPlaylistRefresh.createMany({
+      data: older.map(({ id, kind }) => ({
+        id,
+        publicationId: id,
+        festivalSlug: id,
+        requestedAt: new Date("1800-01-01"),
+        status: kind === 2 ? ("FAILED" as const) : ("PENDING" as const),
+        desiredPlan: kind === 3 ? undefined : { edition_year: 2027 },
+      })),
+    });
+    const held = older.filter(({ kind }) => states[kind]);
+    await db.operationalState.createMany({
+      data: held.map(({ id, kind }) => ({
+        key: `playlist-provider:v1:${provider}:${id}`,
+        payload: { version: 1, provider, jobId: id, attempts: 1, ...states[kind] },
+      })),
+    });
+    try {
       assert.deepEqual(await runProviderWorker(db, provider, async () => {}), {
         status: "SUCCEEDED",
         provider,
@@ -868,7 +903,15 @@ test("128 older jobs that cannot start do not keep a newer job waiting", () =>
         throw Error("a job that must wait was started");
       });
       assert.equal(next.status, "IDLE");
-    });
+    } finally {
+      const own = { startsWith: prefix };
+      await db.catalogPlaylistRefresh.updateMany({
+        where: { id: own },
+        data: { status: "SUCCEEDED" },
+      });
+      await db.operationalState.deleteMany({ where: { key: { contains: prefix } } });
+      await db.festival.deleteMany({ where: { id: own } });
+    }
   }));
 test("bounded insert readback remains retryable rather than held", () =>
   stagedFixture(async ({ id }) => {

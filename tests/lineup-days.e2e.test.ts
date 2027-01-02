@@ -1,4 +1,3 @@
-// test-suite: persistence-db
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -20,6 +19,7 @@ import {
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { waitingLocks } from "./support/waiting-locks.ts";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { selectProgram } from "./support/program-selection.ts";
 
@@ -413,12 +413,8 @@ test("a check does not publish with a reading that is switched off meanwhile", a
     data: { sourceId, revision, ...code, reason: "The page has changed", createdById: admin.id },
   });
   await db.lineupDayRecipe.create(add(3, { program, verification }));
-  const waiting = async () => {
-    const [{ count }] = await db.$queryRaw<{ count: number }[]>`
-      SELECT count(*)::int FROM pg_locks
-      WHERE relation = '"LineupDayRecipe"'::regclass AND NOT granted`;
-    return count > 0;
-  };
+  const waiting = async () =>
+    (await waitingLocks(db)).some(({ relation }) => relation === '"LineupDayRecipe"');
   let running: Promise<void> | undefined;
   await db.$transaction(
     async (tx) => {

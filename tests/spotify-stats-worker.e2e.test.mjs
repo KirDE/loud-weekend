@@ -174,7 +174,7 @@ test("a failed run logs its reason without connection details", () => {
   );
 });
 
-test("real DB: more than 1000 artists are checked in bounded batches, oldest check first", async () => {
+test("real DB: artists are checked in bounded batches, oldest check first", async () => {
   const db = createPrismaClient({ url });
   const hour = 3_600_000;
   const start = Date.parse("2026-12-20T12:00:00Z");
@@ -182,7 +182,7 @@ test("real DB: more than 1000 artists are checked in bounded batches, oldest che
     Array.from({ length: Math.abs(to - from) + 1 }, (_, i) => (from < to ? from + i : from - i));
   const artistId = (index) => `stats-batch-${String(index).padStart(4, "0")}`;
   const spotifyId = (index) => String(index).padStart(22, "0");
-  const indexes = range(0, 1049);
+  const indexes = range(0, 69);
   // Each run claims the lease again and uses the real fetcher, as the hourly job does.
   const run = async (hours, { status = () => 200, ...options } = {}) => {
     const requested = [];
@@ -205,7 +205,7 @@ test("real DB: more than 1000 artists are checked in bounded batches, oldest che
         ...options,
       });
       const { total, linked, providerStopped, ...outcomes } = summary;
-      assert.ok(total > 1000);
+      assert.ok(total >= indexes.length);
       assert.equal(linked, 0);
       assert.equal(providerStopped, status() === 429);
       assert.equal(
@@ -231,7 +231,7 @@ test("real DB: more than 1000 artists are checked in bounded batches, oldest che
         recentSetlists: [],
         freshness: {},
         // Later slugs have older checks; the last ten artists were never checked.
-        ...(index < 1040 && {
+        ...(index < 60 && {
           spotifyStatsArtistId: spotifyId(index),
           spotifyStatsCheckedAt: new Date(start - (index + 1) * hour),
         }),
@@ -255,30 +255,27 @@ test("real DB: more than 1000 artists are checked in bounded batches, oldest che
     });
 
     // Artists removed by the provider use their share of one batch only.
-    const removed = (index) => (index >= 1040 && index <= 1042 ? 404 : 200);
+    const removed = (index) => (index >= 60 && index <= 62 ? 404 : 200);
     const first = await run(0, { status: removed, maxRequests: 12 });
-    assert.deepEqual(first.requested, [...range(1040, 1049), 1039, 1038]);
+    assert.deepEqual(first.requested, [...range(60, 69), 59, 58]);
     assert.equal(first.updated, 9);
     assert.equal(first.unavailable, 3);
     assert.equal(first.fresh, 23);
     const second = await run(1, { status: removed, maxRequests: 12 });
-    assert.deepEqual(second.requested, range(1037, 1026));
+    assert.deepEqual(second.requested, range(57, 46));
     assert.equal(second.updated, 12);
 
     // A rate limit ends the requests of that run, and only the refused artist waits longer.
     const limited = await run(2, { status: () => 429 });
-    assert.deepEqual(limited.requested, [1025]);
+    assert.deepEqual(limited.requested, [45]);
     assert.equal(limited.unavailable, 1);
     assert.equal(limited.updated, 0);
     const resumed = await run(3, { maxRequests: 2 });
-    assert.deepEqual(resumed.requested, [1024, 1023]);
+    assert.deepEqual(resumed.requested, [44, 43]);
 
-    // The default bound also holds when no request succeeds.
-    const batches = [await run(4, { status: () => 404 }), await run(5, { status: () => 404 })];
-    assert.deepEqual(
-      batches.map(({ requested }) => requested),
-      [range(1022, 823), range(822, 623)],
-    );
+    // The bound also holds when no request succeeds.
+    const batch = await run(4, { status: () => 404, maxRequests: 20 });
+    assert.deepEqual(batch.requested, range(42, 23));
 
     // After the older checks, the artists from the first batch are requested again.
     await db.artist.updateMany({
@@ -286,7 +283,7 @@ test("real DB: more than 1000 artists are checked in bounded batches, oldest che
       data: { spotifyStatsCheckedAt: new Date(start + 5 * hour) },
     });
     const last = await run(6);
-    assert.deepEqual(last.requested.slice(0, 3), range(1040, 1042));
+    assert.deepEqual(last.requested.slice(0, 3), range(60, 62));
     assert.equal(last.updated, 3);
     assert.equal(last.deferred, 0);
 

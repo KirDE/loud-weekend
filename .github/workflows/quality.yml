@@ -41,6 +41,8 @@ jobs:
       - run: >-
           node --import tsx --test tests/admin-auth.test.ts tests/auth-error-copy.test.ts
           tests/language-preference.test.ts
+      - name: Verify disposable backup restore
+        run: bash tests/disposable-restore.sh
 
   fixture-tests:
     runs-on: ubuntu-24.04
@@ -60,6 +62,9 @@ jobs:
 
   integration-tests:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        part: [1, 2, 3]
     services:
       postgres:
         image: postgres:16-alpine
@@ -86,102 +91,58 @@ jobs:
         with:
           python-version: "3.13"
       - run: npm ci
+      # The database ends with the job. Its log would show every write that a test wants to be refused.
+      - name: Prepare the disposable database
+        run: |
+          for setting in "fsync = off" "synchronous_commit = off" "log_min_messages = fatal"; do
+            psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $setting"
+          done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
       - run: npx prisma migrate deploy
       - name: Verify that schema.prisma matches the migrated database except for the pending drops
         run: >-
           npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
           diff -B -I '^--' prisma/pending-drops.sql -
-      - name: Verify disposable backup restore
-        run: bash tests/disposable-restore.sh
-      - name: Verify native parser program selection
-        run: |
-          printf 'CREATE DATABASE festival_integration_program;' | npx prisma db execute --stdin
-          export DATABASE_URL="${DATABASE_URL}_program"
-          npx prisma migrate deploy
-          # Runs on main start a new sandbox process for every program, as production does.
-          warm='--import ./tests/support/warm-recipe-sandbox.mjs'
-          if [[ $GITHUB_REF == refs/heads/main ]]; then warm=; fi
-          # Each file gets its own copy of the database above.
-          node --import tsx --import ./tests/support/file-database.ts $warm --test --test-concurrency=4 \
-            tests/importer-program-selection.e2e.test.ts \
-            tests/importer-program-date-review.e2e.test.ts \
-            tests/importer-program-candidate.e2e.test.ts \
-            tests/importer-program-linked-text.e2e.test.ts \
-            tests/importer-program-required-html.e2e.test.ts \
-            tests/importer-program-sequence.e2e.test.ts \
-            tests/importer-catalogue-city-context.e2e.test.ts \
-            tests/importer-program-retention.e2e.test.ts \
-            tests/importer-program-archive-only.e2e.test.ts \
-            tests/importer-source-move.e2e.test.ts
-      - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
-      - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
-      - run: >-
-          SPOTIFY_STATS_TEST_DATABASE_URL="$DATABASE_URL" node --import tsx --test
-          tests/spotify-stats-worker.e2e.test.mjs
-      - run: npm run test:logo-assets
-      - run: npm run test:playlist-queue
-      - run: node --import tsx --test tests/admin-queue.e2e.test.ts
-      - run: node --import tsx --test tests/youtube-recovery.e2e.test.ts
-      - run: npm run test:sources
-      - run: npm run test:catalog-db
-      - run: node --import tsx --test tests/admin-festival-drafts.e2e.test.ts
-      - run: node --import tsx --test tests/ticket-offer-proposals.e2e.test.ts
-      - run: npm run test:ingestion-db
-      - run: node --import tsx --test tests/initial-playlist-publication.e2e.test.ts
-      - run: node --import tsx --test tests/import-events.e2e.test.ts
-      - run: node --import tsx --test tests/recipe-freshness.e2e.test.ts
-      # The suites above leave immutable recipe drafts, which the seed cannot replace.
-      - run: npx prisma migrate reset --force
       - run: npm run test:seed
-      - run: node --import tsx --test tests/catalog-concurrent-reads.e2e.test.ts
-      - run: node --import tsx --test tests/offline-catalog.e2e.test.ts
-      - run: npm run test:logo-serving-db
-      - run: npm run test:due-worker
-      # Explicit ISO UTC binds must preserve the source lease and fenced
-      # publication against UTC-naive columns with a non-UTC database session.
-      - run: >-
-          printf "ALTER DATABASE festival_integration SET TimeZone TO 'Europe/Berlin';" | npx prisma
-          db execute --stdin
-      - run: >-
-          node --import tsx --test tests/ingestion-lease.e2e.test.ts && node --import tsx --test
-          tests/ingestion-due-worker.e2e.test.mjs
-        env:
-          TEST_DB_TIMEZONE: Europe/Berlin
-      - run: printf "ALTER DATABASE festival_integration SET TimeZone TO 'UTC';" | npx prisma db execute --stdin
-      - run: >-
-          node --import tsx --test tests/google-attempt.e2e.test.ts tests/google-accounts.e2e.test.ts
-        env:
-          AUTH_SECRET: google-integration-test-only-not-for-runtime
-      - run: node --import tsx --test tests/session-time-zone.e2e.test.ts
-      - run: npm run test:integration
-      # Immutable recipe drafts and lifecycle audit actors survive ordinary cleanup.
-      # Run these fixtures immediately before resetting the disposable database.
-      - run: node --import tsx --test tests/edition-lifecycle-proposal-store.e2e.test.ts
-      - run: node --import tsx --test tests/public-intake.e2e.test.ts
-      - run: >-
-          printf "ALTER DATABASE festival_integration SET TimeZone TO 'Europe/Berlin';" | npx prisma
-          db execute --stdin
-      - run: >-
-          node --import tsx --test --test-concurrency=1 tests/importer-recipe-drafts.e2e.test.ts
-          tests/importer-recipe-origin-budget.e2e.test.ts
-          && node --import tsx --test --test-concurrency=1 tests/importer-lineup-events.e2e.test.ts
-          && node --import tsx --test tests/importer-scoped-lineup-continuation.e2e.test.ts
-        env:
-          TEST_DB_TIMEZONE: Europe/Berlin
-      - run: printf "ALTER DATABASE festival_integration SET TimeZone TO 'UTC';" | npx prisma db execute --stdin
-      - run: npx prisma migrate reset --force
-      - run: npm run test:seed
-      - run: node --import tsx --test tests/notification-dispatch-memory.e2e.test.ts
-      - run: npm run test:persistence-db
-      - run: npm run test:notifications:e2e
-      - run: node --import tsx --test tests/notification-provider-failures.e2e.test.ts
       - run: python3 -m pip install -r requirements.txt
-      - run: >-
-          PLAYLIST_TEST_DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-concurrency=1
-          tests/fileless-playlist-worker.e2e.test.ts tests/playlist-provider-worker.e2e.test.ts
-          tests/playlist-creation.e2e.test.ts tests/youtube-playlist-publication.e2e.test.ts
-          tests/spotify-playlist-checkpoint.e2e.test.ts tests/spotify-discovery.e2e.test.ts
-          tests/spotify-pause.e2e.test.ts
+      - run: npm run test:database -- --shard=${{ matrix.part }}/3
+
+  site-tests:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: festival
+          POSTGRES_PASSWORD: festival
+          POSTGRES_DB: festival_integration
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U festival -d festival_integration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://festival:festival@127.0.0.1:5432/festival_integration
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+      - run: npm ci
+      # The database ends with the job. Its log would show every write that a test wants to be refused.
+      - name: Prepare the disposable database
+        run: |
+          for setting in "fsync = off" "synchronous_commit = off" "log_min_messages = fatal"; do
+            psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $setting"
+          done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
+      - run: npx prisma migrate deploy
+      - run: npm run test:seed
+      - run: npm run test:logo-serving-db
+      - run: npm run test:integration
 
   release-tests:
     runs-on: ubuntu-24.04
@@ -283,7 +244,7 @@ jobs:
   # Keep the existing required-check name and fail closed on every job.
   test-and-build:
     runs-on: ubuntu-24.04
-    needs: [lint, core, fixture-tests, integration-tests, release-tests, browser-tests]
+    needs: [lint, core, fixture-tests, integration-tests, site-tests, release-tests, browser-tests]
     if: ${{ always() }}
     steps:
       - name: Require every Quality job to pass
@@ -292,6 +253,7 @@ jobs:
           CORE_RESULT: ${{ needs.core.result }}
           FIXTURE_RESULT: ${{ needs.fixture-tests.result }}
           INTEGRATION_RESULT: ${{ needs.integration-tests.result }}
+          SITE_RESULT: ${{ needs.site-tests.result }}
           RELEASE_RESULT: ${{ needs.release-tests.result }}
           BROWSER_RESULT: ${{ needs.browser-tests.result }}
         run: |
@@ -299,5 +261,6 @@ jobs:
           test "$CORE_RESULT" = success
           test "$FIXTURE_RESULT" = success
           test "$INTEGRATION_RESULT" = success
+          test "$SITE_RESULT" = success
           test "$RELEASE_RESULT" = success
           test "$BROWSER_RESULT" = success

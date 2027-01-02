@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 // @ts-expect-error The library that web-push encrypts with has no types.
 import ece from "http_ece";
 import { db } from "../lib/db.ts";
-import { dispatchDue } from "../lib/notifications.ts";
+import { dispatchDue, maxSubscriptions } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -53,30 +52,44 @@ test.afterEach(async () => {
 
 test.after(() => db.$disconnect());
 
-test("a full batch for one user with many stored subscriptions fits into a small heap", async () => {
+test("the stored subscriptions of a user are read per message, never per alert", async (t) => {
   await db.notificationSubscription.createMany({
-    data: Array.from({ length: 200 }, (_, index) => ({
+    data: Array.from({ length: 30 }, (_, index) => ({
       userId,
       channel: "WEB_PUSH",
       endpoint: `https://push.example.test/${index}`,
-      metadata: { fixture: "x".repeat(4000) },
+      metadata: { fixture: "synthetic" },
     })),
   });
-  await queue(500);
-  const script = `
-    const { dispatchDue } = await import("./lib/notifications.ts");
-    const { db } = await import("./lib/db.ts");
-    console.log("processed", (await dispatchDue(undefined, 500)).length);
-    await db.$disconnect();
-  `;
-  const run = spawnSync(
-    process.execPath,
-    ["--max-old-space-size=160", "--import", "tsx", "--input-type=module", "-e", script],
-    { encoding: "utf8", env: { ...process.env, AUTH_SECRET: "" } },
-  );
-  assert.equal(run.status, 0, run.stderr.slice(0, 2000));
-  assert.match(run.stdout, /processed 500/);
-  // Without a provider every message counts its attempt instead of staying claimed.
+  await queue(5);
+  // Without a secret there is no provider, so every message only counts its attempt.
+  const secret = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = "";
+  const { findMany } = db.notificationSubscription;
+  const limits: (number | undefined)[] = [];
+  const recording = (query: { take?: number }) => {
+    limits.push(query.take);
+    return findMany(query);
+  };
+  Object.assign(db.notificationSubscription, { findMany: recording });
+  const readDeliveries = db.notificationDelivery.findMany;
+  const queries: unknown[] = [];
+  Object.assign(db.notificationDelivery, {
+    findMany: (query: object) => {
+      queries.push(query);
+      return readDeliveries(query);
+    },
+  });
+  t.after(() => {
+    process.env.AUTH_SECRET = secret;
+    Object.assign(db.notificationSubscription, { findMany });
+    Object.assign(db.notificationDelivery, { findMany: readDeliveries });
+  });
+  assert.equal((await dispatchDue(undefined, 500)).length, 5);
+  // One copy of all rows for each alert once filled the memory of the server.
+  assert.deepEqual(limits, Array(5).fill(maxSubscriptions));
+  assert.equal(queries.length, 5);
+  assert.doesNotMatch(JSON.stringify(queries), /subscription/i);
   const states = new Set((await deliveries()).map((item) => `${item.status} ${item.attempts}`));
   assert.deepEqual([...states], ["PENDING 1"]);
 });

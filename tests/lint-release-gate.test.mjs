@@ -13,6 +13,7 @@ test("every Quality job must succeed for the aggregate release check to pass", (
     core: "CORE_RESULT",
     "fixture-tests": "FIXTURE_RESULT",
     "integration-tests": "INTEGRATION_RESULT",
+    "site-tests": "SITE_RESULT",
     "release-tests": "RELEASE_RESULT",
     "browser-tests": "BROWSER_RESULT",
   };

@@ -18,17 +18,14 @@ npm run build
 The Quality workflow runs independent jobs on pull requests and on pushes to `main`:
 
 - `lint`: lint, line-length and dependency audit.
-- `core`: TypeScript and fast authentication and locale tests. No database, provider services, Python or build.
+- `core`: TypeScript, fast authentication and locale tests, and a backup that is restored in a container of its own.
 - `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including recipe fixtures.
   `npm run test:data` selects every `tests/*.test.{mjs,ts,tsx}` file except `*.e2e.test.*`.
-- `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
-  Start a new `*.e2e.test.*` or `tests/integration/` file with the line `// test-suite: catalog-db`, or with another
-  suite from `scripts/run-test-suite.mjs`, and `npm run test:catalog-db` runs it.
-  `tests/test-selection.test.mjs` fails while no job runs the file.
-  The stored parser tests run at the same time, and `tests/support/file-database.ts` gives each file its own
-  copy of the migrated database. On branches `tests/support/warm-recipe-sandbox.mjs` also lets one worker process
-  run several programs, each in a new QuickJS runtime. It replaces the process after a failed run. Runs on `main`,
-  production and the tests of the sandbox itself start a new process for every program.
+- `integration-tests`: `npm run test:database` runs every `tests/*.e2e.test.*` file on a disposable PostgreSQL with
+  the fixture catalogue, including mocked Spotify and YouTube. See [database tests](#database-tests).
+- `site-tests`: the tests that start the site (`tests/integration/`, `tests/logo-serving.e2e.test.ts`). The first line
+  of such a file names its suite from `scripts/run-test-suite.mjs`, for example `// test-suite: integration`.
+  `tests/test-selection.test.mjs` fails while no job runs a test file.
 - `release-tests`: build, container and archive checks, and a check of every language against a seeded disposable database.
   It also limits [the size of the HTML and the style sheets](performance/catalogue-mobile.md#size-of-the-html)
   with a large catalogue.
@@ -38,6 +35,27 @@ The Quality workflow runs independent jobs on pull requests and on pushes to `ma
   and running `npm run test:seed` on a disposable local DB, run `npm run test:browser:smoke` for the same
   selection or `npm run test:admin:e2e` for the complete browser suite. The detailed suite is no longer
   a merge prerequisite; run relevant specs explicitly when changing those flows.
+
+### Database tests
+
+One test may take **one second**. `npm run test:database -- tests/a.e2e.test.ts` runs single files one after another
+and fails if a test is longer. Make such a test smaller: fewer rows, one rule per test, a call of the function
+instead of a new process. Tests work on fixtures only and never ask a real site or provider.
+
+The Quality workflow runs all files in three parallel jobs with `--shard=1/3` and so on. There a test shares the
+processor with others, and the speed of the machines varies, so only a test over three seconds fails the job.
+
+`tests/over-budget.json` names the tests from before this rule that are still longer. Remove an entry when its test
+is fast enough, and add none.
+
+- `tests/support/file-database.ts` gives each file its own copy of the prepared database, so the files run at the
+  same time. Prepare it with `npx prisma migrate deploy` and `npm run test:seed`.
+- `tests/support/in-process-recipe-sandbox.mjs` runs stored programs in the test process instead of a new QuickJS
+  process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
+  program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
+- `tests/support/operator-route.ts` calls the administrator routes without a server.
+- Files that contain `TEST_DB_TIMEZONE` run a second
+  time on a database with another time zone.
 
 A new database test must pass twice in a row on the same database, also after an aborted run:
 
