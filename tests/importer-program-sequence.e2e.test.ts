@@ -2681,9 +2681,10 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
   assert.equal(await db.artist.count({ where: { name: act } }), 0);
 });
 
-test("a separately reviewed pass correction does not publish the held observation", async (t) => {
+/** A source whose selected programs cannot read a sold-out pass beside day tickets. */
+async function soldOutPassFixture(t: TestContext) {
   const fixture = await sourceFixture(t);
-  const { origin, source, scope, slug, where, baseline, actorId } = fixture;
+  const { origin, scope, slug, baseline } = fixture;
   const binding = recipeBinding.parse({
     version: 1,
     bindingId: "pages",
@@ -2763,6 +2764,12 @@ test("a separately reviewed pass correction does not publish the held observatio
     reason: "Select previous admission reader",
     target: await targetFor({ revision: null, generation: 0 }, request("low")),
   });
+  return { ...fixture, binding, pair, effects, request, before };
+}
+
+test("a separately reviewed pass correction does not publish the held observation", async (t) => {
+  const { source, scope, slug, where, baseline, actorId, binding, pair, effects, request, before } =
+    await soldOutPassFixture(t);
   await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
   assert.deepEqual(await scheduledRun(scope, request("sold out"))(), { status: "reviewPending" });
   const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
@@ -2789,9 +2796,11 @@ test("a separately reviewed pass correction does not publish the held observatio
       source: recipe.source,
       verification: recipe.verification,
     });
-  const blocked = { status: "blocked", reason: "admissionClaimUnproven" };
-  assert.deepEqual(await apply(), blocked);
-  await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
+  const blocked = {
+    status: "blocked",
+    reason: "admissionClaimUnproven",
+    detail: "revision 2 is registered for replaceRecipe",
+  };
   assert.deepEqual(await apply(), blocked);
   const reviewer = await db.user.create({ data: { email: slug + "@example.test", role: "ADMIN" } });
   t.after(async () => {
@@ -2839,4 +2848,91 @@ test("a separately reviewed pass correction does not publish the held observatio
   assert.deepEqual(await apply(), applied);
   assert.deepEqual(await baseline(), before);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+});
+
+test("the operator decides a registered recipe on the live pages of its source", async (t) => {
+  const { scope, where, baseline, actorId, binding, pair, request, before } =
+    await soldOutPassFixture(t);
+  const { sourceId } = scope;
+  const { replaceRecipeInput, replaceSourceRecipe } =
+    await import("../lib/ingestion/recipe-program/source-replacement.ts");
+  const { recipe } = pair(2);
+  const register = (revision: number, change: Partial<typeof recipe> = {}) =>
+    registerRecipeDraft(db, { ...scope, draftRevision: revision }, binding, {
+      ...recipe,
+      revision,
+      ...change,
+    });
+  const replace = (revision: number, decisionSha256?: string, stock = "sold out") =>
+    replaceSourceRecipe(
+      db,
+      replaceRecipeInput.parse({
+        operation: "replaceRecipe",
+        sourceId,
+        revision,
+        reason: "Read a sold-out pass beside day tickets",
+        ...(decisionSha256 && { decisionSha256 }),
+      }),
+      actorId,
+      request(stock),
+    );
+  const verification = recipe.verification.replace('?"day_tickets_only"', '?"sold_out"');
+  await register(2, { verification });
+  await register(3, { verification: recipe.verification.replace("!==", "===") });
+  await register(4);
+  const unproven = { status: "blocked", reason: "replacementUnproven" };
+  assert.partialDeepStrictEqual(await replace(2), {
+    ...unproven,
+    detail: "The verifier reads another value for: ticketStatus.",
+  });
+  assert.partialDeepStrictEqual(await replace(3), {
+    ...unproven,
+    detail: "The verifier withholds its confirmation of these pages. Correct the verifier as well.",
+  });
+
+  const ready = await replace(4);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.equal(ready.previousRevision, 1);
+  assert.equal(ready.facts.ticketStatus, "day_tickets_only");
+  assert.deepEqual(ready.factsNotOnPage, []);
+  // Nothing is written before the decision, and a decision covers only the inspected facts.
+  const active = () => db.importerRecipeActivation.findUniqueOrThrow({ where: { sourceId } });
+  assert.equal((await active()).generation, 1);
+  assert.partialDeepStrictEqual(await replace(4, ready.decisionSha256, "available"), {
+    status: "blocked",
+    reason: "decisionChanged",
+  });
+  await assert.rejects(
+    replaceSourceRecipe(
+      db,
+      { operation: "replaceRecipe", sourceId, revision: 4, reason: "Other" },
+      "other",
+      request("sold out"),
+    ),
+  );
+
+  const applied = await replace(4, ready.decisionSha256);
+  assert.partialDeepStrictEqual(applied, {
+    status: "applied",
+    revision: 4,
+    generation: 2,
+    firstCheckScheduled: true,
+  });
+  assert.deepEqual(await replace(4, ready.decisionSha256), applied);
+  assert.partialDeepStrictEqual(await replace(4), { reason: "replacementUnchanged" });
+  assert.equal((await active()).revision, 4);
+  assert.deepEqual(await baseline(), before);
+  const source = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(source.nextRunAt && source.nextRunAt <= new Date());
+
+  // Stopped checks keep the scope of the recipe that ran last.
+  await changeRecipeActivation(db, {
+    sourceId,
+    actorId,
+    expectedGeneration: 2,
+    reason: "Stop the checks",
+    target: null,
+  });
+  await register(5, { source: recipe.source + "\n" });
+  assert.partialDeepStrictEqual(await replace(5), { status: "ready", previousRevision: 4 });
 });

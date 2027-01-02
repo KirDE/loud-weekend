@@ -15,17 +15,14 @@ import {
 import { programCandidateField } from "./recipe-program/candidate-result.ts";
 import {
   hasLinkedVerificationRole,
-  runStoredProgram,
   storedVerificationAuthority,
   verifyRoleBoundStoredCandidate,
 } from "./recipe-program/stored-verification.ts";
-import { programAcquirerFor } from "./recipes/acquisition.ts";
 import {
   changeRecipeActivation,
   RecipeSelectionConflictError,
   RecipeSelectionInputError,
 } from "./recipes/activation.ts";
-import { MAX_RECIPE_CAPTURE_RETENTION_MS } from "./recipes/capture.ts";
 import { readRecipeCatalogueContext } from "./recipes/catalogue-context.ts";
 import {
   recordRecipeSourceAuthority,
@@ -36,16 +33,9 @@ import {
 } from "./recipes/drafts.ts";
 import { jsonDigest } from "./recipes/json-digest.ts";
 import { createNativeRecipeRequest } from "./recipes/native-transport.ts";
-import { createPostgresRecipeOriginBudget } from "./recipes/postgres-origin-budget.ts";
-import { programCaptureInput, proveProgramHtmlChainCaptures } from "./recipes/program-captures.ts";
+import { observeRecipeDraft } from "./recipes/observe-draft.ts";
 import { programCatalogueVersion } from "./recipes/program-selection.ts";
-import {
-  recipeRevision,
-  RecipeTargetError,
-  requiredProgramHtmlChild,
-  selectedProgramLink,
-} from "./recipes/schema.ts";
-import { prepareProgramCaptureSet } from "./recipes/sealed-replay.ts";
+import { recipeRevision, RecipeTargetError, requiredProgramHtmlChild } from "./recipes/schema.ts";
 import { recipeSourceAuthorityKey } from "./recipes/source-authority.ts";
 import { registerRecipeSource, registerSourceInput } from "./recipes/source-move.ts";
 import type { FestivalCandidate } from "./types.ts";
@@ -204,38 +194,10 @@ async function observe(
   { draft, allowedFields, storedVerification }: Recipe,
   requestForBinding: typeof createNativeRecipeRequest,
 ) {
+  const observed = await observeRecipeDraft(db, draft, requestForBinding);
+  if (observed.status === "refused") return refuse(observed.reason, observed.detail);
   const { binding } = draft;
-  const budget = createPostgresRecipeOriginBudget(db);
-  const acquire = programAcquirerFor(binding, budget, requestForBinding);
-  const { captures, acquisition, failures } = await acquire(binding);
-  if (!captures.length || failures.length)
-    refuse("pageUnavailable", failures.map((item) => `${item.stepId}: ${item.reason}`).join(", "));
-  const expiresAt = new Date(
-    Math.min(...captures.map(({ observedAt }) => Date.parse(observedAt))) +
-      MAX_RECIPE_CAPTURE_RETENTION_MS,
-  ).toISOString();
-  let input;
-  let sealed;
-  try {
-    const chain =
-      binding.linkedHtmlChain || selectedProgramLink(binding) || binding.pageSequence
-        ? await proveProgramHtmlChainCaptures(binding, captures)
-        : undefined;
-    input = programCaptureInput(binding, captures, chain);
-    sealed = prepareProgramCaptureSet(
-      binding,
-      draft.recipe,
-      captures,
-      expiresAt,
-      acquisition,
-      undefined,
-      chain,
-    );
-  } catch {
-    return refuse("pageUnavailable", "The collected pages do not match the recipe binding");
-  }
-  const { result, verification } = await runStoredProgram(draft, input);
-  if (result.status !== "parsed") return refuse("recipeFailed", result.reason);
+  const { input, sealed, acquisition, expiresAt, result, verification } = observed;
   const proposal = z.object({ candidate: z.unknown() }).safeParse(result.value);
   const proof = verifyRoleBoundStoredCandidate(
     proposal.data?.candidate,
@@ -406,8 +368,7 @@ async function selectRecipe(
           ...authority,
           registrationAuditId,
           authorityAuditId,
-          // The selection validates the number and the type of the receipts for this binding.
-          acquisition: acquisition as [(typeof acquisition)[number]],
+          acquisition,
           expiresAt,
           programSha256,
           manifestSha256: sealed.sha256,

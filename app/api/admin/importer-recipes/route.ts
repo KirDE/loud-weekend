@@ -17,6 +17,10 @@ import { RECIPE_REQUEST_BYTES } from "@/lib/ingestion/program-budgets";
 import { isRecipeProgramSource } from "@/lib/ingestion/recipe-program/protocol";
 import { reviewProgramRepairEvent } from "@/lib/ingestion/recipe-program/repair-event";
 import { reviewProgramRevision } from "@/lib/ingestion/recipe-program/revision-event";
+import {
+  replaceRecipeInput,
+  replaceSourceRecipe,
+} from "@/lib/ingestion/recipe-program/source-replacement";
 import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
 import {
   changeRecipeActivation,
@@ -170,6 +174,7 @@ const input = z.discriminatedUnion("operation", [
   earlyObservationInput,
   recheckSourceInput,
   scheduleFirstCheckInput,
+  replaceRecipeInput,
   moveSourceInput,
   retireSourceInput,
   enableSourceInput,
@@ -397,6 +402,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await recheckRecipeSource(db, command, actorId));
     case "scheduleFirstCheck":
       return reply(await scheduleFirstCheck(db, command, actorId));
+    case "replaceRecipe":
+      return decision(await replaceSourceRecipe(db, command, actorId));
     case "moveSource":
       return reply(await moveRecipeSource(db, command, actorId));
     case "retireSource":

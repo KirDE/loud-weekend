@@ -39,6 +39,7 @@ import {
 import { factsMissingFromPages } from "./replacement-facts.ts";
 import { runnerForBinding } from "./runner.ts";
 import { runStoredProgram, runStoredRecipeVerification } from "./stored-verification.ts";
+import { replacementUnproven } from "./unproven-detail.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -399,8 +400,13 @@ async function replayRepair(
     reviewedAuthority ?? authority,
     replacementHealthyProof,
   );
-  if (fixed.status !== "verified" || control.status !== "verified")
-    return repairBlocked("replacementUnproven");
+  if (fixed.status !== "verified")
+    return replacementUnproven(
+      newFailed.value,
+      replacementRun.verification,
+      reviewedAuthority ?? authority,
+    );
+  if (control.status !== "verified") return repairBlocked("replacementUnproven");
   if (
     !repairMatchesEdition(fixed.observation, authority.sourceUrl, failed.baseline) ||
     !repairMatchesEdition(fixed.observation, authority.sourceUrl, baseline) ||

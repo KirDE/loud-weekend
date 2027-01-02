@@ -172,6 +172,7 @@ maintain() {
 | Another spelling of a stored act | `maintain scripts/add-artist-aliases.mjs --slug=… --alias=… --actor=… --evidence=…` ([rules](../README.md#verified-artist-aliases)) |
 | Two acts with nearly the same name | `maintain scripts/near-artist-names.mjs --name=… --separate-from=… --actor=… --evidence=…` ([rules](../README.md#names-that-nearly-match)) |
 | The parser or verifier misread the page | [Correct it](openclaw-lineup-review.md#judge-and-correct-an-observation) with `revise-inspect` and `revise-apply` |
+| Those commands refuse a correct pair, the event is over, or the recipe needs other pages | [Switch the recipe on](#switch-a-corrected-recipe-on) with `replaceRecipe` |
 | The official page has a new address | `moveSource` in the [recipe API](ingestion-persistence.md#administrator-recipe-api) |
 | A fact is on another official page | `registerSource`, then a recipe draft and its selection |
 | A known festival has a wrong bill | A reviewed line-up change in the administration |
@@ -189,6 +190,31 @@ operator POST /api/admin/importer-recipes/ <<<'{"operation":"recheckSource","sou
 
 A corrected parser or another selection has its own `scheduleFirstCheck`. Read the edition back after the
 publication. One case can need several of these steps.
+
+### Switch a corrected recipe on
+
+`repair-apply` and `revise-apply` serve one event and have limits that protect it. Their refusal is a limit of the
+command, not of the agent. `replaceRecipe` has no event: the agent decides on a registered revision itself.
+
+1. Find the cause. `detail` of the refusal names the fields that the programs miss or read differently. A parser that
+   reads the new page correctly still fails while its verifier expects the old one, so read both programs.
+2. Register the corrected pair. `revise-apply` has already done this when its `detail` names a revision. Otherwise use
+   `register` with a newer `draftRevision` and the same number in `recipe.revision`.
+3. Ask for the plan. The service reads the official pages, runs both programs and writes nothing:
+
+   ```bash
+   operator POST /api/admin/importer-recipes/ \
+     <<<'{"operation":"replaceRecipe","sourceId":"…","revision":12,"reason":"…"}'
+   ```
+
+4. Compare `facts` and `catalogue` of the answer with the official page. `factsNotOnPage` lists dates and a ticket link
+   that the service did not find there: look for them yourself. A ticket status is right only if the page sells, or no
+   longer sells, ordinary admission.
+5. Repeat the request with the returned `decisionSha256`. The source runs the new recipe and gets its first check. The
+   ordinary review and publication rules decide about its observation.
+
+`decisionChanged` means that a page or the catalogue changed in the meantime: read the new plan. `replacementUnproven`
+with `required` fields means that the pair has to find them. Do not leave such a field out.
 
 ### Correct the name of an act
 
@@ -222,5 +248,5 @@ done
 ## Source failures
 
 The [retry schedule](ingestion-health.md) of the source does not change when an event is sent. To correct a
-stored parser, use its [repair case](openclaw-lineup-review.md#stored-parser-repair). To change an address,
-use `moveSource` in the recipe API.
+stored parser, use its [repair case](openclaw-lineup-review.md#stored-parser-repair). If the case refuses a correct
+pair, [switch it on](#switch-a-corrected-recipe-on). To change an address, use `moveSource` in the recipe API.
