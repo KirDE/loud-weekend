@@ -69,7 +69,7 @@ async function createFestival(name: string) {
           ticketsUrl: "https://harbour.example.test/tickets",
           recordState: "CURRENT",
           completeness: "PARTIAL",
-          sourceUpdatedAt: new Date("2027-01-01"),
+          sourceUpdatedAt: new Date("2026-01-01"),
           lineup: { create: headliner(opener, 0) },
         },
       },
@@ -256,7 +256,12 @@ test("an empty ticket link removes the link, but the official link is required",
 
 test("an editor adds, corrects and removes the set list page without changing the edition", async () => {
   const { slug } = await createFestival("setlist");
-  const { editions } = await readFestival(slug);
+  const readEdition = async () => {
+    const { editions } = await readFestival(slug);
+    // Every approval moves the time of the last check.
+    return editions.map(({ sourceUpdatedAt: _checked, updatedAt: _stored, ...facts }) => facts);
+  };
+  const editions = await readEdition();
   await assert.rejects(queue(slug, { setlistUrl: link }, "link"), { code: "invalid_values" });
   for (const page of [setlistPage("first"), setlistPage("second"), ""]) {
     const { revision } = (await db.adminResourceState.findUnique({
@@ -266,9 +271,8 @@ test("an editor adds, corrects and removes the set list page without changing th
     const { id: draftId } = await saveDraft({ ...input, values: { setlistUrl: page } }, actor);
     const change = await db.adminChange.findFirstOrThrow({ where: { draftId } });
     await approve(change);
-    const stored = await readFestival(slug);
-    assert.equal(stored.setlistUrl, page || null);
-    assert.deepEqual(stored.editions, editions);
+    assert.equal((await readFestival(slug)).setlistUrl, page || null);
+    assert.deepEqual(await readEdition(), editions);
     const publication = await db.catalogPublication.findFirstOrThrow({
       where: { sourceId: `admin:${change.id}` },
     });
