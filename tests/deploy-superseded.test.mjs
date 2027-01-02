@@ -109,6 +109,7 @@ esac`,
       env: {
         ...Object.fromEntries(variables.map(([, variable]) => [variable, "test"])),
         SKIP_QUALITY: skipQuality,
+        DATABASE_PORT: "",
         PATH: `${bin}:${process.env.PATH}`,
         HOME: root,
         GITHUB_OUTPUT: path.join(root, "output"),
