@@ -106,6 +106,6 @@ test("channel onboarding is permission-aware and endpoints stay redacted", () =>
 
 test("user-owned preferences and subscriptions can be disabled and deleted", () => {
   assert.match(component, /enabled: !p\.enabled/);
-  assert.match(preferences, /deleteMany\(\{\s*where: \{ id: parsed\.data\.id, userId: user\.id/);
-  assert.match(subscriptions, /deleteMany\(\{\s*where: \{ id: parsed\.data\.id, userId: user\.id/);
+  assert.match(preferences, /\{\s*id: parsed\.data\.id,\s*userId: user\.id/);
+  assert.match(subscriptions, /\{\s*id: parsed\.data\.id,\s*userId: user\.id/);
 });

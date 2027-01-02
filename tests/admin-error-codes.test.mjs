@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
+import { storedRows } from "./support/stored-rows.mjs";
 
 // The real routes and the real store run. Only the session and the database are replaced.
 const origin = "https://radar.example";
@@ -44,6 +45,7 @@ const database = {
   festivalSubmission: { findUnique: async () => ({ id: "submission", status: "APPROVED" }) },
 };
 globalThis.prisma = database;
+globalThis.prisma8 = storedRows();
 
 const routes = {
   save: ["route.ts", "POST"],
