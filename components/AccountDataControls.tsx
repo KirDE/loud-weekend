@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { endBrowserPush } from "@/lib/browser-push";
 import { accountDataCopy } from "@/lib/privacy-copy";
 import { useLanguage } from "./LanguageProvider";
 
@@ -39,6 +40,7 @@ export function AccountDataControls({
         headers: { "x-confirm-account-deletion": "true" },
       });
       if (response.status === 204) {
+        void endBrowserPush();
         setResult("DELETED");
         window.dispatchEvent(new Event("loud-weekend-signed-out"));
         router.refresh();

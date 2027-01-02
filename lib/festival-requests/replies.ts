@@ -10,6 +10,9 @@ import { outcomeMessage, type RequestOutcome } from "./outcome-message.ts";
 
 const hour = 3_600_000;
 const perTick = 10;
+const requestTimeout = 10_000;
+/** The form accepts this many requests, and as many reply addresses, in an hour. */
+export const requestsPerHour = { all: 100, visitor: 5 };
 /** A request without an outcome does not keep the address for longer. */
 export const replyAddressDays = 90;
 
@@ -18,16 +21,43 @@ export const replyAddress = z
   .union([z.literal("").transform(() => undefined), z.email().max(254)])
   .optional();
 
+type Requester = { email: string; language: unknown; salt: string; submitterHash: string };
+const addressDigest = ({ salt, email }: Requester) =>
+  submissionDigest(`${salt}:${email.toLowerCase()}`);
+
+/**
+ * The hourly limits of the form for new addresses. An address that the request already has is free.
+ * The caller holds the lock of the form, so the counts include every address accepted before.
+ */
+export async function repliesLimited(
+  tx: Prisma.TransactionClient,
+  submissionId: string | undefined,
+  requester: Requester,
+  since: Date,
+) {
+  const addressHash = addressDigest(requester);
+  const replies = tx.festivalSubmissionReply;
+  if (submissionId && (await replies.count({ where: { submissionId, addressHash } }))) return false;
+  const recent = { requestedAt: { gte: since } };
+  const { submitterHash } = requester;
+  return (
+    (await replies.count({ where: recent })) >= requestsPerHour.all ||
+    (await replies.count({ where: { ...recent, submitterHash } })) >= requestsPerHour.visitor
+  );
+}
+
 /** One reply per request and address, also if the visitor sends the form again. */
 export async function requestReply(
   tx: Prisma.TransactionClient,
   submissionId: string,
-  { email, language, salt }: { email: string; language: unknown; salt: string },
+  requester: Requester,
 ) {
+  const { email, language, submitterHash } = requester;
   await tx.festivalSubmissionReply.createMany({
     data: {
       submissionId,
-      addressHash: submissionDigest(`${salt}:${email.toLowerCase()}`),
+      addressHash: addressDigest(requester),
+      submitterHash,
       email,
       language: isLanguage(language) ? language : "en",
     },
@@ -64,19 +94,31 @@ async function readOutcome(
 }
 
 async function requirePublicPage(url: string, request: typeof fetch) {
-  const page = await request(url, { redirect: "manual", signal: AbortSignal.timeout(20_000) });
+  const page = await request(url, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(requestTimeout),
+  });
   await page.body?.cancel();
   if (page.status !== 200) throw new Error(`The festival page returned ${page.status}`);
 }
 
-/** Tell the requesters the outcome of their requests and forget their addresses. */
-export async function sendRequestReplies(db: PrismaClient, now = new Date(), request = fetch) {
+/**
+ * Tell the requesters the outcome of their requests and forget their addresses. No reply starts
+ * after `budgetMs`; one reply takes at most two request timeouts. The rest waits for the next tick.
+ */
+export async function sendRequestReplies(
+  db: PrismaClient,
+  now = new Date(),
+  request = fetch,
+  budgetMs = 60_000,
+) {
+  const stopAt = performance.now() + budgetMs;
   await db.festivalSubmissionReply.updateMany({
     where: {
-      email: { not: null },
+      OR: [{ email: { not: null } }, { submitterHash: { not: null } }],
       requestedAt: { lt: new Date(now.getTime() - replyAddressDays * 24 * hour) },
     },
-    data: { email: null },
+    data: { email: null, submitterHash: null },
   });
   const appUrl = process.env.APP_URL;
   const result = { delivered: 0, failed: 0 };
@@ -92,6 +134,7 @@ export async function sendRequestReplies(db: PrismaClient, now = new Date(), req
     take: perTick,
   });
   for (const { id, email, language, attempts, nextAttemptAt, submission } of due) {
+    if (performance.now() >= stopAt) break;
     const outcome = await readOutcome(db, submission, appUrl);
     const delay = outcome ? Math.min(2 ** attempts * hour, 24 * hour) : hour;
     // The next attempt is set first, so a second run or a lost answer cannot send the mail twice at once.

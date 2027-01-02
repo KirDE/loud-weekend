@@ -1,10 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { currentSession } from "@/lib/auth";
 import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { channels, maxSubscriptions } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
+import { lockSession } from "@/lib/session-lock";
 import { pushSubscription } from "@/lib/web-push";
 // A browser push subscription holds its endpoint, an expiry time and two short keys.
 const maxMetadataLength = 4096;
@@ -29,8 +31,9 @@ export async function GET() {
 export async function PUT(request: Request) {
   const originError = rejectUntrustedOrigin(request);
   if (originError) return originError;
-  const user = await requireUser();
-  if (!user) return error("Authentication required.", 401);
+  const session = await currentSession();
+  if (!session) return error("Authentication required.", 401);
+  const { user } = session;
   const parsed = subscription.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Invalid notification subscription.");
   const metadata = parsed.data.metadata as Prisma.InputJsonValue | undefined;
@@ -46,6 +49,7 @@ export async function PUT(request: Request) {
     `notification-endpoint:${channel}:${endpoint}`,
   ];
   const saved = await db.$transaction(async (tx) => {
+    if (!(await lockSession(tx, session))) return null;
     // Parallel requests wait here. Otherwise one could remove a row that another has just refreshed.
     for (const lockKey of lockKeys)
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
@@ -68,7 +72,7 @@ export async function PUT(request: Request) {
     `;
     return stored;
   });
-  return Response.json({ subscription: saved });
+  return saved ? Response.json({ subscription: saved }) : error("Authentication required.", 401);
 }
 export async function DELETE(request: Request) {
   const originError = rejectUntrustedOrigin(request);

@@ -278,6 +278,8 @@ model FestivalSubmissionReply {
   id            String             @id @default(cuid())
   submissionId  String
   addressHash   String
+  /// Counts the addresses that one visitor leaves in an hour. NULL after the time limit.
+  submitterHash String?
   /// NULL after the reply was sent, or after the time limit for an open request.
   email         String?
   language      String
@@ -289,6 +291,7 @@ model FestivalSubmissionReply {
 
   @@unique([submissionId, addressHash])
   @@index([nextAttemptAt])
+  @@index([requestedAt])
 }
 
 model FestivalSubmissionAudit {

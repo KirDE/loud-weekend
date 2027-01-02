@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { accountSecurityCopy } from "@/lib/account-security-copy";
 import { accountDataCopy, legalLabels } from "@/lib/privacy-copy";
 import { authErrorMessage } from "@/lib/auth-error-copy";
+import { endBrowserPush, pushEndpoint } from "@/lib/browser-push";
 
 type User = { id: string; email: string };
 type Mode = "login" | "register";
@@ -281,8 +282,13 @@ export function AccountMenu() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pushEndpoint: await pushEndpoint() }),
+      });
       if (!response.ok) throw new Error(t.failed);
+      await endBrowserPush();
       setUser(null);
       setMode("login");
       setOpen(false);

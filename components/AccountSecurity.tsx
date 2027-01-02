@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { accountSecurityCopy } from "@/lib/account-security-copy";
 import { authErrorMessage } from "@/lib/auth-error-copy";
+import { pushEndpoint } from "@/lib/browser-push";
 import { useLanguage } from "./LanguageProvider";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
@@ -15,6 +16,10 @@ const send = (method: string, path: string, body?: unknown) =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+
+/** The server also ends push in every other browser. This one keeps it. */
+const signOutOthers = async (method: string, path: string, body?: object) =>
+  send(method, path, { ...body, pushEndpoint: await pushEndpoint() });
 
 async function addPasskey() {
   const started = await send("POST", "passkey/add/options");
@@ -75,7 +80,8 @@ export function AccountSecurity({
     event.preventDefault();
     const form = event.currentTarget;
     const password = new FormData(form).get("password");
-    if (await run(() => send("PUT", "password", { password }), copy.passwordSaved)) form.reset();
+    const save = () => signOutOthers("PUT", "password", { password });
+    if (await run(save, copy.passwordSaved)) form.reset();
   }
 
   return (
@@ -147,7 +153,7 @@ export function AccountSecurity({
         <button
           type="button"
           disabled={busy}
-          onClick={() => run(() => send("DELETE", "sessions"), copy.othersSignedOut)}
+          onClick={() => run(() => signOutOthers("DELETE", "sessions"), copy.othersSignedOut)}
         >
           {copy.signOutOthers}
         </button>

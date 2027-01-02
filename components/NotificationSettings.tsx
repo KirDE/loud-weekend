@@ -1,11 +1,13 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
+import { enableAfterEnds } from "@/lib/browser-push";
 import type { DeliveryReason } from "@/lib/notifications";
 import type { AlertCatalogue } from "@/lib/saved-alerts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLanguage } from "./LanguageProvider";
 import { SavedAlerts } from "./SavedAlerts";
+import { StopBrowserPush } from "./StopBrowserPush";
 
 /** Only the types that a catalogue publication can create today; see docs/notifications.md. */
 const events = [
@@ -161,7 +163,8 @@ const copy: Record<string, Copy> = {
       "The browser blocks notifications from this site. Allow them in the browser's site settings and try again.",
     pushEnabled: "Browser push is enabled in this browser.",
     pushHelp:
-      "The message appears on this device, also when the site is closed. Enable every browser on its own. " +
+      "Until you sign out, the message appears on this device, also when the site is closed. " +
+      "Enable every browser on its own. " +
       "The push service of your browser delivers the encrypted message.",
     providerReady: "Provider ready",
     providerUnavailable: "Provider unavailable",
@@ -260,8 +263,9 @@ const copy: Record<string, Copy> = {
       "des Browsers und versuche es erneut.",
     pushEnabled: "Browser-Push ist in diesem Browser aktiv.",
     pushHelp:
-      "Die Nachricht erscheint auf diesem Gerät, auch wenn die Website geschlossen ist. Aktiviere jeden Browser " +
-      "einzeln. Der Push-Dienst deines Browsers stellt die verschlüsselte Nachricht zu.",
+      "Bis du dich abmeldest, erscheint die Nachricht auf diesem Gerät, auch wenn die Website geschlossen ist. " +
+      "Aktiviere jeden Browser einzeln. " +
+      "Der Push-Dienst deines Browsers stellt die verschlüsselte Nachricht zu.",
     providerReady: "Anbieter bereit",
     providerUnavailable: "Anbieter nicht verfügbar",
     unavailable: {
@@ -354,7 +358,8 @@ const copy: Record<string, Copy> = {
       "и попробуйте ещё раз.",
     pushEnabled: "Push-уведомления включены в этом браузере.",
     pushHelp:
-      "Сообщение появится на этом устройстве, даже если сайт закрыт. Каждый браузер включается отдельно. " +
+      "Пока вы не выйдете из аккаунта, сообщения появляются на этом устройстве, даже если сайт закрыт. " +
+      "Каждый браузер включается отдельно. " +
       "Зашифрованное сообщение доставляет push-служба вашего браузера.",
     providerReady: "Провайдер готов",
     providerUnavailable: "Провайдер недоступен",
@@ -434,6 +439,8 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
   const telegramButton = useRef<HTMLButtonElement>(null);
   const [message, setMessage] = useState<ReactNode>("");
   const [busy, setBusy] = useState(false);
+  /** Push is being enabled or ended in this browser. Both change the same subscription, so only one may run. */
+  const [pushBusy, setPushBusy] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
   const focusResult = useRef(false);
   async function load() {
@@ -561,37 +568,39 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       setMessage(t.pushUnavailable);
       return;
     }
-    let push: PushSubscription;
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
         setMessage(t.pushDenied);
         return;
       }
-      const { pushManager } = await navigator.serviceWorker.ready;
       const applicationServerKey = publicKey(vapid);
-      const existing = await pushManager.getSubscription();
-      const usedKey = new Uint8Array(existing?.options.applicationServerKey ?? []);
-      // The browser refuses a new subscription while it holds one for an earlier key of this site.
-      if (existing && usedKey.join() !== applicationServerKey.join()) await existing.unsubscribe();
-      push = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      // Another tab can end push only after the new subscription is saved.
+      await enableAfterEnds(async () => {
+        const { pushManager } = await navigator.serviceWorker.ready;
+        const existing = await pushManager.getSubscription();
+        const usedKey = new Uint8Array(existing?.options.applicationServerKey ?? []);
+        // The browser refuses a new subscription while it holds one for an earlier key of this site.
+        if (existing && usedKey.join() !== applicationServerKey.join())
+          await existing.unsubscribe();
+        const push = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+        await call(
+          "/api/notifications/subscriptions",
+          "PUT",
+          {
+            channel: "WEB_PUSH",
+            endpoint: push.endpoint,
+            metadata: push.toJSON(),
+            enabled: true,
+          },
+          t.pushEnabled,
+          false,
+          { 422: t.pushUnsupported },
+        );
+      });
     } catch {
       setMessage(t.failed);
-      return;
     }
-    await call(
-      "/api/notifications/subscriptions",
-      "PUT",
-      {
-        channel: "WEB_PUSH",
-        endpoint: push.endpoint,
-        metadata: push.toJSON(),
-        enabled: true,
-      },
-      t.pushEnabled,
-      false,
-      { 422: t.pushUnsupported },
-    );
   }
   if (authenticated === null)
     return (
@@ -604,6 +613,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       <section className="notificationPage">
         <h1>{t.title}</h1>
         <p role="alert">{t.signIn}</p>
+        <StopBrowserPush />
       </section>
     );
   /** Why this channel delivers nothing to the account, or null if it does. */
@@ -851,12 +861,18 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           )}
           <p id="push-help">{providers.WEB_PUSH ? t.pushHelp : t.unavailable.WEB_PUSH}</p>
           <button
-            disabled={busy || !providers.WEB_PUSH || !vapid}
+            disabled={busy || pushBusy || !providers.WEB_PUSH || !vapid}
             aria-describedby="push-help"
-            onClick={() => void enrollPush()}
+            onClick={() => {
+              setPushBusy(true);
+              void enrollPush().finally(() => setPushBusy(false));
+            }}
           >
             {t.webpush}
           </button>
+          {providers.WEB_PUSH && !subscriptions.some((s) => s.channel === "WEB_PUSH") && (
+            <StopBrowserPush locked={pushBusy} onBusy={setPushBusy} />
+          )}
         </section>
         <section>
           <h2>{t.health}</h2>

@@ -23,7 +23,9 @@ const admin = await db.user.create({
 
 test.beforeEach(async () => {
   process.env.EMAIL_WEBHOOK_URL = provider;
-  await db.festivalSubmissionReply.updateMany({ data: { email: null } });
+  await db.festivalSubmissionReply.updateMany({
+    data: { email: null, requestedAt: new Date(0) },
+  });
   await db.festivalSubmission.updateMany({ data: { submittedAt: new Date(0) } });
 });
 test.after(() => db.$disconnect());
@@ -210,5 +212,54 @@ test("an address is refused if it is invalid or no mail can be sent, and it does
   await sendRequestReplies(db, at((replyAddressDays - 1) * 24), request);
   assert.equal((await replies(reference))[0].email, "open@example.test");
   await sendRequestReplies(db, at((replyAddressDays + 1) * 24), request);
-  assert.equal((await replies(reference))[0].email, null);
+  const [expired] = await replies(reference);
+  assert.deepEqual([expired.email, expired.submitterHash], [null, null]);
+});
+
+test("new addresses for a known festival count against the hourly limit, known ones do not", async () => {
+  const run = randomUUID().slice(0, 8);
+  const body = requested(run);
+  const { reference } = await send(body);
+  const ask = (name: string) => send({ ...body, replyEmail: `${name}-${run}@example.test` });
+  for (let index = 1; index <= 5; index += 1) assert.equal((await ask(`n${index}`)).status, 200);
+  assert.equal((await ask("n6")).status, 429);
+  assert.equal((await ask("n5")).status, 200, "a repeated address takes nothing from the limit");
+  assert.equal((await send(body)).status, 200);
+  const other = requested(`${run}-other`);
+  const refused = await send({ ...other, replyEmail: `n6-${run}@example.test` });
+  assert.equal(refused.status, 429);
+  assert.equal(await db.festivalSubmission.count({ where: { name: other.name } }), 0);
+  assert.equal((await replies(reference)).length, 5);
+
+  // Other visitors share the limit of the whole form.
+  const submission = await db.festivalSubmission.findUniqueOrThrow({
+    where: { publicReference: reference },
+  });
+  await db.festivalSubmissionReply.updateMany({ data: { submitterHash: "another visitor" } });
+  assert.equal((await ask("n7")).status, 200);
+  await db.festivalSubmissionReply.createMany({
+    data: Array.from({ length: 94 }, (_, index) => ({
+      submissionId: submission.id,
+      addressHash: `synthetic-${run}-${index}`,
+      language: "en",
+    })),
+  });
+  assert.equal((await ask("n8")).status, 429);
+});
+
+test("replies stop when their time is over, and the rest waits untouched", async () => {
+  const run = randomUUID().slice(0, 8);
+  const { reference } = await send({ ...requested(run), replyEmail: "slow@example.test" });
+  await decideFestivalRequest(
+    db,
+    reference,
+    { decision: "decline", cause: "editionNotAnnounced", ...evidence },
+    admin.id,
+  );
+  const { mails, request } = network();
+  const nothing = { delivered: 0, failed: 0 };
+  assert.deepEqual(await sendRequestReplies(db, at(0), request, 0), nothing);
+  assert.equal((await replies(reference))[0].attempts, 0);
+  assert.deepEqual(mails, []);
+  assert.equal((await sendRequestReplies(db, at(0), request)).delivered, 1);
 });

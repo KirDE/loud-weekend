@@ -4,7 +4,12 @@ import { NextResponse } from "next/server";
 import { readBoundedJson } from "@/lib/bounded-json";
 import { clientAddress } from "@/lib/client-address";
 import { db } from "@/lib/db";
-import { replyAddress, requestReply } from "@/lib/festival-requests/replies";
+import {
+  repliesLimited,
+  replyAddress,
+  requestReply,
+  requestsPerHour,
+} from "@/lib/festival-requests/replies";
 import { notificationProviderState } from "@/lib/notification-providers";
 import { submissionDigest, submissionFingerprint } from "@/lib/submission-fingerprint";
 
@@ -42,25 +47,31 @@ export async function POST(request: Request) {
   const replyEmail = replyAddress.safeParse(data.replyEmail);
   if (!replyEmail.success || (replyEmail.data && !notificationProviderState().EMAIL))
     return reply({ error: "The reply address is not valid or replies are not available." }, 422);
-  const email = replyEmail.data;
   const salt = process.env.SUBMISSION_HASH_SALT || process.env.AUTH_SECRET;
   if (!salt) return reply({ error: "Submission service is not configured." }, 503);
   const submitterHash = submissionDigest(`${salt}:${clientAddress(request.headers)}`);
+  const requester = replyEmail.data
+    ? { email: replyEmail.data, language: data.language, salt, submitterHash }
+    : undefined;
   const fingerprint = submissionFingerprint(name, editionYear, url.href);
   try {
     const result = await db.$transaction(
       async (tx) => {
         // One lock for all visitors: the counts below include every submission accepted before.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('loud-weekend-submission-intake'))`;
-        const recent = { submittedAt: { gte: new Date(Date.now() - 3_600_000) } };
+        const since = new Date(Date.now() - 3_600_000);
+        const recent = { submittedAt: { gte: since } };
         if (
-          (await tx.festivalSubmission.count({ where: recent })) >= 100 ||
-          (await tx.festivalSubmission.count({ where: { ...recent, submitterHash } })) >= 5
+          (await tx.festivalSubmission.count({ where: recent })) >= requestsPerHour.all ||
+          (await tx.festivalSubmission.count({ where: { ...recent, submitterHash } })) >=
+            requestsPerHour.visitor
         )
           return { limited: true } as const;
         const existing = await tx.festivalSubmission.findUnique({ where: { fingerprint } });
+        if (requester && (await repliesLimited(tx, existing?.id, requester, since)))
+          return { limited: true } as const;
         if (existing) {
-          if (email) await requestReply(tx, existing.id, { email, language: data.language, salt });
+          if (requester) await requestReply(tx, existing.id, requester);
           return { submission: existing, duplicate: true } as const;
         }
         const submission = await tx.festivalSubmission.create({
@@ -75,7 +86,7 @@ export async function POST(request: Request) {
             audit: { create: { action: "SUBMITTED", detail: { source: "public-form" } } },
           },
         });
-        if (email) await requestReply(tx, submission.id, { email, language: data.language, salt });
+        if (requester) await requestReply(tx, submission.id, requester);
         return { submission, duplicate: false } as const;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },

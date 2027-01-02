@@ -101,7 +101,7 @@ test("channel onboarding is permission-aware and endpoints stay redacted", () =>
   assert.doesNotMatch(status, /TELEGRAM_BOT_TOKEN/);
   assert.match(component, /disabled=\{busy \|\| !usable\(channel\)\}/);
   assert.match(component, /disabled=\{busy \|\| !providers\.TELEGRAM/);
-  assert.match(component, /disabled=\{busy \|\| !providers\.WEB_PUSH \|\| !vapid\}/);
+  assert.match(component, /disabled=\{busy \|\| pushBusy \|\| !providers\.WEB_PUSH \|\| !vapid\}/);
 });
 
 test("user-owned preferences and subscriptions can be disabled and deleted", () => {

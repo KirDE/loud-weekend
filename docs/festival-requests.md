@@ -124,3 +124,7 @@ words of its own. The mail about a festival is sent only when its edition is pub
 A failed mail is tried again after one hour, then after two, four and so on up to one day. Every attempt has the same
 idempotency key. The address is deleted as soon as the relay has accepted the mail, and after 90 days in any case. A
 salted digest of it stays, so a repeated request sends no second mail.
+
+The hourly limits of the form apply to requests and, counted separately, to new addresses: 5 for a visitor and 100 for
+all. An address that a request already has does not count again. The importer tick sends the replies after all its other
+notifications and only in the time that is left. The rest waits for the next tick.

@@ -19,14 +19,16 @@ try {
   const festivalRequests = transportConfigured()
     ? await sendFestivalRequests(db, sendImportEvent)
     : { delivered: 0, failed: 0 };
-  const requestReplies = await sendRequestReplies(db);
+  const delivered = await drainIngestionNotificationOutbox(db, { limit: 100 });
+  // Last, and only in the time that is left: the tick stops this process after 120 seconds.
+  const requestReplies = await sendRequestReplies(
+    db,
+    undefined,
+    undefined,
+    80_000 - performance.now(),
+  );
   console.log(
-    JSON.stringify({
-      delivered: await drainIngestionNotificationOutbox(db, { limit: 100 }),
-      importEvents: events,
-      festivalRequests,
-      requestReplies,
-    }),
+    JSON.stringify({ delivered, importEvents: events, festivalRequests, requestReplies }),
   );
 } finally {
   await db.$disconnect();
