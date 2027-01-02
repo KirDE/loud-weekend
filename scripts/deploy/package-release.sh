@@ -22,6 +22,7 @@ cp scripts/add-artist-aliases.mjs scripts/near-artist-names.mjs scripts/join-art
  scripts/drain-ingestion-notifications.mjs scripts/export-ingestion-review-queue.mjs "$stage/app/scripts/"
 cp scripts/configure-spotify-repertoire.ts scripts/configure-artist-track-policy.ts "$stage/app/scripts/"
 cp scripts/artist-repertoires.ts scripts/refresh-artist-setlists.ts "$stage/app/scripts/"
+cp scripts/find-missing-festivals.ts "$stage/app/scripts/"
 cp scripts/import-event-receiver.mjs "$stage/app/scripts/"
 cp scripts/admin-operator.mjs "$stage/app/scripts/"
 cp scripts/recipe-review-io.mjs scripts/lineup-review-command.mjs scripts/lineup-review-relay.mjs "$stage/app/scripts/"
@@ -98,6 +99,7 @@ grep -Fxq 'app/scripts/notifications/dispatch-production.sh' "$archive_contents"
 grep -Fxq 'app/scripts/backup/store-daily-backup.sh' "$archive_contents"
 
 grep -Fxq 'app/scripts/audit-catalog.ts' "$archive_contents"
+grep -Fxq 'app/scripts/find-missing-festivals.ts' "$archive_contents"
 
 grep -Fxq 'app/scripts/playlist-provider-worker.ts' "$archive_contents"
 grep -Fxq 'app/lib/catalog/playlist-provider-worker.ts' "$archive_contents"

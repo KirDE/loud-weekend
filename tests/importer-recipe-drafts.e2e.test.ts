@@ -98,7 +98,8 @@ const inRepeatableRead = { isolationLevel: Prisma.TransactionIsolationLevel.Repe
 const inSerializable = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
 
 /** A source of a dated edition with one announced act, and a program that reads its line-up links. */
-async function createFixture(key: string) {
+async function createFixture(name: string) {
+  const key = `${name}-${randomUUID()}`;
   const slug = `recipe-draft-${key}`;
   const origin = `https://${slug}.example.test`;
   const url = origin + "/edition";
@@ -892,7 +893,7 @@ test("selection and rollback are audited without catalogue writes", async () => 
   ])
     assert.equal(await findRecipeActivationReceipt(db, { ...original, ...changed }), null);
   const otherAdmin = await db.user.create({
-    data: { email: "recipe-other-receipt-admin@example.test", role: "ADMIN" },
+    data: { email: `recipe-other-admin-${randomUUID()}@example.test`, role: "ADMIN" },
   });
   assert.equal(
     await findRecipeActivationReceipt(db, { ...original, actorId: otherAdmin.id }),
@@ -2340,7 +2341,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     });
   }
   const otherAdmin = await db.user.create({
-    data: { role: "ADMIN", email: "recipe-rejection-other-administrator@example.test" },
+    data: { role: "ADMIN", email: `recipe-other-admin-${randomUUID()}@example.test` },
   });
   await db.ingestionCandidate.update({ where, data: { reviewActor: otherAdmin.id } });
   try {
@@ -2641,15 +2642,13 @@ test("a program line-up review appends only the exact approved existing artist I
     blocked("rosterIdentityNotEstablished"),
   );
   const identityKey = { artistId_provider: { artistId: added.id, provider: "spotify" } };
+  const { externalId } = await db.artistIdentity.findUniqueOrThrow({ where: identityKey });
   await db.artistIdentity.update({
     where: identityKey,
     data: { externalId: "changed-identity" },
   });
   assert.deepEqual(await approveRecipeLineup(db, input), blocked("artistIdentityChanged"));
-  await db.artistIdentity.update({
-    where: identityKey,
-    data: { externalId: "approve-lineup-New Fixture" },
-  });
+  await db.artistIdentity.update({ where: identityKey, data: { externalId } });
   await db.festivalEdition.update({
     where: { id: edition.id },
     data: { finalLineupFingerprint: "locked" },

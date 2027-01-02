@@ -303,8 +303,14 @@ publication and review rules, with these limits:
 
 - New program text that contains the artist names or dates of its own result is
   refused.
-- With a new verifier, a ticket status is accepted only if the observation or the
-  catalogue already has it.
+- With a new verifier, a ticket status must already appear in the observation or the catalogue, except
+  when a `completeCandidateHold` page sequence reported a warning and left optional ordinary admission
+  status out. For that case, the operator must first [register the exact replacement pair](ingestion-persistence.md#administrator-recipe-api)
+  with the same binding and a newer revision. A different administrator must inspect the sealed ticket
+  evidence and both programs, then use `recordSourceAuthority` for that revision and those exact digests.
+  Keep the source, transport, fields and effects unchanged. The operator can then repeat `revise-apply`
+  with `--pair` on the still-current event. The corrected observation must have no warnings. Missing or
+  self-issued approval leaves `admissionClaimUnproven` in place. Selection does not publish ticket facts.
 - With a new verifier, a changed date or ticket link must be visible to the service on
   one of the sealed pages. Otherwise the reason is `factsNotOnPage`, and `detail` names
   the fields. The reviewed binding may also name the ticket link.

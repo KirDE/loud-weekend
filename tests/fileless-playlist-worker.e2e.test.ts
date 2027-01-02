@@ -9,6 +9,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { removePlaylistFixtures } from "./support/playlist-fixtures.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 test.after(async () => {
@@ -16,14 +17,16 @@ test.after(async () => {
 });
 
 test("actual worker pipes durable plans to Python and commits fenced read-back without any plan files", async () => {
-  const slug = "fileless-" + randomUUID();
+  const slugPrefix = "fileless-";
+  const slug = slugPrefix + randomUUID();
   const directory = await mkdtemp("/tmp/fileless-worker-test-");
-  let festivalId: string | undefined;
-  let artistId: string | undefined;
-  const removeCoverStates = () =>
-    db.operationalState.deleteMany({ where: { key: { startsWith: "playlist-covers:v1:" } } });
+  const removeFixtures = async () => {
+    await db.operationalState.deleteMany({ where: { key: { startsWith: "playlist-covers:v1:" } } });
+    await removePlaylistFixtures(db, slugPrefix);
+    await db.artist.deleteMany({ where: { slug: { startsWith: slugPrefix } } });
+  };
   try {
-    await removeCoverStates();
+    await removeFixtures();
     const artist = await db.artist.create({
       data: {
         slug,
@@ -36,7 +39,6 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
         freshness: {},
       },
     });
-    artistId = artist.id;
     const spotifyUrl = "https://open.spotify.com/playlist/" + "a".repeat(22);
     const youtubeUrl = "https://music.youtube.com/playlist?list=PLsynthetic001";
     const festival = await db.festival.create({
@@ -68,7 +70,6 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
       },
       include: { editions: true },
     });
-    festivalId = festival.id;
     await db.lineupEntry.create({
       data: {
         editionId: festival.editions[0].id,
@@ -247,13 +248,7 @@ print(json.dumps({"discoveryCheckpoint": {"report": []}}))
     });
     assert.deepEqual((await readdir(directory)).sort(), ["python", "shared"]);
   } finally {
-    await removeCoverStates();
-    await db.catalogPlaylistRefresh.updateMany({
-      where: { festivalSlug: slug },
-      data: { status: "SUCCEEDED", leaseOwner: null, leaseExpiresAt: null },
-    });
-    if (festivalId) await db.festival.delete({ where: { id: festivalId } });
-    if (artistId) await db.artist.delete({ where: { id: artistId } });
+    await removeFixtures();
     await rm(directory, { recursive: true, force: true });
   }
 });
