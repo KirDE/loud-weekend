@@ -172,7 +172,7 @@ test("actual decision body rejects invalid UTF8/stream errors and a lying Conten
     assert.deepEqual(h.calls, ["auth"]);
   }
 });
-test("actual decision body deadline bounds a stalled stream without calling the store", async () => {
+test("actual decision body deadline bounds a stalled stream without calling the store", async (t) => {
   const h = await harness();
   let cancelled = false;
   const req = new Request("https://tier.example.invalid/review", {
@@ -185,8 +185,14 @@ test("actual decision body deadline bounds a stalled stream without calling the 
       },
     }),
   });
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (expire, wait) => {
+    waits.push(wait);
+    return setImmediate(expire);
+  });
   const res = await h.post(req, ctx);
   assert.equal(res.status, 400);
   assert.equal(cancelled, true);
+  assert.deepEqual(waits, [5_000]);
   assert.deepEqual(h.calls, ["auth"]);
 });

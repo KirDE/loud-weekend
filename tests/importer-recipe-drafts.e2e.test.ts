@@ -709,16 +709,18 @@ async function checkProgramShadowOperator(pins: { sourceId: string }, paused: ob
     });
     await assert.rejects(invoke({ ...pins, release }), { code: 1, stdout: "" });
     await db.user.update({ where: { id: OPERATOR_ID }, data: { role: "ADMIN" } });
-    await assert.rejects(invoke({ ...pins, release: "0".repeat(40) }), { code: 1, stdout: "" });
-    await assert.rejects(invoke({ ...pins, release, url: "https://other.example.test/" }), {
-      code: 1,
-      stdout: "",
-    });
-    await assert.rejects(invoke({ ...pins, release }), {
-      code: 3,
-      stdout: JSON.stringify({ deployment: release, ...paused }) + "\n",
-      stderr: "",
-    });
+    await Promise.all([
+      assert.rejects(invoke({ ...pins, release: "0".repeat(40) }), { code: 1, stdout: "" }),
+      assert.rejects(invoke({ ...pins, release, url: "https://other.example.test/" }), {
+        code: 1,
+        stdout: "",
+      }),
+      assert.rejects(invoke({ ...pins, release }), {
+        code: 3,
+        stdout: JSON.stringify({ deployment: release, ...paused }) + "\n",
+        stderr: "",
+      }),
+    ]);
     const audit = await db.adminAuditEntry.findMany({
       where: { actorId: OPERATOR_ID, detail: { path: ["sourceId"], equals: pins.sourceId } },
       select: { action: true, detail: true },

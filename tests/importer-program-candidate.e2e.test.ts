@@ -825,8 +825,10 @@ async function fixture(
       const venue =
         'data-venue="Fixture Fortress;50.25;15.75" data-sale="2027-03-24" data-pass="199"';
       const shown = `<${tag} datetime="2027-07-06" ${venue}>6 July</${tag}>`;
-      // Official guidance pages pass 512 KiB, where the database checks the approval again.
-      return `<main><h1>Guidance ${year}</h1>${shown}</main>`.padEnd(600 * 1024);
+      // Official guidance pages pass 512 KiB, where the database checks the approval again. One kind shows it.
+      return `<main><h1>Guidance ${year}</h1>${shown}</main>`.padEnd(
+        factKind === "camping" ? 600 * 1024 : 0,
+      );
     }
     if (stock) {
       return [
@@ -1414,8 +1416,13 @@ async function fixture(
 }
 
 for (const kind of editionFactKinds)
-  test(`${kind} needs signed approval for each change, renews itself unchanged and survives a parser repair`, (t) =>
+  test(`${kind} needs signed approval for each change and renews itself unchanged`, (t) =>
     reviewsEditionFacts(t, kind));
+
+// Camping has a decision of its own. All other kinds share one.
+for (const kind of ["camping", "arrival"] as const)
+  test(`approved ${kind} survives a parser repair and a rollback`, (t) =>
+    repairsEditionFacts(t, kind));
 
 /** The approved categories as the page shows them, in the shape that the other kinds share. */
 async function readTicketCategories(editionId: string) {
@@ -1450,16 +1457,35 @@ async function storeTicketPrice(editionId: string, amountMinor: number, checkedO
   });
 }
 
-async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
-  const camping = kind === "camping";
-  const decision = camping ? "camping" : "editionFacts";
-  const command = camping ? "candidate-camping" : "candidate-facts";
+async function editionFactsFixture(t: TestContext, kind: EditionFactKind) {
   const f = await fixture(t, undefined, "Town", kind);
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
+  return f;
+}
+
+async function assertOnlyFactPublications(
+  f: Awaited<ReturnType<typeof fixture>>,
+  kind: EditionFactKind,
+  count: number,
+) {
+  const publications = await f.publications();
+  assert.equal(publications.length, count);
+  for (const publication of publications) {
+    assert.deepEqual(publication.fields, [kind]);
+    assert.equal(publication.playlistRefresh, null);
+    assert.deepEqual(publication.notificationOutbox, []);
+  }
+}
+
+async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
+  const camping = kind === "camping";
+  const decision = camping ? "camping" : "editionFacts";
+  const command = camping ? "candidate-camping" : "candidate-facts";
+  const f = await editionFactsFixture(t, kind);
   const edition = {
     slug: f.slug,
     editionYear,
@@ -1710,6 +1736,24 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     ).status,
     "approved",
   );
+  await assertOnlyFactPublications(f, kind, 2);
+  assert.deepEqual(await f.lineup(), before);
+}
+
+async function repairsEditionFacts(t: TestContext, kind: EditionFactKind) {
+  const f = await editionFactsFixture(t, kind);
+  const before = await f.lineup();
+  const first = await f.observe();
+  assert(first.event?.profile === "candidate");
+  const event = programCandidateReviewEvent.parse(
+    (await prepareRecipeImportEvent(db, first.event)).event,
+  );
+  const input = { actorId: OPERATOR_ID, event };
+  const ready = await reviewProgramFactsEvent(db, input);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const { decisionSha256 } = ready.intent;
+  const approved = await reviewProgramFactsEvent(db, { ...input, decisionSha256 });
+  assert.equal(approved.status, "approved");
   const failed = await f.observe({ movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
@@ -1754,13 +1798,7 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   assert.equal(restored.lease.pin.generation, 3);
   assert.deepEqual(restored.result, { status: "unchanged" });
   assert.deepEqual(await reviewProgramFactsEvent(db, { ...input, decisionSha256 }), approved);
-  const publications = await f.publications();
-  assert.equal(publications.length, 2);
-  for (const publication of publications) {
-    assert.deepEqual(publication.fields, [kind]);
-    assert.equal(publication.playlistRefresh, null);
-    assert.deepEqual(publication.notificationOutbox, []);
-  }
+  await assertOnlyFactPublications(f, kind, 1);
   assert.deepEqual(await f.lineup(), before);
 }
 

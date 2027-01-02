@@ -1,3 +1,4 @@
+import "./support/in-process-recipe-sandbox.mjs";
 import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
