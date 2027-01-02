@@ -1,4 +1,7 @@
-import { clearSpotifyDiscovery, discoverSpotifyChunk } from "../lib/catalog/spotify-discovery.ts";
+import {
+  clearPlaylistDiscovery,
+  discoverPlaylistChunk,
+} from "../lib/catalog/playlist-discovery.ts";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { publishYoutubeCheckpoint } from "../lib/catalog/youtube-playlist-checkpoint.ts";
@@ -74,8 +77,9 @@ try {
             festivalSlug: festival.slug,
             editionYear: publication.editionYear,
           });
-          plan = (await discoverSpotifyChunk(
+          plan = (await discoverPlaylistChunk(
             db,
+            provider,
             claim,
             {
               season: publication.editionYear,
@@ -92,7 +96,7 @@ try {
           )) as Record<string, any>;
           plan = (await stagePlaylistPlan(db, claim, plan)) as Record<string, any>;
         }
-        await clearSpotifyDiscovery(db, claim);
+        await clearPlaylistDiscovery(db, provider, claim);
         await guard();
         await assertSpotifyPlanCurrent(db, claim);
         stage = "spotify_apply";
@@ -158,13 +162,20 @@ try {
         ).youtubePlan;
         if (!youtubePlan) {
           stage = "youtube_discovery";
-          youtubePlan = await execute("discover-youtube", {
-            slug: festival.slug,
-            editionYear: publication.editionYear,
-            expectedUrl: url,
-            sourceReport: plan,
-          });
+          youtubePlan = await discoverPlaylistChunk(
+            db,
+            provider,
+            claim,
+            {
+              slug: festival.slug,
+              editionYear: publication.editionYear,
+              expectedUrl: url,
+              sourceReport: plan,
+            },
+            (value) => execute("discover-youtube", value),
+          );
           youtubePlan = await stageYoutubePlan(db, claim, youtubePlan);
+          await clearPlaylistDiscovery(db, provider, claim);
         }
         validateYoutubePlan(youtubePlan);
         if (

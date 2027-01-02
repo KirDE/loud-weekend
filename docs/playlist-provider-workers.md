@@ -55,6 +55,12 @@ each of up to 1,000 eligible artists. An empty or oversized report stops before 
 one match record per parsed song in order, including misses and duplicate videos. Only the first match
 for each video enters the playlist. The worker stages the complete plan on the original job before writing.
 
+One run searches for about two minutes. If songs are left, it stores the searched ones in the `OperationalState` key
+`playlist-discovery:youtube_music:v1:<job>` and ends as `youtube_discovery_checkpoint`. This counts no attempt, and
+the next regular run continues. A failed search ends the run in the same way and is repeated first. The stored songs
+apply only to the same job and the same song report. They are deleted when the plan is staged, or after seven days if
+the job does not continue. The artist search for a Spotify playlist stores its progress under its own key.
+
 An insertion checkpoint carries both ordered ID lists, before and after the insert. The lease guard allows
 both full lists for reservation, confirmation and explicit rejection. After an interrupted write the next
 attempt reads the existing playlist and verifies the pending insert before it can continue the same plan.
@@ -174,7 +180,8 @@ They are logged and stored in the same way, and they do not change the retry del
 - `youtube_credentials_missing`: one of the two [login files](spotify-playlist-operations.md#credentials-and-rotation)
   is not set, or it is missing, empty or unreadable.
 - `youtube_unauthorized`: Google refused the refresh token, the OAuth client or the access token.
-- `youtube_search_unavailable`: the song search, which uses no login, failed or was refused.
+- `youtube_search_unavailable`: the song search, which uses no login, failed or was refused, and the run has not
+  searched a single new song. Songs of earlier runs stay stored.
 
 ## Release acceptance
 
