@@ -288,8 +288,14 @@ test("a look at a page counts for its address, not for the entry in the open dat
   assert.deepEqual([first.read, first.of("twin")], [["moved", "shared"], "unreadable"]);
   assert.deepEqual((await search([twin], { pages, days: 1 })).read, []);
 
+  // The festival is missing in the open data for some days, or it is too small there.
+  assert.equal((await search([festival("moved", visitors(10))], { days: 1 })).counts.silent, 0);
+  assert.equal((await search([festival("other")], { days: 2 })).counts.new, 1);
+  const back = await search([festival("moved")], { pages, days: 3 });
+  assert.deepEqual([back.read, back.of("moved")], [[], "silent"]);
+
   const corrected = festival("moved", { officialUrl: site("corrected") });
-  const second = await search([corrected], { pages, days: 1 });
+  const second = await search([corrected], { pages, days: 4 });
   assert.deepEqual([second.read, second.of("moved")], [["corrected"], "new"]);
 });
 

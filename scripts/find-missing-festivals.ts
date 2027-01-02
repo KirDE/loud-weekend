@@ -56,7 +56,12 @@ export async function findMissingFestivals({
     lease ?? (await db.operationalState.findUnique({ where: { key: festivalSearchKey } }));
   /** By the address of the page. An entry of the open data can get another address, and two can share one. */
   const earlier = (state?.payload as { checks?: Record<string, PageCheck> } | undefined)?.checks;
-  const checks: Record<string, PageCheck> = {};
+  const isRecent = ({ checkedAt }: PageCheck) =>
+    now.getTime() - Date.parse(checkedAt) < pageCheckMs;
+  // A recent look stays, also while the open data does not have its festival.
+  const checks = Object.fromEntries(
+    Object.entries(earlier ?? {}).filter(([, check]) => isRecent(check)),
+  );
   const known = await readKnownFestivals(db);
   let places = maxWaiting - (await countWaitingSuggestions(db));
   let pages = maxPages;
@@ -72,8 +77,7 @@ export async function findMissingFestivals({
     if (size && size.visitors < smallestSize) return { outcome: "belowThreshold" };
     const last = checks[officialUrl] ?? earlier?.[officialUrl];
     if (last) checks[officialUrl] = last;
-    if (last && now.getTime() - Date.parse(last.checkedAt) < pageCheckMs)
-      return { outcome: last.outcome };
+    if (last && isRecent(last)) return { outcome: last.outcome };
     if (pages <= 0 || places <= 0 || Date.now() >= deadline) return { outcome: "deferred" };
 
     pages--;

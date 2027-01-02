@@ -91,7 +91,7 @@ function readNames(rows: Row[]) {
   return [...new Set(names)].filter((name) => accepted.safeParse(name).success);
 }
 
-/** The shortest address of the site. Addresses of different sites contradict each other. */
+/** The shortest address on the main host of the site. Addresses of different sites contradict each other. */
 function readOfficialUrl(values: string[]) {
   const sites = values
     .filter((value) => !isUnknown(value))
@@ -99,10 +99,9 @@ function readOfficialUrl(values: string[]) {
     .flatMap((address) => (address?.kind === "Website" ? [address.url] : []))
     .filter((url) => officialEvidenceUrl.safeParse(url).success)
     .sort((left, right) => left.length - right.length);
-  const [site = null] = sites;
-  return site && sites.every((url) => isOnOfficialSite(url, site, { reviewedSubdomain: true }))
-    ? site
-    : null;
+  const holdsAll = (site: string) =>
+    sites.every((url) => isOnOfficialSite(url, site, { reviewedSubdomain: true }));
+  return sites.find(holdsAll) ?? null;
 }
 
 /** The value with the newest date. Without any date, the largest one. */

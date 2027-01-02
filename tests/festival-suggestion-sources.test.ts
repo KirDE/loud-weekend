@@ -69,6 +69,12 @@ test("unclear facts of Wikidata stay unknown", () => {
   const unknown = "http://www.wikidata.org/.well-known/genid/2031a";
   assert.equal(readOne(statement("website", unknown)).officialUrl, null);
   assert.equal(readOne(statement("website", "https://www.facebook.com/fest")).officialUrl, null);
+  const websites = (...urls: string[]) =>
+    readOne(...urls.map((url) => statement("website", url))).officialUrl;
+  const main = "https://fest.example/en/home";
+  assert.equal(websites(main, "https://en.fest.example/"), main);
+  assert.equal(websites(main, "https://www.fest.example/"), "https://www.fest.example/");
+  assert.equal(websites("https://fest.example/", "https://other.example/"), null);
   assert.equal(readOne(statement("size", unknown)).size, null);
   assert.deepEqual(readOne(statement("size", "7000", { date: { value: unknown } })).size, {
     visitors: 7000,
@@ -178,12 +184,14 @@ test("the page is read only if robots.txt allows it", async () => {
 
 test("a redirect is followed only on the same site and with HTTPS", async () => {
   const home = page("See you in 2027");
-  const moved = { [robots]: allowed, [site]: redirect(`${www}en/?lang=en`) };
-  const target = { [`${www}robots.txt`]: allowed, [`${www}en/?lang=en`]: home };
-  assert.deepEqual((await check({ ...moved, ...target })).result, {
-    editionYear: 2027,
-    edition: { url: `${www}en/` },
-  });
+  const moveTo = async (address: string) => {
+    const moved = { [robots]: allowed, [site]: redirect(address) };
+    const target = { [`${www}robots.txt`]: allowed, [address]: home };
+    return (await check({ ...moved, ...target })).result;
+  };
+  assert.deepEqual(await moveTo(`${www}en/`), { editionYear: 2027, edition: { url: `${www}en/` } });
+  // Without its query the address can show another edition, and the evidence cannot have one.
+  assert.equal(await moveTo(`${www}edition?year=2027`), "unreadable");
   for (const location of ["https://casino.example/", "http://fest.example/", site]) {
     const { result, read } = await check({ [robots]: allowed, [site]: redirect(location) });
     assert.equal(result, "unreadable", location);
