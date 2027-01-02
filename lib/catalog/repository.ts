@@ -226,7 +226,11 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         ...(freshnessEvidence && {
           freshness: {
             lastSuccessfulSourceCheckAt,
-            checkedAt: latestDate([lastSuccessfulSourceCheckAt, provenanceCheckedAt]),
+            checkedAt: latestDate([
+              lastSuccessfulSourceCheckAt,
+              provenanceCheckedAt,
+              lifecycles.get(row.id)?.observedAt,
+            ]),
             lastPublishedAt: freshnessEvidence.publishedByEdition.get(
               editionKey(row.festival.slug, row.year),
             ),
