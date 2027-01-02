@@ -1,13 +1,12 @@
 """Synthetic provider only. Real worker checkpoint protocol against test PostgreSQL."""
 
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_youtube_playlist_plan import Provider
+import lease_guard
 from youtube_playlist_plan import publish_plan
 
 plan_path, remote_path = map(Path, sys.argv[1:3])
@@ -20,24 +19,10 @@ if remote_path.exists():
     provider.items = remote["items"]
     provider.serial = remote["serial"]
     provider.calls = [tuple(call) for call in remote["calls"]]
-provider.unknown = sys.argv[3] if len(sys.argv) > 3 else None
 
 
 def state(action, payload=None):
-    reply = subprocess.run(
-        [
-            os.environ["PLAYLIST_GUARD_NODE"],
-            "--experimental-strip-types",
-            os.environ["YOUTUBE_GUARD_SCRIPT"],
-            action,
-        ],
-        input=json.dumps(payload) if payload is not None else None,
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=20,
-    )
-    result = json.loads(reply.stdout)
+    result = lease_guard.ask(action, payload)
     if action != "progress":
         provider.saved = result
     return result
@@ -50,7 +35,12 @@ def guard():
 
 try:
     result = publish_plan(
-        provider.plan, provider.request, guard, state, lambda data: state("progress", data)
+        provider.plan,
+        provider.request,
+        guard,
+        state,
+        lambda data: state("progress", data),
+        wait=lambda seconds: None,
     )
     print(json.dumps(result))
 except Exception:

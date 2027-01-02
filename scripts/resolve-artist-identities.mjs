@@ -7,7 +7,8 @@ import { isProviderPaused, pauseProvider } from "../lib/catalog/provider-pause.t
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { retryAfterMs } from "../lib/notification-retry.ts";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The waits between the requests to the providers. Tests replace `sleep`. */
+export const pace = { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 // Case, accents, spaces and punctuation do not count, except in a name without a letter or digit.
 const nameKey = (name) => {
   const text = name.normalize("NFKC").trim();
@@ -126,7 +127,7 @@ async function requestJson(url, options = {}, attempts = 4) {
       throw new SpotifyRefused(waitMs);
     // One named wait per request keeps a full batch within the time limit of the job.
     if (waitMs) attempts = attempt + 1;
-    await sleep(Math.max(waitMs, attempt * 1000));
+    await pace.sleep(Math.max(waitMs, attempt * 1000));
   }
   if (isMusicBrainz) {
     const { stdout } = await execFileAsync(
@@ -187,7 +188,7 @@ async function resolveBase(name, token) {
     popularity: artist.popularity,
     exactName: nameKey(artist.name) === nameKey(name),
   }));
-  await sleep(1100);
+  await pace.sleep(1100);
   const headers = { "User-Agent": "FestivalRadar/1.0 (https://github.com/KirDE/loud-weekend)" };
   const payload = await requestJson(
     `https://musicbrainz.org/ws/2/artist?query=${encodeURIComponent(`artist:"${name}"`)}&limit=10&fmt=json`,
@@ -297,7 +298,7 @@ export async function run({
     try {
       const enriched = [];
       for (const candidate of artist.candidates.musicBrainz) {
-        await sleep(1100);
+        await pace.sleep(1100);
         enriched.push(await enrich(candidate));
       }
       artist.enrichment.status = "complete";

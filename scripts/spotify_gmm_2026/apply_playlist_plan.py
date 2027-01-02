@@ -3,12 +3,11 @@ No automatic retries for append writes: ambiguous results restart from replaceme
 """
 
 import json
-import os
 import re
-import subprocess
 import sys
 import time
 import requests
+import lease_guard
 from spotify_auth import auth_headers, spotify_wait_seconds
 
 PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
@@ -162,46 +161,21 @@ def apply_plan(plan, request, guard, sleep=time.sleep):
 
 
 def run_plan(plan):
-    def guard():
-        subprocess.run(
-            [
-                os.environ["PLAYLIST_GUARD_NODE"],
-                "--experimental-strip-types",
-                os.environ["PLAYLIST_GUARD_SCRIPT"],
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=20,
-        )
-
-    def creation_state(action, value=None):
-        args = [
-            os.environ["PLAYLIST_GUARD_NODE"],
-            "--experimental-strip-types",
-            os.environ["PLAYLIST_GUARD_SCRIPT"],
-            action,
-        ]
-        if value:
-            args.append(value)
-        result = subprocess.run(args, check=True, capture_output=True, text=True, timeout=20)
-        return json.loads(result.stdout)
-
     def request(method, url, **kwargs):
         headers = auth_headers()
-        guard()  # Token refresh may have waited; re-fence after obtaining headers.
+        lease_guard.ask()  # Token refresh may have waited; re-fence after obtaining headers.
         response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
         if (method, url) == ("POST", PLAYLISTS_URL) and response.status_code in CREATION_REFUSALS:
             # Only this answer proves that no playlist exists. The next run may create it.
-            creation_state("create-rejected", str(response.status_code))
+            lease_guard.ask("create-rejected", str(response.status_code))
         if response.status_code == 429:
             spotify_wait_seconds(response, 0)  # Only ends the run for a long wait; nothing is sent again.
         response.raise_for_status()
         return response.json() if response.content else {}
 
-    ensure_playlist(plan, request, guard, creation_state)
-    apply_plan(plan, request, guard)
-    guard()
+    ensure_playlist(plan, request, lease_guard.ask, lease_guard.ask)
+    apply_plan(plan, request, lease_guard.ask)
+    lease_guard.ask()
     return plan
 
 

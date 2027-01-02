@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Readable } from "node:stream";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { PlaylistLeaseLostError, type PlaylistLease } from "../lib/catalog/playlist-queue.ts";
@@ -251,7 +250,7 @@ test("the track bound is separate from artist counts and ordered source evidence
     assert.throws(() => validateYoutubePlan({ ...full, ...change }), /Invalid YouTube plan/);
 });
 
-test("the lease guard accepts both ordered lists only for bounded insert messages", async () => {
+test("the lease guard accepts both ordered lists only for bounded insert messages", () => {
   const { videoIds } = largePlan(5000);
   const intent = {
     playlistId: "P".repeat(100),
@@ -262,16 +261,12 @@ test("the lease guard accepts both ordered lists only for bounded insert message
   const rejected = { intent, rejection: { status: 403, reason: "R".repeat(80) } };
   function read(action: string, value: unknown) {
     // Include the spaces Python's default JSON encoder puts after commas and colons.
-    const data = Buffer.from(JSON.stringify(value).replace(/[:,]/g, "$& "));
-    return readYoutubeCheckpoint(
-      action,
-      Readable.from([data.subarray(0, 32000), data.subarray(32000)]),
-    );
+    return readYoutubeCheckpoint(action, JSON.stringify(value).replace(/[:,]/g, "$& "));
   }
-  for (const action of ["insert", "confirm"]) assert.deepEqual(await read(action, intent), intent);
-  assert.deepEqual(await read("insert-rejected", rejected), rejected);
-  await assert.rejects(read("metadata", intent), /Invalid provider checkpoint/);
-  await assert.rejects(read("insert", [intent, intent]), /Invalid provider checkpoint/);
+  for (const action of ["insert", "confirm"]) assert.deepEqual(read(action, intent), intent);
+  assert.deepEqual(read("insert-rejected", rejected), rejected);
+  assert.throws(() => read("metadata", intent), /Invalid provider checkpoint/);
+  assert.throws(() => read("insert", [intent, intent]), /Invalid provider checkpoint/);
 });
 
 test("discovery receives live archive IDs without persisting policy in creation state", async () => {
