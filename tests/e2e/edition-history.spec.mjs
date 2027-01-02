@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
@@ -233,6 +234,27 @@ for (const [language, [heading, country, period, apply, empty]] of Object.entrie
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       320,
     );
+  });
+}
+
+for (const [language, clear] of [
+  ["en", "Clear artist filter"],
+  ["de", "Act-Filter entfernen"],
+  ["ru", "Сбросить фильтр по артисту"],
+]) {
+  test(`the artist filter of the announcements is easy to remove on a phone (${language})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await chooseLanguage(page, language);
+    await page.goto("/announcements/?artist=sample-artist&country=DE");
+    const link = page.getByRole("main").getByRole("link", { name: clear, exact: true });
+    await expect(link).toBeVisible();
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag22aa"]).analyze();
+    expect(violations.flatMap(({ id, nodes }) => nodes.map(({ html }) => [id, html]))).toEqual([]);
+    await link.click();
+    await expect(page).toHaveURL(/\/announcements\/\?country=DE$/);
+    await expect(link).toHaveCount(0);
   });
 }
 

@@ -40,13 +40,19 @@ export function AnnouncementsTimeline({
     <div className="detailPage editionHistory">
       <h1>{copy.timeline}</h1>
       <p>{copy.intro}</p>
-      {filters.artist && <Link href={pageUrl(1, "")}>{copy.clearArtist}</Link>}
       <form
         method="get"
         action={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}${path}`}
         className="lineupSort"
       >
-        {filters.artist && <input type="hidden" name="artist" value={filters.artist} />}
+        {filters.artist && (
+          <>
+            <input type="hidden" name="artist" value={filters.artist} />
+            <Link href={pageUrl(1, "")} className="outlineButton">
+              {copy.clearArtist}
+            </Link>
+          </>
+        )}
         <label>
           {copy.country}{" "}
           <select name="country" defaultValue={filters.country}>
