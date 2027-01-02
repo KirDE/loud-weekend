@@ -281,6 +281,8 @@ or `preload` only after every subdomain serves HTTPS; a preload entry takes mont
 
 A header in `next.config.ts` replaces the same header from a route handler. Do not add a site-wide
 `Referrer-Policy` there: the sign-in callback, calendar feed and analytics routes send `no-referrer`.
+Do not use `no-referrer` for a page. The browser then sends its forms with `Origin: null`, and the server refuses
+them. Shared plans send `same-origin`, so other sites still do not receive the address of the plan.
 
 ## Automatic container release and migrations
 

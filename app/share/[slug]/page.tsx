@@ -11,7 +11,7 @@ export async function generateMetadata() {
   return {
     title: sharedPlanTitle[await requestLanguage()],
     robots: { index: false, follow: false },
-    referrer: "no-referrer",
+    referrer: "same-origin",
   };
 }
 
