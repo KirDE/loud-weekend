@@ -267,9 +267,28 @@ model FestivalSubmission {
   reviewNote      String?
 reviewedBy User? @relation("SubmissionReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
   audit           FestivalSubmissionAudit[]
+  replies         FestivalSubmissionReply[]
 
   @@index([status, submittedAt])
   @@index([submitterHash, submittedAt])
+}
+
+/// A requester who wants to hear the outcome. One row per request and address.
+model FestivalSubmissionReply {
+  id            String             @id @default(cuid())
+  submissionId  String
+  addressHash   String
+  /// NULL after the reply was sent, or after the time limit for an open request.
+  email         String?
+  language      String
+  requestedAt   DateTime           @default(now())
+  sentAt        DateTime?
+  attempts      Int                @default(0)
+  nextAttemptAt DateTime           @default(now())
+  submission    FestivalSubmission @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+
+  @@unique([submissionId, addressHash])
+  @@index([nextAttemptAt])
 }
 
 model FestivalSubmissionAudit {

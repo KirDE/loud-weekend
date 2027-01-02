@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { readBoundedJson } from "@/lib/bounded-json";
 import { clientAddress } from "@/lib/client-address";
 import { db } from "@/lib/db";
+import { replyAddress, requestReply } from "@/lib/festival-requests/replies";
+import { notificationProviderState } from "@/lib/notification-providers";
 import { submissionDigest, submissionFingerprint } from "@/lib/submission-fingerprint";
 
 const reply = (body: object, status: number) =>
@@ -37,6 +39,10 @@ export async function POST(request: Request) {
     !["http:", "https:"].includes(url.protocol)
   )
     return reply({ error: "Check the festival name, year, official URL, and notes." }, 422);
+  const replyEmail = replyAddress.safeParse(data.replyEmail);
+  if (!replyEmail.success || (replyEmail.data && !notificationProviderState().EMAIL))
+    return reply({ error: "The reply address is not valid or replies are not available." }, 422);
+  const email = replyEmail.data;
   const salt = process.env.SUBMISSION_HASH_SALT || process.env.AUTH_SECRET;
   if (!salt) return reply({ error: "Submission service is not configured." }, 503);
   const submitterHash = submissionDigest(`${salt}:${clientAddress(request.headers)}`);
@@ -53,7 +59,10 @@ export async function POST(request: Request) {
         )
           return { limited: true } as const;
         const existing = await tx.festivalSubmission.findUnique({ where: { fingerprint } });
-        if (existing) return { submission: existing, duplicate: true } as const;
+        if (existing) {
+          if (email) await requestReply(tx, existing.id, { email, language: data.language, salt });
+          return { submission: existing, duplicate: true } as const;
+        }
         const submission = await tx.festivalSubmission.create({
           data: {
             publicReference: randomBytes(18).toString("base64url"),
@@ -66,6 +75,7 @@ export async function POST(request: Request) {
             audit: { create: { action: "SUBMITTED", detail: { source: "public-form" } } },
           },
         });
+        if (email) await requestReply(tx, submission.id, { email, language: data.language, salt });
         return { submission, duplicate: false } as const;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },

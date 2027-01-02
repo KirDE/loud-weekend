@@ -10,6 +10,7 @@ festival online. Nobody has to forward or approve it.
 2. The importer tick sends the open requests to the agent after the events of the importer. It uses the
    [same transport](import-conflict-agent.md#outbox-and-transport). The message has identifiers only.
 3. The agent reads the request, decides and, if necessary, brings the festival online.
+4. The importer tick [mails the outcome](#reply-to-the-requester) to the requesters who left an address.
 
 The stored requests are the outbox. A message that fails is sent again with the next tick. An open request comes back
 after one day, then after two more days, then after three, until it is closed. The tick sends at most two messages, and
@@ -79,3 +80,22 @@ one of these reasons:
 | `followOnReady` | The current edition is over. Open the new one with the follow-on review. |
 | `alreadyLinked` | The request already belongs to an edition. |
 | `alreadyDeclined` | The request was declined before. |
+
+## Reply to the requester
+
+The form asks for an email address only if the site can send mail, so `EMAIL_WEBHOOK_URL` has to be
+[configured](notifications.md). The address is optional. Describe this use in the privacy notice before you configure
+mail delivery.
+
+Every address gets one mail for a request, in the language that the page had. Somebody who asks for a festival that
+others asked for before gets a mail of their own. The mail names
+
+- the festival with the link to its page, for an accepted request, or
+- the cause, in a [fixed sentence](../lib/festival-requests/outcome-message.ts), for a declined one.
+
+Anybody can enter a foreign address, so the mail repeats nothing that the visitor wrote, and the agent cannot add
+words of its own. The mail about a festival is sent only when its edition is public and its page opens.
+
+A failed mail is tried again after one hour, then after two, four and so on up to one day. Every attempt has the same
+idempotency key. The address is deleted as soon as the relay has accepted the mail, and after 90 days in any case. A
+salted digest of it stays, so a repeated request sends no second mail.

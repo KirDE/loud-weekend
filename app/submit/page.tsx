@@ -1,4 +1,5 @@
 import { SubmissionIntro } from "@/components/SubmissionIntro";
+import { notificationProviderState } from "@/lib/notification-providers";
 import { requestLanguage } from "@/lib/request-language";
 
 const text = {
@@ -22,5 +23,5 @@ export async function generateMetadata() {
 }
 
 export default function SubmitPage() {
-  return <SubmissionIntro />;
+  return <SubmissionIntro repliesByEmail={notificationProviderState().EMAIL} />;
 }

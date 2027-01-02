@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "./db.ts";
+import { sendEmail } from "./email-webhook.ts";
 import { emailConfirmationCopy } from "./email-confirmation-copy.ts";
 import type { Language } from "./language-preference.ts";
 
@@ -39,23 +40,19 @@ export async function sendEmailVerification(
   idempotencyKey: string,
   language: Language,
 ) {
-  const provider = process.env.EMAIL_WEBHOOK_URL;
   const appUrl = process.env.APP_URL;
-  if (!provider || !appUrl) throw new Error("Email verification provider is not configured");
+  if (!appUrl) throw new Error("Email verification needs the address of the app");
   const confirmation = new URL("/notifications/confirm-email/", appUrl);
   // Browsers do not send the fragment, so the token stays out of access logs.
   confirmation.hash = `token=${token}`;
   const { mailSubject, mailText } = emailConfirmationCopy[language];
-  const response = await fetch(provider, {
-    method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
-    signal: AbortSignal.timeout(10_000),
-    body: JSON.stringify({
+  await sendEmail(
+    {
       kind: "email-verification",
       to: user.email,
       subject: mailSubject,
       text: `${mailText} ${confirmation}`,
-    }),
-  });
-  if (!response.ok) throw new Error(`Email provider returned ${response.status}`);
+    },
+    idempotencyKey,
+  );
 }
