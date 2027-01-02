@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { defineConfig } from "prisma/config";
+import { defineConfig } from "@prisma/prisma7/config";
 
 // Generation/builds need no database; migration commands require DATABASE_URL.
 export default defineConfig({

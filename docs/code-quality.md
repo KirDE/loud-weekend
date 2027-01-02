@@ -49,7 +49,7 @@ processor with others, and the speed of the machines varies, so only a test over
 is fast enough, and add none.
 
 - `tests/support/file-database.ts` gives each file its own copy of the prepared database, so the files run at the
-  same time. Prepare it with `npx prisma migrate deploy` and `npm run test:seed`.
+  same time. Prepare it with `npx prisma7 migrate deploy` and `npm run test:seed`.
 - `tests/support/in-process-recipe-sandbox.mjs` runs stored programs in the test process instead of a new QuickJS
   process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
   program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
@@ -100,7 +100,7 @@ New schema migrations must remain structural and new source must satisfy the sam
 unrelated statements. `integration-tests` compares the two; run the same check on a migrated disposable database:
 
 ```bash
-npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
+npx prisma7 migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
   diff -B -I '^--' prisma/pending-drops.sql -
 ```
 

@@ -98,10 +98,10 @@ jobs:
             psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $setting"
           done
           psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
-      - run: npx prisma migrate deploy
+      - run: npx prisma7 migrate deploy
       - name: Verify that schema.prisma matches the migrated database except for the pending drops
         run: >-
-          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
+          npx prisma7 migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
           diff -B -I '^--' prisma/pending-drops.sql -
       - run: npm run test:seed
       - run: python3 -m pip install -r requirements.txt
@@ -139,7 +139,7 @@ jobs:
             psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $setting"
           done
           psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
-      - run: npx prisma migrate deploy
+      - run: npx prisma7 migrate deploy
       - run: npm run test:seed
       - run: npm run test:logo-serving-db
       - run: npm run test:integration
@@ -172,7 +172,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: npm ci
-      - run: npx prisma migrate deploy
+      - run: npx prisma7 migrate deploy
       - run: npm run test:seed
       - run: npm run build
       # Exercise the actual archive: builder and production both target Python 3.13.
@@ -187,8 +187,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/python313-release.tar.gz" -C "$RUNNER_TEMP/prisma7-release"
           cd "$RUNNER_TEMP/prisma7-release/app"
           .runtime/node .runtime/npm/bin/npm-cli.js ci --omit=dev --ignore-scripts --no-audit --no-fund
-          .runtime/node node_modules/prisma/build/index.js generate
-          .runtime/node node_modules/prisma/build/index.js migrate deploy
+          .runtime/node node_modules/@prisma/prisma7/build/prisma7.js generate
+          .runtime/node node_modules/@prisma/prisma7/build/prisma7.js migrate deploy
           .runtime/node scripts/deploy/check-prisma-release.mjs
           .runtime/node scripts/deploy/check-importer-release.mjs
       - name: Validate archive in the production Python version
@@ -200,9 +200,9 @@ jobs:
       - run: npm run test:routes
       - name: Check the HTML size of the home and festival pages with the large catalogue
         run: |
-          printf 'CREATE DATABASE loud_weekend_475_mobile_test;' | npx prisma db execute --stdin
+          printf 'CREATE DATABASE loud_weekend_475_mobile_test;' | npx prisma7 db execute --stdin
           export DATABASE_URL="${DATABASE_URL%/*}/loud_weekend_475_mobile_test"
-          npx prisma migrate deploy
+          npx prisma7 migrate deploy
           node --import tsx --test tests/page-size.e2e.test.mjs
 
   browser-tests:

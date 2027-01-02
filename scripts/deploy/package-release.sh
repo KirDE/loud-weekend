@@ -13,7 +13,7 @@ mkdir -p "$stage/app/.next" "$stage/app/.runtime" "$stage/app/scripts/analytics"
 cp -a .next/standalone/. "$stage/app/"
 cp -a .next/static "$stage/app/.next/static"
 cp -a public "$stage/app/public"
-cp prisma.config.ts package.json package-lock.json "$stage/app/"
+cp prisma7.config.ts package.json package-lock.json "$stage/app/"
 cp -a prisma "$stage/app/prisma"
 cp -a lib "$stage/app/"
 cp scripts/add-artist-aliases.mjs scripts/near-artist-names.mjs scripts/join-artists.mjs\

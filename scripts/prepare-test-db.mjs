@@ -21,7 +21,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const args of [["generate"], ["migrate", "deploy"]]) {
     execFileSync(
       process.execPath,
-      ["node_modules/prisma/build/index.js", ...args, "--schema", "prisma/schema.prisma"],
+      [
+        "node_modules/@prisma/prisma7/build/prisma7.js",
+        ...args,
+        "--schema",
+        "prisma/schema.prisma",
+      ],
       { stdio: "inherit" },
     );
   }

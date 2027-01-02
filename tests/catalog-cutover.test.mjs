@@ -61,6 +61,6 @@ test("production catalogue code has no file mode or runtime overlay writes", asy
   assert.doesNotMatch(deploy, /ingestion-publications|changed-publication-lineups/);
   assert.match(qualityWorkflow, /test:seed[\s\S]*test:database[\s\S]*test:integration/);
   const browserRunner = await readFile("scripts/ci-browser-tests.sh", "utf8");
-  assert.match(browserRunner, /prisma migrate deploy[\s\S]*test:seed[\s\S]*test:browser:smoke/);
+  assert.match(browserRunner, /prisma7 migrate deploy[\s\S]*test:seed[\s\S]*test:browser:smoke/);
   assert.doesNotMatch(qualityWorkflow + browserRunner, /playwright install|apt-get|ubuntu_mirror/);
 });

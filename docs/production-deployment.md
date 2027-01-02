@@ -313,7 +313,7 @@ The host can run two PostgreSQL versions on different ports. The variable `DATAB
 environment replaces the port in the secret `DATABASE_URL`. Without it, the port of the secret applies.
 
 Use Prisma's existing migration ledger. A short-lived container from the same
-image as the web service runs `prisma migrate deploy` before activation; it
+image as the web service runs `prisma7 migrate deploy` before activation; it
 receives only the database URL. Failure prevents the new web release from
 starting. Do not initialize a second migration ledger or automatically reverse
 database changes on application rollback. Keep schema changes compatible
