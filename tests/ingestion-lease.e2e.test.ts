@@ -59,13 +59,6 @@ const expire = () =>
     WHERE id = ${id}`;
 
 test.before(async () => {
-  if (process.env.TEST_DB_TIMEZONE)
-    for (const client of [first, second]) {
-      const [session] = await client.$queryRaw<
-        Array<{ zone: string }>
-      >`SELECT current_setting('TimeZone') AS zone`;
-      assert.equal(session.zone, process.env.TEST_DB_TIMEZONE);
-    }
   const { editions, ...festival } = await first.festival.create({
     data: {
       slug,

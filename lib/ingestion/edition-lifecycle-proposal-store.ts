@@ -72,13 +72,16 @@ type Snapshot = {
   parserVersion: string;
   proposal: unknown;
 };
+/** Before 2027 the sessions used the zone of the server in Berlin, so the column of an older proof is one or two
+ * hours early. Its proposal has the exact time, and the hash covers that one. */
+const storedDelays = [0, 3_600_000, 7_200_000];
 function validateSnapshot(row: Snapshot) {
   const proposal = schema.parse(row.proposal);
   if (
     row.sourceUrl !== proposal.sourceUrl ||
     row.finalUrl !== proposal.sourceUrl ||
     row.httpStatus !== 200 ||
-    proposal.observedAt !== row.observedAt.toISOString() ||
+    !storedDelays.includes(Date.parse(proposal.observedAt) - row.observedAt.getTime()) ||
     row.contentHash !== digest(row.editionId, proposal, row.parserVersion)
   )
     throw new Error("Persisted lifecycle proof mismatch");
@@ -202,7 +205,7 @@ function evidence(row: Snapshot) {
   return {
     contentHash: row.contentHash,
     sourceUrl: row.sourceUrl,
-    observedAt: row.observedAt.toISOString(),
+    observedAt: schema.parse(row.proposal).observedAt,
     editionId: row.editionId,
   };
 }

@@ -20,8 +20,6 @@ const { freshState, pace, run: runIdentities } = await import(identitiesModule);
 pace.sleep = async () => {};
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
-// The end of a pause must not depend on the time zone of the database session.
-process.env.PGOPTIONS = "-c TimeZone=America/New_York";
 const db = createPrismaClient();
 const pauseKey = "playlist-provider-quota:spotify:v1";
 const identitiesKey = "artist-identities";

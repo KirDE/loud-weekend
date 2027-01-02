@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createRequire } from "node:module";
+import { readCatalog } from "../../lib/catalog/repository.ts";
 import { databaseOf } from "../../lib/database.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 
@@ -37,11 +38,15 @@ try {
     await db.$queryRaw`SELECT to_regclass('pg_temp.prisma_release_probe')::text AS name`;
   assert.equal(state.name, null);
   // Both versions answer from the same connections while the queries move to version 8 (#1524).
-  const { festivals } = await databaseOf(db).orm.public.Festival.aggregate((all) => ({
+  const database = databaseOf(db);
+  const { festivals } = await database.orm.public.Festival.aggregate((all) => ({
     festivals: all.count(),
   }));
   assert.equal(festivals, await db.festival.count());
-  console.log("PRISMA_RELEASE_ACCEPTANCE: versions, both clients, timestamp and rollback PASS");
+  // The installer runs this on the real data before it stops the previous release.
+  const catalogue = await readCatalog({ database });
+  assert(catalogue.festivals.length <= festivals);
+  console.log("PRISMA_RELEASE_ACCEPTANCE: versions, both clients, rollback and catalogue PASS");
 } finally {
   await db.$disconnect();
 }

@@ -17,9 +17,8 @@ if (process.env.NODE_TEST_CONTEXT) {
   await client.query(`CREATE DATABASE "${copy}" TEMPLATE "${template}"`);
   // Nobody needs the copy after a crash, so a commit does not wait for the disk.
   await client.query(`ALTER DATABASE "${copy}" SET synchronous_commit TO off`);
-  const timeZone = process.env.TEST_DB_TIMEZONE;
-  if (timeZone)
-    await client.query(`ALTER DATABASE "${copy}" SET TimeZone TO ${pg.escapeLiteral(timeZone)}`);
+  // As in production. The application has to ask for UTC itself.
+  await client.query(`ALTER DATABASE "${copy}" SET TimeZone TO 'Europe/Berlin'`);
   await client.end();
   url.pathname = "/" + copy;
   process.env.DATABASE_URL = url.href;

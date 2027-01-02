@@ -54,8 +54,7 @@ is fast enough, and add none.
   process for each run. `tests/in-process-recipe-sandbox.test.mjs` compares it with the real sandbox for each kind of
   program and failure. The `tests/recipe-program*.test.mjs` files always use the real sandbox.
 - `tests/support/operator-route.ts` calls the administrator routes without a server.
-- Files that contain `TEST_DB_TIMEZONE` run a second
-  time on a database with another time zone.
+- The copies use the time zone of Berlin, as the production server does. `createPrismaClient` asks for UTC.
 
 A new database test must pass twice in a row on the same database, also after an aborted run:
 

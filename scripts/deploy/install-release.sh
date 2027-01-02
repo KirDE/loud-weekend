@@ -325,9 +325,11 @@ flock -w 600 7 || { echo 'Spotify operation still active' >&2; exit 5; }
 exec 6<"$provider_lock_dir/refresh-youtube_music.lock"
 flock -w 600 6 || { echo 'YouTube operation still active' >&2; exit 5; }
 "$release/.runtime/node" node_modules/@prisma/prisma7/build/prisma7.js generate
-docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL \
-  --security-opt=no-new-privileges --env DATABASE_URL "$container_image" \
-  /app/.runtime/node node_modules/@prisma/prisma7/build/prisma7.js migrate deploy
+run_in_release=(docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL
+  --security-opt=no-new-privileges --env DATABASE_URL "$container_image" /app/.runtime/node)
+"${run_in_release[@]}" node_modules/@prisma/prisma7/build/prisma7.js migrate deploy
+# The new release must read the stored catalogue while the previous one still serves it.
+"${run_in_release[@]}" scripts/deploy/check-prisma-release.mjs
 
 if [[ "$repeated" == true ]]; then
   own_release # The new copy is in use as soon as it replaces the active one.
