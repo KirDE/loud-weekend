@@ -15,6 +15,8 @@ if (process.env.NODE_TEST_CONTEXT) {
   await client.connect();
   await client.query(`DROP DATABASE IF EXISTS "${copy}" WITH (FORCE)`);
   await client.query(`CREATE DATABASE "${copy}" TEMPLATE "${template}"`);
+  // Nobody needs the copy after a crash, so a commit does not wait for the disk.
+  await client.query(`ALTER DATABASE "${copy}" SET synchronous_commit TO off`);
   const timeZone = process.env.TEST_DB_TIMEZONE;
   if (timeZone)
     await client.query(`ALTER DATABASE "${copy}" SET TimeZone TO ${pg.escapeLiteral(timeZone)}`);

@@ -60,11 +60,15 @@ async function main(named) {
   if (moved.length) await runFiles(moved, { timeZone: otherTimeZone });
 
   const known = new Set(JSON.parse(readFileSync(listFile, "utf8")));
-  const suspects = tooLong(times).filter(([name]) => !known.has(name));
-  // The files compete for the processor. Measure a new long test again without the others.
-  const alone = [...new Set(suspects.map(([, { file }]) => file))];
-  const again = alone.length ? await runFiles(alone, { concurrency: 1 }) : new Map();
-  const over = tooLong(again).filter(([name]) => !known.has(name));
+  let over = tooLong(times).filter(([name]) => !known.has(name));
+  // The files compete for the processor, and its speed varies. Only a test that is never fast enough is too long.
+  for (let attempt = 0; attempt < 2 && over.length; attempt++) {
+    const names = new Set(over.map(([name]) => name));
+    const again = await runFiles([...new Set(over.map(([, { file }]) => file))], {
+      concurrency: 1,
+    });
+    over = tooLong(again).filter(([name]) => names.has(name));
+  }
   for (const [name, { ms }] of over)
     console.error(`Over the budget of ${budgetMs} ms: ${name} (${Math.round(ms)} ms)`);
   // A complete run also shows which entries of the list are out of date.

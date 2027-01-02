@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { syncBuiltinESMExports } from "node:module";
 import test, { type TestContext } from "node:test";
+import timers from "node:timers/promises";
 import { db } from "../lib/db.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -106,16 +108,38 @@ test("an endless outage and a refused request both end in a visible failure", as
   }
 });
 
-test("a short Retry-After delays the rest of the batch within the same run", async () => {
+/** Lets a pause pass at once: the clock jumps, and the list holds how long each pause was. */
+function skipPauses(t: TestContext) {
+  const clock = Date.now;
+  let elapsed = 0;
+  const pauses: number[] = [];
+  t.mock.method(Date, "now", () => clock() + elapsed);
+  const sleep = t.mock.method(timers, "setTimeout", async (ms: number) => {
+    pauses.push(ms);
+    elapsed += ms;
+  });
+  // The dispatcher imports the function by its name.
+  syncBuiltinESMExports();
+  t.after(() => {
+    sleep.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return pauses;
+}
+
+const isPauseOfOneSecond = ([ms, ...others]: number[]) =>
+  others.length === 0 && ms > 500 && ms <= 1000;
+
+test("a short Retry-After delays the rest of the batch within the same run", async (t) => {
   await queue(3);
+  const pauses = skipPauses(t);
   answer = { status: 429, retryAfter: "1" };
   // This listener runs after the provider has answered the first request.
   provider.once("request", () => {
     answer = { status: 202 };
   });
-  const before = Date.now();
   assert.deepEqual(await dispatch(), ["retry", "sent", "sent"]);
-  assert.ok(Date.now() - before >= 1000);
+  assert.ok(isPauseOfOneSecond(pauses), `${pauses}`);
   assert.equal(requests, 3);
 });
 
@@ -285,7 +309,7 @@ test("a push service that asks for a pause does not hold up the browsers of the 
     return answers.length > 1 ? answers.shift() : answers[0];
   });
 
-  let before = Date.now();
+  const before = Date.now();
   assert.deepEqual(await dispatch(), ["retry", "sent", "retry"]);
   assert.deepEqual(asked, [`${mozilla}first`, `${google}other`, `${google}both`]);
   const states = await alerts();
@@ -302,12 +326,12 @@ test("a push service that asks for a pause does not hold up the browsers of the 
     assert.ok(status === "SENT" || nextAttemptAt!.getTime() >= before + 7_200_000);
 
   // The run waits for a short pause, and the browser that has the message is not asked again.
+  const pauses = skipPauses(t);
   answers = [asksToWait(429, "1"), new Response()];
   asked = [];
-  before = Date.now();
   assert.deepEqual(await dispatch(), ["retry", "sent", "sent"]);
   assert.deepEqual(asked, [`${mozilla}first`, `${mozilla}second`, `${mozilla}both`]);
-  assert.ok(Date.now() - before >= 1000);
+  assert.ok(isPauseOfOneSecond(pauses), `${pauses}`);
 });
 
 test("a push service gets its pause also from messages that the run no longer reaches", async (t) => {

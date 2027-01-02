@@ -244,11 +244,11 @@ test("DB fence rolls back catalog writes on callback error and expiry during tra
   );
   // Shorten only the test fixture's lease; the callback itself never mutates it.
   await first.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
-AT TIME ZONE 'UTC') + interval '1 second' WHERE id = ${claim.id}`;
+AT TIME ZONE 'UTC') + interval '0.3 seconds' WHERE id = ${claim.id}`;
   await assert.rejects(
     withPlaylistRefreshLease(first, claim, async (tx) => {
       await write(tx);
-      await tx.$queryRaw`SELECT 1 FROM pg_sleep(1.1)`;
+      await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.4)`;
     }),
     PlaylistLeaseLostError,
   );
@@ -376,12 +376,12 @@ AT TIME ZONE 'UTC') + interval '1 hour' WHERE id = ${claim.id}`;
 test("maximum lifetime during callback rolls back catalog writes", async () => {
   const { claim, editionId } = await fencedFixture();
   await first.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "startedAt" = (clock_timestamp() AT
-TIME ZONE 'UTC') - interval '2 hours' + interval '1 second' WHERE id =
+TIME ZONE 'UTC') - interval '2 hours' + interval '0.3 seconds' WHERE id =
 ${claim.id}`;
   await assert.rejects(
     withPlaylistRefreshLease(first, claim, async (tx) => {
       await playlistWrite(editionId, "https://example.test/lifetime")(tx);
-      await tx.$queryRaw`SELECT 1 FROM pg_sleep(1.1)`;
+      await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.4)`;
     }),
     PlaylistLeaseLostError,
   );

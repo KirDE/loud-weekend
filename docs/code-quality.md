@@ -38,8 +38,8 @@ The Quality workflow runs independent jobs on pull requests and on pushes to `ma
 
 ### Database tests
 
-One test may take **one second**. `npm run test:database` measures every test. It measures a longer one again without
-the others, and fails if it is still longer. Make such a test smaller: fewer rows, one rule per test, a call of the
+One test may take **one second**. `npm run test:database` measures every test. It measures a longer one twice more without
+the others, and fails if it is longer each time. Make such a test smaller: fewer rows, one rule per test, a call of the
 function instead of a new process. Tests work on fixtures only and never ask a real site or provider.
 
 `tests/over-budget.json` names the tests from before this rule that are still longer. Remove an entry when its test
