@@ -1,6 +1,7 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { or } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
-import { publicEditionWhere } from "../catalog/season-attendance.ts";
+import { isPublicEdition } from "../catalog/season-attendance.ts";
+import type { DatabaseReader } from "../database.ts";
 import { sendEmail } from "../email-webhook.ts";
 import { isLanguage } from "../language-preference.ts";
 import { readSubmissionEditionLink } from "../submission-edition-link.ts";
@@ -30,60 +31,55 @@ const addressDigest = ({ salt, email }: Requester) =>
  * The caller holds the lock of the form, so the counts include every address accepted before.
  */
 export async function repliesLimited(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   submissionId: string | undefined,
   requester: Requester,
   since: Date,
 ) {
   const addressHash = addressDigest(requester);
-  const replies = tx.festivalSubmissionReply;
-  if (submissionId && (await replies.count({ where: { submissionId, addressHash } }))) return false;
-  const recent = { requestedAt: { gte: since } };
-  const { submitterHash } = requester;
-  return (
-    (await replies.count({ where: recent })) >= requestsPerHour.all ||
-    (await replies.count({ where: { ...recent, submitterHash } })) >= requestsPerHour.visitor
-  );
+  const { FestivalSubmissionReply } = tx.orm.public;
+  const known = submissionId && FestivalSubmissionReply.where({ submissionId, addressHash });
+  if (known && (await known.select("id").first())) return false;
+  const recent = FestivalSubmissionReply.where((reply) => reply.requestedAt.gte(since));
+  const { all } = await recent.aggregate((replies) => ({ all: replies.count() }));
+  const { own } = await recent
+    .where({ submitterHash: requester.submitterHash })
+    .aggregate((replies) => ({ own: replies.count() }));
+  return all >= requestsPerHour.all || own >= requestsPerHour.visitor;
 }
 
 /** One reply per request and address, also if the visitor sends the form again. */
-export async function requestReply(
-  tx: Prisma.TransactionClient,
-  submissionId: string,
-  requester: Requester,
-) {
+export async function requestReply(tx: DatabaseReader, submissionId: string, requester: Requester) {
   const { email, language, submitterHash } = requester;
-  await tx.festivalSubmissionReply.createMany({
-    data: {
-      submissionId,
-      addressHash: addressDigest(requester),
-      submitterHash,
-      email,
-      language: isLanguage(language) ? language : "en",
-    },
-    skipDuplicates: true,
-  });
+  await tx.orm.public.FestivalSubmissionReply.createAndCount(
+    [
+      {
+        submissionId,
+        addressHash: addressDigest(requester),
+        submitterHash,
+        email,
+        language: isLanguage(language) ? language : "en",
+      },
+    ],
+    { onConflict: "skip" },
+  );
 }
 
 /** The request is open again, so an address that had its answer can get another one. */
-export const forgetSentReply = (
-  tx: Prisma.TransactionClient,
-  submissionId: string,
-  requester: Requester,
-) =>
-  tx.festivalSubmissionReply.deleteMany({
-    where: { submissionId, addressHash: addressDigest(requester), sentAt: { not: null } },
-  });
+export const forgetSentReply = (tx: DatabaseReader, submissionId: string, requester: Requester) =>
+  tx.orm.public.FestivalSubmissionReply.where({
+    submissionId,
+    addressHash: addressDigest(requester),
+  })
+    .where((reply) => reply.sentAt.isNotNull())
+    .deleteAndCount();
 
-const withRequest = {
-  submission: { include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } },
-} satisfies Prisma.FestivalSubmissionReplyInclude;
-type Reply = Prisma.FestivalSubmissionReplyGetPayload<{ include: typeof withRequest }>;
+type Submission = { status: string; audit: { action: string; detail: unknown }[] };
 
 /** The outcome of a request. Null: no decision yet, or its festival is not public yet. */
 async function readOutcome(
-  db: PrismaClient,
-  { status, audit }: Reply["submission"],
+  database: DatabaseReader,
+  { status, audit }: Submission,
   appUrl: string,
 ): Promise<RequestOutcome | null> {
   if (status === "REJECTED") {
@@ -93,12 +89,13 @@ async function readOutcome(
   }
   const link = readSubmissionEditionLink(audit);
   if (status !== "APPROVED" || !link) return null;
-  const edition = await db.festivalEdition.findFirst({
-    where: { id: link.editionId, ...publicEditionWhere },
-    select: { year: true, festival: { select: { slug: true, name: true } } },
-  });
+  const edition = await database.orm.public.FestivalEdition.where({ id: link.editionId })
+    .where(isPublicEdition)
+    .select("year")
+    .include("festival", (festival) => festival.select("slug", "name"))
+    .first();
   if (!edition) return null;
-  const { slug, name } = edition.festival;
+  const { slug, name } = edition.festival!;
   // The address with the year still shows this edition when the next one becomes current.
   const path = `/festivals/${slug}/${edition.year}/`;
   return { kind: "listed", festival: name, year: edition.year, url: new URL(path, appUrl).href };
@@ -118,57 +115,55 @@ async function requirePublicPage(url: string, request: typeof fetch) {
  * after `budgetMs`; one reply takes at most two request timeouts. The rest waits for the next tick.
  */
 export async function sendRequestReplies(
-  db: PrismaClient,
+  database: DatabaseReader,
   now = new Date(),
   request = fetch,
   budgetMs = 60_000,
 ) {
   const stopAt = performance.now() + budgetMs;
-  await db.festivalSubmissionReply.updateMany({
-    where: {
-      OR: [{ email: { not: null } }, { submitterHash: { not: null } }],
-      requestedAt: { lt: new Date(now.getTime() - replyAddressDays * 24 * hour) },
-    },
-    data: { email: null, submitterHash: null },
-  });
+  const { FestivalSubmissionReply } = database.orm.public;
+  const oldest = new Date(now.getTime() - replyAddressDays * 24 * hour);
+  await FestivalSubmissionReply.where((reply) => reply.requestedAt.lt(oldest))
+    .where((reply) => or(reply.email.isNotNull(), reply.submitterHash.isNotNull()))
+    .updateAndCount({ email: null, submitterHash: null });
   const appUrl = process.env.APP_URL;
   const result = { delivered: 0, failed: 0 };
   if (!appUrl) return result;
-  const due = await db.festivalSubmissionReply.findMany({
-    where: {
-      email: { not: null },
-      nextAttemptAt: { lte: now },
-      submission: { status: { not: "PENDING" } },
-    },
-    include: withRequest,
-    orderBy: [{ nextAttemptAt: "asc" }, { id: "asc" }],
-    take: perTick,
-  });
+  const due = await FestivalSubmissionReply.where((reply) => reply.email.isNotNull())
+    .where((reply) => reply.nextAttemptAt.lte(now))
+    .where((reply) => reply.submission.some((submission) => submission.status.neq("PENDING")))
+    .include("submission", (submission) =>
+      submission.include("audit", (audit) =>
+        audit.orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()]),
+      ),
+    )
+    .orderBy([(reply) => reply.nextAttemptAt.asc(), (reply) => reply.id.asc()])
+    .limit(perTick)
+    .all();
   for (const { id, email, language, attempts, nextAttemptAt, submission } of due) {
     if (performance.now() >= stopAt) break;
-    const outcome = await readOutcome(db, submission, appUrl);
+    const outcome = await readOutcome(database, submission!, appUrl);
     const delay = outcome ? Math.min(2 ** attempts * hour, 24 * hour) : hour;
     // The next attempt is set first, so a second run or a lost answer cannot send the mail twice at once.
-    const { count } = await db.festivalSubmissionReply.updateMany({
-      where: { id, nextAttemptAt, email: { not: null } },
-      data: {
+    const count = await FestivalSubmissionReply.where({ id, nextAttemptAt })
+      .where((reply) => reply.email.isNotNull())
+      .updateAndCount({
         nextAttemptAt: new Date(now.getTime() + delay),
         attempts: outcome ? attempts + 1 : attempts,
-      },
-    });
+      });
     if (!outcome || !count || !email) continue;
     try {
       if (outcome.kind === "listed") await requirePublicPage(outcome.url, request);
       const message = outcomeMessage(isLanguage(language) ? language : "en", outcome, {
-        reference: submission.publicReference,
-        submittedAt: submission.submittedAt,
+        reference: submission!.publicReference,
+        submittedAt: submission!.submittedAt,
       });
       await sendEmail({ kind: "festival-request", to: email, ...message }, id, request);
     } catch {
       result.failed += 1;
       continue;
     }
-    await db.festivalSubmissionReply.update({ where: { id }, data: { email: null, sentAt: now } });
+    await FestivalSubmissionReply.where({ id }).updateAll({ email: null, sentAt: now });
     result.delivered += 1;
   }
   return result;

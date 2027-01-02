@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import type { FestivalSubmission, Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import type { Database, DatabaseReader } from "../database.ts";
 import { submissionEditionLinked } from "../submission-edition-link.ts";
 import { submissionFingerprint } from "../submission-fingerprint.ts";
 import {
@@ -26,7 +26,8 @@ export type KnownFestival = {
   officialUrl: string;
 };
 
-const submissionState = ({ status, publicReference }: FestivalSubmission) => ({
+type Submission = { status: string; publicReference: string };
+const submissionState = ({ status, publicReference }: Submission) => ({
   state: status === "REJECTED" ? ("rejected" as const) : ("waiting" as const),
   match: publicReference,
 });
@@ -35,13 +36,19 @@ const submissionState = ({ status, publicReference }: FestivalSubmission) => ({
  * All festivals of the catalogue, then the submissions without an edition, whatever their year. A rejected
  * submission comes last, so the first entry that is the same festival gives its state.
  */
-export async function readKnownFestivals(tx: Prisma.TransactionClient): Promise<KnownFestival[]> {
+export async function readKnownFestivals(tx: DatabaseReader): Promise<KnownFestival[]> {
   const catalogue = await readCatalogueFestivals(tx);
-  const submissions = await tx.festivalSubmission.findMany({
-    where: { NOT: { audit: { some: { action: submissionEditionLinked } } } },
-    include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-    orderBy: [{ status: "asc" }, { submittedAt: "asc" }],
-  });
+  const submissions = await tx.orm.public.FestivalSubmission.where((submission) =>
+    submission.audit.none({ action: submissionEditionLinked }),
+  )
+    .include("audit", (audit) =>
+      audit.orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()]),
+    )
+    .orderBy([
+      (submission) => submission.status.asc(),
+      (submission) => submission.submittedAt.asc(),
+    ])
+    .all();
   return [
     ...catalogue.map(({ slug, names, officialUrl }) => ({
       state: "known" as const,
@@ -61,51 +68,62 @@ export async function readKnownFestivals(tx: Prisma.TransactionClient): Promise<
   ];
 }
 
-export const countWaitingSuggestions = (db: PrismaClient) =>
-  db.festivalSubmission.count({ where: { status: "PENDING", submitterHash: suggestionSource } });
+export async function countWaitingSuggestions(database: DatabaseReader) {
+  const { waiting } = await database.orm.public.FestivalSubmission.where({
+    status: "PENDING",
+    submitterHash: suggestionSource,
+  }).aggregate((submissions) => ({ waiting: submissions.count() }));
+  return waiting;
+}
 
 /**
  * Put a suggestion into the submission queue, unless somebody has added the festival in the meantime. Only the
  * run that holds the lease may do it: a run counts the waiting suggestions only at its start.
  */
 export function storeFestivalSuggestion(
-  db: PrismaClient,
+  database: Database,
   lease: { key: string; owner: string },
   suggestion: FestivalSuggestion,
 ) {
   const { festival, editionYear } = suggestion;
   const { name, aliases = [], officialUrl } = festival;
   const fingerprint = submissionFingerprint(name, editionYear, officialUrl);
-  return db.$transaction(async (tx) => {
-    const held = await tx.$queryRaw<{ key: string }[]>`
+  return database.transaction(async (tx) => {
+    const held = await tx.query(
+      tx.raw.sql`
       SELECT key FROM "OperationalState" WHERE key = ${lease.key} AND "leaseOwner" = ${lease.owner}
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`;
+      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') FOR UPDATE`
+        .returnsRow({ key: "pg/text@1" })
+        .build(),
+    );
     if (held.length !== 1) throw new Error("Operational state lease lost");
     await lockNewFestivals(tx);
     const known = await readKnownFestivals(tx);
     const found = known.find(sameFestival([name, ...aliases], officialUrl));
     if (found) return { state: found.state, match: found.match };
     const publicReference = randomBytes(18).toString("base64url");
-    const [submission] = await tx.festivalSubmission.createManyAndReturn({
-      data: {
-        publicReference,
-        fingerprint,
-        name,
-        editionYear,
-        officialUrl,
-        submitterHash: suggestionSource,
-      },
-      skipDuplicates: true,
-      select: { id: true },
-    });
+    const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
+    const [submission] = await FestivalSubmission.select("id").createAll(
+      [
+        {
+          publicReference,
+          fingerprint,
+          name,
+          editionYear,
+          officialUrl,
+          submitterHash: suggestionSource,
+        },
+      ],
+      { onConflict: "skip" },
+    );
     // The public form does not take the lock, and it accepts an address that the search cannot compare.
     if (!submission)
-      return submissionState(
-        await tx.festivalSubmission.findUniqueOrThrow({ where: { fingerprint } }),
-      );
+      return submissionState(await FestivalSubmission.where({ fingerprint }).firstOrThrow());
     const detail = { ...suggestion, source: suggestionSource };
-    await tx.festivalSubmissionAudit.create({
-      data: { submissionId: submission.id, action: festivalSuggested, detail },
+    await FestivalSubmissionAudit.create({
+      submissionId: submission.id,
+      action: festivalSuggested,
+      detail,
     });
     return { state: "new" as const, match: publicReference };
   });

@@ -31,6 +31,7 @@ export function storedRows(models = {}, raw = () => []) {
   const columns = new Proxy({}, { get: () => ({}) });
   const sql = (_text, ...values) => {
     const statement = { values, returns: () => statement, returnsRow: () => statement };
+    statement.affectedCount = () => statement;
     return Object.assign(statement, { build: () => statement });
   };
   const database = {
@@ -39,6 +40,7 @@ export function storedRows(models = {}, raw = () => []) {
     sql: { public: new Proxy({}, { get: () => ({ columns }) }) },
     raw: { sql },
     query: async ({ values }) => raw(values),
+    execute: async ({ values }) => raw(values),
     transaction: async (run) => run(database),
   };
   return database;

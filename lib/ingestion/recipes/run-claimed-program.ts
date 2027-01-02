@@ -2,7 +2,7 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import { editionFactsIn } from "../edition-facts.ts";
-import { prepareFollowOnEdition } from "../follow-on-preparation.ts";
+import { namesNextYear, prepareFollowOnEdition } from "../follow-on-preparation.ts";
 import type { claimRecipeSourceLease } from "../lease.ts";
 import {
   boundCapturedProgramResult,
@@ -103,7 +103,11 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     // The page may already belong to the next year, so do not wait for this year's parser to read it.
     const { editionYear } = draft.binding;
-    await prepareFollowOnEdition(db, { ...scope, editionYear }, collected.captures[0]);
+    const [page] = collected.captures;
+    if (namesNextYear(page, editionYear)) {
+      const { databaseOf } = await import("../../database.ts");
+      await prepareFollowOnEdition(databaseOf(db), { ...scope, editionYear }, page);
+    }
     if (
       "profile" in authority &&
       (editionFactsIn(authority.evidenceAuthority) ||

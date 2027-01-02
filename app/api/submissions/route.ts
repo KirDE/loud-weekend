@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { readBoundedJson } from "@/lib/bounded-json";
 import { clientAddress } from "@/lib/client-address";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import {
   forgetSentReply,
   repliesLimited,
@@ -57,44 +56,44 @@ export async function POST(request: Request) {
     : undefined;
   const fingerprint = submissionFingerprint(name, editionYear, url.href);
   try {
-    const result = await db.$transaction(
-      async (tx) => {
-        // One lock for all visitors: the counts below include every submission accepted before.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('loud-weekend-submission-intake'))`;
-        const since = new Date(Date.now() - 3_600_000);
-        const recent = { submittedAt: { gte: since } };
-        if (
-          (await tx.festivalSubmission.count({ where: recent })) >= requestsPerHour.all ||
-          (await tx.festivalSubmission.count({ where: { ...recent, submitterHash } })) >=
-            requestsPerHour.visitor
-        )
-          return { limited: true } as const;
-        const existing = await tx.festivalSubmission.findUnique({ where: { fingerprint } });
-        if (requester && (await repliesLimited(tx, existing?.id, requester, since)))
-          return { limited: true } as const;
-        if (existing) {
-          const reopened = await repeatRequest(tx, existing.id);
-          if (requester && reopened) await forgetSentReply(tx, existing.id, requester);
-          if (requester) await requestReply(tx, existing.id, requester);
-          return { submission: existing, duplicate: true } as const;
-        }
-        const submission = await tx.festivalSubmission.create({
-          data: {
-            publicReference: randomBytes(18).toString("base64url"),
-            fingerprint,
-            name,
-            editionYear,
-            officialUrl: url.toString(),
-            notes: notes || null,
-            submitterHash,
-            audit: { create: publicRequest },
-          },
-        });
-        if (requester) await requestReply(tx, submission.id, requester);
-        return { submission, duplicate: false } as const;
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-    );
+    const result = await database.transaction(async (tx) => {
+      // One lock for all visitors: the counts below include every submission accepted before.
+      const lock = tx.raw
+        .sql`SELECT pg_advisory_xact_lock(hashtext('loud-weekend-submission-intake'))`;
+      await tx.execute(lock.affectedCount().build());
+      const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
+      const since = new Date(Date.now() - 3_600_000);
+      const recent = FestivalSubmission.where((submission) => submission.submittedAt.gte(since));
+      const { all } = await recent.aggregate((submissions) => ({ all: submissions.count() }));
+      const { own } = await recent
+        .where({ submitterHash })
+        .aggregate((submissions) => ({ own: submissions.count() }));
+      if (all >= requestsPerHour.all || own >= requestsPerHour.visitor)
+        return { limited: true } as const;
+      const existing = await FestivalSubmission.where({ fingerprint })
+        .select("id", "publicReference")
+        .first();
+      if (requester && (await repliesLimited(tx, existing?.id, requester, since)))
+        return { limited: true } as const;
+      if (existing) {
+        const reopened = await repeatRequest(tx, existing.id);
+        if (requester && reopened) await forgetSentReply(tx, existing.id, requester);
+        if (requester) await requestReply(tx, existing.id, requester);
+        return { submission: existing, duplicate: true } as const;
+      }
+      const submission = await FestivalSubmission.select("id", "publicReference").create({
+        publicReference: randomBytes(18).toString("base64url"),
+        fingerprint,
+        name,
+        editionYear,
+        officialUrl: url.toString(),
+        notes: notes || null,
+        submitterHash,
+      });
+      await FestivalSubmissionAudit.create({ submissionId: submission.id, ...publicRequest });
+      if (requester) await requestReply(tx, submission.id, requester);
+      return { submission, duplicate: false } as const;
+    });
     if ("limited" in result) return reply({ error: "Too many submissions. Try again later." }, 429);
     return reply(
       { accepted: true, reference: result.submission.publicReference, duplicate: result.duplicate },

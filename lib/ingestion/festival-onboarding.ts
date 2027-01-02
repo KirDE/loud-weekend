@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { databaseOf } from "../database.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
 import { readSubmissionEditionLink } from "../submission-edition-link.ts";
@@ -12,6 +13,7 @@ import {
   readNewFestivalDraft,
   reviewNewFestival,
 } from "../submission-new-festival.ts";
+import { within } from "../transaction-bridge.ts";
 import { programCandidateField } from "./recipe-program/candidate-result.ts";
 import {
   hasLinkedVerificationRole,
@@ -175,7 +177,7 @@ function readProgress(db: PrismaClient, command: Command, actorId: string) {
       return { ...found, editionId: link.editionId };
     }
     const checked = await checkNewFestival(
-      tx,
+      await within(tx),
       { officialUrl: submission?.officialUrl ?? festival.officialUrl, editionYear },
       festival,
       { hidden: true },
@@ -259,10 +261,10 @@ async function createFestival(
     });
   const hidden = { hidden: true };
   const stage = { action: "stage" as const, ...festival };
-  const staged = await reviewNewFestival(db, reference, stage, actorId, hidden);
+  const staged = await reviewNewFestival(databaseOf(db), reference, stage, actorId, hidden);
   if (staged?.state !== "staged") return refuse("concurrentChange");
   const publish = { action: "publish" as const, draftId: staged.draft.id };
-  const linked = await reviewNewFestival(db, reference, publish, actorId, hidden);
+  const linked = await reviewNewFestival(databaseOf(db), reference, publish, actorId, hidden);
   if (linked?.state !== "linked") return refuse("concurrentChange");
   return linked.link.editionId;
 }

@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkNewFestival } from "../lib/submission-new-festival.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const officialUrl = "https://sample-fest.example.test/";
-const emptyCatalogue = {
-  $executeRaw: async () => 1,
-  festival: { findMany: async () => [] },
-  festivalSubmission: { findMany: async () => [] },
-};
 async function refusal(countryCode, countryName, evidence = {}) {
   const { refused } = await checkNewFestival(
-    emptyCatalogue,
+    storedRows(),
     { officialUrl, editionYear: 2027 },
     {
       slug: "sample-fest",

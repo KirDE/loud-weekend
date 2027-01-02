@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { database, databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -7,9 +7,10 @@ import { POST as sendForm } from "../app/api/submissions/route.ts";
 import { decideSubmission } from "../lib/admin-store.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
-import { publicEditionWhere } from "../lib/catalog/season-attendance.ts";
+import { isPublicEdition } from "../lib/catalog/season-attendance.ts";
 import { publicSeasonEditions } from "../lib/catalog/seasons.ts";
 import { db } from "../lib/db.ts";
+import { clientPools } from "../lib/prisma-client.mjs";
 import { decideFestivalRequest } from "../lib/festival-requests/decision.ts";
 import { readOpenRequests } from "../lib/festival-requests/open-requests.ts";
 import { storeFestivalSuggestion } from "../lib/festival-suggestions/queue.ts";
@@ -130,12 +131,15 @@ function englishPage({ source, recipe }: ReturnType<typeof festival>["command"])
 }
 
 async function visible(slug: string) {
-  const { festivals, editions } = await readCatalog({ database: databaseOf(db) });
-  const where = { AND: [{ festival: { slug } }, publicEditionWhere] };
+  const { festivals, editions } = await readCatalog({ database });
+  const shown = await database.orm.public.FestivalEdition.where(isPublicEdition)
+    .where((edition) => edition.festival.some({ slug }))
+    .select("id")
+    .first();
   const places = [
     festivals.some((item) => item.slug === slug),
     publicSeasonEditions(editions).some((item) => item.slug === slug),
-    (await db.festivalEdition.count({ where })) > 0,
+    shown !== null,
   ];
   assert.equal(new Set(places).size, 1, "every public reader agrees");
   return places[0];
@@ -248,6 +252,7 @@ test("a corrected page replaces a source that never had a recipe", async () => {
       return Reflect.get(target, key, target);
     },
   });
+  clientPools.set(interrupted, clientPools.get(db)!);
   await assert.rejects(f.onboard({}, interrupted), /Connection lost/);
   assert.equal(await db.festivalSource.count({ where: { festivalSlug: f.slug } }), 1);
   const corrected = await f.onboard(englishPage(f.command));
@@ -290,17 +295,24 @@ test("a repeated call continues after every interrupted step", async () => {
     const connected = async () => {
       if ((await state()) !== before) throw new Error("Connection lost");
     };
-    return new Proxy(db, {
-      get(target, key) {
-        if (key !== "$transaction") return Reflect.get(target, key, target);
-        return async (...input: Parameters<typeof db.$transaction>) => {
-          await connected();
-          const result = await target.$transaction(...input);
-          await connected();
-          return result;
-        };
-      },
+    const watched =
+      <Input extends unknown[], Output>(run: (...input: Input) => Promise<Output>) =>
+      async (...input: Input) => {
+        await connected();
+        const result = await run(...input);
+        await connected();
+        return result;
+      };
+    const client = new Proxy(db, {
+      get: (target, key) =>
+        key === "$transaction"
+          ? watched((...input: Parameters<typeof db.$transaction>) => target.$transaction(...input))
+          : Reflect.get(target, key, target),
     });
+    clientPools.set(client, clientPools.get(db)!);
+    const prisma8 = databaseOf(client);
+    Object.assign(prisma8, { transaction: watched(prisma8.transaction.bind(prisma8)) });
+    return client;
   };
   const states = [await state()];
   for (;;) {
@@ -575,7 +587,7 @@ test("the submission review adds the first festival of a country once", async ()
     },
   });
   const review = (input: Parameters<typeof reviewNewFestival>[2]) =>
-    reviewNewFestival(db, publicReference, input, admin.id);
+    reviewNewFestival(database, publicReference, input, admin.id);
   const unconfirmed = {
     ...identity,
     action: "stage" as const,
@@ -606,7 +618,7 @@ test("an approved suggestion becomes the onboarding request without retyping", a
   const f = festival("suggested");
   const { evidenceUrl, excerpt, city, ...identity } = f.command.festival;
   const stored = await storeFestivalSuggestion(
-    db,
+    database,
     lease,
     festivalSuggestion.parse({
       festival: identity,
@@ -644,14 +656,14 @@ test("the agent accepts a visitor's request and its onboarding closes it", async
     body: JSON.stringify({ name: f.name, year, officialUrl: f.url }),
   });
   const { reference } = await (await sendForm(form)).json();
-  const waitsFor = async () => (await readOpenRequests(db, { reference }))[0]?.step;
+  const waitsFor = async () => (await readOpenRequests(database, { reference }))[0]?.step;
   assert.equal(await waitsFor(), "decide");
   const accept = {
     decision: "accept" as const,
     reason: "The organizer announced it",
     evidenceUrl: f.url,
   };
-  const decide = () => decideFestivalRequest(db, reference, accept, admin.id);
+  const decide = () => decideFestivalRequest(database, reference, accept, admin.id);
   assert.deepEqual(await decide(), { status: "completed" });
   assert.equal(await waitsFor(), "finish");
   const first = await f.onboard();

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import { readyToOpen, sameOfficialSite } from "../submission-edition-link.ts";
 import {
   AGENT_EVIDENCE_MS,
@@ -13,34 +13,30 @@ import type { Capture } from "./recipes/capture.ts";
 /** The announced dates may differ by six weeks from the same days of the current edition. */
 const MAX_SEASON_SHIFT_MS = 42 * 86_400_000;
 
+/** Few pages name the next year. The others need neither a query nor a second parse. */
+export const namesNextYear = ({ format, body }: Pick<Capture, "format" | "body">, year: number) =>
+  format === "html" && body.includes(String(year + 1));
+
 /**
  * Prepare one review when the official page of a current edition announces the following edition. With `renew`
  * an open review gets the evidence of this page again before the review agent may no longer accept it.
  */
 export async function prepareFollowOnEdition(
-  db: PrismaClient,
+  database: Database,
   { sourceId, editionYear }: { sourceId: string; editionYear: number },
-  { url, format, body, observedAt }: Pick<Capture, "url" | "format" | "body" | "observedAt">,
+  { url, body, observedAt }: Pick<Capture, "url" | "body" | "observedAt">,
   { renew = false } = {},
 ) {
   const year = editionYear + 1;
-  // Few pages name the next year. The others need neither a query nor a second parse.
-  if (format !== "html" || !body.includes(String(year))) return;
-  const source = await db.festivalSource.findUnique({
-    where: { id: sourceId },
-    select: {
-      edition: { select: { year: true, recordState: true, startDate: true, endDate: true } },
-      festival: {
-        select: {
-          id: true,
-          slug: true,
-          name: true,
-          officialUrl: true,
-          editions: { select: { year: true, recordState: true } },
-        },
-      },
-    },
-  });
+  const source = await database.orm.public.FestivalSource.where({ id: sourceId })
+    .select("id")
+    .include("edition", (edition) => edition.select("year", "recordState", "startDate", "endDate"))
+    .include("festival", (festival) =>
+      festival
+        .select("id", "slug", "name", "officialUrl")
+        .include("editions", (editions) => editions.select("year", "recordState")),
+    )
+    .first();
   const { edition, festival } = source ?? {};
   if (
     !festival ||
@@ -66,33 +62,36 @@ export async function prepareFollowOnEdition(
   // A repeated announcement finds its earlier review, also after a rejection.
   const fingerprint = createHash("sha256").update(identity.join("|")).digest("hex");
   const detail = { slug: festival.slug, evidenceUrl: url, excerpt };
-  return db.$transaction(async (tx) => {
-    const [submission] = await tx.festivalSubmission.createManyAndReturn({
-      data: {
-        publicReference: randomBytes(18).toString("base64url"),
-        fingerprint,
-        name: festival.name,
-        editionYear: year,
-        officialUrl: url,
-        notes: excerpt,
-        submitterHash: "importer",
-      },
-      skipDuplicates: true,
-      select: { id: true },
-    });
+  return database.transaction(async (tx) => {
+    const { FestivalSubmission, FestivalSubmissionAudit } = tx.orm.public;
+    const [submission] = await FestivalSubmission.select("id").createAll(
+      [
+        {
+          publicReference: randomBytes(18).toString("base64url"),
+          fingerprint,
+          name: festival.name,
+          editionYear: year,
+          officialUrl: url,
+          notes: excerpt,
+          submitterHash: "importer",
+        },
+      ],
+      { onConflict: "skip" },
+    );
     const staged = { action: followOnStagedAction, createdAt: checkedAt, detail };
     if (submission)
-      await tx.festivalSubmissionAudit.createMany({
-        data: [
+      await FestivalSubmissionAudit.createAll(
+        [
           { action: "SUBMITTED", createdAt: checkedAt, detail: { source: "importer", sourceId } },
           staged,
         ].map((entry) => ({ ...entry, submissionId: submission.id })),
-      });
+      );
     const read = () =>
-      tx.festivalSubmission.findUniqueOrThrow({
-        where: { fingerprint },
-        include: { audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-      });
+      FestivalSubmission.where({ fingerprint })
+        .include("audit", (audit) =>
+          audit.orderBy([(entry) => entry.createdAt.asc(), (entry) => entry.id.asc()]),
+        )
+        .firstOrThrow();
     const review = await read();
     const last = review.audit.findLast(({ action }) => action === followOnStagedAction);
     if (
@@ -101,7 +100,7 @@ export async function prepareFollowOnEdition(
       (last && checkedAt.valueOf() - last.createdAt.valueOf() < AGENT_EVIDENCE_MS / 2)
     )
       return review;
-    await tx.festivalSubmissionAudit.create({ data: { ...staged, submissionId: review.id } });
+    await FestivalSubmissionAudit.create({ ...staged, submissionId: review.id });
     return read();
   });
 }

@@ -2,6 +2,7 @@ import { drainImportEvents } from "../lib/ingestion/import-events.ts";
 import { sendFestivalRequests } from "../lib/festival-requests/dispatch.ts";
 import { sendRequestReplies } from "../lib/festival-requests/replies.ts";
 import { sendImportEvent, transportConfigured } from "../lib/ingestion/import-event-transport.mjs";
+import { database } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 
@@ -20,10 +21,10 @@ try {
   // The tick stops this process after 120 seconds, and two messages to the agent take up to 50.
   const festivalRequests =
     transportConfigured() && performance.now() < 60_000
-      ? await sendFestivalRequests(db, sendImportEvent)
+      ? await sendFestivalRequests(database, sendImportEvent)
       : { delivered: 0, failed: 0 };
   const repliesMs = 80_000 - performance.now();
-  const requestReplies = await sendRequestReplies(db, undefined, undefined, repliesMs);
+  const requestReplies = await sendRequestReplies(database, undefined, undefined, repliesMs);
   console.log(
     JSON.stringify({ delivered, importEvents: events, festivalRequests, requestReplies }),
   );
