@@ -795,10 +795,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
           {t.frequencyNames[frequency as (typeof frequencies)[number]]}
         </p>
         {hint && <p>{hint}</p>}
-        <button
-          aria-describedby="channel-hint"
-          disabled={busy || !artistId || !usable(channel)}
-        >
+        <button aria-describedby="channel-hint" disabled={busy || !artistId || !usable(channel)}>
           {t.watchSave}
         </button>
       </form>
