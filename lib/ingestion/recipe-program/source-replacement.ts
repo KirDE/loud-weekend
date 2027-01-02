@@ -28,6 +28,8 @@ import { factsMissingFromPages } from "./replacement-facts.ts";
 import { revisedAuthority } from "./revision-case.ts";
 import { writesFactsIntoCode } from "./revision-event.ts";
 import { replacementUnproven } from "./unproven-detail.ts";
+import { within } from "../../transaction-bridge.ts";
+import { databaseOf } from "../../database.ts";
 
 export const replaceRecipeInput = scheduleFirstCheckInput
   .pick({ sourceId: true, revision: true, reason: true })
@@ -47,7 +49,7 @@ const blocked = (reason: string, detail: string) => ({ ...repairBlocked(reason),
 /** The recipe that the source runs, or the one that ran last when its checks are stopped. */
 async function readPrevious(db: PrismaClient, sourceId: string, actorId: string) {
   return repairTransaction(db, async (tx) => {
-    await requireRecipeAdministrator(tx, actorId);
+    await requireRecipeAdministrator(await within(tx), actorId);
     const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
     if (!active) return null;
     const stopped =
@@ -66,8 +68,16 @@ async function readPrevious(db: PrismaClient, sourceId: string, actorId: string)
       generation: number;
     };
     if (last.revision === null) return null;
-    const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision: last.revision });
-    const proof = await readProgramSelectionProof(tx, sourceId, draft, last.generation);
+    const draft = await loadApplicableStoredRecipeDraft(await within(tx), {
+      sourceId,
+      revision: last.revision,
+    });
+    const proof = await readProgramSelectionProof(
+      await within(tx),
+      sourceId,
+      draft,
+      last.generation,
+    );
     if (!proof || !("authorityAuditId" in proof) || !proof.authorityAuditId) return null;
     const audit = await tx.adminAuditEntry.findUnique({
       where: { id: proof.authorityAuditId },
@@ -142,7 +152,7 @@ export async function replaceSourceRecipe(
   actorId: string,
   requestForBinding = createNativeRecipeRequest,
 ) {
-  await requireRecipeAdministrator(db, actorId);
+  await requireRecipeAdministrator(databaseOf(db), actorId);
   const applied = await readApplied(db, command, actorId);
   if (applied) return applied;
   const { sourceId, revision, reason, decisionSha256 } = command;
@@ -152,9 +162,9 @@ export async function replaceSourceRecipe(
   const { active, draft: before, review } = previous;
   if (active.revision === revision)
     return blocked("replacementUnchanged", "The source already runs this revision");
-  const draft = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
-  const source = await repairTransaction(db, (tx) =>
-    readProgramSelectionSource(tx, sourceId, draft),
+  const draft = await loadApplicableStoredRecipeDraft(databaseOf(db), { sourceId, revision });
+  const source = await repairTransaction(db, async (tx) =>
+    readProgramSelectionSource(await within(tx), sourceId, draft),
   );
   if (!source)
     return blocked(
@@ -217,7 +227,7 @@ export async function replaceSourceRecipe(
       "The pages, the catalogue or the selection changed. Inspect again",
     );
 
-  const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(databaseOf(db), {
     sourceId,
     revision,
     actorId,

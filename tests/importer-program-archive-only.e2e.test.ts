@@ -54,6 +54,7 @@ import {
 } from "../lib/ingestion/recipes/source-authority.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { missingFactReason } from "./support/source-check.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -126,7 +127,8 @@ async function fixture(
   const where = { id: source.id };
   const scope = { sourceId: source.id, editionId, actorId: OPERATOR_ID };
   const state = () => db.festivalSource.findUniqueOrThrow({ where });
-  const active = () => db.$transaction((tx) => readActiveStoredRecipe(tx, source.id, "preview"));
+  const active = () =>
+    databaseOf(db).transaction((tx) => readActiveStoredRecipe(tx, source.id, "preview"));
   const baseline = () => readRecipeCatalogueContext(db, editionId, 4);
   t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
   const acquisition: [CaptureAcquisition] = [
@@ -169,7 +171,7 @@ async function fixture(
       `,
     } as const;
     const registered = await registerRecipeDraft(
-      db,
+      databaseOf(db),
       { ...scope, draftRevision: revision },
       binding,
       recipe,
@@ -188,7 +190,7 @@ async function fixture(
       effects: ["manualReview"],
     };
     const approve = (reviewValue = review) =>
-      recordRecipeSourceAuthority(db, { ...scope, revision, review: reviewValue });
+      recordRecipeSourceAuthority(databaseOf(db), { ...scope, revision, review: reviewValue });
     const reviewCapture = async (body: string) => {
       const { id: authorityAuditId } = await approve();
       const observedAt = new Date(Date.now() - 3_000).toISOString();
@@ -429,7 +431,7 @@ test("archive-only scope requires exact manual authority and unchanged source id
   );
   const before = await f.state();
   await f.change(0, target);
-  const approved = await db.$transaction((tx) =>
+  const approved = await databaseOf(db).transaction((tx) =>
     readProgramSelectionProof(tx, f.source.id, draft.draft, 1),
   );
   assert(approved?.controlCapture);
@@ -625,7 +627,7 @@ test("initial and recurring archive warnings never become automatic repair contr
   const f = await fixture(t);
   const registered = await f.register(1);
   await f.change(0, await registered.reviewCapture(uncertain));
-  const proof = await db.$transaction((tx) =>
+  const proof = await databaseOf(db).transaction((tx) =>
     readProgramSelectionProof(tx, f.source.id, registered.draft, 1),
   );
   assert(proof && "initialDiagnostic" in proof && proof.initialDiagnostic);
@@ -740,7 +742,7 @@ test("a larger archive stores only its exact sealed entry and its approved contr
   const program = await f.register(3);
   const expanded = quiet.padEnd(1_048_577);
   await f.change(0, await program.reviewCapture(expanded));
-  const approval = await db.$transaction((tx) =>
+  const approval = await databaseOf(db).transaction((tx) =>
     readProgramSelectionProof(tx, f.source.id, program.draft, 1),
   );
   const control = approval?.controlCapture;

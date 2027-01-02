@@ -25,6 +25,7 @@ import {
 import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readCurrentRepairFailure, readRepairCapture, repairBlocked } from "./repair-case.ts";
 import { reviewsPageSequenceRoster } from "./stored-verification.ts";
+import { within } from "../../transaction-bridge.ts";
 
 export type ProgramRevisionEvent = ProgramCandidateReviewEvent | ProgramRepairEvent;
 export const programRevisionAction = "ingestion.recipe.program-revision.prepared";
@@ -78,9 +79,9 @@ export async function readProgramRevisionCase(
   )
     return noReply("eventNotCurrent");
   const { revision, generation, editionId } = attempt;
-  const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-  const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
-  const source = await readProgramSelectionSource(tx, sourceId, draft);
+  const draft = await loadApplicableStoredRecipeDraft(await within(tx), { sourceId, revision });
+  const proof = await readProgramSelectionProof(await within(tx), sourceId, draft, generation);
+  const source = await readProgramSelectionSource(await within(tx), sourceId, draft);
   const capture = await readRepairCapture(tx, actorId, captureId, match.checkedAt);
   if (!proof || !source || !capture) return repairBlocked("captureUnavailable");
   return bindRevisionCase({
@@ -88,7 +89,7 @@ export async function readProgramRevisionCase(
     reason: event.decision ?? "candidateReview",
     draft,
     authority: proof.authority,
-    scopeApproval: await readRecipeSourceAuthority(tx, source.scopeKey),
+    scopeApproval: await readRecipeSourceAuthority(await within(tx), source.scopeKey),
     capture,
     baseline: await readRecipeCatalogueContext(
       tx,

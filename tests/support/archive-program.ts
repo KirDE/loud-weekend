@@ -6,6 +6,7 @@ import {
 } from "../../lib/ingestion/recipes/drafts.ts";
 import { recipeSourceAuthorityKey } from "../../lib/ingestion/recipes/source-authority.ts";
 import { registerOnce, selectProgram } from "./program-selection.ts";
+import { databaseOf } from "../../lib/database.ts";
 
 /** A page that the program below recognises as last year's edition. */
 export const quietArchivePage = "<html><head></head><body><h1>Review 2026</h1></body></html>";
@@ -44,7 +45,7 @@ export async function selectArchiveProgram(
   );
   await registerOnce(db, scope, draft);
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(source, revision, draft);
-  const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(databaseOf(db), {
     ...scope,
     revision,
     review: {

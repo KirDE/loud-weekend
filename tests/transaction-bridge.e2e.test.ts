@@ -44,6 +44,15 @@ test("an inner transaction can fail without ending the outer one", async () => {
   assert.equal(await stored(inner), null);
 });
 
+test("a whole client keeps working after its first query", async () => {
+  const database = await within(db);
+  const [first, second] = [randomUUID(), randomUUID()];
+  await database.orm.public.OperationalState.create({ key: first, payload: {} });
+  await db.$transaction((tx) => tx.operationalState.count());
+  await database.orm.public.OperationalState.create({ key: second, payload: {} });
+  assert.ok((await stored(first)) && (await stored(second)));
+});
+
 test("nothing is stored after version 7 has ended the transaction", async () => {
   const key = randomUUID();
   const { promise: started, resolve: start } = Promise.withResolvers<() => Promise<unknown>>();

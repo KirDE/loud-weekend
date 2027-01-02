@@ -67,6 +67,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 import { programTarget, selectProgram } from "./support/program-selection.ts";
 import { datedLineupFixtureRecipe } from "./support/recipe-lineup-cards.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The immutable fixture is the last suite before CI discards its disposable database.
@@ -191,7 +192,9 @@ async function createFixture(name: string) {
       target: null,
     });
   const active = () =>
-    db.$transaction((tx) => readActiveStoredRecipe(tx, source.id, "preview"), inRepeatableRead);
+    databaseOf(db).transaction((tx) => readActiveStoredRecipe(tx, source.id, "preview"), {
+      isolationLevel: "RepeatableRead",
+    });
   const claim = async (owner = randomUUID()) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: null } });
     return claimRecipeSourceLease(db, { ...scope, owner, ttlMs: 120_000 });
@@ -268,17 +271,25 @@ test("a retired declarative draft stays readable as history and no operation run
   };
   assert.throws(() => validateStoredRecipeDraft(binding, recipe), retired);
   assert.throws(() => validateStoredRecipeDraft(binding, { version: 1 }), retired);
-  await assert.rejects(registerRecipeDraft(db, scope, binding, recipe), retired);
+  await assert.rejects(registerRecipeDraft(databaseOf(db), scope, binding, recipe), retired);
   assert.equal(await db.importerRecipeDraft.count({ where: { sourceId } }), 0);
 
   // The row that an earlier release registered.
   const data = { sourceId, editionId, revision: 1, binding, recipe };
   await db.importerRecipeDraft.create({ data });
-  await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, makeProgram(2));
+  await registerRecipeDraft(
+    databaseOf(db),
+    { ...scope, draftRevision: 2 },
+    binding,
+    makeProgram(2),
+  );
   const captures = [
     { url, format: "html" as const, observedAt: "2026-12-01T10:00:00.000Z", body: page },
   ];
-  await assert.rejects(previewRecipeDraft(db, { sourceId, revision: 1 }, captures), retired);
+  await assert.rejects(
+    previewRecipeDraft(databaseOf(db), { sourceId, revision: 1 }, captures),
+    retired,
+  );
   for (const revisions of [
     { before: 1, after: 2 },
     { before: 2, after: 1 },
@@ -358,29 +369,30 @@ test("programs keep their exact code in immutable database revisions", async () 
   const validated = validateStoredRecipeDraft(binding, first);
   const withNul = { ...first, source: first.source + "\u0000" };
   assert.throws(() => validateStoredRecipeDraft(binding, withNul), /without NUL/);
-  await assert.rejects(registerRecipeDraft(db, scope, binding, withNul), /without NUL/);
+  await assert.rejects(registerRecipeDraft(databaseOf(db), scope, binding, withNul), /without NUL/);
   const original = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
 
   await assert.rejects(
-    registerRecipeDraft(db, { ...scope, actorId: user.id }, binding, first),
+    registerRecipeDraft(databaseOf(db), { ...scope, actorId: user.id }, binding, first),
     /requires an administrator/,
   );
   await assert.rejects(
     registerRecipeDraft(
-      db,
+      databaseOf(db),
       scope,
       { ...binding, documentPaths: ["/wrong"], entryPath: "/wrong" },
       first,
     ),
     /registered source and edition/,
   );
-  assert.equal((await registerRecipeDraft(db, scope, binding, first)).revision, 1);
+  assert.equal((await registerRecipeDraft(databaseOf(db), scope, binding, first)).revision, 1);
   assert.equal(
-    (await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, second)).revision,
+    (await registerRecipeDraft(databaseOf(db), { ...scope, draftRevision: 2 }, binding, second))
+      .revision,
     2,
   );
   await assert.rejects(
-    registerRecipeDraft(db, { ...scope, draftRevision: 3 }, binding, {
+    registerRecipeDraft(databaseOf(db), { ...scope, draftRevision: 3 }, binding, {
       ...second,
       source: first.source,
     }),
@@ -401,19 +413,19 @@ test("programs keep their exact code in immutable database revisions", async () 
       body: "<h1>2027</h1>",
     },
   ];
-  const before = await previewRecipeDraft(db, { ...where, revision: 1 }, captures);
-  const after = await previewRecipeDraft(db, { ...where, revision: 2 }, captures);
+  const before = await previewRecipeDraft(databaseOf(db), { ...where, revision: 1 }, captures);
+  const after = await previewRecipeDraft(databaseOf(db), { ...where, revision: 2 }, captures);
   assert("value" in before && "value" in after);
   assert.deepEqual(before.value, { lineup: ["First"] });
   assert.deepEqual(after.value, { lineup: ["Second"] });
   assert.notEqual(before.programSha256, after.programSha256);
   const foreign = { ...captures[0], url: "https://foreign.example.test/edition" };
   await assert.rejects(
-    previewRecipeDraft(db, { ...where, revision: 1 }, [captures[0], foreign]),
+    previewRecipeDraft(databaseOf(db), { ...where, revision: 1 }, [captures[0], foreign]),
     /unauthorized or duplicate capture/,
   );
   await assert.rejects(
-    previewRecipeDraft(db, { ...where, revision: 1 }, []),
+    previewRecipeDraft(databaseOf(db), { ...where, revision: 1 }, []),
     /needs the exact entry capture/,
   );
   await assert.rejects(
@@ -451,9 +463,12 @@ test("drafts pin independent immutable component revisions through a rollback", 
     return { ...program, source: program.source + "// Another parser" };
   };
   const register = (draftRevision: number, b = binding, r = second) =>
-    registerRecipeDraft(db, { ...scope, draftRevision }, b, r);
-  await registerRecipeDraft(db, scope, binding, makeProgram(1));
-  await assert.rejects(registerRecipeDraft(db, scope, binding, second), /draft revision/i);
+    registerRecipeDraft(databaseOf(db), { ...scope, draftRevision }, b, r);
+  await registerRecipeDraft(databaseOf(db), scope, binding, makeProgram(1));
+  await assert.rejects(
+    registerRecipeDraft(databaseOf(db), scope, binding, second),
+    /draft revision/i,
+  );
   assert.equal((await register(10)).revision, 10);
   assert.equal((await register(11, makeBinding(3))).revision, 11);
   await assert.rejects(
@@ -515,7 +530,7 @@ test("registered program shadow replays an exact direct entry without selecting 
       nextRunAt: new Date(Date.now() + 86400000),
     },
   });
-  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  const registered = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
   const body = "<p>Official entry 2027</p>";
   const draft = validateStoredRecipeDraft(binding, recipe);
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(snapshot, 1, draft);
@@ -563,7 +578,10 @@ test("registered program shadow replays an exact direct entry without selecting 
   assert.deepEqual(requests, []);
   await db.festival.update({ where: { id: festival.id }, data: { officialUrl: origin } });
   const linked = { ...binding, revision: 2, documentPaths: ["/edition", "/disallowed"] };
-  const other = await registerRecipeDraft(db, scope, linked, { ...recipe, revision: 2 });
+  const other = await registerRecipeDraft(databaseOf(db), scope, linked, {
+    ...recipe,
+    revision: 2,
+  });
   await assert.rejects(
     inspect({ ...pins, revision: 2, registrationAuditId: other.auditId }),
     /direct program/,
@@ -794,11 +812,21 @@ test("selection and rollback are audited without catalogue writes", async () => 
   } = await createFixture("audit");
   const where = { id: source.id };
   await assert.rejects(
-    registerRecipeDraft(db, { ...scope, actorId: user.id }, makeBinding(), makeProgram()),
+    registerRecipeDraft(
+      databaseOf(db),
+      { ...scope, actorId: user.id },
+      makeBinding(),
+      makeProgram(),
+    ),
     /requires an administrator/,
   );
   await assert.rejects(
-    registerRecipeDraft(db, scope, { ...makeBinding(), editionYear: 2028 }, makeProgram()),
+    registerRecipeDraft(
+      databaseOf(db),
+      scope,
+      { ...makeBinding(), editionYear: 2028 },
+      makeProgram(),
+    ),
     /registered source and edition/,
   );
   const schedule = {
@@ -950,26 +978,9 @@ test("draft registration keeps one submitted source, edition and administrator",
   const { scope, makeBinding, makeProgram } = await createFixture("draft-snapshot");
   const other = await createFixture("draft-snapshot-other");
   const input = { ...scope };
-  let lookupCompleted = false;
-  const instrumented = db.$extends({
-    query: {
-      festivalSource: {
-        async findUnique({ args, query }) {
-          const result = await query(args);
-          Object.assign(input, { ...other.scope, actorId: other.user.id });
-          lookupCompleted = true;
-          return result;
-        },
-      },
-    },
-  });
-  const { auditId, ...result } = await registerRecipeDraft(
-    instrumented as unknown as typeof db,
-    input,
-    makeBinding(),
-    makeProgram(),
-  );
-  assert(lookupCompleted);
+  const registered = registerRecipeDraft(databaseOf(db), input, makeBinding(), makeProgram());
+  Object.assign(input, { ...other.scope, actorId: other.user.id });
+  const { auditId, ...result } = await registered;
   assert.deepEqual(result, { sourceId: scope.sourceId, revision: 1 });
   const saved = await db.importerRecipeDraft.findUniqueOrThrow({
     where: { sourceId_revision: result },
@@ -1015,14 +1026,14 @@ test("route revisions stay stored but only the currently registered route may be
     data: { recordState: "ARCHIVED" },
   });
   await assert.rejects(
-    registerRecipeDraft(db, scope, makeBinding(3), makeProgram(3)),
+    registerRecipeDraft(databaseOf(db), scope, makeBinding(3), makeProgram(3)),
     /registered source and edition/,
   );
   await assert.rejects(active(), /registered source and edition/);
   await deselect(5);
   const stored = { sourceId: source.id, revision: 1 };
   const observedAt = "2026-12-01T10:00:00.000Z";
-  const history = await previewRecipeDraft(db, stored, [
+  const history = await previewRecipeDraft(databaseOf(db), stored, [
     { url, format: "html", observedAt, body: page },
   ]);
   assert.equal(history.status, "parsed");
@@ -1939,7 +1950,7 @@ test("stored captures belong to one live claim and stay readable only while they
     query: {
       async $queryRaw({ args, query }) {
         const rows = await query(args);
-        inputs[0].body = "Replaced";
+        if (String(args.sql).includes("claimedAt")) inputs[0].body = "Replaced";
         return rows;
       },
     },

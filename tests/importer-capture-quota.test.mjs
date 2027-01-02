@@ -12,6 +12,8 @@ import {
 import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/protocol.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { bridges } from "../lib/transaction-bridge.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 import { linkedLineupProgram } from "./support/linked-lineup-program.ts";
 
 const url = "https://festival.example.test/lineup";
@@ -85,22 +87,17 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     ...(admin && { adminRefresh: { nextRunAt: new Date(originalNextRunAt) } }),
   };
   const writes = [];
+  const source = {
+    url,
+    editionYear: 2027,
+    editionId: "edition",
+    festivalId: "festival",
+    edition: { year: 2027, recordState: "CURRENT", festivalId: "festival" },
+    fetchUrl: null,
+    followLinkPattern: null,
+    requestHeaders: null,
+  };
   const db = {
-    importerRecipeDraft: {
-      findUnique: async () => ({ binding, recipe, revision: 1, editionId: "edition" }),
-    },
-    festivalSource: {
-      findUnique: async () => ({
-        url,
-        editionYear: 2027,
-        editionId: "edition",
-        festivalId: "festival",
-        edition: { year: 2027, recordState: "CURRENT", festivalId: "festival" },
-        fetchUrl: null,
-        followLinkPattern: null,
-        requestHeaders: null,
-      }),
-    },
     importerRecipeCaptureRun: {
       findUnique: async () => null,
       create: async () => assert.fail("quota refusal must precede the capture insert"),
@@ -129,6 +126,9 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
       return [{ claimedAt: updatedAt, generation: 1, active: true }];
     },
   };
+  const draft = { binding, recipe, revision: 1, editionId: "edition" };
+  const stored = { ImporterRecipeDraft: [draft], FestivalSource: [source] };
+  bridges.set(db, Promise.resolve(storedRows(stored)));
   const run = () =>
     executeDueRecipe(
       db,

@@ -44,6 +44,7 @@ import {
 } from "./review-receipt.ts";
 import { recipeEntryFetchUrl } from "./schema.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
+import { within } from "../../transaction-bridge.ts";
 
 type ReviewBlocker =
   | "replayUnavailable"
@@ -92,7 +93,7 @@ async function replayProgramReview(
   if (draft.programSha256 !== capture.programSha256) return { status: "invalid" as const };
 
   const selection = await readProgramSelectionProof(
-    tx,
+    await within(tx),
     attempt.sourceId,
     { ...draft, editionId },
     attempt.generation,
@@ -100,10 +101,18 @@ async function replayProgramReview(
   if (!selection) return { status: "blocked" as const, reason: "attemptNotCurrent" as const };
   const { authority } = selection;
   if ("authorityAuditId" in selection) {
-    const source = await readProgramSelectionSource(tx, attempt.sourceId, { ...draft, editionId });
+    const source = await readProgramSelectionSource(await within(tx), attempt.sourceId, {
+      ...draft,
+      editionId,
+    });
     if (
       !source ||
-      !(await matchesProgramSourceAuthority(tx, source, selection.authorityAuditId, authority))
+      !(await matchesProgramSourceAuthority(
+        await within(tx),
+        source,
+        selection.authorityAuditId,
+        authority,
+      ))
     )
       return { status: "blocked" as const, reason: "dateSourceScopeIncomplete" as const };
   }
@@ -393,7 +402,7 @@ export async function inspectStagedRecipeReview(
   { candidateId, actorId }: { candidateId: string; actorId: string },
 ) {
   return inReviewSnapshot(db, async (tx) => {
-    await requireRecipeAdministrator(tx, actorId);
+    await requireRecipeAdministrator(await within(tx), actorId);
     const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
     const capture = candidate?.attempt.recipeCapture;
     if (!candidate || !capture) return { status: "notFound" as const };

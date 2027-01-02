@@ -43,6 +43,7 @@ import {
 import { MAX_FIELD_VALUES, recipeBinding } from "./schema.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
+import { within } from "../../transaction-bridge.ts";
 
 function readRosterIdentityIndex(tx: Prisma.TransactionClient) {
   // A roster-only mapping still needs a unique global owner. Fail closed if
@@ -220,7 +221,7 @@ export function inspectRecipeLineupIdentities(
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(tx, actorId);
+      await requireRecipeAdministrator(await within(tx), actorId);
       return readLinkedRecipeIdentities(tx, ids);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },

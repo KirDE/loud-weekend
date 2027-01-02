@@ -31,6 +31,7 @@ import {
 } from "./revision-case.ts";
 import { runStoredProgram } from "./stored-verification.ts";
 import { replacementUnproven } from "./unproven-detail.ts";
+import { databaseOf } from "../../database.ts";
 
 /** Stop an agent and a changing page from replacing each other's recipe without end. */
 const MAX_DAILY_REVISIONS = 4;
@@ -204,7 +205,7 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
       ? []
       : factsMissingFromPages(result.value, input.documents, draft.binding, baseline);
   if (missing.length) return undecided("factsNotOnPage", missing);
-  const replacement = await loadApplicableStoredRecipeDraft(db, { sourceId, revision });
+  const replacement = await loadApplicableStoredRecipeDraft(databaseOf(db), { sourceId, revision });
   const scope = revisedAuthority(current, replacement);
   const checked = verifyRepairResult(replacement, { ...capture, baseline }, result, scope, proof);
   if (checked.status !== "verified")

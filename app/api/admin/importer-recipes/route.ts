@@ -115,6 +115,8 @@ import {
   recordSourceMaintenance,
   sourceMaintenanceInput,
 } from "@/lib/ingestion/source-maintenance";
+import { databaseOf } from "@/lib/database";
+import { isDuplicate } from "@/lib/database-errors";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const previewCaptures = z.union([
@@ -382,7 +384,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const { template, binding, recipe, ...draft } = command;
       const registered = template
         ? await registerTemplateDraft(db, { ...draft, template }, actorId)
-        : await registerRecipeDraft(db, { ...draft, actorId }, binding, recipe);
+        : await registerRecipeDraft(databaseOf(db), { ...draft, actorId }, binding, recipe);
       return reply(registered, 201);
     }
     case "registerTemplate":
@@ -392,11 +394,11 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "inspectTemplate":
       return reply(await inspectRecipeTemplate(db, command, actorId));
     case "recordSourceAuthority":
-      return reply(await recordRecipeSourceAuthority(db, { ...command, actorId }), 201);
+      return reply(await recordRecipeSourceAuthority(databaseOf(db), { ...command, actorId }), 201);
     case "preview":
       return reply(
         await previewRecipeDraft(
-          db,
+          databaseOf(db),
           { sourceId: command.sourceId, revision: command.revision },
           command.captures,
         ),
@@ -624,6 +626,7 @@ export async function POST(request: Request) {
       error instanceof RecipeNotApplicableError ||
       error instanceof RecipeSelectionConflictError ||
       isPrismaSerializationConflict(error) ||
+      isDuplicate(error) ||
       (error instanceof Prisma.PrismaClientKnownRequestError &&
         ["P2002", "P2025"].includes(error.code))
     ) {

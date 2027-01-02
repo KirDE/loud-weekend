@@ -18,6 +18,7 @@ import {
   recipeReviewPublicationKey,
 } from "./review-receipt.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const receiptSchema = z.strictObject({
   version: z.literal(1),
@@ -128,7 +129,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   )
     return invalid;
   const selected = await readProgramSelectionProof(
-    tx,
+    await within(tx),
     lineage.sourceId,
     program,
     lineage.generation,

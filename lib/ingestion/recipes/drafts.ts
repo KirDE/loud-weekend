@@ -1,5 +1,6 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
 import { hiddenEditionField } from "../../catalog/new-edition.ts";
+import type { Database, DatabaseReader } from "../../database.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { sha256Text, type Capture } from "./capture.ts";
 import {
@@ -36,21 +37,15 @@ export type PreviewCaptures =
   | { mode: "shared"; captures: Captures }
   | { mode: "per-revision"; before: Captures; after: Captures };
 
-export function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
-  return db.festivalSource.findUnique({
-    where: { id },
-    include: {
-      edition: {
-        select: {
-          year: true,
-          festivalId: true,
-          recordState: true,
-          // Set only while a new festival waits for its first observation.
-          provenance: { where: { field: hiddenEditionField }, select: { id: true }, take: 1 },
-        },
-      },
-    },
-  });
+export function registeredSource(reader: DatabaseReader, id: string) {
+  return reader.orm.public.FestivalSource.where({ id })
+    .include("edition", (edition) =>
+      edition
+        .select("year", "festivalId", "recordState")
+        // Set only while a new festival waits for its first observation.
+        .include("provenance", (fact) => fact.where({ field: hiddenEditionField }).select("id")),
+    )
+    .first();
 }
 
 export function isDirectRecipeSource(source: {
@@ -77,14 +72,14 @@ export function matchesProgramSourceTransport(
 
 export function isArchiveWatchSource(
   source: Parameters<typeof isDirectRecipeSource>[0] & {
-    strategies: string[];
+    strategies: readonly (string | null)[] | null;
     parserKey: string | null;
   },
 ) {
   return (
     isDirectRecipeSource(source) &&
     source.parserKey === "manual_review" &&
-    source.strategies.length === 1 &&
+    source.strategies?.length === 1 &&
     source.strategies[0] === "manual_review"
   );
 }
@@ -108,11 +103,8 @@ export function assertBoundSource(
 }
 
 // Internal DB capability only. Not a route or an ingestion-agent grant.
-export async function requireRecipeAdministrator(
-  db: Pick<Prisma.TransactionClient, "user">,
-  actorId: string,
-) {
-  const actor = await db.user.findUnique({ where: { id: actorId }, select: { role: true } });
+export async function requireRecipeAdministrator(reader: DatabaseReader, actorId: string) {
+  const actor = await reader.orm.public.User.where({ id: actorId }).select("role").first();
   if (actor?.role !== "ADMIN")
     throw new RecipeAdministratorRequiredError("Recipe configuration requires an administrator");
 }
@@ -184,7 +176,7 @@ export function validateStoredRecipeDraft(
 }
 
 export async function registerRecipeDraft(
-  db: PrismaClient,
+  database: Database,
   {
     sourceId,
     editionId,
@@ -196,7 +188,7 @@ export async function registerRecipeDraft(
     editionId: string;
     actorId: string;
     draftRevision?: number;
-    fromTemplate?: Prisma.InputJsonObject;
+    fromTemplate?: JsonValue;
   },
   bindingInput: unknown,
   recipeInput: unknown,
@@ -206,8 +198,9 @@ export async function registerRecipeDraft(
     recipeInput,
     draftRevision,
   );
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
+      const { AdminAuditEntry, ImporterRecipeDraft } = tx.orm.public;
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
       const bound = assertBoundSource(source, binding, editionId);
@@ -220,58 +213,45 @@ export async function registerRecipeDraft(
         );
       // Reusing a component is safe only when its source-local identity keeps the same content.
       // Keep this predicate read and the insert in the same serializable transaction.
-      const conflicting = await tx.$queryRaw<{ revision: number }[]>`
+      const sameIdentity = tx.raw.sql`
         SELECT revision FROM "ImporterRecipeDraft"
         WHERE "sourceId" = ${sourceId} AND (
-          (binding->>'bindingId' = ${binding.bindingId}
+          (binding->>'bindingId' = ${binding.bindingId}::text
             AND binding->'revision' = to_jsonb(${binding.revision}::int)
             AND binding IS DISTINCT FROM ${JSON.stringify(binding)}::jsonb)
-          OR (recipe->>'recipeId' = ${recipe.recipeId}
+          OR (recipe->>'recipeId' = ${recipe.recipeId}::text
             AND recipe->'revision' = to_jsonb(${recipe.revision}::int)
             AND recipe IS DISTINCT FROM ${JSON.stringify(recipe)}::jsonb)
         )
-        LIMIT 1
-      `;
+        LIMIT 1`;
+      const conflicting = await tx.query(
+        sameIdentity.returnsRow({ revision: "pg/int4@1" }).build(),
+      );
       if (conflicting.length)
         throw new RecipeNotApplicableError(
           "Component revision already identifies different content",
         );
-      const draft = await tx.importerRecipeDraft.create({
-        data: {
-          sourceId,
-          editionId,
-          revision,
-          binding,
-          recipe,
-        },
-        select: { sourceId: true, revision: true },
+      await ImporterRecipeDraft.create({ sourceId, editionId, revision, binding, recipe });
+      const { id: auditId } = await AdminAuditEntry.select("id").create({
+        actorId,
+        actorLabel: "importer-recipe-operator",
+        action: "importer.recipe.draft.registered",
+        resourceKey: sourceId,
+        afterValue: { revision, editionId, programSha256 },
+        // The selection reads `afterValue` with a strict schema. The origin of a draft never changes a run.
+        ...(fromTemplate && { metadata: { template: fromTemplate } }),
       });
-      const audit = await tx.adminAuditEntry.create({
-        data: {
-          actorId,
-          actorLabel: "importer-recipe-operator",
-          action: "importer.recipe.draft.registered",
-          resourceKey: draft.sourceId,
-          afterValue: { revision: draft.revision, editionId, programSha256 },
-          // The selection reads `afterValue` with a strict schema. The origin of a draft never changes a run.
-          ...(fromTemplate && { metadata: { template: fromTemplate } }),
-        },
-        select: { id: true },
-      });
-      return { ...draft, auditId: audit.id };
+      return { sourceId, revision, auditId };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    { isolationLevel: "Serializable" },
   );
 }
 
 type DraftKey = { sourceId: string; revision: number };
 
 // Historical reads use the immutable authorization captured at registration.
-export async function loadStoredRecipeDraft(
-  db: Pick<PrismaClient, "importerRecipeDraft">,
-  key: DraftKey,
-) {
-  const draft = await db.importerRecipeDraft.findUnique({ where: { sourceId_revision: key } });
+export async function loadStoredRecipeDraft(reader: DatabaseReader, key: DraftKey) {
+  const draft = await reader.orm.public.ImporterRecipeDraft.where(key).first();
   if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
   try {
     const pair = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);
@@ -286,7 +266,7 @@ export async function loadStoredRecipeDraft(
 }
 
 // A retained historical route is not permission to use it for new work.
-export async function loadApplicableStoredRecipeDraft(tx: Prisma.TransactionClient, key: DraftKey) {
+export async function loadApplicableStoredRecipeDraft(tx: DatabaseReader, key: DraftKey) {
   const draft = await loadStoredRecipeDraft(tx, key);
   const source = await registeredSource(tx, key.sourceId);
   const bound = assertBoundSource(source, draft.binding, draft.editionId);
@@ -299,11 +279,11 @@ export async function loadApplicableStoredRecipeDraft(tx: Prisma.TransactionClie
 }
 
 export async function previewRecipeDraft(
-  db: Pick<PrismaClient, "importerRecipeDraft">,
+  reader: DatabaseReader,
   key: DraftKey,
   captures: Captures,
 ) {
-  const draft = await loadStoredRecipeDraft(db, key);
+  const draft = await loadStoredRecipeDraft(reader, key);
   const { result, verification } = await runProgramDraft(draft, captures);
   return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
 }
@@ -325,12 +305,12 @@ export async function runProgramDraft(
 
 /** Record the reviewed full scope of the existing source before a program takes it over. */
 export function recordRecipeSourceAuthority(
-  db: PrismaClient,
+  database: Database,
   { actorId, sourceId, revision, review: input }: DraftKey & { actorId: string; review: unknown },
 ) {
   const review = recipeSourceAuthorityReview.parse(input);
   const record = () =>
-    db.$transaction(
+    database.transaction(
       async (tx) => {
         await requireRecipeAdministrator(tx, actorId);
         const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
@@ -355,13 +335,13 @@ export function recordRecipeSourceAuthority(
         const current = await readRecipeSourceAuthority(tx, key);
         if (current && matchesSourceAuthorityReview(current.review, review)) {
           // Another administrator confirms the pair with an entry of their own. An active selection keeps its entry.
-          const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+          const active = await tx.orm.public.ImporterRecipeActivation.where({ sourceId }).first();
           if (current.actorId === actorId || active?.revision === revision)
             return { id: current.id };
         }
         return appendRecipeSourceAuthority(tx, key, actorId, review);
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { isolationLevel: "Serializable" },
     );
   return record().catch((error: unknown) => {
     if (!isPrismaSerializationConflict(error)) throw error;

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { DatabaseReader } from "../../database.ts";
+import { listValues } from "../../database-values.ts";
 import {
   type ProgramCandidateAuthority,
   undatedAnnouncementFields,
@@ -92,7 +93,7 @@ type Source = {
   editionYear: number;
   url: string;
   parserKey: string | null;
-  strategies: string[];
+  strategies: readonly (string | null)[] | null;
   fetchUrl: string | null;
   followLinkPattern: string | null;
   requestHeaders: unknown;
@@ -114,8 +115,7 @@ export function recipeSourceAuthorityKey(
   revision: number,
   pair: Pair,
 ): AuthorityKey {
-  const { id, festivalId, festivalSlug, editionId, editionYear, url, parserKey, strategies } =
-    source;
+  const { id, festivalId, festivalSlug, editionId, editionYear, url, parserKey } = source;
   if (!editionId) throw new Error("Missing registered recipe edition");
   const sourceSha256 = jsonDigest({
     id,
@@ -125,7 +125,7 @@ export function recipeSourceAuthorityKey(
     editionYear,
     url,
     parserKey,
-    strategies,
+    strategies: listValues(source.strategies),
     fetchOverride: source.fetchUrl !== null,
     followLinkOverride: source.followLinkPattern !== null,
     headerOverride: source.requestHeaders !== null,
@@ -153,17 +153,16 @@ function resourceScope(key: AuthorityKey) {
   return "recipe-source-scope:" + jsonDigest(key);
 }
 
-export async function readRecipeSourceAuthority(tx: Prisma.TransactionClient, key: AuthorityKey) {
-  const audit = await tx.adminAuditEntry.findFirst({
-    where: {
-      action: recipeSourceAuthorityAction,
-      resourceKind: null,
-      resourceKey: key.sourceId,
-      target: resourceScope(key),
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, actorId: true, afterValue: true },
-  });
+export async function readRecipeSourceAuthority(reader: DatabaseReader, key: AuthorityKey) {
+  const audit = await reader.orm.public.AdminAuditEntry.where({
+    action: recipeSourceAuthorityAction,
+    resourceKind: null,
+    resourceKey: key.sourceId,
+    target: resourceScope(key),
+  })
+    .orderBy([(entry) => entry.createdAt.desc(), (entry) => entry.id.desc()])
+    .select("id", "actorId", "afterValue")
+    .first();
   if (!audit?.actorId) return null;
   const parsed = recipeSourceAuthorityReview.safeParse(audit.afterValue);
   if (!parsed.success) return null;
@@ -259,7 +258,7 @@ export function recordsCompleteCandidateAuthority(
 }
 
 export async function appendRecipeSourceAuthority(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   key: AuthorityKey,
   actorId: string,
   review: RecipeSourceAuthorityReview,
@@ -270,16 +269,13 @@ export async function appendRecipeSourceAuthority(
     review.verificationSha256 !== key.verificationSha256
   )
     throw new Error("Recipe source scope evidence does not match the current draft and source");
-  return tx.adminAuditEntry.create({
-    data: {
-      actorId,
-      actorLabel: "importer-recipe-operator",
-      action: recipeSourceAuthorityAction,
-      resourceKey: key.sourceId,
-      target: resourceScope(key),
-      afterValue: review,
-      metadata: { editionId: key.editionId, revision: key.revision },
-    },
-    select: { id: true },
+  return tx.orm.public.AdminAuditEntry.select("id").create({
+    actorId,
+    actorLabel: "importer-recipe-operator",
+    action: recipeSourceAuthorityAction,
+    resourceKey: key.sourceId,
+    target: resourceScope(key),
+    afterValue: review,
+    metadata: { editionId: key.editionId, revision: key.revision },
   });
 }

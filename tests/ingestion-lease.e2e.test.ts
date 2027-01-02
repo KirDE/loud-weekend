@@ -107,7 +107,7 @@ test.after(() => Promise.all([first.$disconnect(), second.$disconnect()]));
 test("a due source is claimable only after a recipe was selected for it", async () => {
   assert.equal(await claimNextDueSource(first, options(ownerA)), null);
   await registerRecipeDraft(
-    first,
+    databaseOf(first),
     scope,
     {
       version: 1,

@@ -43,6 +43,7 @@ import {
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -156,7 +157,7 @@ async function setup(t: TestContext, entryPath = "/") {
     engine: RECIPE_PROGRAM_ENGINE,
     source: sourceProgram(slug),
   };
-  const draft = await registerRecipeDraft(db, scope, binding, recipe);
+  const draft = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
   assert("auditId" in draft);
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
     source,
@@ -164,7 +165,7 @@ async function setup(t: TestContext, entryPath = "/") {
     validateStoredRecipeDraft(binding, recipe, 1),
   );
   const recordAuthority = (transport: "directEntry" | "composedDocuments") =>
-    recordRecipeSourceAuthority(db, {
+    recordRecipeSourceAuthority(databaseOf(db), {
       ...scope,
       revision: 1,
       review: {
@@ -234,7 +235,7 @@ async function setup(t: TestContext, entryPath = "/") {
   await assert.rejects(select, /Executable recipe registration or source did not match/);
   programEvidence.authorityAuditId = (await recordAuthority("composedDocuments")).id;
   await select();
-  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
   assert.equal(active.generation, 1);
   assert.deepEqual(active.binding.linkedText, binding.linkedText);
@@ -542,7 +543,7 @@ test("an independently approved child route revision may update its compiled pre
     linkedText: { documentPath, selector: "head > script" },
   });
   const recipe = { ...f.recipe, revision: 2 };
-  const draft = await registerRecipeDraft(db, f.scope, binding, recipe);
+  const draft = await registerRecipeDraft(databaseOf(db), f.scope, binding, recipe);
   assert("auditId" in draft);
   const captures: Capture[] = [
     {
@@ -604,7 +605,7 @@ test("an independently approved child route revision may update its compiled pre
     validateStoredRecipeDraft(binding, recipe, 2),
   );
   programEvidence.authorityAuditId = (
-    await recordRecipeSourceAuthority(db, {
+    await recordRecipeSourceAuthority(databaseOf(db), {
       ...f.scope,
       revision: 2,
       review: {
@@ -620,7 +621,7 @@ test("an independently approved child route revision may update its compiled pre
     })
   ).id;
   await changeRecipeActivation(db, command);
-  const active = await readActiveStoredRecipe(db, f.source.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), f.source.id, "preview");
   assert(active);
   assert.equal(active.generation, 2);
   assert.deepEqual(active.binding.linkedText, binding.linkedText);

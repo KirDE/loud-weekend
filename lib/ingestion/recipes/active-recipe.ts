@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "./drafts.ts";
 import {
   changedEditionFactScope,
@@ -9,19 +9,12 @@ import {
 
 /** One DB snapshot for the selection and its exact, immutable pair. For a claim, lock the pointer until commit. */
 export async function readActiveStoredRecipe(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   mode: "preview" | "lease-claim",
 ) {
-  const selection =
-    mode === "lease-claim"
-      ? (
-          await tx.$queryRaw<Array<{ revision: number | null; generation: number }>>`
-        SELECT "revision", "generation" FROM "ImporterRecipeActivation"
-        WHERE "sourceId" = ${sourceId} FOR SHARE
-      `
-        )[0]
-      : await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+  const activation = tx.orm.public.ImporterRecipeActivation.where({ sourceId });
+  const selection = await (mode === "lease-claim" ? activation.forShare() : activation).first();
   if (selection?.revision == null) return null;
   const pair = await loadApplicableStoredRecipeDraft(tx, {
     sourceId,

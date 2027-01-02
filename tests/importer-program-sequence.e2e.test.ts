@@ -203,7 +203,7 @@ async function reviewCompleteProgram(
   const fields = Object.keys(documentRoles);
   const { revision } = recipe;
   const stored = await registerRecipeDraft(
-    db,
+    databaseOf(db),
     { ...scope, draftRevision: revision },
     binding,
     recipe,
@@ -215,7 +215,7 @@ async function reviewCompleteProgram(
     revision,
     draft,
   );
-  const approved = await recordRecipeSourceAuthority(db, {
+  const approved = await recordRecipeSourceAuthority(databaseOf(db), {
     ...scope,
     revision,
     review: {
@@ -410,7 +410,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     findRecipeActivationReceipt(db, { ...select, target: { ...target, revision: 2147483648 } }),
     /revision/i,
   );
-  assert(await readActiveStoredRecipe(db, source.id, "preview"));
+  assert(await readActiveStoredRecipe(databaseOf(db), source.id, "preview"));
   assert.deepEqual(
     (await db.festivalSource.findUniqueOrThrow({ where })).nextRunAt,
     source.nextRunAt,
@@ -571,7 +571,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   const applied = await reviewProgramRepairEvent(db, fix);
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.deepEqual(await reviewProgramRepairEvent(db, fix), applied);
-  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
   assert.deepEqual(active.binding, binding);
   assert.equal(active.recipe.verification, recipe.verification);
@@ -749,14 +749,14 @@ test("an inventory document past the third page binds the worker and the canonic
     }`,
   };
   const draft = validateStoredRecipeDraft(binding, recipe);
-  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  const registered = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
   assert("auditId" in registered);
   const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
     1,
     draft,
   );
-  const reviewed = await recordRecipeSourceAuthority(db, {
+  const reviewed = await recordRecipeSourceAuthority(databaseOf(db), {
     ...scope,
     revision: 1,
     review: {
@@ -1263,7 +1263,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
       true,
     );
     const preview = await previewRecipeDraft(
-      db,
+      databaseOf(db),
       { sourceId: scope.sourceId, revision: replacement.revision },
       captures,
     );
@@ -1340,10 +1340,10 @@ test("only a reviewed administrator selection can repair a parser and verifier o
     }),
     /reviewedPageCapturesChanged/,
   );
-  assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.generation, 1);
+  assert.equal((await readActiveStoredRecipe(databaseOf(db), source.id, "preview"))?.generation, 1);
   assert.equal(await findRecipeActivationReceipt(db, command), null);
   assert.equal((await changeRecipeActivation(db, command)).generation, 2);
-  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), source.id, "preview");
   assert(active);
   assert.deepEqual(active.recipe, fixed);
   assert.deepEqual(active.binding, binding);
@@ -1581,7 +1581,7 @@ test("a repair event selects both readers when only dates and the ticket link re
       reason,
     });
   }
-  assert.equal((await readActiveStoredRecipe(db, where.id, "preview"))?.generation, 1);
+  assert.equal((await readActiveStoredRecipe(databaseOf(db), where.id, "preview"))?.generation, 1);
   const inventedStock = (code: string) =>
     code.replace('attr("data-stock")', 'attr("data-stock") || "available"');
   assert.partialDeepStrictEqual(
@@ -1618,7 +1618,7 @@ test("a repair event selects both readers when only dates and the ticket link re
       reason: "repairAlreadyApplied",
       noReply: true,
     });
-  const active = await readActiveStoredRecipe(db, where.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), where.id, "preview");
   assert(active);
   assert.deepEqual(active.recipe, { ...fixed, revision: result.revision });
   assert.deepEqual(active.binding, binding);
@@ -1640,7 +1640,7 @@ test("a repair event selects both readers when only dates and the ticket link re
     backoff,
   );
   const preview = await previewRecipeDraft(
-    db,
+    databaseOf(db),
     { sourceId: where.id, revision: result.revision },
     captures,
   );
@@ -1682,7 +1682,7 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
       approvedEffects,
     );
     const preview = await previewRecipeDraft(
-      db,
+      databaseOf(db),
       { sourceId: scope.sourceId, revision: replacement.revision },
       captures,
     );
@@ -1722,14 +1722,14 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
     }),
     /reviewedPageCapturesChanged/,
   );
-  assert.equal((await readActiveStoredRecipe(db, where.id, "preview"))?.generation, 1);
+  assert.equal((await readActiveStoredRecipe(databaseOf(db), where.id, "preview"))?.generation, 1);
   assert.equal(await findRecipeActivationReceipt(db, command), null);
   const { legacyReviewAfter: _fence, ...backoff } = await db.festivalSource.findUniqueOrThrow({
     where,
   });
   const selected = await changeRecipeActivation(db, command);
   assert.equal(selected.generation, 2);
-  const active = await readActiveStoredRecipe(db, where.id, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), where.id, "preview");
   assert(active);
   assert.deepEqual(active.recipe, fixed);
   assert.deepEqual(active.binding, binding);
@@ -1826,7 +1826,7 @@ test("a full page recipe replaces only the approved roster and rolls back withou
     target: await fixture.targetFor({ revision: 2, generation: 2 }, fixture.request),
   };
   await changeRecipeActivation(db, rollback);
-  const active = await readActiveStoredRecipe(db, scope.sourceId, "preview");
+  const active = await readActiveStoredRecipe(databaseOf(db), scope.sourceId, "preview");
   assert.equal(active?.revision, 1);
   assert.equal(active?.generation, 3);
   assert.deepEqual(await baseline(), after);
@@ -2841,7 +2841,7 @@ test("a separately reviewed pass correction does not publish the held observatio
     effects,
   };
   const record = (id: string, changes: Partial<typeof review> = {}) =>
-    recordRecipeSourceAuthority(db, {
+    recordRecipeSourceAuthority(databaseOf(db), {
       sourceId: source.id,
       actorId: id,
       revision: 2,
@@ -2875,7 +2875,7 @@ test("the operator decides a registered recipe on the live pages of its source",
     await import("../lib/ingestion/recipe-program/source-replacement.ts");
   const { recipe } = pair(2);
   const register = (revision: number, change: Partial<typeof recipe> = {}) =>
-    registerRecipeDraft(db, { ...scope, draftRevision: revision }, binding, {
+    registerRecipeDraft(databaseOf(db), { ...scope, draftRevision: revision }, binding, {
       ...recipe,
       revision,
       ...change,

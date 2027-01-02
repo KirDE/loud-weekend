@@ -21,6 +21,7 @@ import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -162,7 +163,7 @@ async function sourceFixture(t: TestContext) {
       ...extra,
     });
     const draft = await registerRecipeDraft(
-      db,
+      databaseOf(db),
       { ...scope, draftRevision: revision },
       binding,
       recipe,
@@ -184,7 +185,7 @@ async function sourceFixture(t: TestContext) {
       revision,
       program,
     );
-    const authority = await recordRecipeSourceAuthority(db, {
+    const authority = await recordRecipeSourceAuthority(databaseOf(db), {
       ...scope,
       revision,
       review: {

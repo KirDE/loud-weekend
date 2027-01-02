@@ -10,6 +10,7 @@ import {
 } from "./recipes/catalogue-context.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 import { DEPRECATED_AFTER_MS, FAILURE_INTERVALS_SECONDS } from "./failure-policy.ts";
+import { within } from "../transaction-bridge.ts";
 
 /** Audit action of a due source whose recipe could not be claimed. */
 export const claimRefusedAction = "ingestion.recipe.claim-refused";
@@ -145,7 +146,7 @@ export async function claimRecipeSourceLease(
   { sourceId, editionId, owner, ttlMs }: SourceScope & Pick<ClaimOptions, "owner" | "ttlMs">,
 ) {
   return claimInSnapshot(db, async (tx) => {
-    const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
+    const selection = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
     if (!selection || selection.editionId !== editionId) return null;
     const pin = attemptPin(selection);
     const options = { owner, ttlMs, now: new Date() };
@@ -187,7 +188,7 @@ async function claimManualRecipeLease(
   mode: "early" | "refresh",
 ) {
   const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
-  const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
+  const selection = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
   if (
     !selection ||
     selection.editionId !== editionId ||
@@ -232,7 +233,7 @@ export async function claimNextDueSource(db: PrismaClient, { owner, now, ttlMs }
     // cannot claim it, even when the selection was just inserted for the first time.
     const attempt = await (async () => {
       try {
-        const selection = await readActiveStoredRecipe(tx, id, "preview");
+        const selection = await readActiveStoredRecipe(await within(tx), id, "preview");
         if (selection?.editionId !== editionId)
           throw new RecipeNotApplicableError("Recipe does not match claimed source");
         const pin = attemptPin(selection);

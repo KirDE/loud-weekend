@@ -52,6 +52,7 @@ import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
 import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
+import { within } from "../../transaction-bridge.ts";
 
 export const caseAction = "ingestion.recipe.program-repair.opened";
 export const repairActorLabel = "importer-recipe-operator";
@@ -571,9 +572,9 @@ export async function readCurrentRepairFailure(tx: Prisma.TransactionClient, key
   )
     return repairBlocked("failureNotCurrent");
 
-  const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-  const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
-  const registered = await readProgramSelectionSource(tx, sourceId, draft);
+  const draft = await loadApplicableStoredRecipeDraft(await within(tx), { sourceId, revision });
+  const proof = await readProgramSelectionProof(await within(tx), sourceId, draft, generation);
+  const registered = await readProgramSelectionSource(await within(tx), sourceId, draft);
   if (
     !proof ||
     !registered ||
@@ -584,12 +585,19 @@ export async function readCurrentRepairFailure(tx: Prisma.TransactionClient, key
   const { authority } = proof;
   const version = programCatalogueVersion(authority);
   const scopeApproval =
-    "authorityAuditId" in proof ? await readRecipeSourceAuthority(tx, registered.scopeKey) : null;
+    "authorityAuditId" in proof
+      ? await readRecipeSourceAuthority(await within(tx), registered.scopeKey)
+      : null;
   if (
     version !== 3 &&
     (!scopeApproval ||
       !("authorityAuditId" in proof) ||
-      !(await matchesProgramSourceAuthority(tx, registered, proof.authorityAuditId, authority)))
+      !(await matchesProgramSourceAuthority(
+        await within(tx),
+        registered,
+        proof.authorityAuditId,
+        authority,
+      )))
   )
     return repairBlocked("selectionChanged");
   const pin = {

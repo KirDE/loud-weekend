@@ -54,6 +54,7 @@ import {
 import { dropCaptureBodies } from "./support/capture-bodies.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { sourceCheckedAt } from "./support/source-check.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -194,7 +195,7 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
       "}",
     ].join("\n"),
   };
-  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  const registered = await registerRecipeDraft(databaseOf(db), scope, binding, recipe);
   assert("auditId" in registered);
   const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
     source,
@@ -202,7 +203,7 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
     validateStoredRecipeDraft(binding, recipe, 1),
   );
   const approveScope = (fields: RecipeSourceAuthorityReview["fields"] = ["startDate", "endDate"]) =>
-    recordRecipeSourceAuthority(db, {
+    recordRecipeSourceAuthority(databaseOf(db), {
       sourceId: source.id,
       revision: 1,
       actorId: admin.id,
@@ -766,7 +767,7 @@ test("retrying the same source scope preserves the active program; new scope sti
     });
   assert.equal(await auditCount(), 1);
   const readActive = () =>
-    db.$transaction((tx) => readActiveStoredRecipe(tx, f.source.id, "preview"));
+    databaseOf(db).transaction((tx) => readActiveStoredRecipe(tx, f.source.id, "preview"));
   assert(await readActive());
   const duplicate = await f.observe(f.html(dates));
   assert.deepEqual(duplicate.result, { status: "unchanged" });

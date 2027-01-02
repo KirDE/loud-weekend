@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { pageFormat } from "../public-page-route.mjs";
 import { inventoryRoute } from "./inventory-document.ts";
 import { z } from "zod";
@@ -85,7 +85,8 @@ import {
   selectedProgramLink,
   recipeRevision,
 } from "./schema.ts";
-import { importedEditionWhere } from "../../catalog/new-edition.ts";
+import { isImportedEdition } from "../../catalog/new-edition.ts";
+import type { DatabaseReader } from "../../database.ts";
 import { officialSiteHost } from "../../official-site.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -499,16 +500,18 @@ export function programPairSha256(draft: StoredProgramDraft) {
 
 /** Read the approved card locators of a card authority. Nothing else reads a retired draft for a run. */
 export async function readProgramCardWitness(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   program: StoredProgramDraft,
   reference: ProgramCardWitnessRef,
 ) {
   if (reference.revision >= program.revision) return null;
-  const draft = await tx.importerRecipeDraft.findUnique({
-    where: { sourceId_revision: { sourceId, revision: reference.revision } },
-    select: { editionId: true, binding: true, recipe: true },
-  });
+  const draft = await tx.orm.public.ImporterRecipeDraft.where({
+    sourceId,
+    revision: reference.revision,
+  })
+    .select("editionId", "binding", "recipe")
+    .first();
   if (!draft || draft.editionId !== program.editionId) return null;
   const pair = readProgramCardPair(draft.binding, draft.recipe, reference.pairSha256);
   return pair?.binding.origin === program.binding.origin &&
@@ -519,39 +522,33 @@ export async function readProgramCardWitness(
 }
 
 export async function readProgramSelectionSource(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   draft: StoredProgramDraft,
 ) {
   const { editionYear, origin, entryPath } = draft.binding;
-  const source = await tx.festivalSource.findFirst({
-    where: {
-      id: sourceId,
-      enabled: true,
-      editionId: draft.editionId,
-      editionYear,
-      url: origin + entryPath,
-      parserKey: { not: null },
-      cadenceSeconds: { gt: 0 },
-      configurationBackfilledAt: { not: null },
-      edition: { ...importedEditionWhere, year: editionYear },
-    },
-    select: {
-      id: true,
-      editionId: true,
-      editionYear: true,
-      url: true,
-      festivalSlug: true,
-      festivalId: true,
-      parserKey: true,
-      strategies: true,
-      edition: { select: { festivalId: true } },
-      festival: { select: { slug: true, city: true, countryCode: true, officialUrl: true } },
-      fetchUrl: true,
-      followLinkPattern: true,
-      requestHeaders: true,
-    },
-  });
+  const source = await tx.orm.public.FestivalSource.where({
+    id: sourceId,
+    enabled: true,
+    editionId: draft.editionId,
+    editionYear,
+    url: origin + entryPath,
+  })
+    .where((stored) =>
+      and(
+        stored.parserKey.isNotNull(),
+        stored.cadenceSeconds.gt(0),
+        stored.configurationBackfilledAt.isNotNull(),
+        stored.edition.some((edition) =>
+          and(edition.year.eq(editionYear), isImportedEdition(edition)),
+        ),
+      ),
+    )
+    .include("edition", (edition) => edition.select("festivalId"))
+    .include("festival", (festival) =>
+      festival.select("slug", "city", "countryCode", "officialUrl"),
+    )
+    .first();
   if (
     !source ||
     source.festivalId !== source.edition?.festivalId ||
@@ -597,7 +594,7 @@ export function changedEditionFactScope(
 }
 
 export async function matchesProgramSourceAuthority(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   source: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
   auditId: string,
   scope: ProgramAuthority | ProgramSelectionEvidence,
@@ -668,21 +665,20 @@ export async function matchesProgramSourceAuthority(
 }
 
 export async function matchesProgramRegistration(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   draft: StoredProgramDraft,
   auditId: string,
 ) {
-  const audit = await tx.adminAuditEntry.findUnique({
-    where: {
-      id: auditId,
-      resourceKey: sourceId,
-      action: "importer.recipe.draft.registered",
-      actorId: { not: null },
-      actorLabel: "importer-recipe-operator",
-    },
-    select: { afterValue: true },
-  });
+  const audit = await tx.orm.public.AdminAuditEntry.where({
+    id: auditId,
+    resourceKey: sourceId,
+    action: "importer.recipe.draft.registered",
+    actorLabel: "importer-recipe-operator",
+  })
+    .where((entry) => entry.actorId.isNotNull())
+    .select("afterValue")
+    .first();
   const result = registration.safeParse(audit?.afterValue);
   return (
     result.success &&
@@ -932,22 +928,27 @@ export async function prepareProgramSelection(
 
 /** Rebuild the protected scope from one matching selection audit, also for historical replay. */
 export async function readProgramSelectionProof(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   draft: StoredProgramDraft,
   generation: number,
 ) {
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: {
-      actorId: { not: null },
-      actorLabel: "importer-recipe-operator",
-      action: recipeSelectionAction,
-      resourceKey: sourceId,
-      afterValue: { path: ["generation"], equals: generation },
-    },
-    select: { id: true, afterValue: true, metadata: true, createdAt: true },
-    take: 2,
-  });
+  const selections = tx.raw.sql`
+    SELECT id, "afterValue", metadata, "createdAt" FROM "AdminAuditEntry"
+    WHERE "actorId" IS NOT NULL AND "actorLabel" = 'importer-recipe-operator'
+      AND action = ${recipeSelectionAction} AND "resourceKey" = ${sourceId}
+      AND "afterValue"->'generation' = to_jsonb(${generation}::int)
+    LIMIT 2`;
+  const [audit, duplicate] = await tx.query(
+    selections
+      .returnsRow({
+        id: "pg/text@1",
+        afterValue: "pg/jsonb@1",
+        metadata: { codecId: "pg/jsonb@1", nullable: true },
+        createdAt: "pg/timestamp-date@1",
+      })
+      .build(),
+  );
   const parsed = receipt.safeParse(audit?.afterValue);
   if (!audit || duplicate || !parsed.success || !programmedIntent.safeParse(audit.metadata).success)
     return null;

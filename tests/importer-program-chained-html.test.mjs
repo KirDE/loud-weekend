@@ -317,26 +317,32 @@ test("protected chained preflight binds each claim to its role and requires a re
     assert.equal(proof.observedAt, capture.observedAt);
     assert.equal(proof.contentHash, sha256Text(capture.body));
   }
+  const source = {
+    editionId: "example",
+    edition: { recordState: "CURRENT", year: 2027, festivalId: "festival" },
+    festivalId: "festival",
+    editionYear: 2027,
+    url: urls[0],
+    fetchUrl: null,
+    requestHeaders: null,
+    followLinkPattern: null,
+  };
+  const database = storedRows({
+    User: [{ role: "ADMIN" }],
+    ImporterRecipeDraft: [f.draft],
+    // Only the selection names the edition of the source, and it finds none.
+    FestivalSource: ({ editionId }) => (editionId ? [] : [source]),
+  });
   const state = {
-    user: { findUnique: async () => ({ role: "ADMIN" }) },
     importerRecipeActivation: { findUnique: async () => null },
-    importerRecipeDraft: { findUnique: async () => f.draft },
-    festivalSource: {
-      findFirst: async () => null,
-      findUnique: async () => ({
-        editionId: "example",
-        edition: { recordState: "CURRENT", year: 2027, festivalId: "festival" },
-        festivalId: "festival",
-        editionYear: 2027,
-        url: urls[0],
-        fetchUrl: null,
-        requestHeaders: null,
-        followLinkPattern: null,
-      }),
-    },
     $executeRaw: async () => 0,
   };
-  const preview = await previewRecipeDraft(state, { sourceId: "source", revision: 1 }, f.captures);
+  bridges.set(state, Promise.resolve(database));
+  const preview = await previewRecipeDraft(
+    database,
+    { sourceId: "source", revision: 1 },
+    f.captures,
+  );
   assert.deepEqual(preview, {
     ...f.result,
     programSha256: f.draft.programSha256,
@@ -362,7 +368,7 @@ test("dormant captures without edition dates stay readable but cannot authorize 
   };
   const f = await scopedFixture(undated);
   const preview = await previewRecipeDraft(
-    { importerRecipeDraft: { findUnique: async () => f.draft } },
+    storedRows({ ImporterRecipeDraft: [f.draft] }),
     { sourceId: "source", revision: 1 },
     f.captures,
   );
@@ -416,17 +422,20 @@ test("retained worker and control captures reconstruct chain proof in recorded o
     claimedAt: new Date(releaseDate),
     catalogueContext: null,
   };
-  const rowsFrom = (bodies) => ({
-    user: { findUnique: async () => ({ role: "ADMIN" }) },
-    importerRecipeCaptureRun: {
-      findUnique: async ({ where }) => {
-        assert.equal(where.id, "capture");
-        if (where.recordedBy) assert.equal(where.recordedBy, RECIPE_WORKER_LABEL);
-        return row;
+  const rowsFrom = (bodies) => {
+    const tx = {
+      importerRecipeCaptureRun: {
+        findUnique: async ({ where }) => {
+          assert.equal(where.id, "capture");
+          if (where.recordedBy) assert.equal(where.recordedBy, RECIPE_WORKER_LABEL);
+          return row;
+        },
       },
-    },
-    importerRecipeCaptureBody: { findMany: async () => [...bodies].reverse() },
-  });
+      importerRecipeCaptureBody: { findMany: async () => [...bodies].reverse() },
+    };
+    bridges.set(tx, Promise.resolve(storedRows({ User: [{ role: "ADMIN" }] })));
+    return tx;
+  };
   let row = { ...inserted, draft: f.draft, pin: null };
   const now = new Date(Date.parse(checkedAt) + 1_000).toISOString();
   const restored = await readApprovedProgramControl(
@@ -641,15 +650,20 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
       update: async ({ data }) => updates.push(data),
     },
     catalogPublication: { findUnique: async () => null },
-    importerRecipeActivation: { findUnique: async () => ({ revision: 1, generation: 1 }) },
-    importerRecipeDraft: { findUnique: async () => f.draft },
-    festivalSource: { findUnique: async () => source, findFirst: async () => source },
   };
-  const database = storedRows({
-    FestivalEdition: { updateAll: async (data) => clocks.push(data) },
-    CatalogPublication: { create: async (data) => ({ id: "publication", ...data }) },
-    IngestionNotificationOutbox: { createAll: async (rows) => effects.push(...rows) },
-  });
+  const audits = { selection: [], registration: [], scope: [] };
+  const database = storedRows(
+    {
+      ImporterRecipeActivation: [{ revision: 1, generation: 1 }],
+      ImporterRecipeDraft: [f.draft],
+      FestivalSource: [source],
+      AdminAuditEntry: ({ id }) => (id ? audits.registration : audits.scope),
+      FestivalEdition: { updateAll: async (data) => clocks.push(data) },
+      CatalogPublication: { create: async (data) => ({ id: "publication", ...data }) },
+      IngestionNotificationOutbox: { createAll: async (rows) => effects.push(...rows) },
+    },
+    () => audits.selection,
+  );
   bridges.set(tx, Promise.resolve(database));
   const plan = await planProgramCandidate(tx, catalogue, projected.programCandidate, policy);
   assert.equal(plan.announcementDecision, "ordinaryAdmission");
@@ -679,8 +693,8 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
     1,
     f.draft,
   );
-  tx.adminAuditEntry = {
-    findMany: async () => [
+  Object.assign(audits, {
+    selection: [
       {
         createdAt: new Date(checkedAt),
         afterValue: {
@@ -693,25 +707,27 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
         metadata: { [programSelectionReceiptKey]: "0".repeat(64) },
       },
     ],
-    findUnique: async () => ({
-      afterValue: { editionId: "example", revision: 1, programSha256: f.draft.programSha256 },
-    }),
-    findFirst: async () => ({
-      id: approval.authorityAuditId,
-      actorId: "admin",
-      afterValue: {
-        sourceSha256,
-        pairSha256,
-        verificationSha256,
-        version: 1,
-        legacyCommitSha: "0".repeat(40),
-        inventoryEvidenceSha256: "a".repeat(64),
-        transport: "composedDocuments",
-        fields: ["lineup", "status", "ordinaryAdmission"],
-        effects: ["publication", "manualReview", "otherNotifications"],
+    registration: [
+      { afterValue: { editionId: "example", revision: 1, programSha256: f.draft.programSha256 } },
+    ],
+    scope: [
+      {
+        id: approval.authorityAuditId,
+        actorId: "admin",
+        afterValue: {
+          sourceSha256,
+          pairSha256,
+          verificationSha256,
+          version: 1,
+          legacyCommitSha: "0".repeat(40),
+          inventoryEvidenceSha256: "a".repeat(64),
+          transport: "composedDocuments",
+          fields: ["lineup", "status", "ordinaryAdmission"],
+          effects: ["publication", "manualReview", "otherNotifications"],
+        },
       },
-    }),
-  };
+    ],
+  });
   const stored = {
     id: "candidate",
     festivalSlug: source.festivalSlug,
@@ -817,13 +833,7 @@ test("the captured first hop supplies the single chooser input and sealed same-o
   assert.deepEqual(replay.captures, captures);
 
   const preview = await previewRecipeDraft(
-    {
-      importerRecipeDraft: {
-        async findUnique() {
-          return { binding, recipe, revision: 1, editionId: "example" };
-        },
-      },
-    },
+    storedRows({ ImporterRecipeDraft: [{ binding, recipe, revision: 1, editionId: "example" }] }),
     { sourceId: "example", revision: 1 },
     captures,
   );

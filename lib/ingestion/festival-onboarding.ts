@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { databaseOf } from "../database.ts";
+import { isDuplicate } from "../database-errors.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
 import { readSubmissionEditionLink } from "../submission-edition-link.ts";
@@ -162,7 +163,7 @@ async function readSubmission(tx: Prisma.TransactionClient, { festival, editionY
 function readProgress(db: PrismaClient, command: Command, actorId: string) {
   const { festival, editionYear } = command;
   return db.$transaction(async (tx) => {
-    await requireRecipeAdministrator(tx, actorId);
+    await requireRecipeAdministrator(await within(tx), actorId);
     const found = await readSubmission(tx, command);
     const { submission } = found;
     if (submission?.status === "PENDING") refuse("submissionPending", submission.publicReference);
@@ -282,7 +283,7 @@ async function registerDraft(
   });
   if (!stored)
     await step("draftConflict", () =>
-      registerRecipeDraft(db, { ...scope, draftRevision: revision }, binding, recipe),
+      registerRecipeDraft(databaseOf(db), { ...scope, draftRevision: revision }, binding, recipe),
     );
   else if (!isDeepStrictEqual(stored, JSON.parse(JSON.stringify({ binding, recipe }))))
     refuse("draftConflict", `Revision ${revision} has other content. Use a newer revision`);
@@ -319,7 +320,7 @@ async function selectRecipe(
     fields.some((field) => allowedFields.includes(field));
   const admission = allowedFields.includes("ticketsUrl") && allowedFields.includes("ticketStatus");
   const { id: authorityAuditId } = await step("selectionRefused", () =>
-    recordRecipeSourceAuthority(db, {
+    recordRecipeSourceAuthority(databaseOf(db), {
       sourceId,
       revision,
       actorId,
@@ -489,6 +490,7 @@ export async function onboardFestival(
       };
     if (
       isPrismaSerializationConflict(error) ||
+      isDuplicate(error) ||
       (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
     )
       return { status: "refused" as const, reason: "concurrentChange" };

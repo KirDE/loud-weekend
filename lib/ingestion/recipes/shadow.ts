@@ -19,6 +19,8 @@ import {
   readProgramSelectionSource,
 } from "./program-selection.ts";
 import { recipeEntryFetchUrl } from "./schema.ts";
+import { within } from "../../transaction-bridge.ts";
+import { databaseOf } from "../../database.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const revision = z.int().positive().max(2147483647);
@@ -45,9 +47,9 @@ function readProgramShadow(
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(tx, actorId);
+      await requireRecipeAdministrator(await within(tx), actorId);
       const { sourceId, editionId, selection } = pins;
-      const draft = await loadApplicableStoredRecipeDraft(tx, {
+      const draft = await loadApplicableStoredRecipeDraft(await within(tx), {
         sourceId,
         revision: pins.revision,
       });
@@ -66,12 +68,17 @@ function readProgramShadow(
             binding.linkedHtmlChain))
       )
         throw new Error("Expected the pinned direct program");
-      const source = await readProgramSelectionSource(tx, sourceId, draft);
+      const source = await readProgramSelectionSource(await within(tx), sourceId, draft);
       if (
         !source ||
         source.scopeKey.sourceSha256 !== pins.sourceSha256 ||
         source.scopeKey.pairSha256 !== pins.pairSha256 ||
-        !(await matchesProgramRegistration(tx, sourceId, draft, pins.registrationAuditId))
+        !(await matchesProgramRegistration(
+          await within(tx),
+          sourceId,
+          draft,
+          pins.registrationAuditId,
+        ))
       )
         throw new Error("Program or registration changed");
       if (pins.scope) {
@@ -79,7 +86,7 @@ function readProgramShadow(
         if (
           !draft.recipe.verification ||
           !matchesProgramDocumentAuthority(draft, scope) ||
-          !(await matchesProgramSourceAuthority(tx, source, authorityAuditId, {
+          !(await matchesProgramSourceAuthority(await within(tx), source, authorityAuditId, {
             ...source.identity,
             ...scope,
           }))
@@ -176,7 +183,7 @@ export async function inspectProgramShadow(
   )
     throw new Error("Expected direct HTML entry and exactly the approved source documents");
   const preview = await previewRecipeDraft(
-    db,
+    databaseOf(db),
     { sourceId: pins.sourceId, revision: pins.revision },
     captures,
   );
