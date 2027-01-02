@@ -34,9 +34,12 @@ async function openBridge(transaction: Prisma.TransactionClient) {
   const connection = openConnections.get(pid);
   if (!connection) throw new Error("This transaction is not from createPrismaClient");
   const { client, endedTransactions } = connection;
-  const pg = new Proxy(client, {
+  const pg: typeof client = new Proxy(client, {
     get(target, name) {
       if (name === "release") return () => {};
+      // Prisma 8 would watch the connection for good, and each transaction would add its listeners. A lost
+      // connection already fails the running query, and version 7 then removes it from the pool.
+      if (name === "on") return () => pg;
       const value: unknown = Reflect.get(target, name, target);
       if (typeof value !== "function") return value;
       if (name !== "query") return value.bind(target);
