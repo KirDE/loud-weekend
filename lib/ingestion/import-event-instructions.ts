@@ -13,8 +13,8 @@ const siteGuidance =
 const maintainerGuidance =
   "You maintain this importer and have the access of the maintainer. The steps above are the usual way, " +
   "not a limit. Remove the cause of the case yourself and finish the import: an alias or a separate act " +
-  "for a name, a moved or new source for an address, a corrected or new recipe for a page, and then " +
-  "recheckSource for another check. The commands are in " +
+  "for a name, a moved or new source for an address, a corrected or new recipe for a page, " +
+  "which replaceRecipe switches on, and recheckSource for another check. The commands are in " +
   "https://github.com/KirDE/loud-weekend/blob/main/docs/import-conflict-agent.md " +
   "under «Remove the cause of a case». " +
   "Base every fact on an official source. Use the audited operations, never a direct change of rows. " +
@@ -42,10 +42,14 @@ function revisionGuidance(kind: string, eventArgs: string) {
     "Write the complete corrected parser to replacement.js there. If the verifier is wrong too, write an " +
     "independent check to replacement-verification.js. Both must read every fact from the page. Never " +
     "write artist names, dates or other facts into the code, and leave unproven optional facts out. " +
+    "A field that the approved scope in observation.json requires is not optional: find out how the page " +
+    "states it now. " +
     `Run ${lineupReviewClient} revise-apply ${args} followed by the returned caseSha256, ` +
     "and append --pair only with a new verifier. The server tests the pair on the same sealed pages, " +
     "selects the new revision and schedules a new check, which creates its own review event if needed. " +
-    "Use a blocked reason to improve the code, at most three times. After an applied receipt make no " +
+    "A blocked reason and its detail name what to correct. If a third attempt is refused, or the event is no " +
+    "longer current, that ends this command and not your task: register the pair and decide it with " +
+    "replaceRecipe of the recipe API. After an applied receipt make no " +
     "other decision on this event. Report in Russian what was wrong, what you changed and the terminalMessage. "
   );
 }

@@ -110,7 +110,7 @@ test("every requester of a festival gets one mail of their own in their language
   });
   await decideFestivalRequest(db, reference, { decision: "accept", ...evidence, slug }, admin.id);
   assert.deepEqual(await sendRequestReplies(db, at(1), request), { delivered: 2, failed: 0 });
-  const url = `https://app.example.test/festivals/${slug}/`;
+  const url = `https://app.example.test/festivals/${slug}/${year}/`;
   assert.deepEqual(pages, [url, url]);
   assert.deepEqual(mails.map(({ to }) => to).sort(), ["one@example.test", "two@example.test"]);
   assert.equal(new Set(keys).size, 2);

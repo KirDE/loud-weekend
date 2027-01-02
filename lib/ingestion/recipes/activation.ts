@@ -71,11 +71,13 @@ type ActivationChange = {
     verificationSha256?: string;
   };
   programRevision?: { eventId: string; preparationId: string; submissionSha256: string };
+  /** A decided replacement with its own source authority, as after a selection of null. */
+  recipeReplacement?: { decisionSha256: string };
 };
 
 function prepareActivationIntent(input: ActivationChange) {
   const { sourceId, actorId, expectedGeneration, reason: rawReason, target, programRepair } = input;
-  const { programRevision } = input;
+  const { programRevision, recipeReplacement } = input;
   const revision = target?.revision ?? null;
   if (
     !Number.isSafeInteger(expectedGeneration) ||
@@ -130,7 +132,7 @@ function prepareActivationIntent(input: ActivationChange) {
       createHash("sha256").update(body, "utf16le").digest("hex"),
     ]),
   );
-  if ((programRepair || programRevision) && !programEvidence)
+  if ((programRepair || programRevision || recipeReplacement) && !programEvidence)
     throw new RecipeSelectionInputError("Program repair requires executable selection evidence");
   const intent = [
     programEvidence ? "recipe-selection-program-v1" : "recipe-selection-v1",
@@ -143,6 +145,7 @@ function prepareActivationIntent(input: ActivationChange) {
     ...(programEvidence ? [programEvidence] : []),
     ...(programRepair ? [programRepair] : []),
     ...(programRevision ? [programRevision] : []),
+    ...(recipeReplacement ? [recipeReplacement] : []),
     ...(replacesSelectionAuditId ? [{ replacesSelectionAuditId }] : []),
     ...(reviewedPageRepairCaseId ? [{ reviewedPageRepairCaseId }] : []),
   ];
@@ -155,6 +158,7 @@ function prepareActivationIntent(input: ActivationChange) {
     programEvidence,
     programRepair,
     programRevision,
+    recipeReplacement,
     replacesSelectionAuditId,
     reviewedPageRepairCaseId: programRepair?.verificationSha256
       ? programRepair.caseId
@@ -237,6 +241,7 @@ async function readProgramSelectionReview(
         active?.revision &&
         !intent.programRepair &&
         !intent.programRevision &&
+        !intent.recipeReplacement &&
         !reviewedPageRepair &&
         "profile" in programEvidence
       ) {
@@ -335,7 +340,7 @@ async function requireEquivalentProgramPredecessor(
         ? "Executable recipe must preserve the current dates authority"
         : "Executable recipe must preserve the current lineup authority";
   const { sourceId, replacesSelectionAuditId } = intent;
-  if (!current?.revision) {
+  if (!current?.revision || intent.recipeReplacement) {
     if (replacesSelectionAuditId || !wholeSource) throw new RecipeSelectionConflictError(conflict);
     if (
       "profile" in proof.authority &&
@@ -472,7 +477,7 @@ export async function changeRecipeActivation(
             repair.status === "blocked" ? repair.reason : "Program repair case changed",
           );
       }
-      const { programRevision } = intent;
+      const { programRevision, recipeReplacement } = intent;
       if (
         programRevision &&
         !(await checkPreparedProgramRevision(tx, {
@@ -542,7 +547,7 @@ export async function changeRecipeActivation(
       // barrier for repeatable-read claims, including the first selection (there
       // is no existing activation row to lock). Preserve all operational fields.
       const replacesUnleased = Boolean(
-        stockStylesheetRefresh || reviewedPageRepair || programRevision,
+        stockStylesheetRefresh || reviewedPageRepair || programRevision || recipeReplacement,
       );
       const fenced = await tx.$executeRaw`
         UPDATE "FestivalSource"
@@ -666,6 +671,7 @@ export async function changeRecipeActivation(
             ...(reviewedPageRepair && { reviewedPageRepair }),
             ...(intent.programRepair && { programRepair: intent.programRepair }),
             ...(programRevision && { programRevision }),
+            ...(recipeReplacement && { recipeReplacement }),
           },
         },
       });

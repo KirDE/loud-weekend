@@ -306,24 +306,23 @@ publication and review rules, with these limits:
 
 - New program text that contains the artist names or dates of its own result is
   refused.
-- With a new verifier, a ticket status must already appear in the observation or the catalogue, except
-  when a `completeCandidateHold` page sequence reported a warning and left optional ordinary admission
-  status out. For that case, the operator must first [register the exact replacement pair](ingestion-persistence.md#administrator-recipe-api)
-  with the same binding and a newer revision. A different administrator must inspect the sealed ticket
-  evidence and both programs, then use `recordSourceAuthority` for that revision and those exact digests.
-  Keep the source, transport, fields and effects unchanged. The operator can then repeat `revise-apply`
-  with `--pair` on the still-current event. The corrected observation must have no warnings. Missing or
-  self-issued approval leaves `admissionClaimUnproven` in place. Selection does not publish ticket facts.
+- With a new verifier, a ticket status must already appear in the observation or the catalogue. Otherwise the
+  reason is `admissionClaimUnproven`. The service then has registered the pair, and `detail` names its revision.
+  Check the ordinary tickets on the official page and decide the pair with
+  [`replaceRecipe`](import-conflict-agent.md#switch-a-corrected-recipe-on). A `completeCandidateHold` page sequence
+  that reported a warning and no ticket status also accepts the pair here after another administrator recorded its
+  [source authority](ingestion-persistence.md#administrator-recipe-api).
 - With a new verifier, a changed date or ticket link must be visible to the service on
   one of the sealed pages. Otherwise the reason is `factsNotOnPage`, and `detail` names
-  the fields. The reviewed binding may also name the ticket link.
+  the fields. The reviewed binding may also name the ticket link. If the page does show them, decide the
+  registered pair with `replaceRecipe`.
 - A complete roster with both dates gets `reviewLineupChanges`. Added artists then
   need a separate signed decision.
-- One source accepts four revisions in 24 hours.
+- One source accepts four revisions in 24 hours. `replaceRecipe` has no such limit.
 - A live lease, a changed catalogue, a newer observation or another selection
   makes the case obsolete.
 
-Use a blocked reason to correct the code. Repeat an uncertain request with the
+Use a blocked reason and its `detail` to correct the code. Repeat an uncertain request with the
 identical files to recover its receipt. The usual rollback of a selection applies.
 Install the matching client, relay, receiver and command modules on both hosts.
 
@@ -465,8 +464,8 @@ Lineup and date reviews have 285 s at the relay and 300 s at the client.
 These deadlines do not extend the operator session or change source cadence.
 
 [Archive-only sources](ingestion-persistence.md#homepage-archive-observations)
-still require reviewed program selection. Use the snapshots for diagnosis
-and hand the case to an administrator. An empty result cannot prove a repair.
+cannot be repaired here, because an empty result proves nothing. Use the snapshots for diagnosis and
+select the corrected recipe with [`select`](ingestion-persistence.md#administrator-recipe-api).
 
 For chained HTML, the service returns `readyChain` only after validating
 both ordered sets of three source documents. The client also retains
@@ -493,8 +492,8 @@ Each file has its own role, URL, format, observation time and digest. A sample
 may contain just the entry. Counts and URLs can differ between samples.
 Preserve the complete ordered input, including JSON pages. Automated repair
 changes only the parser source and reuses the approved discovery, routes and
-verifier. If the independent verifier also needs a fix, hand the current case
-ID to an administrator for [reviewed pair selection](ingestion-persistence.md#administrator-recipe-api).
+verifier. If the independent verifier also needs a fix, correct both programs with
+[`revise-apply … --pair`](#judge-and-correct-an-observation) for the same event.
 For a route with `logo`, the file is a host-generated JSON projection
 containing the approved URL and SHA-256. Keep it after its bound parent.
 Never download the image or infer artist identity from a filename or hash.
@@ -536,8 +535,8 @@ and proof on the healthy capture. Verify the edition and dates on the failed
 page, keep supported links and omit unsupported optional fields. A link,
 image name or day ticket does not prove ordinary admission. Joint repair
 cannot introduce or change a ticket status on the failed page. It ends with
-`factsNotOnPage` if a changed date or ticket link is not on that page. An administrator
-has to decide such a case.
+`factsNotOnPage` if a changed date or ticket link is not on that page. Decide such
+a pair with [`replaceRecipe`](import-conflict-agent.md#switch-a-corrected-recipe-on).
 
 Run `repair-apply` with the same four IDs followed by the returned case ID.
 Append `--pair` only for a joint repair; a file alone never opts in. If the

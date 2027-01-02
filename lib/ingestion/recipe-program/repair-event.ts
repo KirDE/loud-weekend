@@ -73,7 +73,7 @@ async function readAppliedRepair(db: PrismaClient, { sourceId, eventId }: Progra
   };
 }
 
-export async function findRegisteredReplacement(
+async function findRegisteredReplacement(
   db: PrismaClient,
   sourceId: string,
   previous: StoredProgramDraft,

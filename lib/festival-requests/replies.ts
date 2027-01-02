@@ -95,11 +95,12 @@ async function readOutcome(
   if (status !== "APPROVED" || !link) return null;
   const edition = await db.festivalEdition.findFirst({
     where: { id: link.editionId, ...publicEditionWhere },
-    select: { year: true, recordState: true, festival: { select: { slug: true, name: true } } },
+    select: { year: true, festival: { select: { slug: true, name: true } } },
   });
   if (!edition) return null;
   const { slug, name } = edition.festival;
-  const path = `/festivals/${slug}/${edition.recordState === "CURRENT" ? "" : `${edition.year}/`}`;
+  // The address with the year still shows this edition when the next one becomes current.
+  const path = `/festivals/${slug}/${edition.year}/`;
   return { kind: "listed", festival: name, year: edition.year, url: new URL(path, appUrl).href };
 }
 
