@@ -935,7 +935,7 @@ async function refreshSelectedRecipe(
   );
   if (!reservation) return { status: "skipped" as const };
   const { claim, run } = reservation;
-  const result = await executeDueRecipe(db, claim, {
+  const result = await executeDueRecipe(database, claim, {
     trigger: "MANUAL",
     sourceCommit: process.env.DEPLOYED_COMMIT ?? "local",
   }).catch((cause: unknown) => {

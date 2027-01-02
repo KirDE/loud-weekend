@@ -1,23 +1,22 @@
-import type { PrismaClient } from "@prisma/client";
 import type { AdminRecipeRefresh, claimRecipeSourceLease } from "../lease.ts";
 import { findSharedOriginDenial } from "./capture.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { stageWorkerRecipeReview } from "./review-staging.ts";
 import { runClaimedProgram } from "./run-claimed-program.ts";
-import { databaseOf } from "../../database.ts";
+import type { Database } from "../../database.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
 /** Execute only the immutable pair returned by the native claim. */
 export async function runClaimedRecipe(
-  db: PrismaClient,
+  database: Database,
   claim: Claim & { earlyRequestId?: string; adminRefresh?: AdminRecipeRefresh },
   input: { sourceCommit: string; trigger: "SCHEDULE" | "MANUAL" },
   requestForBinding = createNativeRecipeRequest,
 ) {
   const { lease, pin, earlyRequestId, adminRefresh } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
-  const result = await runClaimedProgram(databaseOf(db), claim, requestForBinding);
+  const result = await runClaimedProgram(database, claim, requestForBinding);
   if (result.status === "captureUnavailable") {
     const { failures } = result;
     const denial = findSharedOriginDenial(failures);
@@ -42,7 +41,7 @@ export async function runClaimedRecipe(
       programFailure: { captureId, reason: result.reason },
     };
   }
-  const staging = await stageWorkerRecipeReview(db, {
+  const staging = await stageWorkerRecipeReview(database, {
     ...input,
     captureId,
     worker,

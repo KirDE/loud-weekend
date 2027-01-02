@@ -148,7 +148,7 @@ async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
   };
   const run = (active: Awaited<ReturnType<typeof claim>>, html = body) =>
     executeDueRecipe(
-      db,
+      databaseOf(db),
       active,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => async (requested) => {
@@ -305,7 +305,7 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
   const event = lineupReviewEvent.parse(
     (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
   );
-  const inspected = await reviewRecipeLineupEvent(db, {
+  const inspected = await reviewRecipeLineupEvent(databaseOf(db), {
     actorId: OPERATOR_ID,
     operation: "inspectLineupEvent",
     event,
@@ -317,14 +317,14 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
     event,
     proofSha256: inspected.proof.proofSha256,
   };
-  const receipt = await reviewRecipeLineupEvent(db, command);
+  const receipt = await reviewRecipeLineupEvent(databaseOf(db), command);
   assert(receipt.status === "approved" && receipt.publicationId);
   const key = { id: stored.id, actorId: f.scope.actorId };
   assert.deepEqual(await dropCaptureBodies(db, key.id), {
     count: 2,
   });
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: stored.id } }), 0);
-  assert.deepEqual(await reviewRecipeLineupEvent(db, command), receipt);
+  assert.deepEqual(await reviewRecipeLineupEvent(databaseOf(db), command), receipt);
   assert.equal(await db.catalogPublication.count({ where: { id: receipt.publicationId } }), 1);
 });
 

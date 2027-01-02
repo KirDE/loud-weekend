@@ -123,7 +123,7 @@ async function lineupFixture() {
     const claim = await claimRecipeSourceLease(databaseOf(db), lease);
     assert.ok(claim);
     const run = { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) };
-    const result = await executeDueRecipe(db, claim, run, () => async (target) => {
+    const result = await executeDueRecipe(databaseOf(db), claim, run, () => async (target) => {
       assert.equal(target, url);
       const headers = { "content-type": "text/html" };
       const response = new Response(page(artists), { headers });

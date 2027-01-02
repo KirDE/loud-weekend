@@ -1,6 +1,6 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database } from "../../database.ts";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { jsonDigest } from "./json-digest.ts";
@@ -20,7 +20,6 @@ import {
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import { planProgramRosterAdditions } from "./program-roster-plan.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 
@@ -52,7 +51,7 @@ function summary(values: string[]) {
 }
 
 export async function reviewProgramCandidateHold(
-  db: PrismaClient,
+  database: Database,
   { actorId, event, ...command }: Command,
 ) {
   const complete = event.decision === "completeCandidateHold";
@@ -68,12 +67,12 @@ export async function reviewProgramCandidateHold(
   const inspect = command.operation === "inspectProgramCandidateEvent";
   for (let retries = 0; ; retries++) {
     try {
-      return await db.$transaction(
+      return await database.transaction(
         async (tx) => {
-          await lockRecipeReviewAdministrator(await within(tx), actorId);
-          const completedAt = await readProgramCandidateEvent(await within(tx), event);
+          await lockRecipeReviewAdministrator(tx, actorId);
+          const completedAt = await readProgramCandidateEvent(tx, event);
           if (!completedAt) return blocked("eventMismatch");
-          const previous = await readWarningHold(await within(tx), { target: candidateId });
+          const previous = await readWarningHold(tx, { target: candidateId });
           if (previous.status !== "missing") {
             return previous.status === "recorded" &&
               previous.reason === reason &&
@@ -84,7 +83,7 @@ export async function reviewProgramCandidateHold(
               : blocked("decisionConflict");
           }
 
-          const match = await lockCompletedRecipeCandidate(await within(tx), {
+          const match = await lockCompletedRecipeCandidate(tx, {
             actorId,
             candidateId,
             captureId,
@@ -112,7 +111,7 @@ export async function reviewProgramCandidateHold(
             return blocked("candidateDecisionUnproven");
           const policy = complete && (match.programCandidatePolicy ?? match.programReviewOnly);
           const plan = await planProgramCandidate(
-            await within(tx),
+            tx,
             baseline,
             programCandidate,
             policy,
@@ -130,7 +129,7 @@ export async function reviewProgramCandidateHold(
           )
             return blocked("candidateDecisionUnproven");
           const diagnostic = await readProgramDiagnosticAcknowledgement(
-            await within(tx),
+            tx,
             event,
             baseline.year,
             completedAt,
@@ -147,7 +146,7 @@ export async function reviewProgramCandidateHold(
             complete &&
             (match.programReviewRosterAdditions || match.programReviewPageSequenceRoster) &&
             (await planProgramRosterAdditions(
-              await within(tx),
+              tx,
               baseline,
               plan,
               match.programReviewPageSequenceRoster,
@@ -160,7 +159,7 @@ export async function reviewProgramCandidateHold(
               (roster && roster.status === "planned"))
           )
             return blocked("candidateDecisionUnproven");
-          if (!(await programDiagnosticEpisodeIsOpen(await within(tx), diagnostic.episodeSha256)))
+          if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
             return blocked("episodeSettled");
           const decisionSha256 = jsonDigest({
             event,
@@ -199,21 +198,18 @@ export async function reviewProgramCandidateHold(
             reason,
             ...(planSha256 && { planSha256 }),
           });
-          const audit = await tx.adminAuditEntry.create({
-            data: {
-              actorId,
-              actorLabel: candidateHoldActorLabel,
-              action: programCandidateHoldAction,
-              target: candidateId,
-              resourceKey: diagnostic.episodeSha256,
-              metadata: { ...evidence, event },
-            },
-            select: { id: true },
+          const audit = await tx.orm.public.AdminAuditEntry.select("id").create({
+            actorId,
+            actorLabel: candidateHoldActorLabel,
+            action: programCandidateHoldAction,
+            target: candidateId,
+            resourceKey: diagnostic.episodeSha256,
+            metadata: { ...evidence, event },
           });
           return held(audit.id, reason);
         },
         {
-          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          isolationLevel: "Serializable",
           timeout: PROGRAM_TRANSACTION_MS,
         },
       );

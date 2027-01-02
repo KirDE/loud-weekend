@@ -1,16 +1,15 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { editionFactDecision, isEditionFactDecision } from "../edition-facts.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
 import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 export const approvalSource = { decisionSource: "candidateEvent" } as const;
 
 export async function lockProgramReviewEvent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   actorId: string,
   event: ProgramCandidateReviewEvent,
   decisionSha256?: string,
@@ -22,10 +21,10 @@ export async function lockProgramReviewEvent(
   )
     return blocked("eventMismatch");
   const { candidateId, captureId, manifestSha256 } = event;
-  await lockRecipeReviewAdministrator(await within(tx), actorId);
-  const completedAt = await readProgramCandidateEvent(await within(tx), event);
+  await lockRecipeReviewAdministrator(tx, actorId);
+  const completedAt = await readProgramCandidateEvent(tx, event);
   if (!completedAt) return blocked("eventMismatch");
-  const previous = await readProgramCandidateApproval(await within(tx), candidateId);
+  const previous = await readProgramCandidateApproval(tx, candidateId);
   if (previous.status !== "missing") {
     return previous.status === "approved" &&
       (factsEvent
@@ -52,13 +51,13 @@ export async function lockProgramReviewEvent(
 }
 
 export async function lockCompletedProgramEvent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   actorId: string,
   event: ProgramCandidateReviewEvent,
   completedAt: string,
 ) {
   const { candidateId, captureId, manifestSha256 } = event;
-  const match = await lockCompletedRecipeCandidate(await within(tx), {
+  const match = await lockCompletedRecipeCandidate(tx, {
     actorId,
     candidateId,
     captureId,

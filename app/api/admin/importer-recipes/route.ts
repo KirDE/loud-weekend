@@ -422,11 +422,11 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "recordMaintenance":
       return reply(await recordSourceMaintenance(databaseOf(db), command, actorId), 201);
     case "inspectLineupDays":
-      return reply(await inspectLineupDays(db, command, actorId));
+      return reply(await inspectLineupDays(databaseOf(db), command, actorId));
     case "previewLineupDays":
-      return reply(await previewLineupDays(db, command, actorId));
+      return reply(await previewLineupDays(databaseOf(db), command, actorId));
     case "storeLineupDays": {
-      const result = await storeLineupDays(db, command, actorId);
+      const result = await storeLineupDays(databaseOf(db), command, actorId);
       return reply(result, "revision" in result ? 201 : 409);
     }
     case "onboardFestival": {
@@ -470,29 +470,29 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(result, result.status === "notFound" ? 404 : 200);
     }
     case "identities":
-      return reply(await inspectRecipeLineupIdentities(db, actorId, command.artistIds));
+      return reply(await inspectRecipeLineupIdentities(databaseOf(db), actorId, command.artistIds));
     case "inspectDateInterval":
-      return decision(await inspectDateIntervalReview(db, { ...command, actorId }));
+      return decision(await inspectDateIntervalReview(databaseOf(db), { ...command, actorId }));
     case "approveDateInterval":
-      return decision(await approveDateIntervalReview(db, { ...command, actorId }));
+      return decision(await approveDateIntervalReview(databaseOf(db), { ...command, actorId }));
     case "inspectProgramCandidate":
-      return decision(await inspectProgramCandidateReview(db, { ...command, actorId }));
+      return decision(await inspectProgramCandidateReview(databaseOf(db), { ...command, actorId }));
     case "approveProgramCandidate":
-      return decision(await approveProgramCandidateReview(db, { ...command, actorId }));
+      return decision(await approveProgramCandidateReview(databaseOf(db), { ...command, actorId }));
     case "holdProgramCandidateEvent":
-      return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
+      return decision(await reviewProgramCandidateHold(databaseOf(db), { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
       if (event.decision === "camping" || event.decision === "editionFacts")
-        return decision(await reviewProgramFactsEvent(db, { event, actorId }));
+        return decision(await reviewProgramFactsEvent(databaseOf(db), { event, actorId }));
       if (event.decision === "rosterAdditions" || event.decision === "pageRosterAdditions")
-        return decision(await reviewProgramRosterEvent(db, { event, actorId }));
+        return decision(await reviewProgramRosterEvent(databaseOf(db), { event, actorId }));
       if (event.decision)
-        return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
+        return decision(await reviewProgramCandidateHold(databaseOf(db), { ...command, actorId }));
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
         await inspectProgramCandidateReview(
-          db,
+          databaseOf(db),
           {
             actorId,
             candidateId,
@@ -505,16 +505,16 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     }
     case "approveProgramCampingEvent":
     case "approveProgramFactsEvent":
-      return decision(await reviewProgramFactsEvent(db, { ...command, actorId }));
+      return decision(await reviewProgramFactsEvent(databaseOf(db), { ...command, actorId }));
     case "requeuePageSequenceRoster":
-      return decision(await requeuePageSequenceRoster(db, { ...command, actorId }));
+      return decision(await requeuePageSequenceRoster(databaseOf(db), { ...command, actorId }));
     case "approveProgramRosterEvent":
-      return decision(await reviewProgramRosterEvent(db, { ...command, actorId }));
+      return decision(await reviewProgramRosterEvent(databaseOf(db), { ...command, actorId }));
     case "approveProgramCandidateEvent": {
       const { event, decisionSha256, confirmDateCorrection } = command;
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
-        await approveProgramCandidateReview(db, {
+        await approveProgramCandidateReview(databaseOf(db), {
           actorId,
           candidateId,
           intent: { captureId, manifestSha256, decisionSha256 },
@@ -528,7 +528,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
         await inspectDateIntervalReview(
-          db,
+          databaseOf(db),
           { actorId, candidateId, captureId, manifestSha256 },
           event,
         ),
@@ -538,7 +538,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const { event, decisionSha256, confirmDateCorrection } = command;
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
-        await approveDateIntervalReview(db, {
+        await approveDateIntervalReview(databaseOf(db), {
           actorId,
           candidateId,
           intent: { captureId, manifestSha256, decisionSha256 },
@@ -549,7 +549,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     }
     case "approveLineup":
       return decision(
-        await approveRecipeLineup(db, {
+        await approveRecipeLineup(databaseOf(db), {
           ...command.intent,
           candidateId: command.candidateId,
           actorId,
@@ -557,7 +557,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     case "inspectLineupEvent":
     case "approveLineupEvent":
-      return decision(await reviewRecipeLineupEvent(db, { ...command, actorId }));
+      return decision(await reviewRecipeLineupEvent(databaseOf(db), { ...command, actorId }));
     case "inspectProgramRevision":
     case "inspectProgramRepairEvent": {
       const result =

@@ -175,7 +175,7 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
   });
   assert(claim);
   await executeDueRecipe(
-    db,
+    databaseOf(db),
     claim,
     { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
     () => async () =>

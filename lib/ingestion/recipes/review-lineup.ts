@@ -1,6 +1,6 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { readSnapshot, type Database, type DatabaseReader } from "../../database.ts";
 import { z } from "zod";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import {
@@ -43,16 +43,14 @@ import {
 import { MAX_FIELD_VALUES, recipeBinding } from "./schema.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
-import { within } from "../../transaction-bridge.ts";
 
-function readRosterIdentityIndex(tx: Prisma.TransactionClient) {
+function readRosterIdentityIndex(tx: DatabaseReader) {
   // A roster-only mapping still needs a unique global owner. Fail closed if
   // the snapshot cannot prove uniqueness within the bounded read.
-  return tx.artist.findMany({
-    orderBy: { id: "asc" },
-    take: MAX_ROSTER_PROOF_ARTISTS + 1,
-    select: { id: true, slug: true, name: true, aliases: true, identityState: true },
-  });
+  return tx.orm.public.Artist.orderBy((row) => row.id.asc())
+    .limit(MAX_ROSTER_PROOF_ARTISTS + 1)
+    .select("id", "slug", "name", "aliases", "identityState")
+    .all();
 }
 
 const receiptId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u);
@@ -82,24 +80,18 @@ const scopedLineupAuditEvidence = z.object({
 });
 
 async function matchesScopedLineupCapture(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   intent: z.infer<typeof lineupDecisionIntent>,
   evidence: z.infer<typeof scopedLineupAuditEvidence>,
 ) {
-  const run = await tx.importerRecipeCaptureRun.findUnique({
-    where: { id: intent.captureId },
-    select: {
-      sourceId: true,
-      recordedBy: true,
-      manifestSha256: true,
-      manifest: true,
-      draft: { select: { editionId: true, binding: true, recipe: true, revision: true } },
-      pin: { select: { generation: true } },
-    },
-  });
+  const run = await tx.orm.public.ImporterRecipeCaptureRun.where({ id: intent.captureId })
+    .select("sourceId", "recordedBy", "manifestSha256", "manifest")
+    .include("draft", (draft) => draft.select("editionId", "binding", "recipe", "revision"))
+    .include("pin", (pin) => pin.select("generation"))
+    .first();
   const { scopedLineupOrder: order } = evidence;
   if (
-    !run ||
+    !run?.draft ||
     run.sourceId !== order.sourceId ||
     run.draft.editionId !== order.editionId ||
     run.recordedBy !== RECIPE_WORKER_LABEL ||
@@ -119,13 +111,7 @@ async function matchesScopedLineupCapture(
   if (!run.pin || !manifest || manifest.documents.length !== 1) return false;
   const [document] = manifest.documents;
   const { generation } = run.pin;
-  const profile = await readSealedLineupBinding(
-    await within(tx),
-    run.sourceId,
-    run.draft,
-    generation,
-    manifest,
-  );
+  const profile = await readSealedLineupBinding(tx, run.sourceId, run.draft, generation, manifest);
   return (
     !!profile &&
     profile.coverage === order.coverage &&
@@ -137,7 +123,7 @@ async function matchesScopedLineupCapture(
 }
 
 async function readScopedLineupOrder(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   {
     sourceId,
     editionId,
@@ -150,19 +136,15 @@ async function readScopedLineupOrder(
     editionYear: number;
   },
 ) {
-  const latest = await tx.catalogPublication.findFirst({
-    where: {
-      festivalSlug,
-      editionYear,
-      AND: [
-        { evidence: { path: ["reviewScope"], equals: "scopedLineupAdditions" } },
-        { evidence: { path: ["sourceId"], equals: sourceId } },
-        { evidence: { path: ["editionId"], equals: editionId } },
-      ],
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, sourceId: true, actorLabel: true, evidence: true },
-  });
+  const latest = await tx.orm.public.CatalogPublication.where({ festivalSlug, editionYear })
+    .where(({ evidence }) =>
+      tx.raw.sql`${evidence}->>'reviewScope' = 'scopedLineupAdditions'
+        AND ${evidence}->>'sourceId' = ${sourceId}
+        AND ${evidence}->>'editionId' = ${editionId}`.returns("pg/bool@1"),
+    )
+    .orderBy([(row) => row.createdAt.desc(), (row) => row.id.desc()])
+    .select("id", "sourceId", "actorLabel", "evidence")
+    .first();
   if (!latest) return { status: "unavailable" as const };
   const invalid = { status: "invalid" as const };
   const prefix = recipeReviewPublicationKey("");
@@ -170,17 +152,16 @@ async function readScopedLineupOrder(
   if (!latest.sourceId.startsWith(prefix) || !id.success || latest.actorLabel !== "administrator")
     return invalid;
   const candidateId = id.data;
-  const approval = await readRecipeApproval(await within(tx), candidateId);
+  const approval = await readRecipeApproval(tx, candidateId);
   if (
     approval.status !== "approved" ||
     approval.publicationId !== latest.id ||
     !("artists" in approval.intent)
   )
     return invalid;
-  const audit = await tx.adminAuditEntry.findUnique({
-    where: { id: approval.auditId },
-    select: { metadata: true },
-  });
+  const audit = await tx.orm.public.AdminAuditEntry.where({ id: approval.auditId })
+    .select("metadata")
+    .first();
   const audited = scopedLineupAuditEvidence.safeParse(audit?.metadata);
   const published = scopedLineupAuditEvidence.safeParse(latest.evidence);
   if (!audited.success || !published.success || !isDeepStrictEqual(audited.data, published.data))
@@ -210,28 +191,23 @@ async function readScopedLineupOrder(
   return { status: "verified" as const, order };
 }
 
-function readLineupFinality(tx: Prisma.TransactionClient, editionId: string) {
-  return tx.festivalEdition.findUniqueOrThrow({
-    where: { id: editionId },
-    select: { finalLineupFingerprint: true },
-  });
+function readLineupFinality(tx: DatabaseReader, editionId: string) {
+  return tx.orm.public.FestivalEdition.where({ id: editionId })
+    .select("finalLineupFingerprint")
+    .firstOrThrow();
 }
 
 /** Preview only: an administrator must deliberately select IDs and compare sealed billing evidence. */
 export function inspectRecipeLineupIdentities(
-  db: PrismaClient,
+  database: Database,
   actorId: string,
   artistIds: string[],
 ) {
   const ids = lineupIdentitySelection.parse(artistIds);
-  return db.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(await within(tx), actorId);
-      return readLinkedRecipeIdentities(await within(tx), ids);
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+  return readSnapshot(database, async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    return readLinkedRecipeIdentities(tx, ids);
+  });
 }
 
 type LineupIntent = z.infer<typeof lineupDecisionIntent>;
@@ -250,12 +226,12 @@ const approved = (auditId: string, publicationId: string | null) => ({
   publicationId,
 });
 const transaction = {
-  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  isolationLevel: "Serializable" as const,
   timeout: PROGRAM_TRANSACTION_MS,
 };
 
 async function readLineupPlan(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   match: CompletedLineupCandidate,
   artists: LineupIntent["artists"],
   established?: {
@@ -281,7 +257,7 @@ async function readLineupPlan(
   if (prepared.status === "blocked") return prepared;
 
   const identities =
-    established?.identities ?? (await lockLinkedRecipeIdentities(await within(tx), prepared.ids));
+    established?.identities ?? (await lockLinkedRecipeIdentities(tx, prepared.ids));
   const globalArtists = established?.globalArtists ?? (await readRosterIdentityIndex(tx));
   const prior = await readScopedLineupOrder(tx, {
     sourceId: attempt.sourceId,
@@ -301,7 +277,7 @@ async function readLineupPlan(
 }
 
 async function applyLineupPlan(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   actorId: string,
   match: CompletedLineupCandidate,
   intent: LineupIntent,
@@ -338,7 +314,7 @@ async function applyLineupPlan(
   if (!lineupSource) return blocked("unsupportedClaims");
   const publication = !additions.length
     ? null
-    : await publishReviewedLineupAdditions(await within(tx), {
+    : await publishReviewedLineupAdditions(tx, {
         sourceId: recipeReviewPublicationKey(candidateId),
         editionId: attempt.editionId,
         festivalSlug,
@@ -350,7 +326,7 @@ async function applyLineupPlan(
       });
   if (lineupEvent && additions.length && !publication)
     throw new RecipeNotApplicableError("Lineup event addition did not create its publication");
-  return recordRecipeApproval(await within(tx), {
+  return recordRecipeApproval(tx, {
     candidateId,
     actorId,
     checkedAt,
@@ -362,14 +338,14 @@ async function applyLineupPlan(
 
 /** Apply only explicitly mapped, sealed additive billings. No identity is inferred or created. */
 export function approveRecipeLineup(
-  db: PrismaClient,
+  database: Database,
   input: z.input<typeof lineupDecisionIntent> & { candidateId: string; actorId: string },
 ) {
   const { candidateId, actorId, ...rawIntent } = input;
   const intent = lineupDecisionIntent.parse(rawIntent);
-  return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(await within(tx), actorId);
-    const previous = await readRecipeApproval(await within(tx), candidateId);
+  return database.transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    const previous = await readRecipeApproval(tx, candidateId);
     if (previous.status !== "missing") {
       return previous.status === "approved" &&
         previous.actorId === actorId &&
@@ -377,7 +353,7 @@ export function approveRecipeLineup(
         ? approved(previous.auditId, previous.publicationId)
         : blocked("decisionConflict");
     }
-    const match = await lockCompletedRecipeCandidate(await within(tx), {
+    const match = await lockCompletedRecipeCandidate(tx, {
       candidateId,
       actorId,
       ...intent,
@@ -389,7 +365,7 @@ export function approveRecipeLineup(
 }
 
 async function resolveEventLineupIntent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   { preview, captureId, manifestSha256, lineupCoverage }: CompletedLineupCandidate,
 ) {
   const lineup = preview.observations.lineup;
@@ -416,7 +392,7 @@ async function resolveEventLineupIntent(
   const ids = [...new Set(selections.map(({ artistId }) => artistId))];
   if ((!ids.length && !newArtists.length) || ids.length !== selections.length)
     return blocked("intentMismatch");
-  const identities = ids.length ? await lockLinkedRecipeIdentities(await within(tx), ids) : [];
+  const identities = ids.length ? await lockLinkedRecipeIdentities(tx, ids) : [];
   const digests = new Map(identities.map(({ id, identitySha256 }) => [id, identitySha256]));
   const intent = lineupDecisionIntent.safeParse({
     captureId,
@@ -444,19 +420,19 @@ type LineupEventCommand = { actorId: string; event: LineupReviewEvent } & (
 );
 
 /** The same locked evidence supplies the inspection proof and any subsequent approval. */
-export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCommand) {
+export function reviewRecipeLineupEvent(database: Database, command: LineupEventCommand) {
   const { actorId, event } = command;
   const { candidateId } = event;
   requireLineupEventOperator(actorId);
-  return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(await within(tx), actorId);
-    const binding = await readLineupEventBinding(await within(tx), event);
+  return database.transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    const binding = await readLineupEventBinding(tx, event);
     if (!binding) return blocked("eventMismatch");
 
-    const previous = await readRecipeApproval(await within(tx), candidateId);
+    const previous = await readRecipeApproval(tx, candidateId);
     if (previous.status !== "missing") {
       if (previous.status !== "approved") return blocked("decisionConflict");
-      const decision = await readLineupEventDecision(await within(tx), event, binding, previous);
+      const decision = await readLineupEventDecision(tx, event, binding, previous);
       if (!decision) return blocked("decisionConflict");
       const { decisionSource } = decision;
       if (decisionSource === "administrator") {
@@ -472,12 +448,12 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
       }
       return { ...approved(previous.auditId, previous.publicationId), decisionSource };
     }
-    const rejection = await readLineupEventRejection(await within(tx), event, binding);
+    const rejection = await readLineupEventRejection(tx, event, binding);
     if (rejection)
       return blocked(rejection === "verified" ? "attemptNotCurrent" : "decisionConflict");
 
     const { captureId, manifestSha256, completedAt, decisionBinding } = binding;
-    const match = await lockCompletedRecipeCandidate(await within(tx), {
+    const match = await lockCompletedRecipeCandidate(tx, {
       candidateId,
       actorId,
       captureId,
@@ -526,11 +502,7 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
     if (newArtists.length) {
       // Reusing the canonical resolver rechecks the zero-owner and slug conditions.
       // Throw on any later inconsistency so no identity outlives a failed decision.
-      creation = await createReviewedLineupArtists(
-        await within(tx),
-        pendingNames,
-        lineup.evidence.observedAt,
-      );
+      creation = await createReviewedLineupArtists(tx, pendingNames, lineup.evidence.observedAt);
       const { artists: created } = creation;
       const createdArtistIds = new Set(created.map(({ id }) => id));
       created.forEach(({ id }, index) => {

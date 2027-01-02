@@ -332,7 +332,7 @@ export async function observeRecipeEarly(
   const reservation = await reconcileReservation(reserve);
   if (reservation.kind === "receipt") return reservation.receipt;
   await executeDueRecipe(
-    db,
+    databaseOf(db),
     { ...reservation.claim, earlyRequestId: requestId },
     { trigger: "MANUAL", sourceCommit: process.env.DEPLOYED_COMMIT ?? "local" },
     requestForBinding,

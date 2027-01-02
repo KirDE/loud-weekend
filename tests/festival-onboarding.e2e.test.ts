@@ -118,7 +118,7 @@ function festival(label: string) {
     assert(claim?.kind === "recipe");
     assert.equal(claim.lease.id, id, "no other source of this database is due");
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       answer(body),

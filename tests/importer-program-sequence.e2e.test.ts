@@ -428,7 +428,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     });
     assert(lease);
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => request(change),
@@ -505,7 +505,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     bodies(true),
   );
   const inspect = { operation: "inspectProgramCandidateEvent" as const, actorId, event };
-  const ready = await reviewProgramCandidateHold(db, inspect);
+  const ready = await reviewProgramCandidateHold(databaseOf(db), inspect);
   assert(ready.status === "ready", JSON.stringify(ready));
   assert.equal(ready.changeCount, 1);
   assert.deepEqual(ready.warnings, [warning]);
@@ -516,17 +516,18 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     decisionSha256: ready.decisionSha256,
   };
   assert.equal(
-    (await reviewProgramCandidateHold(db, { ...hold, decisionSha256: "f".repeat(64) })).reason,
+    (await reviewProgramCandidateHold(databaseOf(db), { ...hold, decisionSha256: "f".repeat(64) }))
+      .reason,
     "intentMismatch",
   );
-  const held = await reviewProgramCandidateHold(db, hold);
+  const held = await reviewProgramCandidateHold(databaseOf(db), hold);
   assert.equal(held.status, "held");
   assert.equal(held.reason, "unresolvedCandidate");
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
     ready: false,
     obsolete: true,
   });
-  assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);
+  assert.deepEqual(await reviewProgramCandidateHold(databaseOf(db), hold), held);
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
 
@@ -542,7 +543,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   const changed = bodies(false);
   changed[5] = changed[5].replace("Confirmed", "Provisional guidance for visitors");
   await executeDueRecipe(
-    db,
+    databaseOf(db),
     lease,
     { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
     () => async (target) =>
@@ -691,7 +692,7 @@ test("a renamed module script keeps its reviewed dates and city on the ordinary 
     });
     assert(claim?.pin.program);
     return executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
       respond(name, days),
@@ -898,7 +899,7 @@ test("an inventory document past the third page binds the worker and the canonic
     });
     assert(lease);
     return executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       request,
@@ -1006,7 +1007,7 @@ function scheduledRun(
     });
     assert(lease);
     return executeDueRecipe(
-      db,
+      databaseOf(db),
       lease,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       request,
@@ -1204,7 +1205,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   assert(claim);
   assert.deepEqual(
     await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       requestFor(endDate, true),
@@ -1476,7 +1477,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
     });
     assert(claim);
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       request(body),
@@ -2079,13 +2080,17 @@ for (const billed of ["headliners", "lineup"] as const) {
     );
     const { reviewProgramRosterEvent } =
       await import("../lib/ingestion/recipes/program-roster-review.ts");
-    const ready = await reviewProgramRosterEvent(db, { actorId, event });
+    const ready = await reviewProgramRosterEvent(databaseOf(db), { actorId, event });
     assert(ready.status === "ready", JSON.stringify(ready));
     const { decisionSha256 } = ready.intent;
-    const approved = await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 });
+    const approved = await reviewProgramRosterEvent(databaseOf(db), {
+      actorId,
+      event,
+      decisionSha256,
+    });
     assert(approved.status === "approved");
     assert.deepEqual(
-      await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 }),
+      await reviewProgramRosterEvent(databaseOf(db), { actorId, event, decisionSha256 }),
       approved,
     );
     assert.equal((await baseline()).completeness, "PARTIAL");
@@ -2251,36 +2256,37 @@ for (const mode of [
     let checkHold: (() => Promise<void>) | undefined;
     if (recovery) {
       const inspect = { operation: "inspectProgramCandidateEvent" as const, actorId, event };
-      const ready = await reviewProgramCandidateHold(db, inspect);
+      const ready = await reviewProgramCandidateHold(databaseOf(db), inspect);
       assert(ready.status === "ready");
       const hold = {
         ...inspect,
         operation: "holdProgramCandidateEvent" as const,
         decisionSha256: ready.decisionSha256,
       };
-      const held = await reviewProgramCandidateHold(db, hold);
+      const held = await reviewProgramCandidateHold(databaseOf(db), hold);
       assert(held.status === "held");
       const requeue = { actorId, event, holdAuditId: held.auditId };
-      assert.equal((await requeuePageSequenceRoster(db, requeue)).status, "blocked");
+      assert.equal((await requeuePageSequenceRoster(databaseOf(db), requeue)).status, "blocked");
       await db.festivalEdition.update({
         where: { id: edition.id },
         data: { finalLineupFingerprint: null },
       });
       assert.equal(
-        (await requeuePageSequenceRoster(db, { ...requeue, holdAuditId: "wrong" })).status,
+        (await requeuePageSequenceRoster(databaseOf(db), { ...requeue, holdAuditId: "wrong" }))
+          .status,
         "blocked",
       );
-      const recovered = await requeuePageSequenceRoster(db, requeue);
+      const recovered = await requeuePageSequenceRoster(databaseOf(db), requeue);
       assert(recovered.status === "queued");
-      assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
+      assert.deepEqual(await requeuePageSequenceRoster(databaseOf(db), requeue), recovered);
       const queued = await readRecipeImportEvent(databaseOf(db), event.attemptId);
       assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
       event = programCandidateReviewEvent.parse(
         (await prepareRecipeImportEvent(databaseOf(db), queued)).event,
       );
       checkHold = async () => {
-        assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
-        assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);
+        assert.deepEqual(await requeuePageSequenceRoster(databaseOf(db), requeue), recovered);
+        assert.deepEqual(await reviewProgramCandidateHold(databaseOf(db), hold), held);
         assert.deepEqual(await verifyDispatchEvent(databaseOf(db), hold.event), {
           ready: false,
           obsolete: true,
@@ -2298,10 +2304,10 @@ for (const mode of [
     assert.equal(await db.artist.count({ where: { name: act } }), 0);
     assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
     assert.equal(
-      (await reviewProgramRosterEvent(db, { ...inspect, actorId: "other" })).status,
+      (await reviewProgramRosterEvent(databaseOf(db), { ...inspect, actorId: "other" })).status,
       "blocked",
     );
-    const ready = await reviewProgramRosterEvent(db, inspect);
+    const ready = await reviewProgramRosterEvent(databaseOf(db), inspect);
     assert(ready.status === "ready", JSON.stringify(ready));
     assert.deepEqual(ready.interval, { startDate, endDate });
     assert.deepEqual(
@@ -2326,7 +2332,12 @@ for (const mode of [
     assert.deepEqual(ready.effects, ["appendRoster", "createUnresolvedArtists"]);
     const approval = { ...inspect, decisionSha256: ready.intent.decisionSha256 };
     assert.equal(
-      (await reviewProgramRosterEvent(db, { ...approval, decisionSha256: "f".repeat(64) })).status,
+      (
+        await reviewProgramRosterEvent(databaseOf(db), {
+          ...approval,
+          decisionSha256: "f".repeat(64),
+        })
+      ).status,
       "blocked",
     );
     const evidence = await db.ingestionEvidence.findFirstOrThrow({
@@ -2338,10 +2349,12 @@ for (const mode of [
         data: { excerpt },
       });
     await evidenceRow("Changed after inspection");
-    assert.equal((await reviewProgramRosterEvent(db, approval)).status, "blocked");
+    assert.equal((await reviewProgramRosterEvent(databaseOf(db), approval)).status, "blocked");
     await evidenceRow(evidence.excerpt);
     await assert.rejects(
-      withRefusedInserts(db, "CatalogPublication", () => reviewProgramRosterEvent(db, approval)),
+      withRefusedInserts(db, "CatalogPublication", () =>
+        reviewProgramRosterEvent(databaseOf(db), approval),
+      ),
       /injected insert failure/,
     );
     assert.deepEqual(await baseline(), before);
@@ -2356,9 +2369,9 @@ for (const mode of [
       "PENDING",
     );
     const source = await db.festivalSource.findUniqueOrThrow({ where });
-    const approved = await reviewProgramRosterEvent(db, approval);
+    const approved = await reviewProgramRosterEvent(databaseOf(db), approval);
     assert(approved.status === "approved" && approved.publicationId, JSON.stringify(approved));
-    assert.deepEqual(await reviewProgramRosterEvent(db, approval), approved);
+    assert.deepEqual(await reviewProgramRosterEvent(databaseOf(db), approval), approved);
     assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
       ready: false,
       obsolete: true,
@@ -2487,7 +2500,7 @@ test("a refused page roster decision names its cause, and a name conflict shows 
 
   const early = await addArtist(rivalName, address);
   const held = await observe("completeCandidateHold");
-  const inspection = await reviewProgramCandidateHold(db, {
+  const inspection = await reviewProgramCandidateHold(databaseOf(db), {
     operation: "inspectProgramCandidateEvent",
     actorId,
     event: held,
@@ -2505,17 +2518,17 @@ test("a refused page roster decision names its cause, and a name conflict shows 
     evidence: link,
   });
   const confirmed = await observe("pageRosterAdditions");
-  const offer = await reviewProgramRosterEvent(db, { actorId, event: confirmed });
+  const offer = await reviewProgramRosterEvent(databaseOf(db), { actorId, event: confirmed });
   assert.equal(offer.status, "ready", JSON.stringify(offer));
   await db.artist.deleteMany({ where: { id: { in: [early.id, separate.id] } } });
 
   const event = await observe("pageRosterAdditions");
-  const ready = await reviewProgramRosterEvent(db, { actorId, event });
+  const ready = await reviewProgramRosterEvent(databaseOf(db), { actorId, event });
   assert(ready.status === "ready", JSON.stringify(ready));
   const approval = { actorId, event, decisionSha256: ready.intent.decisionSha256 };
   const refused = async (cause: object) => {
     for (const command of [{ actorId, event }, approval])
-      assert.deepEqual(relayed(event, await reviewProgramRosterEvent(db, command)), {
+      assert.deepEqual(relayed(event, await reviewProgramRosterEvent(databaseOf(db), command)), {
         status: "blocked",
         ...cause,
       });
@@ -2539,7 +2552,7 @@ test("a refused page roster decision names its cause, and a name conflict shows 
   await refused({ reason: "unsupportedRosterChange" });
   await finalize(null);
 
-  assert.equal((await reviewProgramRosterEvent(db, approval)).status, "approved");
+  assert.equal((await reviewProgramRosterEvent(databaseOf(db), approval)).status, "approved");
 });
 
 test("the reviewer of a held line-up can correct the stored parser and its verifier", async (t) => {
@@ -2676,7 +2689,7 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
   const next = await observe();
   const { reviewProgramRosterEvent } =
     await import("../lib/ingestion/recipes/program-roster-review.ts");
-  const ready = await reviewProgramRosterEvent(db, { actorId, event: next });
+  const ready = await reviewProgramRosterEvent(databaseOf(db), { actorId, event: next });
   assert(ready.status === "ready", JSON.stringify(ready));
   assert(ready.additions.some(({ artists }) => artists.some(({ name }) => name === act)));
   assert.deepEqual(await baseline(), before);
@@ -2715,7 +2728,7 @@ test("a revision can serve a rebuilt page that no longer matches the healthy cap
   assert(claim);
   const rebuilt = requestFor(endDate, true);
   const run = { trigger: "SCHEDULE" as const, sourceCommit: "a".repeat(40) };
-  assert.deepEqual(await executeDueRecipe(db, claim, run, rebuilt), {
+  assert.deepEqual(await executeDueRecipe(databaseOf(db), claim, run, rebuilt), {
     status: "failed",
     reason: "parser_error",
   });

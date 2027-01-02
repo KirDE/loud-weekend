@@ -503,7 +503,7 @@ async function exerciseRequiredHtml(
     const liveAdmission = admission(warning, moved, large ? grown : 0);
     const fetched: string[] = [];
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
       () => async (target) => {
@@ -571,7 +571,7 @@ async function exerciseRequiredHtml(
   );
   const event = programCandidateReviewEvent.parse(events[0]);
   assert.equal(event.decision, complete ? "completeCandidateHold" : "admissionWarningHold");
-  const ready = await reviewProgramCandidateHold(db, {
+  const ready = await reviewProgramCandidateHold(databaseOf(db), {
     operation: "inspectProgramCandidateEvent",
     actorId: OPERATOR_ID,
     event,
@@ -584,9 +584,9 @@ async function exerciseRequiredHtml(
     event,
     decisionSha256: ready.decisionSha256,
   };
-  const held = await reviewProgramCandidateHold(db, command);
+  const held = await reviewProgramCandidateHold(databaseOf(db), command);
   assert.equal(held.reason, complete ? "unresolvedCandidate" : "ordinaryAdmissionUnproven");
-  assert.deepEqual(await reviewProgramCandidateHold(db, command), held);
+  assert.deepEqual(await reviewProgramCandidateHold(databaseOf(db), command), held);
   assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
     ready: false,
     obsolete: true,
@@ -606,7 +606,7 @@ async function exerciseRequiredHtml(
     const fresh = programCandidateReviewEvent.parse(
       (await prepareRecipeImportEvent(databaseOf(db), pending)).event,
     );
-    const inspection = await reviewProgramCandidateHold(db, {
+    const inspection = await reviewProgramCandidateHold(databaseOf(db), {
       operation: "inspectProgramCandidateEvent",
       actorId: OPERATOR_ID,
       event: fresh,
@@ -614,7 +614,7 @@ async function exerciseRequiredHtml(
     assert(inspection.status === "ready" && "changeCount" in inspection && inspection.changeCount);
     assert.notEqual(inspection.decisionSha256, ready.decisionSha256);
     assert.equal(
-      (await reviewProgramCandidateHold(db, { ...command, event: fresh })).reason,
+      (await reviewProgramCandidateHold(databaseOf(db), { ...command, event: fresh })).reason,
       "intentMismatch",
     );
     await db.festivalEdition.update({ where, data: { endDate: new Date(endDate) } });
@@ -705,13 +705,13 @@ async function exerciseRequiredHtml(
       const fresh = programCandidateReviewEvent.parse(
         (await prepareRecipeImportEvent(databaseOf(db), warning)).event,
       );
-      const inspectionHold = await reviewProgramCandidateHold(db, {
+      const inspectionHold = await reviewProgramCandidateHold(databaseOf(db), {
         operation: "inspectProgramCandidateEvent",
         actorId: OPERATOR_ID,
         event: fresh,
       });
       assert(inspectionHold.status === "ready" && "decisionSha256" in inspectionHold);
-      const receipt = await reviewProgramCandidateHold(db, {
+      const receipt = await reviewProgramCandidateHold(databaseOf(db), {
         ...command,
         event: fresh,
         decisionSha256: inspectionHold.decisionSha256,

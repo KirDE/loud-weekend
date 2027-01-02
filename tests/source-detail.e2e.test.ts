@@ -48,7 +48,8 @@ async function fixture(t: TestContext) {
     if (claim?.kind !== "recipe") return claim?.reason;
     assert.equal(claim.pin.sourceId, sourceId);
     const input = { trigger: "SCHEDULE" as const, sourceCommit: "1".repeat(40) };
-    return (await executeDueRecipe(db, claim, input, () => async () => request())).status;
+    return (await executeDueRecipe(databaseOf(db), claim, input, () => async () => request()))
+      .status;
   };
   /** The page must never show what the importer read, the stored program or an account. */
   const detail = async () => {

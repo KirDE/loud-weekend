@@ -122,7 +122,7 @@ async function lineupEventFixture(t: TestContext) {
     });
     assert(claim);
     const result = await executeDueRecipe(
-      db,
+      databaseOf(db),
       claim,
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => async (target) => {
@@ -390,7 +390,7 @@ test("a full bill keeps canonical owners across apostrophe and trailing-dot spel
   const { event } = await prepareRecipeImportEvent(databaseOf(db), staged.event);
   const command = { actorId: OPERATOR_ID, event: lineupReviewEvent.parse(event) };
   const inspect = () =>
-    reviewRecipeLineupEvent(db, { ...command, operation: "inspectLineupEvent" });
+    reviewRecipeLineupEvent(databaseOf(db), { ...command, operation: "inspectLineupEvent" });
 
   const ready = await inspect();
   assert(ready.status === "ready", JSON.stringify(ready));
@@ -401,7 +401,7 @@ test("a full bill keeps canonical owners across apostrophe and trailing-dot spel
   await db.artist.delete({ where: { id: rival.id } });
 
   const { proofSha256 } = ready.proof;
-  const receipt = await reviewRecipeLineupEvent(db, {
+  const receipt = await reviewRecipeLineupEvent(databaseOf(db), {
     ...command,
     operation: "approveLineupEvent",
     proofSha256,
