@@ -15,18 +15,15 @@ try {
   const events = transportConfigured()
     ? await drainImportEvents(db, sendImportEvent)
     : { delivered: 0, failed: 0 };
-  // After the events of the importer, so a full form cannot hold them up.
-  const festivalRequests = transportConfigured()
-    ? await sendFestivalRequests(db, sendImportEvent)
-    : { delivered: 0, failed: 0 };
   const delivered = await drainIngestionNotificationOutbox(db, { limit: 100 });
-  // Last, and only in the time that is left: the tick stops this process after 120 seconds.
-  const requestReplies = await sendRequestReplies(
-    db,
-    undefined,
-    undefined,
-    80_000 - performance.now(),
-  );
+  // The requests of the form come last and only in the time that is left, so they hold up nothing else.
+  // The tick stops this process after 120 seconds, and two messages to the agent take up to 50.
+  const festivalRequests =
+    transportConfigured() && performance.now() < 60_000
+      ? await sendFestivalRequests(db, sendImportEvent)
+      : { delivered: 0, failed: 0 };
+  const repliesMs = 80_000 - performance.now();
+  const requestReplies = await sendRequestReplies(db, undefined, undefined, repliesMs);
   console.log(
     JSON.stringify({ delivered, importEvents: events, festivalRequests, requestReplies }),
   );
