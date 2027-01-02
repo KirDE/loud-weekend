@@ -535,7 +535,6 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       setMessage(t.pushUnavailable);
       return;
     }
-    let push: PushSubscription;
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
@@ -543,32 +542,32 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         return;
       }
       const applicationServerKey = publicKey(vapid);
-      push = await enableAfterEnds(async () => {
+      // Another tab can end push only after the new subscription is saved.
+      await enableAfterEnds(async () => {
         const { pushManager } = await navigator.serviceWorker.ready;
         const existing = await pushManager.getSubscription();
         const usedKey = new Uint8Array(existing?.options.applicationServerKey ?? []);
         // The browser refuses a new subscription while it holds one for an earlier key of this site.
         if (existing && usedKey.join() !== applicationServerKey.join())
           await existing.unsubscribe();
-        return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+        const push = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+        await call(
+          "/api/notifications/subscriptions",
+          "PUT",
+          {
+            channel: "WEB_PUSH",
+            endpoint: push.endpoint,
+            metadata: push.toJSON(),
+            enabled: true,
+          },
+          t.pushEnabled,
+          false,
+          { 422: t.pushUnsupported },
+        );
       });
     } catch {
       setMessage(t.failed);
-      return;
     }
-    await call(
-      "/api/notifications/subscriptions",
-      "PUT",
-      {
-        channel: "WEB_PUSH",
-        endpoint: push.endpoint,
-        metadata: push.toJSON(),
-        enabled: true,
-      },
-      t.pushEnabled,
-      false,
-      { 422: t.pushUnsupported },
-    );
   }
   if (authenticated === null)
     return (

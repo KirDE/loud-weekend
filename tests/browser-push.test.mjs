@@ -114,6 +114,12 @@ test("push has ended only if the browser confirms it", async (t) => {
     assert.equal(await pushEndpoint(), undefined);
     assert.equal(await endBrowserPush(), true);
   });
+  await t.test("alerts that outlived their subscription", async (t) => {
+    const state = openBrowser(t);
+    state.subscribed = false;
+    assert.equal(await endBrowserPush(), true);
+    assert.equal(state.shownAlerts, 0);
+  });
   await t.test("a browser without push", async (t) => {
     t.mock.getter(globalThis, "navigator", () => ({}));
     assert.equal(await endBrowserPush(), true);

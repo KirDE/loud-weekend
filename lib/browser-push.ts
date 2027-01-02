@@ -25,7 +25,7 @@ export const pushEndpoint = () => answerInTime(findPushEndpoint());
 const withLock = <T>(options: LockOptions, work: () => Promise<T>): Promise<T> =>
   navigator.locks ? navigator.locks.request("browser-push", options, work) : work();
 
-/** Enables push when no tab is changing it. It fails if it has to wait longer than three seconds. */
+/** Enables push and saves it when no tab is changing it. It fails if it has to wait longer than three seconds. */
 export async function enableAfterEnds<T>(enable: () => Promise<T>) {
   const waiting = new AbortController();
   const timer = setTimeout(() => waiting.abort(), 3_000);
@@ -43,13 +43,18 @@ export async function enableAfterEnds<T>(enable: () => Promise<T>) {
 export async function endBrowserPush() {
   const end = async () => {
     const registration = await worker();
-    const subscription = await registration?.pushManager?.getSubscription();
-    if (!registration || !subscription) return true;
-    await Promise.allSettled([
-      subscription.unsubscribe(),
-      registration.getNotifications().then((shown) => shown.forEach((alert) => alert.close())),
-    ]);
-    return !(await registration.pushManager.getSubscription());
+    if (!registration) return true;
+    const unsubscribe = async () => {
+      const subscription = await registration.pushManager?.getSubscription();
+      if (!subscription) return true;
+      await subscription.unsubscribe().catch(() => undefined);
+      return !(await registration.pushManager.getSubscription());
+    };
+    // An alert can outlive its subscription.
+    const closeAlerts = async () =>
+      (await registration.getNotifications()).forEach((alert) => alert.close());
+    const [ended] = await Promise.allSettled([unsubscribe(), closeAlerts()]);
+    return ended.status === "fulfilled" && ended.value;
   };
   return (await answerInTime(withLock({ mode: "shared" }, end).catch(() => false))) === true;
 }
