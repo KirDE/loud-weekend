@@ -233,6 +233,8 @@ test("other sentences about sold-out tickets do not stop the offer", () => {
     "<style>p{display:none!important}</style><p style='display:block'>All tickets are sold out.</p>",
     "<style>.a{display:none} p:nth-child(2){visibility:hidden}</style>" +
       "<div><p class=a>Old</p><p>All tickets are sold out.</p></div>",
+    "<style>.a.b{display:none} :is(.a,.c){display:block}</style><p class='a b'>All tickets are sold out.</p>",
+    "<style>.a{display:none} :where(p:not(.c,.d)){display:block}</style><p class=a>All tickets are sold out.</p>",
     "<style>a,p:not(.on){display:none} p{display:block}</style><p>All tickets are sold out.</p>",
     "<style>/* a */ @import 'x.css'; a:hover,b::after{display:none} .x p{color:red;visibility:hidden}</style>" +
       "<div class=x><p>All tickets are sold out.</p></div>",

@@ -341,11 +341,18 @@ function styleRules(css: string) {
 }
 
 /** How exactly a selector names a part: first by id, then by class, attribute or state, then by element. */
-function selectorWeight(selector: string) {
-  const parts = selector
-    .replace(/\[[^\]]*\]/gu, "[]")
-    .replace(/:where\([^)]*\)/giu, "")
-    .replace(/:(?:not|is|has)\(/giu, " (");
+function selectorWeight(selector: string): number {
+  let parts = selector.replace(/\[[^\]]*\]/gu, "[]");
+  // Of a list in brackets, only the most exact selector counts. The innermost list comes first.
+  for (let before = ""; before !== parts;) {
+    before = parts;
+    parts = parts.replace(/:([\w-]+)\(([^()]*)\)/gu, (_call, name: string, list: string) => {
+      if (/^where$/iu.test(name)) return "";
+      if (!/^(?:is|not|has)$/iu.test(name)) return `:${name}`;
+      const [first] = list.split(",").sort((a, b) => selectorWeight(b) - selectorWeight(a));
+      return ` ${first}`;
+    });
+  }
   const count = (pattern: RegExp) => parts.match(pattern)?.length ?? 0;
   return (
     count(/#[\w-]+/gu) * 1e6 +
