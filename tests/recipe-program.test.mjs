@@ -15,6 +15,7 @@ import {
   interval,
   localProof,
 } from "./support/role-proof.ts";
+import { runPrograms } from "./support/run-programs.mjs";
 import { storedRows } from "./support/stored-rows.mjs";
 import { parsePlace } from "./support/browser-parser.ts";
 import {
@@ -62,7 +63,7 @@ test("the guest receives exact bodies including embedded NUL, BOM and supplement
 
 test("the worker allows more than 1500 ms and interrupts at 5000 ms of combined CPU", async () => {
   // Give the real QuickJS interrupt handler deterministic CPU readings on fast and slow hosts.
-  async function runAt(user, system) {
+  async function runAt(user, system, loop) {
     const clock = `process.cpuUsage = () => ({user: ${user}, system: ${system}})`;
     const worker = fork(new URL("../lib/ingestion/recipe-program/worker.ts", import.meta.url), {
       execArgv: ["--import", "data:text/javascript," + encodeURIComponent(clock)],
@@ -73,7 +74,7 @@ test("the worker allows more than 1500 ms and interrupts at 5000 ms of combined 
     try {
       const message = once(worker, "message");
       worker.send({
-        source: "function parse(){let n=0; while(n<100000) n++; return {n}}",
+        source: `function parse(){let n=0; while(${loop}) n++; return {n}}`,
         compatibility: "",
         observedAt: Date.parse(document.observedAt),
         input,
@@ -85,8 +86,9 @@ test("the worker allows more than 1500 ms and interrupts at 5000 ms of combined 
       await closed;
     }
   }
-  assert.deepEqual(await runAt(4_000_000, 999_999), parsed({ n: 100000 }));
-  assert.deepEqual(await runAt(4_000_000, 1_000_000), failed("resourceLimit"));
+  assert.deepEqual(await runAt(4_000_000, 999_999, "n<100000"), parsed({ n: 100000 }));
+  // Only the interrupt handler can end this program.
+  assert.deepEqual(await runAt(4_000_000, 1_000_000, "true"), failed("resourceLimit"));
 });
 
 test("the shared deadline allows three verifier roles and remains bounded", async () => {
@@ -731,8 +733,7 @@ test("no result, unsafe object shapes and oversized Unicode output are rejected 
     ['function parse() { throw new Error("private fixture data"); }', failed("executionFailed")],
     ["function parse( {", failed("invalidProgram")],
   ]);
-  const run = (source) => runRecipeProgram(source, input);
-  assert.deepEqual(await Promise.all([...results.keys()].map(run)), [...results.values()]);
+  assert.deepEqual(await runPrograms([...results.keys()], input), [...results.values()]);
 });
 
 test("oversized inputs and exhausted memory fail closed without losing the next result", async () => {

@@ -527,6 +527,7 @@ for (const [failure, restored] of [
       assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
       for (const file of ["/shared/production.env", `/deploy-env/${sha}.env`])
         assert.equal(await readFile(h.root + file, "utf8"), "NEW_ENV=true\n", file);
+      await assertNewHostFiles(h);
     },
   );
 
