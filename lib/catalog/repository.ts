@@ -194,13 +194,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       );
       const lineupDays = row.lineup
         .filter(({ artistId, status }) => status === "ANNOUNCED" || allocations.has(artistId))
-        .map(({ artist, status }) => {
+        .map(({ artist, status, billing }) => {
           const allocation = allocations.get(artist.id);
           return {
             artist: artist.name,
             artistSlug: artist.slug,
             dates: allocation?.dates.map((date) => dateOnly(date)!) ?? [],
             cancelled: status === "CANCELLED" || allocation?.status === "CANCELLED",
+            ...(status === "ANNOUNCED" && billing === "HEADLINER" && { headliner: true as const }),
             sourceUrl: allocation?.sourceUrl,
             observedAt: allocation?.observedAt.toISOString(),
           };

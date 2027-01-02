@@ -128,6 +128,10 @@ for (const [language, labels] of Object.entries({
       await expect(
         inDay("2027-06-11").getByRole("link", { name: "Sample Artist" }),
       ).toHaveAttribute("href", "/artists/sample-artist/");
+      // Only one of them is a headliner.
+      await expect(inDay("2027-06-11").locator(".headlinerGrid a")).toHaveCount(1);
+      await expect(inDay("2027-06-12").locator(".headlinerGrid a")).toHaveCount(0);
+      await expect(inDay("2027-06-12").locator(".lineupGrid a")).toHaveCount(1);
       await expect(panel.getByRole("link", { name: "Second Artist" })).toBeVisible();
 
       await filter.focus();

@@ -36,6 +36,8 @@ export type LineupDayAppearance = {
   artistSlug: string;
   dates: string[];
   cancelled: boolean;
+  /** Billed as a headliner. Another act on the bill can have the same name. */
+  headliner?: true;
   sourceUrl?: string;
   observedAt?: string;
 };
