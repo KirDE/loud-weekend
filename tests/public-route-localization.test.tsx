@@ -70,7 +70,7 @@ const expected = {
     attendance: "Dabei",
     declined: "Nicht dabei",
     sharedDates: "10. Juni 2027 – 12. Juni 2027",
-    country: "Festivals in Deutschland",
+    country: "Festivals: Deutschland",
     month: "Festivals im Juni",
   },
   ru: {
@@ -151,6 +151,23 @@ for (const language of ["de", "ru"] as const) {
     assert.ok(!month.includes("Festivals in June"));
   });
 }
+
+test("the heading of a country page fits names that need an article after a preposition", () => {
+  for (const [language, code, name] of [
+    ["en", "NL", "Netherlands"],
+    ["en", "CH", "Switzerland"],
+    ["en", "GB", "United Kingdom"],
+    ["de", "NL", "Niederlande"],
+    ["de", "CH", "Schweiz"],
+    ["de", "GB", "Vereinigtes Königreich"],
+  ] as const) {
+    const page = render(
+      language,
+      <CountryContent countryCode={code} country="" festivals={[festival]} />,
+    );
+    assert.equal(page.match(/<h1>(.*?)<\/h1>/)?.[1], `Festivals: ${name}`);
+  }
+});
 
 for (const language of ["en", "de", "ru"] as const) {
   test("the edition back link preserves its season and selected language: " + language, () => {

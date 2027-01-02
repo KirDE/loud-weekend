@@ -7,7 +7,7 @@ const headings = [
   ["de", "/submit/", "Festival vorschlagen"],
   ["de", "/editions/2027/", "Festivalausgaben 2027"],
   ["en", "/notifications/", "Notification settings"],
-  ["en", "/countries/at/", "Festivals in Austria"],
+  ["en", "/countries/at/", "Festivals: Austria"],
   ["ru", "/planner/", "Мой фестивальный план"],
   ["ru", "/planner/calendar/", "Календарь и карта"],
   ["ru", "/submit/", "Предложить фестиваль"],
