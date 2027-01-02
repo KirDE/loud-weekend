@@ -8,6 +8,7 @@ import { favoriteArtistSlug } from "@/lib/favorite-artists";
 import { announcedActs, pluralForm } from "@/lib/festival-count";
 import {
   cancelledNames,
+  inBillOrder,
   isCancelledAct,
   lineupDayGroups,
   sortFestivalLineup,
@@ -74,7 +75,6 @@ export function FestivalLineup({
   const copy = labels[language];
 
   const names = [...item.headliners, ...sortFestivalLineup(item, sort, locale, artistPopularity)];
-  const position = new Map(names.map((name, index) => [name, index]));
   const cancelled = cancelledNames(item.lineupDays);
   const whole = names.map<Act>((name, index) => {
     // Every order of the bill keeps acts of one name in the order of the source.
@@ -97,22 +97,18 @@ export function FestivalLineup({
       ? allDays
       : allDays.filter(({ date }) => date === selectedDay);
   const ofDay = (acts: readonly LineupDayAppearance[]) =>
-    acts
-      .map<Act>(({ artist, artistSlug, headliner = false, cancelled }) => ({
-        key: artistSlug,
-        name: artist,
-        slug: profiles.has(artistSlug) ? artistSlug : undefined,
-        headliner,
-        cancelled,
-      }))
-      .sort(
-        (a, b) => (position.get(a.name) ?? names.length) - (position.get(b.name) ?? names.length),
-      );
+    inBillOrder(acts, whole).map<Act>(({ artist, artistSlug, headliner = false, cancelled }) => ({
+      key: artistSlug,
+      name: artist,
+      slug: profiles.has(artistSlug) ? artistSlug : undefined,
+      headliner,
+      cancelled,
+    }));
 
   const shown = days.length
     ? new Set(days.flatMap(({ acts }) => acts.map((act) => act.artist)))
-    : position;
-  const candidates = [...shown.keys()].map((name) => ({ slug: name, name, aliases: [] }));
+    : new Set(names);
+  const candidates = [...shown].map((name) => ({ slug: name, name, aliases: [] }));
   const hits = query.trim()
     ? new Set(discoveryArtistChoices(query, candidates, new Set(), locale).map(({ name }) => name))
     : undefined;
