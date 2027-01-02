@@ -63,6 +63,7 @@ async function main(args) {
   const limit = alone ? budgetMs : sharedBudgetMs;
   const known = new Set(JSON.parse(readFileSync(listFile, "utf8")));
   const problems = [];
+  /** @param {[string, { ms: number }]} test */
   const isLong = ([name, { ms }]) => ms > limit && !known.has(name);
   let long = [...times].filter(isLong);
   // A slow CI machine must not stop a release, so a second measurement without other tests decides.
