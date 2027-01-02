@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { POST as confirmEmail } from "../app/api/auth/email-verification/confirm/route.ts";
 import { db } from "../lib/db.ts";
+import { clientPools } from "../lib/prisma-client.mjs";
 import { createEmailVerification } from "../lib/email-verification.ts";
 import { dispatchDue } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -16,7 +17,9 @@ const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_0
 async function inZone(zone: string, run: (user: User) => Promise<void>) {
   // PostgreSQL connections take PGOPTIONS when they open, so drop those of the previous zone.
   process.env.PGOPTIONS = `-c TimeZone=${zone}`;
-  await db.$disconnect();
+  const { pool } = clientPools.get(db)!;
+  const open = await Promise.all(Array.from({ length: pool.totalCount }, () => pool.connect()));
+  for (const connection of open) connection.release(true);
   const [session] = await db.$queryRaw<[{ zone: string }]>`
     SELECT current_setting('TimeZone') AS zone`;
   assert.equal(session.zone, zone);

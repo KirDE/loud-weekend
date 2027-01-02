@@ -1,7 +1,8 @@
 import { artistAliasIndex } from "./artist-aliases.ts";
-import type { Prisma } from "@prisma/client";
-import { readApprovedEditionLifecycleInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
-import { db } from "../db.ts";
+import { and } from "@prisma/orm-postgres/orm-client";
+import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
+import { database, type DatabaseReader } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import type { Language } from "../language-preference.ts";
 import {
   festivalPreviewDate,
@@ -9,23 +10,24 @@ import {
   type PreviewCard,
   type PreviewKind,
 } from "../social-preview.ts";
-import { catalogReadLimits } from "./read-limits.ts";
-import { artistEditionWhere } from "./season-attendance.ts";
+import { isArtistEdition } from "./season-attendance.ts";
 
 type EditionScope = { id: string; year: number };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function parserEvidenceKind(
-  evidence: Prisma.JsonValue,
+  evidence: unknown,
   id: string,
   field: string,
   edition: EditionScope,
 ): "legacy" | "scoped-refresh" | undefined {
-  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return undefined;
+  if (!isRecord(evidence)) return undefined;
   if (evidence.adminChangeId !== id) return undefined;
 
   let entries = evidence.sourceEvidence;
   let kind: "legacy" | "scoped-refresh" = "legacy";
-  if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+  if (isRecord(entries)) {
     if (
       entries.kind !== "scoped-refresh" ||
       entries.editionId !== edition.id ||
@@ -39,9 +41,7 @@ function parserEvidenceKind(
     Array.isArray(entries) &&
     entries.some(
       (item) =>
-        item &&
-        typeof item === "object" &&
-        !Array.isArray(item) &&
+        isRecord(item) &&
         item.field === field &&
         typeof item.sourceUrl === "string" &&
         /^https?:\/\//i.test(item.sourceUrl),
@@ -50,19 +50,22 @@ function parserEvidenceKind(
 }
 
 async function publishedHeadliners(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   slug: string,
   edition: EditionScope,
   roster: { id: string; name: string }[],
   hasProvenance: boolean,
 ) {
   if (!roster.length) return [];
-  const scope = { festivalSlug: slug, editionYear: edition.year, fields: { has: "headliners" } };
-  const receipts = await tx.catalogPublication.findMany({
-    where: { ...scope, source: { in: ["ADMIN", "INGESTION"] } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, source: true, sourceId: true, evidence: true },
-  });
+  const receipts = await tx.orm.public.CatalogPublication.where({
+    festivalSlug: slug,
+    editionYear: edition.year,
+  })
+    .where((row) => row.source.in(["ADMIN", "INGESTION"]))
+    .where((row) => tx.raw.sql`'headliners' = ANY(${row.fields})`.returns("pg/bool@1"))
+    .orderBy([(row) => row.createdAt.desc(), (row) => row.id.desc()])
+    .select("id", "source", "sourceId", "evidence")
+    .all();
   const reviewedKind = (receipt: (typeof receipts)[number]) =>
     receipt.source === "ADMIN" && receipt.sourceId.startsWith("admin:")
       ? parserEvidenceKind(receipt.evidence, receipt.sourceId.slice(6), "headliners", edition)
@@ -79,41 +82,48 @@ async function publishedHeadliners(
   if (provenanceApplies && !reviewed.length) return roster.slice(0, 2).map(({ name }) => name);
 
   const changes = reviewed.length
-    ? await tx.adminChange.findMany({
-        where: {
-          id: { in: reviewed.map(({ sourceId }) => sourceId.slice(6)) },
-          resourceKind: "FESTIVAL",
-          resourceKey: slug,
-          field: "headliners",
-          status: "APPROVED",
-          parserRun: { festivalSlug: slug, status: { in: ["SUCCEEDED", "PARTIAL"] } },
-        },
-        select: { id: true, beforeValue: true, afterValue: true },
+    ? await tx.orm.public.AdminChange.where({
+        resourceKind: "FESTIVAL",
+        resourceKey: slug,
+        field: "headliners",
+        status: "APPROVED",
       })
+        .where((change) => change.id.in(reviewed.map(({ sourceId }) => sourceId.slice(6))))
+        .where((change) =>
+          change.parserRun.some((run) =>
+            and(run.festivalSlug.eq(slug), run.status.in(["SUCCEEDED", "PARTIAL"])),
+          ),
+        )
+        .select("id", "beforeValue", "afterValue")
+        .all()
     : [];
   const changesBySource = new Map(changes.map((change) => [`admin:${change.id}`, change]));
   const receiptIds = new Map(
     active.filter(({ source }) => source === "INGESTION").map(({ id, sourceId }) => [sourceId, id]),
   );
   const diffs = receiptIds.size
-    ? await tx.ingestionDiff.findMany({
-        where: {
-          field: "headliners",
-          reviewRequired: false,
-          candidate: {
-            festivalSlug: slug,
-            reviewState: "PUBLISHED",
-            catalogueVersion: { in: [...receiptIds.values()] },
-            evidence: { some: { field: "headliners" } },
-          },
-        },
-        select: { afterValue: true, candidate: { select: { id: true, catalogueVersion: true } } },
-      })
+    ? await tx.orm.public.IngestionDiff.where({ field: "headliners", reviewRequired: false })
+        .where((diff) =>
+          diff.candidate.some((candidate) =>
+            and(
+              candidate.festivalSlug.eq(slug),
+              candidate.reviewState.eq("PUBLISHED"),
+              candidate.catalogueVersion.in([...receiptIds.values()]),
+              candidate.evidence.some({ field: "headliners" }),
+            ),
+          ),
+        )
+        .select("afterValue")
+        .include("candidate", (candidate) => candidate.select("id", "catalogueVersion"))
+        .all()
     : [];
   const additions = new Map<string, string[]>();
   for (const { afterValue, candidate } of diffs) {
-    const sourceId = `ingestion:${candidate.id}`;
-    if (typeof afterValue === "string" && receiptIds.get(sourceId) === candidate.catalogueVersion) {
+    const sourceId = `ingestion:${candidate!.id}`;
+    if (
+      typeof afterValue === "string" &&
+      receiptIds.get(sourceId) === candidate!.catalogueVersion
+    ) {
       const names = additions.get(sourceId) ?? [];
       names.push(afterValue);
       additions.set(sourceId, names);
@@ -121,11 +131,12 @@ async function publishedHeadliners(
   }
   if (!changes.length && !additions.size) return [];
 
+  const artists = await tx.orm.public.Artist.select("id", "slug", "name", "aliases").all();
   const lookup = artistAliasIndex(
-    await tx.artist.findMany({ select: { id: true, slug: true, name: true, aliases: true } }),
+    artists.map((artist) => ({ ...artist, aliases: listValues(artist.aliases) })),
     { orthography: true },
   );
-  const artistIds = (names: readonly Prisma.JsonValue[]) =>
+  const artistIds = (names: readonly unknown[]) =>
     new Set(
       names.flatMap((name) => {
         if (typeof name !== "string") return [];
@@ -178,85 +189,76 @@ export async function readSocialPreview(
   year?: number,
 ): Promise<PreviewCard | null> {
   if (kind === "artists") {
-    const artist = await db.artist.findUnique({ where: { slug }, select: { name: true } });
+    const artist = await database.orm.public.Artist.where({ slug }).select("name").first();
     // The public artist page selects profiles by billing name, not by provider identity.
     const publicBilling =
       artist &&
-      (await db.lineupEntry.findFirst({
-        where: {
-          artist: { name: artist.name },
-          edition: artistEditionWhere,
-          status: "ANNOUNCED",
-        },
-        select: { id: true },
-      }));
+      (await database.orm.public.LineupEntry.where({ status: "ANNOUNCED" })
+        .where((entry) => entry.artist.some({ name: artist.name }))
+        .where((entry) => entry.edition.some(isArtistEdition))
+        .select("id")
+        .first());
     return artist && publicBilling ? { kind, language, name: artist.name } : null;
   }
 
-  return db.$transaction(
+  return database.transaction(
     async (tx) => {
-      const edition = await tx.festivalEdition.findFirst({
-        where: { festival: { slug }, year, recordState: { in: ["CURRENT", "ARCHIVED"] } },
-        select: {
-          id: true,
-          year: true,
-          recordState: true,
-          startDate: true,
-          endDate: true,
-          festival: { select: { name: true } },
-          archivedFestival: { select: { name: true } },
-          provenance: {
-            where: { field: { in: ["lineup", "headliners"] } },
-            distinct: ["field"],
-            select: { field: true },
-          },
-          lineup: {
-            where: { billing: "HEADLINER", status: "ANNOUNCED" },
-            orderBy: { position: "asc" },
-            select: { artist: { select: { id: true, name: true } } },
-          },
-          lineupDays: {
-            where: { status: "CANCELLED" },
-            select: { artistId: true, startDate: true, endDate: true },
-          },
-        },
-      });
+      const editions = tx.orm.public.FestivalEdition.where((row) =>
+        and(row.festival.some({ slug }), row.recordState.in(["CURRENT", "ARCHIVED"])),
+      );
+      const edition = await (year === undefined ? editions : editions.where({ year }))
+        .select("id", "year", "recordState", "startDate", "endDate")
+        .include("festival", (festival) => festival.select("name"))
+        .include("archivedFestival", (festival) => festival.select("name"))
+        .include("provenance", (source) =>
+          source.where((row) => row.field.in(["lineup", "headliners"])).select("field"),
+        )
+        .include("lineup", (entry) =>
+          entry
+            .where({ billing: "HEADLINER", status: "ANNOUNCED" })
+            .orderBy((row) => row.position.asc())
+            .select("id")
+            .include("artist", (artist) => artist.select("id", "name")),
+        )
+        .include("lineupDays", (day) =>
+          day.where({ status: "CANCELLED" }).select("artistId", "startDate", "endDate"),
+        )
+        .first();
       if (!edition) return null;
       if (edition.recordState === "CURRENT") {
-        const lifecycle = await readApprovedEditionLifecycleInSnapshot(tx, edition.id);
-        if (lifecycle?.lifecycle === "hiatus") {
+        const lifecycles = await readApprovedEditionLifecyclesInSnapshot(tx, [edition.id]);
+        if (lifecycles.get(edition.id)?.lifecycle === "hiatus") {
           return {
             kind,
             language,
-            name: edition.festival.name,
+            name: edition.festival!.name,
             detail: festivalPreviewHiatus(edition.year, language),
           };
         }
       }
-      const date = (value: Date | null) => value?.toISOString().slice(0, 10);
-      const startDate = date(edition.startDate);
-      const endDate = date(edition.endDate);
+      const startDate = edition.startDate ?? undefined;
+      const endDate = edition.endDate ?? undefined;
       // As on the pages, a review by day applies only to the edition dates it was made for.
       const cancelled = new Set(
         edition.lineupDays
-          .filter((day) => date(day.startDate) === startDate && date(day.endDate) === endDate)
+          .filter((day) => day.startDate === startDate && day.endDate === endDate)
           .map(({ artistId }) => artistId),
       );
       const headliners = await publishedHeadliners(
         tx,
         slug,
         edition,
-        edition.lineup.map(({ artist }) => artist).filter(({ id }) => !cancelled.has(id)),
+        edition.lineup.map(({ artist }) => artist!).filter(({ id }) => !cancelled.has(id)),
         edition.provenance.length > 0,
       );
       return {
         kind,
         language,
-        name: (edition.archivedFestival ?? edition.festival).name,
+        name: (edition.archivedFestival ?? edition.festival!).name,
         detail: festivalPreviewDate(edition.year, language, { startDate, endDate }),
         headliners: headliners.length ? headliners : undefined,
       };
     },
-    { isolationLevel: "RepeatableRead", maxWait: catalogReadLimits.maxWait },
+    { isolationLevel: "RepeatableRead" },
   );
 }

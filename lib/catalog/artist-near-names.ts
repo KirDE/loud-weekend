@@ -1,4 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import type { AliasArtist } from "./artist-aliases.ts";
 import { artistSlug, artistWords } from "./artist-slug.ts";
 
@@ -68,18 +69,18 @@ export function nearNameReason(name: string, artists: readonly { name: string }[
 }
 
 /** Read-only list of the stored artists whose names nearly match, each with its editions. */
-export async function readNearArtists(db: PrismaClient) {
-  const artists = await db.artist.findMany({
-    select: {
-      slug: true,
-      name: true,
-      aliases: true,
-      appearances: {
-        select: { edition: { select: { year: true, festival: { select: { slug: true } } } } },
-      },
-    },
-    orderBy: { slug: "asc" },
-  });
+export async function readNearArtists(database: Database) {
+  const rows = await database.orm.public.Artist.select("slug", "name", "aliases")
+    .include("appearances", (entry) =>
+      entry
+        .select("editionId")
+        .include("edition", (edition) =>
+          edition.select("year").include("festival", (festival) => festival.select("slug")),
+        ),
+    )
+    .orderBy((artist) => artist.slug.asc())
+    .all();
+  const artists = rows.map((row) => ({ ...row, aliases: listValues(row.aliases) }));
   const near = nearArtistIndex(artists);
   const groups = artists
     .flatMap(({ name, aliases }) => [name, ...aliases].map(near))
@@ -88,7 +89,9 @@ export async function readNearArtists(db: PrismaClient) {
   return [...unique.values()].map((group) =>
     group.map(({ appearances, ...artist }) => ({
       ...artist,
-      editions: appearances.map(({ edition }) => `${edition.festival.slug} ${edition.year}`).sort(),
+      editions: appearances
+        .map(({ edition }) => `${edition!.festival!.slug} ${edition!.year}`)
+        .sort(),
     })),
   );
 }

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { databaseOf } from "../lib/database.ts";
+import { clientPools, createPrismaClient } from "../lib/prisma-client.mjs";
 import { repairTransaction } from "../lib/ingestion/recipe-program/repair-case.ts";
 import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import { validateDisposableDatabase } from "../scripts/prepare-test-db.mjs";
@@ -168,4 +169,11 @@ test("every form of a write conflict between parallel transactions is recognized
       { status: "fulfilled", value: "second" },
     ]);
   });
+});
+
+test("a client that only Prisma 8 has used closes its connections", async () => {
+  const db = createPrismaClient();
+  await databaseOf(db).orm.public.Festival.select("id").first();
+  await db.$disconnect();
+  assert.equal(clientPools.get(db).pool.totalCount, 0);
 });

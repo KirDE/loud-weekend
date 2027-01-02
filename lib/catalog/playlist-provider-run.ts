@@ -2,7 +2,6 @@ import path from "node:path";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { clearPlaylistDiscovery, discoverPlaylistChunk } from "./playlist-discovery.ts";
 import { publishYoutubeCheckpoint } from "./youtube-playlist-checkpoint.ts";
-import { readCatalog } from "./repository.ts";
 import { stagePlaylistPlan, assertSpotifyPlanCurrent } from "./playlist-queue.ts";
 import { publishSpotifyCheckpoint } from "./spotify-playlist-checkpoint.ts";
 import {
@@ -20,7 +19,6 @@ import {
   type PlaylistProvider,
 } from "./playlist-provider-worker.ts";
 import type { PlaylistStage } from "./playlist-failure.ts";
-import { applyDuePlaylistCover } from "./playlist-covers.ts";
 
 const root = process.cwd();
 
@@ -48,7 +46,10 @@ export async function runPlaylistProvider(
       const publication = await db.catalogPublication.findUniqueOrThrow({
         where: { id: claim.publicationId },
       });
-      const snapshot = await readCatalog({ database: db });
+      // A worker that continues a stored plan does not need the catalogue, which takes long to load.
+      const { databaseOf } = await import("../database.ts");
+      const { readCatalog } = await import("./repository.ts");
+      const snapshot = await readCatalog({ database: databaseOf(db) });
       const festival = snapshot.festivals.find(
         (f) => f.slug === claim.festivalSlug && f.editionYear === publication.editionYear,
       );
@@ -205,12 +206,12 @@ export async function runPlaylistProvider(
     () => run.stage,
   );
   // Playlist updates come first. Only a run without one may send a cover.
-  const cover =
-    result.status === "IDLE" &&
-    (await applyDuePlaylistCover(db, provider, async (value) => {
-      const env = { ...process.env, FESTIVAL_WORKER_STDIO: "1", PYTHONDONTWRITEBYTECODE: "1" };
-      const op = provider === "spotify" ? "cover-spotify" : "cover-youtube";
-      return (await callPython(op, value, env, new AbortController().signal)) as object;
-    }));
+  if (result.status !== "IDLE") return result;
+  const { applyDuePlaylistCover } = await import("./playlist-covers.ts");
+  const cover = await applyDuePlaylistCover(db, provider, async (value) => {
+    const env = { ...process.env, FESTIVAL_WORKER_STDIO: "1", PYTHONDONTWRITEBYTECODE: "1" };
+    const op = provider === "spotify" ? "cover-spotify" : "cover-youtube";
+    return (await callPython(op, value, env, new AbortController().signal)) as object;
+  });
   return cover ? { ...result, cover } : result;
 }

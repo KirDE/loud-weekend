@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -242,7 +243,7 @@ test("a published event waits in the outbox and the independent drain records it
   let lateUser;
   try {
     // The first start and end dates are two changes, but one notification event.
-    const { festivals } = await readCatalog({ database: db });
+    const { festivals } = await readCatalog({ database: databaseOf(db) });
     const festival = festivals.find((item) => item.slug === slug);
     const observedAt = new Date().toISOString();
     const result = evaluateCandidate(

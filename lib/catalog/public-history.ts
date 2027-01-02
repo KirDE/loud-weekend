@@ -1,4 +1,6 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { param } from "@prisma/orm-postgres/runtime";
+import type { Database } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { isOnOfficialSite } from "../official-site.ts";
 import { publishedChangeReader, type PublishedChange } from "./public-history-changes.ts";
 
@@ -11,6 +13,8 @@ const categories = {
 } as const;
 
 const publicationFields = Object.values(categories).flat();
+/** Prisma 8 binds no list, so the names travel as JSON text. */
+const publicFieldNames = JSON.stringify(publicationFields);
 
 function publicCategories(fields: string[]) {
   return (Object.keys(categories) as (keyof typeof categories)[]).filter((category) =>
@@ -29,7 +33,7 @@ export type EditionHistoryEntry = {
 // Only the reviewed day allocation importer guarantees that receipt evidence
 // points to a public organizer page. Do not expose generic editorial evidence.
 function lineupHistorySource(
-  publication: { source: string; sourceId: string; fields: string[]; evidence: Prisma.JsonValue },
+  publication: { source: string; sourceId: string; fields: string[]; evidence: unknown },
   officialUrl: string,
 ) {
   const { source, sourceId, fields, evidence } = publication;
@@ -41,6 +45,7 @@ function lineupHistorySource(
     !evidence ||
     typeof evidence !== "object" ||
     Array.isArray(evidence) ||
+    !("sourceUrl" in evidence) ||
     typeof evidence.sourceUrl !== "string"
   )
     return undefined;
@@ -56,24 +61,27 @@ function lineupHistorySource(
 }
 
 export async function readEditionHistory(
-  database: PrismaClient,
+  database: Database,
   festivalSlug: string,
   editionYear: number,
   officialUrl: string,
 ): Promise<EditionHistoryEntry[]> {
-  const publications = await database.catalogPublication.findMany({
-    where: { festivalSlug, editionYear, fields: { hasSome: publicationFields } },
-    select: {
-      createdAt: true,
-      fields: true,
-      source: true,
-      sourceId: true,
-      affectedArtistIds: true,
-      evidence: true,
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: 20,
-  });
+  const rows = await database.orm.public.CatalogPublication.where({ festivalSlug, editionYear })
+    .where(({ fields }) =>
+      database.raw
+        .sql`${fields} && ARRAY(SELECT jsonb_array_elements_text(${publicFieldNames}::jsonb))`.returns(
+        "pg/bool@1",
+      ),
+    )
+    .select("createdAt", "fields", "source", "sourceId", "affectedArtistIds", "evidence")
+    .orderBy([(row) => row.createdAt.desc(), (row) => row.id.desc()])
+    .limit(20)
+    .all();
+  const publications = rows.map((row) => ({
+    ...row,
+    fields: listValues(row.fields),
+    affectedArtistIds: listValues(row.affectedArtistIds),
+  }));
   const readChanges = await publishedChangeReader(database, festivalSlug, publications);
   return publications.map((publication) => {
     const sourceUrl = lineupHistorySource(publication, officialUrl);
@@ -120,39 +128,33 @@ export function announcementFilters(
   };
 }
 
-type AnnouncementRow = {
-  id: string;
-  publishedAt: Date;
-  fields: string[];
-  slug: string;
-  year: number;
-  name: string;
-  officialUrl: string;
-};
-
 export async function readPublicAnnouncements(
-  database: PrismaClient,
+  database: Database,
   filters: AnnouncementFilters,
   pageSize = ANNOUNCEMENTS_PAGE_SIZE,
 ) {
+  const { sql } = database.raw;
   const country = filters.country
-    ? Prisma.sql`AND festival."countryCode" = ${filters.country}`
-    : Prisma.empty;
+    ? sql`festival."countryCode" = ${filters.country}`.returns("pg/bool@1")
+    : true;
+  const since = Date.now() - (filters.days ?? 0) * 86_400_000;
   const period = filters.days
-    ? Prisma.sql`AND publication."createdAt" >= ${new Date(Date.now() - filters.days * 86_400_000)}`
-    : Prisma.empty;
+    ? sql`publication."createdAt" >= ${param(new Date(since), { codecId: "pg/timestamp-date@1" })}`.returns(
+        "pg/bool@1",
+      )
+    : true;
   const artist = filters.artist
-    ? Prisma.sql`AND publication."affectedArtistIds" && ARRAY(
+    ? sql`publication."affectedArtistIds" && ARRAY(
         SELECT id FROM "Artist" WHERE slug = ${filters.artist}
         UNION ALL
         SELECT former.id FROM "FormerArtist" former JOIN "Artist" artist ON artist.id = former."artistId"
         WHERE artist.slug = ${filters.artist}
-      )`
-    : Prisma.empty;
+      )`.returns("pg/bool@1")
+    : true;
   const offset = (filters.page - 1) * pageSize;
+  const { CatalogPublication, Festival, FestivalEdition } = database.sql.public;
   // Join exact edition identity before paginating; select only approved public facts.
-  const [rows, countries] = await Promise.all([
-    database.$queryRaw<AnnouncementRow[]>`
+  const newest = sql`
       SELECT publication.id, publication."createdAt" AS "publishedAt", publication.fields,
              festival.slug, edition.year, COALESCE(archived.name, festival.name) AS name,
              COALESCE(archived."officialUrl", festival."officialUrl") AS "officialUrl"
@@ -160,18 +162,29 @@ export async function readPublicAnnouncements(
       JOIN "Festival" festival ON festival.slug = publication."festivalSlug"
       JOIN "FestivalEdition" edition ON edition."festivalId" = festival.id AND edition.year = publication."editionYear"
       LEFT JOIN "EditionArchivedFestival" archived ON archived."editionId" = edition.id
-      WHERE publication.fields && ARRAY[${Prisma.join(publicationFields)}]::text[]
+      WHERE publication.fields && ARRAY(SELECT jsonb_array_elements_text(${publicFieldNames}::jsonb))
       AND edition."recordState" IN ('CURRENT', 'ARCHIVED')
-      ${country} ${period} ${artist}
+      AND ${country} AND ${period} AND ${artist}
       ORDER BY publication."createdAt" DESC, publication.id DESC
       LIMIT ${pageSize + 1} OFFSET ${offset}
-    `,
-    database.festival.findMany({
-      where: { editions: { some: { recordState: { in: ["CURRENT", "ARCHIVED"] } } } },
-      distinct: ["countryCode"],
-      select: { countryCode: true, country: true },
-      orderBy: [{ countryCode: "asc" }, { id: "asc" }],
-    }),
+    `.returnsRow({
+    id: CatalogPublication.columns.id,
+    publishedAt: CatalogPublication.columns.createdAt,
+    fields: CatalogPublication.columns.fields,
+    slug: Festival.columns.slug,
+    year: FestivalEdition.columns.year,
+    name: Festival.columns.name,
+    officialUrl: Festival.columns.officialUrl,
+  });
+  const [rows, countries] = await Promise.all([
+    database.query(newest.build()),
+    database.orm.public.Festival.where((festival) =>
+      festival.editions.some((edition) => edition.recordState.in(["CURRENT", "ARCHIVED"])),
+    )
+      .select("countryCode", "country")
+      .orderBy([(festival) => festival.countryCode.asc(), (festival) => festival.id.asc()])
+      .distinctOn("countryCode")
+      .all(),
   ]);
   return {
     countries,
@@ -179,7 +192,7 @@ export async function readPublicAnnouncements(
     entries: rows.slice(0, pageSize).map(({ fields, publishedAt, ...entry }) => ({
       ...entry,
       publishedAt: publishedAt.toISOString(),
-      categories: publicCategories(fields),
+      categories: publicCategories(listValues(fields)),
     })),
   };
 }

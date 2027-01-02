@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -70,13 +71,13 @@ test(
         countryCode: "DE",
         officialUrl: festival.officialUrl,
       };
-      const facts = await readCampingFacts(db, item);
+      const facts = await readCampingFacts(databaseOf(db), item);
       assert.equal(facts.length, campingDescriptionFields.length);
       assert.ok(
         facts.every((f) => f.sourceUrl === record.sourceUrl && f.checkedOn === record.checkedOn),
       );
-      assert.deepEqual(await readCampingFacts(db, { ...item, editionYear: 2028 }), []);
-      assert.deepEqual(await readCampingFacts(db, { ...item, city: "Other city" }), []);
+      assert.deepEqual(await readCampingFacts(databaseOf(db), { ...item, editionYear: 2028 }), []);
+      assert.deepEqual(await readCampingFacts(databaseOf(db), { ...item, city: "Other city" }), []);
       const changed = {
         ...record,
         facts: [
@@ -91,7 +92,7 @@ test(
         ],
       };
       assert.equal(await db.$transaction((tx) => publishCampingObservation(tx, changed)), true);
-      const after = await readCampingFacts(db, item);
+      const after = await readCampingFacts(databaseOf(db), item);
       assert.equal(after.length, campingDescriptionFields.length);
       assert.deepEqual(
         after.find((f) => f.field === "water"),
@@ -125,7 +126,7 @@ test(
         }),
         rollback,
       );
-      assert.deepEqual(await readCampingFacts(db, item), after);
+      assert.deepEqual(await readCampingFacts(databaseOf(db), item), after);
     } finally {
       await db.festival.delete({ where: { id: festival.id } });
     }

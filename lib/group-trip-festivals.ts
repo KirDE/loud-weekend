@@ -1,5 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
 import { readPublicTicketStatus } from "./catalog/day-ticket-evidence.ts";
+import type { Database } from "./database.ts";
 import type { Festival } from "./domain/festival.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "./ingestion/edition-lifecycle-proposal-store.ts";
 
@@ -17,28 +17,19 @@ export type GroupTripFestivalFacts = Pick<
   | "editionLifecycle"
 >;
 
-const festivalSelect = { name: true, officialUrl: true, city: true, countryCode: true } as const;
-const dateOnly = (date: Date | null) => date?.toISOString().slice(0, 10);
+const festivalFields = ["name", "officialUrl", "city", "countryCode"] as const;
 
 /** Dates and an approved pause must come from one snapshot. The trip transaction cannot provide it:
  * after waiting for the trip lock it has to see the grants that were committed meanwhile. */
-export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
-  return db.$transaction(
+export function readGroupTripFestivals(database: Database, editionIds: string[]) {
+  return database.transaction(
     async (tx) => {
-      const editions = await tx.festivalEdition.findMany({
-        where: { id: { in: editionIds } },
-        select: {
-          id: true,
-          year: true,
-          startDate: true,
-          endDate: true,
-          ticketStatus: true,
-          ticketsUrl: true,
-          recordState: true,
-          festival: { select: { slug: true, ...festivalSelect } },
-          archivedFestival: { select: festivalSelect },
-        },
-      });
+      const rows = await tx.orm.public.FestivalEdition.where((edition) => edition.id.in(editionIds))
+        .select("id", "year", "startDate", "endDate", "ticketStatus", "ticketsUrl", "recordState")
+        .include("festival", (festival) => festival.select("slug", ...festivalFields))
+        .include("archivedFestival", (festival) => festival.select(...festivalFields))
+        .all();
+      const editions = rows.map((row) => ({ ...row, festival: row.festival! }));
       const current = editions.filter(({ recordState }) => recordState === "CURRENT");
       const lifecycles = await readApprovedEditionLifecyclesInSnapshot(
         tx,
@@ -57,8 +48,8 @@ export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
               officialUrl: festival.officialUrl,
               city: festival.city ?? undefined,
               countryCode: festival.countryCode,
-              startDate: dateOnly(edition.startDate),
-              endDate: dateOnly(edition.endDate),
+              startDate: edition.startDate ?? undefined,
+              endDate: edition.endDate ?? undefined,
               ticketStatus: isCurrent ? ticketStatusOf(edition) : "unknown",
               ticketsUrl: (isCurrent && edition.ticketsUrl) || undefined,
               editionLifecycle: lifecycles.get(edition.id),

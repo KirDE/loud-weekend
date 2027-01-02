@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
+import type { DatabaseReader } from "../database";
 import type { Festival } from "../domain/festival";
 import { editionKey } from "./freshness";
 
@@ -12,18 +13,14 @@ type SitemapPublication = {
   sharedName: string | null;
 };
 
-export async function readSitemapPublications(
-  db: Pick<Prisma.TransactionClient, "$queryRaw">,
-  now: Date,
-) {
+export async function readSitemapPublications(db: DatabaseReader, now: Date) {
   // These are public field identifiers, not audit values or source checks.
   // Venue dates apply only where the current public projection renders the venue.
   // A festival name is shared by all editions that are not archived, even across year boundaries.
   // Agent conflict resolutions publish provenance rendered on the edition dossier,
   // even when their changed fields are not otherwise displayed there.
-  const rows = await db.$queryRaw<
-    (Record<keyof SitemapPublication, Date | null> & { slug: string; year: number })[]
-  >`
+  const date = { codecId: "pg/timestamp-date@1", nullable: true } as const;
+  const newest = db.raw.sql`
     SELECT "festivalSlug" AS slug, "editionYear" AS year,
       MAX("createdAt") FILTER (WHERE fields && ARRAY[
         'name', 'city', 'country', 'countryCode', 'genres', 'officialUrl',
@@ -51,7 +48,18 @@ export async function readSitemapPublications(
       MAX("createdAt") FILTER (WHERE 'name' = ANY(fields)) AS "sharedName"
     FROM "CatalogPublication"
     WHERE "createdAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-    GROUP BY "festivalSlug", "editionYear"`;
+    GROUP BY "festivalSlug", "editionYear"`.returnsRow({
+    slug: "pg/text@1",
+    year: "pg/int4@1",
+    festival: date,
+    venue: date,
+    directory: date,
+    edition: date,
+    listing: date,
+    appearance: date,
+    sharedName: date,
+  });
+  const rows = await db.query(newest.build());
   return new Map(
     rows.map(({ slug, year, ...dates }) => [
       editionKey(slug, year),
@@ -68,33 +76,42 @@ export async function readSitemapPublications(
 // Match the already validated, rendered tier projection inside the same read
 // transaction. The approval time, not the source observation, changes the page.
 export async function readSitemapTicketOfferApprovals(
-  db: Pick<Prisma.TransactionClient, "ticketOfferProposalSnapshot">,
+  db: DatabaseReader,
   festivals: readonly Festival[],
   now: Date,
 ) {
   const rendered = festivals.flatMap(({ slug, ticketOffers }) =>
-    ticketOffers
-      ? [
-          {
-            edition: { year: ticketOffers.editionYear, festival: { slug } },
-            sourceUrl: ticketOffers.sourceUrl,
-            observedAt: new Date(ticketOffers.observedAt),
-          },
-        ]
-      : [],
+    ticketOffers ? [{ slug, ...ticketOffers }] : [],
   );
   if (rendered.length === 0) return new Map<string, string>();
-  const rows = await db.ticketOfferProposalSnapshot.findMany({
-    where: { OR: rendered, decision: { is: { decision: "approve", createdAt: { lte: now } } } },
-    select: {
-      edition: { select: { year: true, festival: { select: { slug: true } } } },
-      decision: { select: { createdAt: true } },
-    },
-  });
+  const rows = await db.orm.public.TicketOfferProposalSnapshot.where((row) =>
+    or(
+      ...rendered.map(({ slug, editionYear, sourceUrl, observedAt }) =>
+        and(
+          row.edition.some((edition) =>
+            and(edition.year.eq(editionYear), edition.festival.some({ slug })),
+          ),
+          row.sourceUrl.eq(sourceUrl),
+          row.observedAt.eq(new Date(observedAt)),
+        ),
+      ),
+    ),
+  )
+    .where((row) =>
+      row.decision.some((decision) =>
+        and(decision.decision.eq("approve"), decision.createdAt.lte(now)),
+      ),
+    )
+    .select("id")
+    .include("edition", (edition) =>
+      edition.select("year").include("festival", (festival) => festival.select("slug")),
+    )
+    .include("decision", (decision) => decision.select("createdAt"))
+    .all();
   return new Map(
     rows.flatMap(({ edition, decision }) =>
       decision
-        ? [[editionKey(edition.festival.slug, edition.year), decision.createdAt.toISOString()]]
+        ? [[editionKey(edition!.festival!.slug, edition!.year), decision.createdAt.toISOString()]]
         : [],
     ),
   );

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { load } from "cheerio";
 import { loadRoute } from "./support/load-route.mjs";
+import { storedRows } from "./support/stored-rows.mjs";
 
 const newest = Date.UTC(2026, 9, 20, 8);
 const row = (index) => ({
@@ -15,11 +16,8 @@ const row = (index) => ({
   officialUrl: "https://festival.example.test/",
 });
 let published = [];
-globalThis.prisma = {
-  // The query ends with its LIMIT and OFFSET values.
-  $queryRaw: async (_query, ...values) => published.slice(0, values.at(-2)),
-  festival: { findMany: async () => [] },
-};
+// The raw query ends with its LIMIT and OFFSET values.
+globalThis.prisma8 = storedRows({}, (values) => published.slice(0, values.at(-2)));
 const feedUrl = "https://loudweekend.eu/announcements/feed.xml";
 const readFeed = async (headers) => {
   const { GET } = await import("../app/announcements/feed.xml/route.ts");

@@ -1,5 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import type { Database } from "../database.ts";
 
 /** The `OperationalState` row with the last report of the search. */
 export const festivalSearchKey = "festival-suggestions";
@@ -27,7 +27,9 @@ const lastSearch = z.object({
 export type LastFestivalSearch = z.infer<typeof lastSearch>;
 
 /** The result of the last search that was not a dry run, or null. */
-export async function readLastFestivalSearch(db: Pick<PrismaClient, "operationalState">) {
-  const state = await db.operationalState.findUnique({ where: { key: festivalSearchKey } });
+export async function readLastFestivalSearch(database: Database) {
+  const state = await database.orm.public.OperationalState.where({
+    key: festivalSearchKey,
+  }).first();
   return lastSearch.safeParse(state?.payload).data ?? null;
 }

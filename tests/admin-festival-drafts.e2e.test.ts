@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -370,7 +371,7 @@ test("the country name and code change together and clear the old coordinates", 
   await approve(city);
   assert.deepEqual(await readPlace(slug), ["Vienna", "Austria", "AT", null, null]);
 
-  const { festivals } = await readCatalog({ database: db });
+  const { festivals } = await readCatalog({ database: databaseOf(db) });
   const item = festivals.find((festival) => festival.slug === slug)!;
   assert.deepEqual(
     [item.country, item.countryCode, item.coordinates],

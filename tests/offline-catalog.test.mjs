@@ -1,3 +1,4 @@
+import { storedRows } from "./support/stored-rows.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -15,12 +16,12 @@ function edition(slug = "sample") {
   return {
     year: 2027,
     festival: { slug, name: "Sample Festival", internalNote: "private" },
-    startDate: new Date("2027-06-04"),
+    startDate: "2027-06-04",
     endDate: null,
     sourceUpdatedAt: new Date("2026-01-01"),
     timetable: [
       {
-        date: new Date("2027-06-04"),
+        date: "2027-06-04",
         stage: "Main",
         start: "20:00",
         artistName: "Artist",
@@ -139,50 +140,24 @@ test("public content changes invalidate old validators without timestamp updates
   assert.equal(projectOfflineCatalog([row], 2027).timetableStatus, "not-published");
 });
 
-test("Offline query uses public fields of all current editions and fails closed", async (t) => {
-  const now = new Date("2026-11-23T12:00:00.000Z");
-  t.mock.timers.enable({ apis: ["Date"], now });
-  let query;
-  const database = {
-    editionLifecycleProposalSnapshot: { groupBy: async () => [] },
-    festivalEdition: {
-      findMany: async (args) => {
-        query = args;
-        return [{ ...edition("next"), year: 2029 }, edition()];
-      },
-    },
-  };
-  const payload = await readOfflineCatalog(database);
+test("the catalogue takes its year from the newest edition and fails closed", async () => {
+  const payload = await readOfflineCatalog(
+    storedRows({ FestivalEdition: [{ ...edition("next"), year: 2029 }, edition()] }),
+  );
   assert.equal(payload.editionYear, 2029);
   assert.equal(payload.dataVersion, "festivals-2029-v1");
   assert.deepEqual(
     payload.festivals.map(({ slug }) => slug),
     ["next", "sample"],
   );
-  assert.deepEqual(query.where, { recordState: "CURRENT" });
-  assert.deepEqual(query.distinct, ["festivalId"]);
-  assert.deepEqual(query.orderBy, { year: "desc" });
-  assert.deepEqual(Object.keys(query.select), [
-    "id",
-    "year",
-    "festival",
-    "startDate",
-    "endDate",
-    "timetable",
-  ]);
-  assert.deepEqual(query.select.timetable.where, {
-    timeZone: { not: null },
-    sourceUrl: { not: null },
-    observedAt: { lte: now },
-  });
-  for (const findMany of [
-    async () => [],
-    async () => {
+  for (const FestivalEdition of [
+    [],
+    () => {
       throw new Error("secret connection error");
     },
   ]) {
     const response = await serveOfflineCatalog(request("*"), () =>
-      readOfflineCatalog({ ...database, festivalEdition: { findMany } }),
+      readOfflineCatalog(storedRows({ FestivalEdition })),
     );
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -193,22 +168,19 @@ test("Offline query uses public fields of all current editions and fails closed"
 });
 
 test("actual GET route reads DB on each call and never returns 304 during DB failure", async () => {
-  // Supply the existing db.ts development singleton before its lazy import.
+  // Supply the development singleton of database.ts before its lazy import.
   // No real connection string or database is needed for route wiring checks.
   let rows = [edition()];
   let fail = false;
   let reads = 0;
-  const previous = globalThis.prisma;
-  globalThis.prisma = {
-    editionLifecycleProposalSnapshot: { groupBy: async () => [] },
-    festivalEdition: {
-      findMany: async () => {
-        reads++;
-        if (fail) throw new Error("DB unavailable");
-        return rows;
-      },
+  const previous = globalThis.prisma8;
+  globalThis.prisma8 = storedRows({
+    FestivalEdition: () => {
+      reads++;
+      if (fail) throw new Error("DB unavailable");
+      return rows;
     },
-  };
+  });
   try {
     const { GET, dynamic, runtime } = await import("../app/api/offline/catalog/route.ts");
     assert.equal(dynamic, "force-dynamic");
@@ -226,7 +198,7 @@ test("actual GET route reads DB on each call and never returns 304 during DB fai
     assert.equal(failure.headers.get("cache-control"), "no-store");
     assert.equal(reads, 5);
   } finally {
-    if (previous === undefined) delete globalThis.prisma;
-    else globalThis.prisma = previous;
+    if (previous === undefined) delete globalThis.prisma8;
+    else globalThis.prisma8 = previous;
   }
 });

@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -129,7 +130,7 @@ function englishPage({ source, recipe }: ReturnType<typeof festival>["command"])
 }
 
 async function visible(slug: string) {
-  const { festivals, editions } = await readCatalog({ database: db });
+  const { festivals, editions } = await readCatalog({ database: databaseOf(db) });
   const where = { AND: [{ festival: { slug } }, publicEditionWhere] };
   const places = [
     festivals.some((item) => item.slug === slug),

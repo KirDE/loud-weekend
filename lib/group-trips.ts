@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { databaseOf } from "./database";
 import { readGroupTripFestivals } from "./group-trip-festivals";
 
 const maxOwnedTrips = 15;
@@ -291,7 +292,7 @@ export async function readGroupTrip(db: PrismaClient, userId: string, tripId: st
     };
   });
   const festivals = await readGroupTripFestivals(
-    db,
+    databaseOf(db),
     options.map(({ editionId }) => editionId),
   );
   return {

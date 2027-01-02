@@ -53,40 +53,31 @@ test("a job that a deployment stops releases its lease for the next start", asyn
     console.log("running");
     setInterval(() => {}, 1000);
   });`;
-  const start = async () => {
-    const job = spawn(
-      process.execPath,
-      [
-        `--import=data:text/javascript,${encodeURIComponent(provider)}`,
-        "scripts/resolve-artist-identities.mjs",
-      ],
-      {
-        env: {
-          ...process.env,
-          SPOTIFY_CREDENTIALS_PATH: "",
-          SPOTIFY_CLIENT_ID: "synthetic",
-          SPOTIFY_CLIENT_SECRET: "synthetic",
-        },
-        stdio: ["ignore", "pipe", "inherit"],
+  const job = spawn(
+    process.execPath,
+    [
+      `--import=data:text/javascript,${encodeURIComponent(provider)}`,
+      "scripts/resolve-artist-identities.mjs",
+    ],
+    {
+      env: {
+        ...process.env,
+        SPOTIFY_CREDENTIALS_PATH: "",
+        SPOTIFY_CLIENT_ID: "synthetic",
+        SPOTIFY_CLIENT_SECRET: "synthetic",
       },
-    );
-    t.after(() => job.kill("SIGKILL"));
-    const closed = once(job, "close");
-    const [output] = await Promise.race([once(job.stdout, "data"), closed]);
-    assert.equal(String(output), "running\n");
-    return async () => {
-      job.kill("SIGTERM");
-      await closed;
-    };
-  };
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  t.after(() => job.kill("SIGKILL"));
+  const closed = once(job, "close");
+  const [output] = await Promise.race([once(job.stdout, "data"), closed]);
+  assert.equal(String(output), "running\n");
   t.after(() => db.operationalState.deleteMany({ where: { key } }));
-
-  const stop = await start();
   await assert.rejects(() => claimOperationalState(db, key), /already running/);
-  await stop();
-  const stopAgain = await start();
-  await assert.rejects(() => claimOperationalState(db, key), /already running/);
-  await stopAgain();
+  job.kill("SIGTERM");
+  await closed;
+  await (await claimOperationalState(db, key)).release();
 });
 test("reviewed timetable preview, apply and repeat have count/hash parity; unsafe input preserves rows", async () => {
   await db.festival.create({

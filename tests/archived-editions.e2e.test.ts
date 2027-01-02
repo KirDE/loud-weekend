@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -45,7 +46,7 @@ test.after(async () => {
 });
 
 const edition = async (year: number) => {
-  const { editions } = await readCatalog({ database: db });
+  const { editions } = await readCatalog({ database: databaseOf(db) });
   return editions.find((item) => item.slug === slug && item.editionYear === year)!;
 };
 const setState = (id: string, recordState: "ARCHIVED" | "CURRENT") =>
@@ -127,18 +128,18 @@ test("a new name, place and website leave an archived edition unchanged", async 
   const archivedViews = async () => {
     const item = await edition(2027);
     const announcements = await readPublicAnnouncements(
-      db,
+      databaseOf(db),
       { country: "", artist: "", days: null, page: 1 },
       100,
     );
     return {
       item,
-      arrival: await readArrivalFacts(db, item),
-      offlineTrip: await readPublishedOfflineTrip(slug, 2027, db),
+      arrival: await readArrivalFacts(databaseOf(db), item),
+      offlineTrip: await readPublishedOfflineTrip(slug, 2027, databaseOf(db)),
       preview: await readSocialPreview("festivals", slug, "en", 2027),
       announcement: announcements.entries.find((entry) => entry.slug === slug),
-      groupTrip: (await readGroupTripFestivals(db, [finished])).get(finished),
-      sharedPlan: await readSharedPlanFestivals(db, [slug]),
+      groupTrip: (await readGroupTripFestivals(databaseOf(db), [finished])).get(finished),
+      sharedPlan: await readSharedPlanFestivals(databaseOf(db), [slug]),
       sitemap: (await sitemap()).find(({ url }) => url.endsWith(`/festivals/${slug}/2027/`)),
     };
   };

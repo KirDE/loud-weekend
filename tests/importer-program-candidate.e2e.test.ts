@@ -1427,7 +1427,7 @@ for (const kind of ["camping", "arrival"] as const)
 
 /** The approved categories as the page shows them, in the shape that the other kinds share. */
 async function readTicketCategories(editionId: string) {
-  return (await readApprovedTicketOffers(db, [editionId])).map(({ proposal }) => ({
+  return (await readApprovedTicketOffers(databaseOf(db), [editionId])).map(({ proposal }) => ({
     offers: proposal.offers.map(({ key, status, price }) => [key, status, price?.amountMinor]),
     sourceUrl: proposal.sourceUrl,
     checkedOn: proposal.observedAt.slice(0, 10),
@@ -1496,7 +1496,12 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   };
   const where = { editionId: f.edition.id };
   const readVenue = async () =>
-    [publicFestivalVenue(await db.editionVenue.findUnique({ where }), edition)].filter(Boolean);
+    [
+      publicFestivalVenue(
+        await databaseOf(db).orm.public.EditionVenue.where(where).first(),
+        edition,
+      ),
+    ].filter(Boolean);
   const readOverview = async () =>
     [await readFestivalOverview(databaseOf(db), edition)].filter(Boolean);
   const readers = {
@@ -1514,7 +1519,8 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
       ].filter(Boolean),
     ticketCategories: () => readTicketCategories(f.edition.id),
   };
-  const read = (): Promise<({ checkedOn: string } | undefined)[]> => readers[kind](db, edition);
+  const read = (): Promise<({ checkedOn: string } | undefined)[]> =>
+    readers[kind](databaseOf(db), edition);
   // Another suite of this database counts the stored categories.
   t.after(() => db.ticketOfferProposalSnapshot.deleteMany({ where }));
   const before = await f.lineup();

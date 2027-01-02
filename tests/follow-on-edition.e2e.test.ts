@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -236,7 +237,7 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
   const publicLinks = async () =>
     (await sitemap()).flatMap(({ url }) => url.match(`/festivals/${slug}/.*`) ?? []).sort();
   const links = await publicLinks();
-  const sharedPlan = await readSharedPlanFestivals(db, [slug]);
+  const sharedPlan = await readSharedPlanFestivals(databaseOf(db), [slug]);
 
   // After the festival the same page asks for the change.
   await observe(announcement, "2027-07-06");
@@ -329,8 +330,8 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
   assert.match(await calendar(), /^BEGIN:VCALENDAR/);
   assert.doesNotMatch(await calendar(), /VALUE=DATE:2028/, "the announced dates are not published");
   assert.deepEqual(await publicLinks(), links);
-  assert.deepEqual(await readSharedPlanFestivals(db, [slug]), sharedPlan);
-  const catalogue = await readCatalog({ database: db });
+  assert.deepEqual(await readSharedPlanFestivals(databaseOf(db), [slug]), sharedPlan);
+  const catalogue = await readCatalog({ database: databaseOf(db) });
   const shown = catalogue.festivals.filter((item) => item.slug === slug);
   assert.deepEqual(
     shown.map((item) => item.editionYear),

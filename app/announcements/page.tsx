@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AnnouncementsTimeline } from "@/components/AnnouncementsTimeline";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { announcementsFeedUrl } from "@/lib/catalog/announcements-feed";
 import { announcementFilters, readPublicAnnouncements } from "@/lib/catalog/public-history";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
@@ -26,6 +26,6 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 
 export default async function AnnouncementsPage({ searchParams }: Props) {
   const filters = announcementFilters(await searchParams);
-  const timeline = await readPublicAnnouncements(db, filters);
+  const timeline = await readPublicAnnouncements(database, filters);
   return <AnnouncementsTimeline key={JSON.stringify(filters)} filters={filters} {...timeline} />;
 }

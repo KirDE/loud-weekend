@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -141,7 +142,7 @@ async function run(
   }
 }
 const page = (id: string, days: number) =>
-  readArtistSetlists(id, client, new Date(start + days * dayMs));
+  readArtistSetlists(id, databaseOf(client), new Date(start + days * dayMs));
 
 test.beforeEach(removeFixtures);
 test.after(async () => {

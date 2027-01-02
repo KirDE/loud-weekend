@@ -6,6 +6,8 @@ import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { catalogSeed } from "./support/catalog.ts";
+import { readNearArtists } from "../lib/catalog/artist-near-names.ts";
+import { databaseOf } from "../lib/database.ts";
 import { addArtistAliases } from "../lib/catalog/artist-alias-repository.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
@@ -307,13 +309,10 @@ test("a confirmed separate act is published with the rest of the held bill", asy
       );
       return value;
     });
-  const command = async (...args) => {
-    const script = ["scripts/near-artist-names.mjs", ...args];
-    const { stdout } = await promisify(execFile)(process.execPath, script);
-    return JSON.parse(stdout);
-  };
   const listed = async () =>
-    (await command()).find((group) => group.some(({ slug }) => slug === "sample-artist"));
+    (await readNearArtists(databaseOf(db))).find((group) =>
+      group.some(({ slug }) => slug === "sample-artist"),
+    );
   const confirmation = {
     name,
     separateFrom: ["sample-artist"],
@@ -336,12 +335,14 @@ test("a confirmed separate act is published with the rest of the held bill", asy
     assert.equal(await db.artist.count(), artists);
     assert.equal(await listed(), undefined);
 
-    const added = await command(
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "scripts/near-artist-names.mjs",
       `--name=${name}`,
       "--separate-from=sample-artist",
       "--actor=alias-test",
       `--evidence=${input.evidence}`,
-    );
+    ]);
+    const added = JSON.parse(stdout);
     assert.equal(added.slug, "sample-artist-2");
     const audit = await db.adminAuditEntry.findFirstOrThrow({
       where: { action: "artist.separate.add", resourceKey: added.slug },

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createKeptReads } from "../lib/catalog/kept-reads.ts";
+import { storedRows } from "./support/stored-rows.mjs";
 
-const catalogue = (version) => ({ $queryRawUnsafe: async () => [{ version }] });
+const catalogue = (version) => storedRows({}, () => [{ version }]);
 
 test("a finished read serves later requests until the catalogue changes", async () => {
   const kept = createKeptReads();

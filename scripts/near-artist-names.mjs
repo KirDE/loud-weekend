@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { readNearArtists } from "../lib/catalog/artist-near-names.ts";
 import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
@@ -23,7 +24,7 @@ try {
         actorLabel,
         evidence,
       })
-    : await readNearArtists(db);
+    : await readNearArtists(databaseOf(db));
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await db.$disconnect();

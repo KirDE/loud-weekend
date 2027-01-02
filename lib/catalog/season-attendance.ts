@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
+import type { Fields } from "../database.ts";
 import { seasonAttendanceKey } from "../planner-storage.ts";
 
 const payload = z
@@ -28,6 +30,18 @@ export const publicEditionWhere = {
     { recordState: "TRACKING", provenance: { some: { field: "edition" } } },
   ],
 } satisfies Prisma.FestivalEditionWhereInput;
+
+/** The same rules for Prisma 8. The others go with their last reader (#1524). */
+export const isArtistEdition = (edition: Fields<"FestivalEdition">) =>
+  or(
+    and(edition.recordState.eq("ARCHIVED"), edition.snapshotAt.isNotNull()),
+    edition.recordState.eq("CURRENT"),
+  );
+export const isPublicEdition = (edition: Fields<"FestivalEdition">) =>
+  or(
+    isArtistEdition(edition),
+    and(edition.recordState.eq("TRACKING"), edition.provenance.some({ field: "edition" })),
+  );
 
 export async function verifiedSeasonAttendance(
   db: PrismaClient,

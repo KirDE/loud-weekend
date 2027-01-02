@@ -1,3 +1,5 @@
+import { databaseWithin } from "./support/shared-connection.ts";
+import { databaseOf } from "../lib/database.ts";
 import sitemap from "../app/sitemap.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -39,7 +41,9 @@ const input = (delta = 0) => ({
   observedAt: new Date(time + delta).toISOString(),
 });
 const sourceCheckedAt = async () => {
-  const { festivals } = await new DatabaseCatalogRepository(db).read({ includeFreshness: true });
+  const { festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read({
+    includeFreshness: true,
+  });
   return festivals.find((f) => f.slug === slug)!.freshness!.checkedAt;
 };
 test.before(async () => {
@@ -112,10 +116,10 @@ async function removeFixtures() {
 test("absent lifecycle evidence is not a confirmed active edition", async () => {
   assert.equal(await read(db, editionId), null);
   assert.equal(await publicRead(db, editionId), null);
-  const catalog = await new DatabaseCatalogRepository(db).read();
+  const catalog = await new DatabaseCatalogRepository(databaseOf(db)).read();
   assert.equal(catalog.festivals.find((f) => f.slug === slug)!.editionLifecycle, undefined);
   assert.ok(catalog.artists.some((a) => a.name === "Lifecycle Synthetic Artist"));
-  assert.ok((await readOfflineCatalog(db)).festivals.some((f) => f.slug === slug));
+  assert.ok((await readOfflineCatalog(databaseOf(db))).festivals.some((f) => f.slug === slug));
 });
 test("durable pending evidence/read/replay has NO catalogue, health, provider or notification effects", async () => {
   const before = await db.festivalEdition.findMany();
@@ -136,12 +140,13 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
   assert.equal(pending!.proposal.alternativeEvent, "under_consideration");
   assert.equal(await publicRead(db, editionId), null);
   assert.ok(
-    (await readOfflineCatalog(db)).festivals.some((f) => f.slug === slug),
+    (await readOfflineCatalog(databaseOf(db))).festivals.some((f) => f.slug === slug),
     "Pending is not approved hiatus",
   );
   assert.equal(
-    (await new DatabaseCatalogRepository(db).read()).festivals.find((f) => f.slug === slug)!
-      .editionLifecycle,
+    (await new DatabaseCatalogRepository(databaseOf(db)).read()).festivals.find(
+      (f) => f.slug === slug,
+    )!.editionLifecycle,
     undefined,
   );
   assert.equal(await sourceCheckedAt(), undefined, "Pending is not a source check");
@@ -355,11 +360,14 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
     },
   });
   const readBothArrivalViews = async () => {
-    const { editions, festivals } = await new DatabaseCatalogRepository(db).read();
+    const { editions, festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read();
     const series = festivals.find((item) => item.slug === slug);
     const edition = editions.find((item) => item.slug === slug && item.editionYear === 2027);
     assert.ok(series && edition);
-    return Promise.all([readArrivalFacts(db, series), readArrivalFacts(db, edition)]);
+    return Promise.all([
+      readArrivalFacts(databaseOf(db), series),
+      readArrivalFacts(databaseOf(db), edition),
+    ]);
   };
   for (const guidance of await readBothArrivalViews()) {
     assert.deepEqual(
@@ -486,7 +494,7 @@ test("shared plan rows carry the hiatus notice and only publicly listed 2027 edi
     },
     include: { editions: true },
   });
-  const rows = () => readSharedPlanFestivals(db, [other.slug, "absent-festival", slug]);
+  const rows = () => readSharedPlanFestivals(databaseOf(db), [other.slug, "absent-festival", slug]);
   try {
     const [paused, unlisted, ...rest] = await rows();
     assert.deepEqual(rest, []);
@@ -512,7 +520,7 @@ test("shared plan rows carry the hiatus notice and only publicly listed 2027 edi
     const [, listed] = await rows();
     assert.equal(listed.editionYear, 2027);
     assert.equal(formatFestivalDateRange(listed, "en-GB", ""), "1 Jul 2027");
-    assert.deepEqual(await readSharedPlanFestivals(db, []), []);
+    assert.deepEqual(await readSharedPlanFestivals(databaseOf(db), []), []);
   } finally {
     await db.festival.delete({ where: { id: other.id } });
   }
@@ -586,7 +594,7 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
     assert.deepEqual(shared?.payload, { attendance, seasonAttendance });
     assert.deepEqual(shared?.updatedAt, seasons.updatedAt);
     const rows = await readSharedPlanFestivals(
-      db,
+      databaseOf(db),
       Object.keys(attendance),
       Object.keys(seasonAttendance),
     );
@@ -659,8 +667,8 @@ async function savedAddressChange(t: TestContext) {
     /** Every reader of the notice still answers and shows this address. */
     // A shared plan reads the 2027 edition, which keeps its address when it is archived.
     assertReadable: async (officialUrl: string, lifecycle?: "hiatus", sharedUrl = officialUrl) => {
-      const { festivals } = await new DatabaseCatalogRepository(db).read();
-      const [shared] = await readSharedPlanFestivals(db, [resourceKey]);
+      const { festivals } = await new DatabaseCatalogRepository(databaseOf(db)).read();
+      const [shared] = await readSharedPlanFestivals(databaseOf(db), [resourceKey]);
       const listed = festivals.find(({ slug }) => slug === resourceKey);
       const facts = [listed, shared].map((item) => [
         item?.officialUrl,
@@ -670,7 +678,7 @@ async function savedAddressChange(t: TestContext) {
         [officialUrl, lifecycle],
         [sharedUrl, lifecycle],
       ]);
-      assert.ok((await readOfflineCatalog(db)).festivals.length);
+      assert.ok((await readOfflineCatalog(databaseOf(db))).festivals.length);
     },
     assertPending: async () => {
       const { status } = await db.adminChange.findUniqueOrThrow({ where: { id } });
@@ -995,10 +1003,10 @@ test(
       new Request("http://localhost/api/offline/catalog", {
         headers: tag ? { "if-none-match": tag } : {},
       });
-    const readOffline = () => readOfflineCatalog(db);
+    const readOffline = () => readOfflineCatalog(databaseOf(db));
     const before = await db.festivalEdition.findMany();
     try {
-      await db.$transaction(async (tx) => {
+      await databaseOf(db).transaction(async (tx) => {
         assert.equal(await readPublishedOfflineTrip(slug, 2027, tx), null);
         assert.equal(
           (await readPublishedOfflineTrip(other.slug, 2027, tx))?.startDate,
@@ -1057,9 +1065,10 @@ test(
             where: { id: { not: editionId }, year: 2027, recordState: "CURRENT" },
             data: { recordState: "TRACKING" },
           });
-          assert.deepEqual((await readOfflineCatalog(tx)).festivals, []);
+          const within = await databaseWithin(db, tx);
+          assert.deepEqual((await readOfflineCatalog(within)).festivals, []);
           assert.equal(
-            (await serveOfflineCatalog(req(), () => readOfflineCatalog(tx))).status,
+            (await serveOfflineCatalog(req(), () => readOfflineCatalog(within))).status,
             200,
           );
           throw rollback;
@@ -1118,7 +1127,7 @@ test(
         );
         assert.deepEqual(previous?.headliners, ["Lifecycle Synthetic Artist"]);
       }
-      const result = await new DatabaseCatalogRepository(db).read();
+      const result = await new DatabaseCatalogRepository(databaseOf(db)).read();
       const f = result.festivals.find((f) => f.slug === slug)!;
       assert.deepEqual(f.editionLifecycle, await publicRead(db, editionId));
       assert.equal(f.startDate, "2027-08-25");
@@ -1147,7 +1156,7 @@ test(
       });
       assert.ok(latest.observedAt.toISOString() > f.editionLifecycle!.observedAt, "still pending");
       try {
-        await assert.rejects(new DatabaseCatalogRepository(db).read());
+        await assert.rejects(new DatabaseCatalogRepository(databaseOf(db)).read());
       } finally {
         await db.editionLifecycleProposalSnapshot.update({
           where: { id: latest.id },
@@ -1168,7 +1177,8 @@ test("batched public lifecycle agrees with the single-edition reader in one snap
   await db.$transaction(
     async (tx) => {
       const one = await singleSnapshot(tx, editionId);
-      const batch = await batchSnapshot(tx, [editionId, "missing-fixture-edition"]);
+      const within = await databaseWithin(db, tx);
+      const batch = await batchSnapshot(within, [editionId, "missing-fixture-edition"]);
       assert.deepEqual(batch.get(editionId) ?? null, one);
       assert.equal(batch.has("missing-fixture-edition"), false);
     },

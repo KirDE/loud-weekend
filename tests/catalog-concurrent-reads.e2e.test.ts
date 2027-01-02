@@ -1,7 +1,8 @@
+import { watchStatements } from "./support/shared-connection.ts";
+import { database, databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import sitemap from "../app/sitemap.ts";
 import { readOfflineCatalog } from "../lib/catalog/offline.ts";
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
@@ -18,8 +19,8 @@ import { seedCatalog } from "./support/seed-catalog.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const operator = createPrismaClient();
-/** By default Prisma gives up on a transaction that needs this long to start or to finish. */
-const prismaDefaults = { maxWait: 2_000, timeout: 5_000 };
+/** Other transactions are given up after this time. */
+const defaultTimeout = 5_000;
 
 test.before(() => seedCatalog(operator, catalogSeed));
 test.after(() => Promise.all([db.$disconnect(), operator.$disconnect()]));
@@ -58,7 +59,7 @@ async function waitForBlockedRead(count = 1) {
   while ((await blockedReads()) < count) await delay(20);
 }
 
-test("public reads may wait and run longer than Prisma's defaults", async (t) => {
+test("reads of the whole catalogue may run longer than other transactions", async (t) => {
   const reads = {
     catalogue: read,
     sitemap: readSitemap,
@@ -66,27 +67,24 @@ test("public reads may wait and run longer than Prisma's defaults", async (t) =>
     trip: () => readPublishedOfflineTrip(festival.slug, 2027).then(isSeeded),
     preview: () => readSocialPreview("festivals", festival.slug, "en", 2027).then(isSeeded),
     plan: () =>
-      readSharedPlanFestivals(db, [festival.slug]).then((shared) => shared.some(isSeeded)),
+      readSharedPlanFestivals(database, [festival.slug]).then((shared) => shared.some(isSeeded)),
   };
-  // The client is a proxy, which `t.mock.method` cannot replace.
-  const start = db.$transaction;
-  const used: Partial<typeof prismaDefaults>[] = [];
-  const recording = (work: never, limits = {}) => {
-    used.push(limits);
-    return start.call(db, work, limits);
-  };
-  Object.assign(db, { $transaction: recording });
-  t.after(() => Object.assign(db, { $transaction: start }));
+  const { transaction } = database;
+  const used: { timeout?: number }[] = [];
+  Object.assign(database, {
+    transaction(work: never, limits = {}) {
+      used.push(limits);
+      return transaction.call(database, work, limits);
+    },
+  });
+  t.after(() => Object.assign(database, { transaction }));
   for (const [name, request] of Object.entries(reads)) {
     used.length = 0;
     assert.ok(await request(), name);
     assert.ok(used.length, name);
-    for (const limits of used) {
-      assert.ok(limits.maxWait! > prismaDefaults.maxWait, name);
-      // The whole catalogue takes longest. The others read a few rows.
-      if (["catalogue", "sitemap", "offline"].includes(name))
-        assert.ok(limits.timeout! > prismaDefaults.timeout, name);
-    }
+    // The whole catalogue takes longest. The others read a few rows.
+    if (["catalogue", "sitemap", "offline"].includes(name))
+      for (const { timeout } of used) assert.ok(timeout! > defaultTimeout, name);
   }
 });
 
@@ -117,7 +115,7 @@ test("a read waits while other work holds every connection", async () => {
     readOffline(),
     readPublishedOfflineTrip(festival.slug, 2027).then(isSeeded),
     readSocialPreview("festivals", festival.slug, "en", 2027).then(isSeeded),
-    readSharedPlanFestivals(db, [festival.slug]).then((shared) => shared.some(isSeeded)),
+    readSharedPlanFestivals(database, [festival.slug]).then((shared) => shared.some(isSeeded)),
   ]);
   await delay(50);
   released.resolve();
@@ -171,7 +169,7 @@ test("the catalogue version follows each committed insert, update, replacement a
   const { id: artistId } = await operator.artist.findFirstOrThrow();
   const link = { artistId, url: "https://artist.example.test/", label: "Site", source: "official" };
   const where = { artistId_url: { artistId, url: link.url } };
-  let version = await readCatalogueVersion(operator);
+  let version = await readCatalogueVersion(databaseOf(operator));
   for (const change of [
     [operator.artistLink.create({ data: link })],
     [operator.artistLink.update({ where, data: { verified: true } })],
@@ -179,25 +177,24 @@ test("the catalogue version follows each committed insert, update, replacement a
     [operator.artistLink.delete({ where })],
   ]) {
     await operator.$transaction(change);
-    const next = await readCatalogueVersion(operator);
+    const next = await readCatalogueVersion(databaseOf(operator));
     assert.notEqual(next, version);
-    assert.equal(await readCatalogueVersion(operator), next);
+    assert.equal(await readCatalogueVersion(databaseOf(operator)), next);
     version = next;
   }
 });
 
 test("every table of the catalogue read is watched or may be shown later", async () => {
-  const client = createPrismaClient({
-    log: [{ emit: "event", level: "query" }],
-  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
+  const client = createPrismaClient();
   const tables = new Set<string>();
-  client.$on("query", ({ query }) => {
-    for (const [, table] of query.matchAll(/(?:FROM|JOIN)\s+(?:"public"\.)?"(\w+)"/g))
+  watchStatements(client, (text) => {
+    for (const [, table] of text.matchAll(/(?:FROM|JOIN)\s+(?:"public"\.)?"(\w+)"/g))
       tables.add(table);
+    return () => {};
   });
   const options = { includeFreshness: true, includeComparisonTripFacts: true };
   try {
-    await new DatabaseCatalogRepository(client).read(options);
+    await new DatabaseCatalogRepository(databaseOf(client)).read(options);
   } finally {
     await client.$disconnect();
   }

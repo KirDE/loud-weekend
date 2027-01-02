@@ -1,5 +1,7 @@
-import { arrivalFactSelect, publicArrivalFacts } from "./arrival-facts.ts";
-import { campingFactSelect, publicCampingFacts } from "./camping-facts.ts";
+import { arrivalFactFields, publicArrivalFacts } from "./arrival-facts.ts";
+import { campingFactFields, publicCampingFacts } from "./camping-facts.ts";
+import type { Database, DatabaseReader } from "../database.ts";
+import { listValues } from "../database-values.ts";
 import { publicFestivalVenue } from "./festival-venues.ts";
 import { readApprovedTicketOffers } from "../ingestion/ticket-offer-proposal-store.ts";
 import type { PublicTicketOffers } from "../domain/ticket-offer-proposal.ts";
@@ -15,7 +17,7 @@ import { artistSetlists } from "./artist-json.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { announcedArtists } from "../festival-lineup.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { all, and } from "@prisma/orm-postgres/orm-client";
 import type { ArtistProfile } from "../domain/artist.ts";
 import type { FestivalEdition } from "../domain/edition.ts";
 import type { Festival, PlaylistStatus, TimetableEntry } from "../domain/festival.ts";
@@ -53,11 +55,90 @@ export interface CatalogRepository {
   read(): Promise<CatalogSnapshot>;
 }
 
-const dateOnly = (value: Date | null) => value?.toISOString().slice(0, 10);
 const instant = (value: Date | null) => value?.toISOString();
 const lower = <T extends string>(value: T) => value.toLocaleLowerCase() as Lowercase<T>;
 
-type CatalogReader = Pick<PrismaClient, "$transaction">;
+type CatalogReader = Pick<Database, "transaction">;
+
+async function readEditionRows(tx: DatabaseReader, requireTimetableEvidence: boolean) {
+  const rows = await tx.orm.public.FestivalEdition.orderBy([
+    (edition) => edition.year.asc(),
+    (edition) => edition.festival.catalogOrder.asc(),
+  ])
+    .include("festival", (festival) =>
+      festival.include("logo", (logo) => logo.select("festivalId")),
+    )
+    .include("archivedFestival")
+    .include("venue")
+    .include("organizer")
+    .include("sources", (source) => source.where({ enabled: true }).select("deprecatedAt"))
+    .include("lineup", (entry) =>
+      entry
+        .include("artist", (artist) => artist.select("id", "slug", "name", "aliases"))
+        .orderBy([(row) => row.billing.asc(), (row) => row.position.asc()]),
+    )
+    .include("provenance", (source) =>
+      source.orderBy([(row) => row.field.asc(), (row) => row.checkedAt.asc()]),
+    )
+    .include("lineupDays", (day) =>
+      day.include("artist", (artist) => artist.select("name", "slug")),
+    )
+    .include("timetable", (performance) =>
+      performance
+        // Legacy display defaults are not evidence for data-quality coverage.
+        .where((row) =>
+          requireTimetableEvidence
+            ? and(row.sourceUrl.isNotNull(), row.observedAt.isNotNull(), row.timeZone.isNotNull())
+            : all(),
+        )
+        .orderBy([(row) => row.date.asc(), (row) => row.start.asc(), (row) => row.stage.asc()]),
+    )
+    .include("playlists", (playlist) => playlist.orderBy((row) => row.provider.asc()))
+    .include("playlistLinks", (link) => link.select("provider", "url"))
+    .all();
+  return rows.map((row) => ({
+    ...row,
+    festival: { ...row.festival!, genres: listValues(row.festival!.genres) },
+    lineup: row.lineup.map((entry) => ({
+      ...entry,
+      artist: { ...entry.artist!, aliases: listValues(entry.artist!.aliases) },
+    })),
+    lineupDays: row.lineupDays.map((day) => ({
+      ...day,
+      artist: day.artist!,
+      dates: listValues(day.dates),
+    })),
+  }));
+}
+
+async function readArtistRows(tx: DatabaseReader) {
+  const rows = await tx.orm.public.Artist.orderBy((artist) => artist.slug.asc())
+    .include("identities", (identity) => identity.orderBy((row) => row.position.asc()))
+    .include("links", (link) => link.orderBy((row) => row.position.asc()))
+    .include("provenance", (source) => source.orderBy((row) => row.position.asc()))
+    .include("formerArtists", (former) => former.select("slug"))
+    .all();
+  return rows.map((row) => ({
+    ...row,
+    aliases: listValues(row.aliases),
+    genres: listValues(row.genres),
+    topTracks: listValues(row.topTracks),
+  }));
+}
+
+/** The trip facts of each edition. Only the comparison page needs them. */
+async function readTripFacts(tx: DatabaseReader) {
+  const arrival = await tx.orm.public.EditionArrivalFact.select("editionId", ...arrivalFactFields)
+    .orderBy((fact) => fact.kind.asc())
+    .all();
+  const camping = await tx.orm.public.EditionCampingFact.select("editionId", ...campingFactFields)
+    .orderBy((fact) => fact.field.asc())
+    .all();
+  return {
+    arrival: Map.groupBy(arrival, ({ editionId }) => editionId),
+    camping: Map.groupBy(camping, ({ editionId }) => editionId),
+  };
+}
 
 export class DatabaseCatalogRepository implements CatalogRepository {
   private readonly client: CatalogReader;
@@ -70,7 +151,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     options: CatalogReadOptions = {},
     reuse: ReuseRead<CatalogSnapshot> = (_tx, read) => read(),
   ): Promise<CatalogSnapshot> {
-    return this.client.$transaction((tx) => reuse(tx, () => this.readInSnapshot(tx, options)), {
+    return this.client.transaction((tx) => reuse(tx, () => this.readInSnapshot(tx, options)), {
       isolationLevel: "RepeatableRead",
       ...catalogReadLimits,
     });
@@ -78,7 +159,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
 
   /** Read within a caller-owned RepeatableRead transaction. */
   async readInSnapshot(
-    tx: Prisma.TransactionClient,
+    tx: DatabaseReader,
     {
       includeFreshness = false,
       requireTimetableEvidence = false,
@@ -87,48 +168,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
   ): Promise<CatalogSnapshot> {
     const now = new Date();
     // A transaction has one connection, so start each query after the previous one.
-    const editionRows = await tx.festivalEdition.findMany({
-      include: {
-        festival: { include: { logo: { select: { festivalId: true } } } },
-        archivedFestival: true,
-        venue: true,
-        organizer: true,
-        ...(includeComparisonTripFacts && {
-          arrivalFacts: { select: arrivalFactSelect, orderBy: { kind: "asc" } },
-          campingFacts: { select: campingFactSelect, orderBy: { field: "asc" } },
-        }),
-        sources: { where: { enabled: true }, select: { deprecatedAt: true } },
-        lineup: {
-          include: { artist: { select: { id: true, slug: true, name: true, aliases: true } } },
-          orderBy: [{ billing: "asc" }, { position: "asc" }],
-        },
-        provenance: { orderBy: [{ field: "asc" }, { checkedAt: "asc" }] },
-        lineupDays: { include: { artist: { select: { name: true, slug: true } } } },
-        timetable: {
-          // Legacy display defaults are not evidence for data-quality coverage.
-          ...(requireTimetableEvidence && {
-            where: {
-              sourceUrl: { not: null },
-              observedAt: { not: null },
-              timeZone: { not: null },
-            },
-          }),
-          orderBy: [{ date: "asc" }, { start: "asc" }, { stage: "asc" }],
-        },
-        playlists: { orderBy: { provider: "asc" } },
-        playlistLinks: { select: { provider: true, url: true } },
-      },
-      orderBy: [{ year: "asc" }, { festival: { catalogOrder: "asc" } }],
-    });
-    const artistRows = await tx.artist.findMany({
-      include: {
-        identities: { orderBy: { position: "asc" } },
-        links: { orderBy: { position: "asc" } },
-        provenance: { orderBy: { position: "asc" } },
-        formerArtists: { select: { slug: true } },
-      },
-      orderBy: { slug: "asc" },
-    });
+    const editionRows = await readEditionRows(tx, requireTimetableEvidence);
+    const artistRows = await readArtistRows(tx);
     const freshnessEvidence = includeFreshness ? await readFreshnessEvidence(tx, now) : undefined;
     if (!editionRows.length || !artistRows.length)
       throw new Error("database catalogue is empty or incomplete");
@@ -190,8 +231,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         row.lineupDays
           .filter(
             (allocation) =>
-              dateOnly(allocation.startDate) === dateOnly(row.startDate) &&
-              dateOnly(allocation.endDate) === dateOnly(row.endDate),
+              allocation.startDate === row.startDate && allocation.endDate === row.endDate,
           )
           .map((allocation) => [allocation.artistId, allocation]),
       );
@@ -202,7 +242,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           return {
             artist: artist.name,
             artistSlug: artist.slug,
-            dates: allocation?.dates.map((date) => dateOnly(date)!) ?? [],
+            dates: allocation?.dates ?? [],
             cancelled: status === "CANCELLED" || allocation?.status === "CANCELLED",
             ...(status === "ANNOUNCED" && billing === "HEADLINER" && { headliner: true as const }),
             sourceUrl: allocation?.sourceUrl,
@@ -215,7 +255,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         lineupDays.push({
           artist: allocation.artist.name,
           artistSlug: allocation.artist.slug,
-          dates: allocation.dates.map((date) => dateOnly(date)!),
+          dates: allocation.dates,
           cancelled: true,
           sourceUrl: allocation.sourceUrl,
           observedAt: allocation.observedAt.toISOString(),
@@ -246,13 +286,13 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         country: festival.country,
         countryCode: festival.countryCode,
         city: festival.city ?? undefined,
-        startDate: dateOnly(row.startDate),
-        endDate: dateOnly(row.endDate),
+        startDate: row.startDate ?? undefined,
+        endDate: row.endDate ?? undefined,
         dateLabel: row.dateLabel ?? undefined,
         ...(row.recordState === "CURRENT" &&
           row.organizer &&
-          dateOnly(row.organizer.startDate) === dateOnly(row.startDate) &&
-          dateOnly(row.organizer.endDate) === dateOnly(row.endDate) && {
+          row.organizer.startDate === row.startDate &&
+          row.organizer.endDate === row.endDate && {
             organizer: { editionYear: row.year, name: row.organizer.name },
           }),
         reviewedPlaylistLinks:
@@ -305,7 +345,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
                 (performance.artistId && rosterById.get(performance.artistId)) ||
                 (owners.length === 1 ? owners[0].name : performance.artistName);
               const entry: TimetableEntry = {
-                date: dateOnly(performance.date)!,
+                date: performance.date,
                 stage: performance.stage,
                 start: performance.start,
                 artist: name,
@@ -349,6 +389,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     }
     const tripFactsBySlug = new Map<string, NonNullable<Festival["comparisonTripFacts"]>>();
     if (includeComparisonTripFacts) {
+      const facts = await readTripFacts(tx);
       for (const row of editionRows) {
         if (row.recordState !== "CURRENT" || lifecycles.has(row.id)) continue;
         const item = {
@@ -356,8 +397,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           city: row.festival.city ?? undefined,
           editionYear: row.year,
         };
-        const camping = publicCampingFacts(item, row.campingFacts);
-        const arrival = publicArrivalFacts(item, row.arrivalFacts);
+        const camping = publicCampingFacts(item, facts.camping.get(row.id) ?? []);
+        const arrival = publicArrivalFacts(item, facts.arrival.get(row.id) ?? []);
         if (camping.length || arrival.length) tripFactsBySlug.set(item.slug, { camping, arrival });
       }
     }
@@ -521,10 +562,10 @@ export async function readCatalog({
   reuse,
   ...options
 }: CatalogReadOptions & {
-  database?: PrismaClient;
+  database?: Database;
   reuse?: ReuseRead<CatalogSnapshot>;
 } = {}): Promise<CatalogSnapshot> {
-  const client = database ?? (await import("../db.ts")).db;
+  const client = database ?? (await import("../database.ts")).database;
   return new DatabaseCatalogRepository(client).read(options, reuse);
 }
 

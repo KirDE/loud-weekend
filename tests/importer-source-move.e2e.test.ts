@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
@@ -382,7 +383,7 @@ test("an administrator retires a replaced source, but the last one only with a c
   await lease(new Date(Date.now() - 60_000));
 
   const listed = async () => {
-    const { checksByEdition } = await readFreshnessEvidence(db, new Date());
+    const { checksByEdition } = await readFreshnessEvidence(databaseOf(db), new Date());
     const { entries } = await readReviewQueue(db, { limit: 100 });
     const { sourceHealth } = await adminSnapshot();
     return {
@@ -550,7 +551,7 @@ test("an administrator switches a disabled source on again with a new cadence", 
   assert.ok(row.nextRunAt && row.nextRunAt.getTime() >= started + 259_200_000);
   // The old failure neither marks the edition as overdue nor deprecates the source again.
   await markDeprecatedSources(db);
-  const { checksByEdition } = await readFreshnessEvidence(db, new Date());
+  const { checksByEdition } = await readFreshnessEvidence(databaseOf(db), new Date());
   assert.deepEqual(checksByEdition.get(editionId), [{ editionId, checkedAt: null, stale: false }]);
   const audits = await db.adminAuditEntry.findMany({
     where: { action: sourceEnableAction, resourceKey: sourceId },

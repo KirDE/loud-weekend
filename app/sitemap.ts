@@ -16,11 +16,11 @@ import { publicSeasonEditions } from "@/lib/catalog/seasons";
 export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const { db } = await import("@/lib/db");
+  const { database } = await import("@/lib/database");
   const now = new Date();
-  const [catalog, publications, tierApprovals] = await db.$transaction(
+  const [catalog, publications, tierApprovals] = await database.transaction(
     async (tx) => {
-      const catalog = await new DatabaseCatalogRepository(db).readInSnapshot(tx);
+      const catalog = await new DatabaseCatalogRepository(database).readInSnapshot(tx);
       const publications = await readSitemapPublications(tx, now);
       const tierApprovals = await readSitemapTicketOfferApprovals(tx, catalog.festivals, now);
       return [catalog, publications, tierApprovals] as const;

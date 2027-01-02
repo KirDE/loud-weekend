@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
+import type { DatabaseReader, Fields } from "../database.ts";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { AdminRequestError } from "../admin-request-error.ts";
@@ -58,9 +60,18 @@ export async function checkAddressChange(
       "The official address cannot change while the current edition has a pause proposal",
     );
 }
-type Snapshot = Awaited<
-  ReturnType<PrismaClient["editionLifecycleProposalSnapshot"]["findFirstOrThrow"]>
->;
+/** What a proof check reads, from either Prisma version (#1524). */
+type Snapshot = {
+  id: string;
+  editionId: string;
+  sourceUrl: string;
+  finalUrl: string;
+  httpStatus: number;
+  observedAt: Date;
+  contentHash: string;
+  parserVersion: string;
+  proposal: unknown;
+};
 function validateSnapshot(row: Snapshot) {
   const proposal = schema.parse(row.proposal);
   if (
@@ -141,9 +152,24 @@ export async function readPendingEditionLifecycle(db: PrismaClient, editionId: s
   };
 }
 
-type Decision = Prisma.EditionLifecycleReviewDecisionGetPayload<{ include: { audit: true } }>;
+type Decision = {
+  snapshotId: string;
+  contentHash: string;
+  decision: string;
+  actorId: string;
+  audit: {
+    actorId: string | null;
+    actorLabel: string;
+    action: string;
+    resourceKind: string | null;
+    resourceKey: string | null;
+    target: string | null;
+    evidence: unknown;
+    createdAt: Date;
+  } | null;
+};
 function validateDecision(row: Snapshot, value: Decision) {
-  const audit = value.audit;
+  const audit = value.audit!;
   const action =
     value.decision === "approve" ? "EDITION_LIFECYCLE_APPROVED" : "EDITION_LIFECYCLE_REJECTED";
   if (
@@ -318,7 +344,7 @@ function projectApprovedLifecycle(approved: (Snapshot & { decision: Decision | n
     alternativeEvent: proposal.alternativeEvent,
     sourceUrl: proposal.sourceUrl,
     observedAt: proposal.observedAt,
-    approvedAt: approved.decision.audit.createdAt.toISOString(),
+    approvedAt: approved.decision.audit!.createdAt.toISOString(),
   });
 }
 
@@ -326,59 +352,58 @@ function projectApprovedLifecycle(approved: (Snapshot & { decision: Decision | n
  * Group maxima are evaluated by PostgreSQL, so historical observations are not
  * all materialized merely to choose one record per current edition. */
 export async function readApprovedEditionLifecyclesInSnapshot(
-  tx: Pick<Prisma.TransactionClient, "editionLifecycleProposalSnapshot">,
+  tx: DatabaseReader,
   editionIds: string[],
 ) {
   const result = new Map<string, z.infer<typeof publicEditionLifecycleSchema>>();
   if (!editionIds.length) return result;
-  const store = tx.editionLifecycleProposalSnapshot;
-  const latestGroups = await store.groupBy({
-    by: ["editionId"],
-    where: { editionId: { in: editionIds } },
-    _max: { observedAt: true },
-  });
+  const snapshots = tx.orm.public.EditionLifecycleProposalSnapshot;
+  const latestGroups = await snapshots
+    .where((row) => row.editionId.in(editionIds))
+    .groupBy("editionId")
+    .aggregate((row) => ({ observedAt: row.max("observedAt") }));
   if (!latestGroups.length) return result;
-  const latest = await store.findMany({
-    where: {
-      OR: latestGroups.map(({ editionId, _max }) => ({ editionId, observedAt: _max.observedAt! })),
-    },
-    orderBy: [{ observedAt: "desc" }, { id: "desc" }],
-    include: { edition: { include: { festival: true } }, decision: { include: { audit: true } } },
-  });
+  const latest = await snapshots
+    .where((row) => observedWith(row, latestGroups))
+    .orderBy([(row) => row.observedAt.desc(), (row) => row.id.desc()])
+    .include("edition", (edition) => edition.include("festival"))
+    .include("decision", (decision) => decision.include("audit"))
+    .all();
   // Validate every tied latest proof rather than allowing a corrupt observation
   // to disappear behind arbitrary ordering at the same observation timestamp.
-  for (const row of latest) validateLatestLifecycle(row);
-  const approvedGroups = await store.groupBy({
-    by: ["editionId"],
-    where: {
-      editionId: { in: latestGroups.map(({ editionId }) => editionId) },
-      OR: [
-        { decision: { decision: "approve" } },
-        { decision: { audit: { action: "EDITION_LIFECYCLE_APPROVED" } } },
-      ],
-    },
-    _max: { observedAt: true },
-  });
+  for (const row of latest) validateLatestLifecycle({ ...row, edition: row.edition! });
+  const approvals = snapshots
+    .where((row) => row.editionId.in(latestGroups.map(({ editionId }) => editionId)))
+    .where((row) =>
+      row.decision.some((decision) =>
+        or(
+          decision.decision.eq("approve"),
+          decision.audit.some({ action: "EDITION_LIFECYCLE_APPROVED" }),
+        ),
+      ),
+    );
+  const approvedGroups = await approvals
+    .groupBy("editionId")
+    .aggregate((row) => ({ observedAt: row.max("observedAt") }));
   if (!approvedGroups.length) return result;
-  const approved = await store.findMany({
-    where: {
-      OR: approvedGroups.map(({ editionId, _max }) => ({
-        editionId,
-        observedAt: _max.observedAt!,
-      })),
-      AND: {
-        OR: [
-          { decision: { decision: "approve" } },
-          { decision: { audit: { action: "EDITION_LIFECYCLE_APPROVED" } } },
-        ],
-      },
-    },
-    orderBy: [{ observedAt: "desc" }, { id: "desc" }],
-    include: { decision: { include: { audit: true } } },
-  });
+  const approved = await approvals
+    .where((row) => observedWith(row, approvedGroups))
+    .orderBy([(row) => row.observedAt.desc(), (row) => row.id.desc()])
+    .include("decision", (decision) => decision.include("audit"))
+    .all();
   for (const row of approved) {
     const notice = projectApprovedLifecycle(row);
     if (notice && !result.has(row.editionId)) result.set(row.editionId, notice);
   }
   return result;
 }
+
+const observedWith = (
+  row: Fields<"EditionLifecycleProposalSnapshot">,
+  groups: readonly { editionId: string; observedAt: Date | null }[],
+) =>
+  or(
+    ...groups.map(({ editionId, observedAt }) =>
+      and(row.editionId.eq(editionId), row.observedAt.eq(observedAt!)),
+    ),
+  );

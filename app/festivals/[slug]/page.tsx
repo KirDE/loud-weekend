@@ -2,7 +2,6 @@ import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readb
 import { EditionHistory } from "@/components/EditionHistory";
 import { StructuredData } from "@/components/StructuredData";
 import { database } from "@/lib/database";
-import { db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -58,8 +57,8 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
   const item = festivals.find(({ slug }) => slug === requestedSlug);
   if (!item) notFound();
   const [arrivalFacts, campingFacts] = await Promise.all([
-    readArrivalFacts(db, item),
-    readCampingFacts(db, item),
+    readArrivalFacts(database, item),
+    readCampingFacts(database, item),
   ]);
   const failures = item.editionYear
     ? await getPlaylistRefreshFailures(item.slug, item.editionYear)
@@ -72,8 +71,8 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
     item.editionYear === undefined
       ? [[], []]
       : await Promise.all([
-          readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
-          readFieldChanges(db, item.slug, item.editionYear),
+          readEditionHistory(database, item.slug, item.editionYear, item.officialUrl),
+          readFieldChanges(database, item.slug, item.editionYear),
         ]);
   const provenance = editions.find(
     ({ slug, editionYear }) => slug === item.slug && editionYear === item.editionYear,

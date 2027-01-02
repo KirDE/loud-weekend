@@ -1,5 +1,7 @@
-import { FestivalStatus, TicketStatus, type Prisma, type PrismaClient } from "@prisma/client";
+import { FestivalStatus, TicketStatus } from "@prisma/client";
+import { or } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
+import type { Database } from "../database.ts";
 import { isCalendarDate } from "../domain/edition-dates.ts";
 
 const lowercase = <Value extends string>(value: Value) => value.toLowerCase() as Lowercase<Value>;
@@ -27,7 +29,7 @@ export type PublishedChange =
 type Publication = {
   source: string;
   affectedArtistIds: string[];
-  evidence: Prisma.JsonValue;
+  evidence: unknown;
 };
 type RecordedChange = { field: string; [key: string]: unknown };
 
@@ -74,7 +76,7 @@ function readLineupChanges(
  * The reader returns null without complete, valid details. Never fill them from the catalogue.
  */
 export async function publishedChangeReader(
-  database: PrismaClient,
+  database: Database,
   festivalSlug: string,
   publications: Publication[],
 ) {
@@ -82,23 +84,23 @@ export async function publishedChangeReader(
   const artistIds = publications.flatMap(({ affectedArtistIds }) => affectedArtistIds);
   const [diffs, artists] = await Promise.all([
     candidateIds.length
-      ? database.ingestionDiff.findMany({
-          where: {
-            candidateId: { in: candidateIds },
-            candidate: { festivalSlug, reviewState: "PUBLISHED" },
-            field: { in: ["startDate", "endDate", "ticketStatus", "status"] },
-          },
-          select: { candidateId: true, field: true, beforeValue: true, afterValue: true },
-        })
+      ? database.orm.public.IngestionDiff.where((diff) => diff.candidateId.in(candidateIds))
+          .where((diff) => diff.candidate.some({ festivalSlug, reviewState: "PUBLISHED" }))
+          .where((diff) => diff.field.in(["startDate", "endDate", "ticketStatus", "status"]))
+          .select("candidateId", "field", "beforeValue", "afterValue")
+          .all()
       : [],
     artistIds.length
-      ? database.artist.findMany({
-          where: {
-            OR: [{ id: { in: artistIds } }, { formerArtists: { some: { id: { in: artistIds } } } }],
-          },
-          select: { id: true, name: true, formerArtists: { select: { id: true } } },
-          orderBy: { name: "asc" },
-        })
+      ? database.orm.public.Artist.where((artist) =>
+          or(
+            artist.id.in(artistIds),
+            artist.formerArtists.some((former) => former.id.in(artistIds)),
+          ),
+        )
+          .select("id", "name")
+          .include("formerArtists", (former) => former.select("id"))
+          .orderBy((artist) => artist.name.asc())
+          .all()
       : [],
   ]);
   const artistNames = artists.flatMap(({ id, name, formerArtists }) =>

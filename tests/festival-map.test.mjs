@@ -33,7 +33,7 @@ const row = {
   organizerHost: "organizer.example",
   name: "Fixture Venue",
   sourceUrl: "https://organizer.example/venue",
-  checkedOn: new Date("2026-11-23"),
+  checkedOn: "2026-11-23",
   latitude: 50.340428,
   longitude: 15.935361,
 };

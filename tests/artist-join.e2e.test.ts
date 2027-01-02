@@ -1,3 +1,4 @@
+import { databaseOf } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -293,7 +294,7 @@ test("two records of one act become one, and nothing that names the old one is l
   });
   assert.deepEqual([moved.payload, moved.updatedAt], [setlists.payload, checkedAt]);
 
-  const catalog = await readCatalog({ database: db });
+  const catalog = await readCatalog({ database: databaseOf(db) });
   const edition = catalog.editions.filter(({ slug }) => slug === festivalSlug);
   assert.ok(edition.every(({ finalLineup }) => finalLineup));
   const names = edition.find(({ editionYear }) => editionYear === 2027)!;
@@ -316,10 +317,10 @@ test("two records of one act become one, and nothing that names the old one is l
   assert.equal(page.appearances.length, 0);
   assert.equal(page.legacySlugs[`artist:${from.slug}`], into.slug);
 
-  const read = await publishedChangeReader(db, festivalSlug, [publication]);
+  const read = await publishedChangeReader(databaseOf(db), festivalSlug, [publication]);
   assert.deepEqual(read(publication, ["lineup"]), [{ field: "actsAdded", acts: [into.name] }]);
   const filters = { country: "", days: null, page: 1 };
-  const feed = await readPublicAnnouncements(db, { ...filters, artist: into.slug });
+  const feed = await readPublicAnnouncements(databaseOf(db), { ...filters, artist: into.slug });
   assert.equal(feed.entries.length, 2);
 
   const audit = await db.adminAuditEntry.findFirstOrThrow({

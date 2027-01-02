@@ -1,5 +1,5 @@
 /**
- * Transaction limits of public catalogue reads. Both also count the time in which this process renders other
- * pages. In a burst that is more than Prisma's defaults of two seconds to start and five seconds to finish.
+ * The time limit of public catalogue transactions. It also counts the time in which this process renders
+ * other pages. In a burst that is more than the default of five seconds.
  */
-export const catalogReadLimits = { maxWait: 10_000, timeout: 15_000 };
+export const catalogReadLimits = { timeout: 15_000 };

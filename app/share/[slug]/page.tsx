@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { SharedPlanContent } from "@/components/PublicCatalogPages";
 import { readSharedPlanFestivals } from "@/lib/catalog/shared-plan-festivals";
-import { db } from "@/lib/db";
+import { database } from "@/lib/database";
 import { sharedPlanTitle } from "@/lib/plan-page-titles";
 import { readSharedPlan } from "@/lib/plan-share";
 import { requestLanguage } from "@/lib/request-language";
@@ -20,7 +20,7 @@ export default async function SharedPlan({ params }: { params: Promise<{ slug: s
   if (!plan) notFound();
   const { attendance, seasonAttendance } = plan.payload;
   const festivals = await readSharedPlanFestivals(
-    db,
+    database,
     Object.keys(attendance),
     Object.keys(seasonAttendance),
   );

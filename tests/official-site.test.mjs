@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { storedRows } from "./support/stored-rows.mjs";
 import { publicArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { publicCampingFacts } from "../lib/catalog/camping-facts.ts";
 import { summarizeDataQuality } from "../lib/catalog/data-quality.ts";
@@ -58,11 +59,6 @@ const performance = {
   status: "scheduled",
   sourcePerformanceId: "performance-1",
   observedAt,
-};
-/** A Prisma 8 client whose every query finds the same row. */
-const storing = (row) => {
-  const query = { where: () => query, select: () => query, first: async () => row };
-  return { orm: { public: { EditionOverview: query, EditionSaleStart: query } } };
 };
 const reads = (edition) => ({
   $transaction: (run) =>
@@ -128,13 +124,19 @@ const callers = {
   venue: (sourceUrl, officialUrl) =>
     publicFestivalVenue({ ...fact, name: "Field", sourceUrl }, { ...place, officialUrl }),
   overview: (sourceUrl, officialUrl) =>
-    readFestivalOverview(storing({ ...fact, sourceUrls: [sourceUrl] }), { ...place, officialUrl }),
-  saleStart: (sourceUrl, officialUrl) =>
-    readSaleStart(storing({ ...fact, opensOn: "2099-01-01", sourceUrl }), {
+    readFestivalOverview(storedRows({ EditionOverview: [{ ...fact, sourceUrls: [sourceUrl] }] }), {
       ...place,
       officialUrl,
-      ticketStatus: "not_on_sale",
     }),
+  saleStart: (sourceUrl, officialUrl) =>
+    readSaleStart(
+      storedRows({ EditionSaleStart: [{ ...fact, opensOn: "2099-01-01", sourceUrl }] }),
+      {
+        ...place,
+        officialUrl,
+        ticketStatus: "not_on_sale",
+      },
+    ),
   correction: (sourceUrl, officialUrl) => officialCorrectionUrl(sourceUrl, [null, officialUrl]),
   submission: sameOfficialSite,
   // The stored row uses the official address, so the import also compares the two sources.
@@ -175,11 +177,7 @@ const callers = {
       fields: ["lineupDays"],
       evidence: { sourceUrl },
     };
-    const database = {
-      catalogPublication: { findMany: async () => [receipt] },
-      ingestionDiff: { findMany: async () => [] },
-      artist: { findMany: async () => [] },
-    };
+    const database = storedRows({ CatalogPublication: [receipt] });
     const [entry] = await readEditionHistory(database, "sample", year, officialUrl);
     return entry.sourceUrl === sourceUrl;
   },

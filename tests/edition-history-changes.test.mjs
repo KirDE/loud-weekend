@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { storedRows } from "./support/stored-rows.mjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readEditionHistory } from "../lib/catalog/public-history.ts";
@@ -31,25 +32,11 @@ function publication(fields, evidence, overrides = {}) {
 }
 
 function readHistory(publications, diffs = []) {
-  const database = {
-    catalogPublication: { findMany: async () => publications },
-    ingestionDiff: {
-      findMany: async ({ where }) => {
-        assert.deepEqual(where.candidate, { festivalSlug: "fixture", reviewState: "PUBLISHED" });
-        return diffs.filter(({ candidateId }) => where.candidateId.in.includes(candidateId));
-      },
-    },
-    artist: {
-      findMany: async ({ where }) => {
-        const [{ id: direct }, joined] = where.OR;
-        const former = joined.formerArtists.some.id.in;
-        return artists.filter(
-          ({ id, formerArtists }) =>
-            direct.in.includes(id) || formerArtists.some((artist) => former.includes(artist.id)),
-        );
-      },
-    },
-  };
+  const database = storedRows({
+    CatalogPublication: publications,
+    IngestionDiff: diffs,
+    Artist: artists,
+  });
   return readEditionHistory(database, "fixture", 2027, officialUrl);
 }
 
