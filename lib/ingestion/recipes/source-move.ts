@@ -63,6 +63,11 @@ export const enableSourceInput = z.strictObject({
   reason: reviewReason,
 });
 
+export const changeSourceCadenceInput = enableSourceInput.extend({
+  operation: z.literal("changeSourceCadence"),
+  expectedRefreshPolicy: refreshPolicy,
+});
+
 export const registerSourceInput = z.strictObject({
   operation: z.literal("registerSource"),
   festivalSlug: z
@@ -78,6 +83,7 @@ export const registerSourceInput = z.strictObject({
 export const sourceMoveAction = "importer.source.url.moved";
 export const sourceRetireAction = "importer.source.retired";
 export const sourceEnableAction = "importer.source.enabled";
+export const sourceCadenceAction = "importer.source.cadence.changed";
 export const sourceRegisterAction = "importer.source.registered";
 
 /** Lock the selection of the named source and return the source if its state permits the change. */
@@ -108,7 +114,7 @@ async function lockDeselectedSource(
 const noLiveLease = Prisma.sql`
   ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
 `;
-/** Both updates name the source `s`. A hidden new edition counts as well. */
+/** The source alias is `s`. A hidden new edition counts as well. */
 const hasCurrentEdition = Prisma.sql`
   EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND ${importedEditionSql("e")}
     AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
@@ -289,6 +295,86 @@ export async function enableRecipeSource(
         select: { id: true },
       });
       return { sourceId, url, nextRunAt, auditId: audit.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+type SourceSchedule = { refreshPolicy: string; cadenceSeconds: number; nextRunAt: Date | null };
+
+/** Change the regular interval in place. A completed review also depends on the source's updatedAt. */
+export async function changeSourceCadence(
+  db: PrismaClient,
+  value: z.input<typeof changeSourceCadenceInput>,
+  actorId: string,
+) {
+  const {
+    sourceId,
+    editionId,
+    expectedUrl: url,
+    expectedRefreshPolicy,
+    refreshPolicy,
+    reason,
+  } = changeSourceCadenceInput.parse(value);
+  const cadenceSeconds = refreshCadence[refreshPolicy];
+  return db.$transaction(
+    async (tx) => {
+      await lockRecipeReviewAdministrator(tx, actorId);
+      const [before] = await tx.$queryRaw<SourceSchedule[]>`
+        SELECT "refreshPolicy", "cadenceSeconds", "nextRunAt" FROM "FestivalSource" s
+        WHERE s.id = ${sourceId} AND "editionId" = ${editionId} AND s.url = ${url}
+          AND enabled AND "deprecatedAt" IS NULL AND "configurationBackfilledAt" IS NOT NULL
+          AND "parserKey" IS NOT NULL AND "cadenceSeconds" > 0 AND ${noLiveLease} AND ${hasCurrentEdition}
+        FOR UPDATE
+      `;
+      if (!before)
+        throw new RecipeSelectionConflictError("No matching active source without a live lease");
+      const action = sourceCadenceAction;
+      const metadata = { editionId, url, reason };
+      if (before.refreshPolicy === refreshPolicy && before.cadenceSeconds === cadenceSeconds) {
+        const audit = await tx.adminAuditEntry.findFirst({
+          where: {
+            action,
+            resourceKey: sourceId,
+            actorId,
+            metadata: { equals: metadata },
+            beforeValue: { path: ["refreshPolicy"], equals: expectedRefreshPolicy },
+            afterValue: { path: ["refreshPolicy"], equals: refreshPolicy },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        });
+        return { sourceId, url, ...before, auditId: audit?.id ?? null };
+      }
+      if (before.refreshPolicy !== expectedRefreshPolicy)
+        throw new RecipeSelectionConflictError("Source refresh policy has changed");
+
+      // Only shorten an ordinary slot. A deferral can have zero failures and a future retry time.
+      const [after] = await tx.$queryRaw<SourceSchedule[]>`
+        UPDATE "FestivalSource" SET "refreshPolicy" = ${refreshPolicy}, "cadenceSeconds" = ${cadenceSeconds},
+          "nextRunAt" = CASE WHEN "cadenceSeconds" > ${cadenceSeconds}
+            AND "consecutiveFailures" = 0 AND "lastError" IS NULL AND "failureStartedAt" IS NULL
+            AND "lastAttemptAt" = "lastSuccessAt" AND "updatedAt" = "lastAttemptAt"
+            AND "nextRunAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+            AND "nextRunAt" = "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
+            THEN "lastSuccessAt" + make_interval(secs => ${cadenceSeconds})
+            ELSE "nextRunAt" END
+        WHERE id = ${sourceId}
+        RETURNING "refreshPolicy", "cadenceSeconds", "nextRunAt"
+      `;
+      const audit = await tx.adminAuditEntry.create({
+        data: {
+          actorId,
+          actorLabel: "administrator",
+          action,
+          resourceKey: sourceId,
+          beforeValue: before,
+          afterValue: after,
+          metadata,
+        },
+        select: { id: true },
+      });
+      return { sourceId, url, ...after, auditId: audit.id };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );

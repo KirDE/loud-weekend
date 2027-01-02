@@ -966,6 +966,23 @@ wire limit. Submit only public-source captures, not credentials or private data.
   `reason`. The selected program stays, and the ordinary due worker makes the check. A
   source is checked at once, or ten minutes after its last check. `scheduledAt` names the
   time. A lease, a pause or a failed last check answers 409.
+- `changeSourceCadence` changes the regular interval of an enabled source of a current or
+  [still hidden](festival-onboarding.md) edition. Supply `sourceId`, `editionId`, the registered
+  `expectedUrl`, the current `expectedRefreshPolicy`, the new `refreshPolicy` and a short `reason`.
+  Leave the recipe selected. The API returns 409 if the source is disabled, deprecated, unconfigured
+  or leased, or if the source, edition or address does not match. A stale policy cannot overwrite
+  a newer one.
+
+  A shorter interval brings the next check forward only when it is still the regular future check
+  scheduled by the last successful attempt. The new interval runs from that success. A longer interval
+  leaves the next check in place. Retry and deferral deadlines, failure history and review pins stay
+  intact. The operation fetches and publishes nothing.
+
+  Check `refreshPolicy`, `cadenceSeconds`, `nextRunAt` and `auditId` in the reply. The same transaction
+  records both schedules, the administrator, source, edition, address and reason in
+  `importer.source.cadence.changed`. If the requested interval is already set, the operation writes
+  nothing and returns the current schedule and the latest matching audit ID for that administrator,
+  or `null` if none exists.
 - `moveSource` follows an official page of a current or
   [still hidden](festival-onboarding.md) edition to a new address. Supply `sourceId`,
   `editionId`, the registered `expectedUrl`, the new `url` and a short
@@ -991,7 +1008,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   blocks the operation. It clears the old failures, review pin and expired lease, and the audit entry keeps
   the previous values. The source then behaves like a registered one: it stays unclaimed until a recipe is
   selected and first becomes due one regular cadence later. The operation fetches and publishes nothing.
-  Repeating the request returns the stored source and its audit entry.
+  Repeating the request returns the stored source and its audit entry. For a different interval on
+  an enabled source, use `changeSourceCadence`.
 - `registerSource` adds an official page to a current edition. Supply `festivalSlug`,
   `editionId`, the HTTPS `url`, a `refreshPolicy` and a short `reason`. The source stays
   unclaimed until a recipe is selected and first becomes due one regular cadence later,

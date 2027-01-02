@@ -178,6 +178,7 @@ maintain() {
 | The parser or verifier misread the page | [Correct it](openclaw-lineup-review.md#judge-and-correct-an-observation) with `revise-inspect` and `revise-apply` |
 | Those commands refuse a correct pair, the event is over, or the recipe needs other pages | [Switch the recipe on](#switch-a-corrected-recipe-on) with `replaceRecipe` |
 | The official page has a new address | `moveSource` in the [recipe API](ingestion-persistence.md#administrator-recipe-api) |
+| An active source runs too rarely | [`changeSourceCadence`](ingestion-persistence.md#administrator-recipe-api) |
 | A fact is on another official page | `registerSource`, then a recipe draft and its selection |
 | A known festival has a wrong bill | A reviewed line-up change in the administration |
 | The page names the days of the acts, but the site does not | [`previewLineupDays` and `storeLineupDays`](timetables.md#from-the-pages-of-a-source) |

@@ -33,6 +33,10 @@ text, and the stored state does not change. After a failed or withheld check, th
 therefore stays until the last observation is four days old. The rule is in
 `lib/catalog/day-ticket-evidence.ts`.
 
+For an enabled weekly source, use [`changeSourceCadence`](ingestion-persistence.md#administrator-recipe-api)
+with `expectedRefreshPolicy: "weekly"` and `refreshPolicy: "every_3_days"` or `"daily"`. Keep the source
+enabled and its recipe selected. Changing the interval alone does not renew the evidence.
+
 Do not keep a second ticket source for the edition that reports only the pass sellout. The two sources
 would replace each other's state, and every replacement adds an entry to the published history.
 
