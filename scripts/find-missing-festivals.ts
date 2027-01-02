@@ -141,8 +141,7 @@ export async function findMissingFestivals({
 
 async function main() {
   const { values } = parseArgs({ options: { "dry-run": { type: "boolean" } } });
-  const { db } = await import("../lib/db.ts");
-  const { database } = await import("../lib/database.ts");
+  const { closeDatabase, database } = await import("../lib/database.ts");
   let lease;
   try {
     if (!values["dry-run"]) lease = await claimOperationalState(database, festivalSearchKey);
@@ -152,7 +151,7 @@ async function main() {
     );
   } finally {
     await lease?.release();
-    await db.$disconnect();
+    await closeDatabase();
   }
 }
 

@@ -345,8 +345,7 @@ const mediaSources = {
 };
 
 async function main() {
-  const { db } = await import("../lib/db.ts");
-  const { database } = await import("../lib/database.ts");
+  const { closeDatabase, database } = await import("../lib/database.ts");
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   let store;
   try {
@@ -368,7 +367,7 @@ async function main() {
     process.stdout.write(`${JSON.stringify({ ...enrichment, links, media })}\n`);
   } finally {
     await store?.release();
-    await db.$disconnect();
+    await closeDatabase();
   }
 }
 

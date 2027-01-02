@@ -2,13 +2,11 @@
 import { runCli } from "../lib/ingestion/review-queue.mjs";
 
 process.exitCode = await runCli(process.argv.slice(2), process.env, {
-  connect: async (url) => {
-    const { createPrismaClient } = await import("../lib/prisma-client.mjs");
-    const { databaseOf, readSnapshot } = await import("../lib/database.ts");
-    const client = createPrismaClient({ url, log: [] });
+  connect: async () => {
+    const { closeDatabase, database, readSnapshot } = await import("../lib/database.ts");
     return {
-      readSnapshot: (read) => readSnapshot(databaseOf(client), read, 30_000),
-      close: () => client.$disconnect(),
+      readSnapshot: (read) => readSnapshot(database, read, 30_000),
+      close: closeDatabase,
     };
   },
   output: (json) => process.stdout.write(json),

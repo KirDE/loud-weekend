@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { databaseOf } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { database, closeDatabase } from "../lib/database.ts";
 import { claimNextDueSource } from "../lib/ingestion/lease.ts";
 import { purgeDueRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -57,9 +56,9 @@ function summarize({ status, reason = null }) {
 }
 
 async function runDueSource() {
-  await atStage("capture_cleanup", () => purgeDueRecipeCaptureBodies(databaseOf(db)));
+  await atStage("capture_cleanup", () => purgeDueRecipeCaptureBodies(database));
   const claim = await atStage("claim", () =>
-    claimNextDueSource(databaseOf(db), {
+    claimNextDueSource(database, {
       owner: randomUUID(),
       now: new Date(),
       ttlMs: 30 * 60_000,
@@ -71,7 +70,7 @@ async function runDueSource() {
   }
   const result =
     claim.kind === "recipe"
-      ? await executeDueRecipe(databaseOf(db), claim, {
+      ? await executeDueRecipe(database, claim, {
           trigger,
           sourceCommit: process.env.GITHUB_SHA || "local",
         })
@@ -88,6 +87,6 @@ async function runDueSource() {
 try {
   await runDueSource();
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }
 process.exit(process.exitCode ?? 0);

@@ -1,5 +1,4 @@
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { joinArtists } from "../lib/catalog/join-artists.ts";
 
 const args = process.argv.slice(2);
@@ -20,5 +19,5 @@ try {
     JSON.stringify(await joinArtists(database, input, args.includes("--apply")), null, 2),
   );
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

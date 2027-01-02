@@ -325,8 +325,7 @@ export async function run({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-  const { db } = await import("../lib/db.ts");
-  const { database } = await import("../lib/database.ts");
+  const { closeDatabase, database } = await import("../lib/database.ts");
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   let store;
   try {
@@ -354,6 +353,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
   } finally {
     await store?.release();
-    await db.$disconnect();
+    await closeDatabase();
   }
 }

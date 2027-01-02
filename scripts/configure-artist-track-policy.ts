@@ -1,5 +1,4 @@
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import {
   activateArtistTrackPolicyMigration,
   publishArtistTrackPolicy,
@@ -25,5 +24,5 @@ try {
     : publishArtistTrackPolicy;
   console.log(JSON.stringify(await publish(database, value, args.includes("--apply"))));
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

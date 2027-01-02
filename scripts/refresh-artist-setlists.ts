@@ -158,15 +158,14 @@ export async function refreshArtistSetlists({
 }
 
 async function main() {
-  const { db } = await import("../lib/db.ts");
+  const { closeDatabase, database } = await import("../lib/database.ts");
   let lease;
   try {
-    const { database } = await import("../lib/database.ts");
     lease = await claimOperationalState(database, "artist-setlists");
     console.log(JSON.stringify(await refreshArtistSetlists({ database, lease })));
   } finally {
     await lease?.release();
-    await db.$disconnect();
+    await closeDatabase();
   }
 }
 

@@ -1,6 +1,5 @@
 import { createInterface } from "node:readline";
-import { database, databaseTime } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database, databaseTime } from "../lib/database.ts";
 import {
   playlistBinding,
   renewPlaylistRefreshLease,
@@ -112,5 +111,5 @@ try {
   process.exitCode = 1;
 } finally {
   process.stdin.destroy();
-  await db.$disconnect();
+  await closeDatabase();
 }

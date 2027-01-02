@@ -15,12 +15,11 @@ if (
 }
 
 const document = JSON.parse(await readFile(inputs[0].slice(8), "utf8"));
-const { db } = await import("../lib/db.ts");
-const { database } = await import("../lib/database.ts");
+const { closeDatabase, database } = await import("../lib/database.ts");
 try {
   console.log(
     JSON.stringify(await importLineupDays(database, document, !args.includes("--apply"))),
   );
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

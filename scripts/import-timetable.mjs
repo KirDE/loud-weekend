@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { importTimetable } from "../lib/catalog/timetable-import.ts";
 const inputPath = process.argv.find((value) => value.startsWith("--input="))?.slice(8);
 if (!inputPath || !process.env.DATABASE_URL)
@@ -13,5 +12,5 @@ try {
     JSON.stringify(await importTimetable(database, input, !process.argv.includes("--apply"))),
   );
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

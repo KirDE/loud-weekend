@@ -2,8 +2,7 @@ import { drainImportEvents } from "../lib/ingestion/import-events.ts";
 import { sendFestivalRequests } from "../lib/festival-requests/dispatch.ts";
 import { sendRequestReplies } from "../lib/festival-requests/replies.ts";
 import { sendImportEvent, transportConfigured } from "../lib/ingestion/import-event-transport.mjs";
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 
 // Fixed bounded drain, used independently and by the opt-in tick.
@@ -29,5 +28,5 @@ try {
     JSON.stringify({ delivered, importEvents: events, festivalRequests, requestReplies }),
   );
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

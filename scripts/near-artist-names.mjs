@@ -1,5 +1,4 @@
-import { database } from "../lib/database.ts";
-import { db } from "../lib/db.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 import { readNearArtists } from "../lib/catalog/artist-near-names.ts";
 import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
 
@@ -27,5 +26,5 @@ try {
     : await readNearArtists(database);
   console.log(JSON.stringify(result, null, 2));
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

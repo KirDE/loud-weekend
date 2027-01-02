@@ -1,5 +1,5 @@
-import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { isOperatorEmail } from "../lib/admin-operator-identity.ts";
+import { closeDatabase, database } from "../lib/database.ts";
 
 const [emailArg, roleArg, confirmation] = process.argv.slice(2);
 const email = emailArg?.trim().toLowerCase();
@@ -15,19 +15,19 @@ if (isOperatorEmail(email)) {
   console.error("Use admin-operator.mjs to manage the automation identity.");
   process.exit(2);
 }
-const db = createPrismaClient();
+const { User } = database.orm.public;
 try {
-  const user = await db.user.findUnique({
-    where: { email },
-    include: { googleIdentity: true, _count: { select: { passkeys: true } } },
-  });
+  const user = await User.where({ email })
+    .include("googleIdentity")
+    .include("passkeys", (passkey) => passkey.count())
+    .first();
   if (!user) {
     console.error("No account uses this email address.");
     process.exitCode = 1;
   } else {
     const methods = [
       user.passwordHash && "password",
-      user._count.passkeys && `passkeys (${user._count.passkeys})`,
+      user.passkeys && `passkeys (${user.passkeys})`,
       user.googleIdentity && "Google",
     ].filter(Boolean);
     console.log(`Account ID: ${user.id}`);
@@ -36,7 +36,7 @@ try {
     console.log(`Sign-in methods: ${methods.join(", ") || "none"}`);
     console.log(`Role: ${user.role}, requested: ${role}`);
     if (confirmation) {
-      await db.user.update({ where: { id: user.id }, data: { role } });
+      await User.where({ id: user.id }).updateFirst({ role });
       console.log(`Role updated for ${user.email}: ${role}`);
     } else {
       console.error("Nothing is changed. Check this account, then repeat with --confirm.");
@@ -44,5 +44,5 @@ try {
     }
   }
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

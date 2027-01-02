@@ -1,13 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { db } from "../lib/db.ts";
 import { auditDatabasePreservation, canonical } from "../lib/catalog/preservation-audit.ts";
-import { databaseOf } from "../lib/database.ts";
+import { database, closeDatabase } from "../lib/database.ts";
 const commit = process.argv.find((value) => value.startsWith("--commit="))?.slice(9);
 const manifestPath = process.argv.find((value) => value.startsWith("--manifest="))?.slice(11);
 if (!process.env.DATABASE_URL || !commit || !/^[a-f0-9]{40}$/.test(commit))
   throw new Error("DATABASE_URL and exact --commit required");
 try {
-  const inventory = await auditDatabasePreservation(databaseOf(db));
+  const inventory = await auditDatabasePreservation(database);
   const expected = manifestPath
     ? JSON.parse(await readFile(manifestPath, "utf8")).inventory
     : undefined;
@@ -29,5 +28,5 @@ try {
   console.error("catalog_inventory_audit_failed");
   process.exitCode = 1;
 } finally {
-  await db.$disconnect();
+  await closeDatabase();
 }

@@ -83,34 +83,35 @@ async function load(tx) {
       if (!tx) continue;
       batch.push(place);
       if (batch.length >= 500) {
-        await tx.geographicOrigin.createMany({ data: batch, skipDuplicates: true });
+        await tx.orm.public.GeographicOrigin.createAndCount(batch, { onConflict: "skip" });
         batch = [];
       }
     }
     if (tx && batch.length)
-      await tx.geographicOrigin.createMany({ data: batch, skipDuplicates: true });
+      await tx.orm.public.GeographicOrigin.createAndCount(batch, { onConflict: "skip" });
     if (!counts[kind]) throw new Error(`No valid ${kind} records supplied`);
   }
   return counts;
 }
 
 if (apply) {
-  const { db } = await import("../lib/db.ts");
+  const { closeDatabase, database, lockInTransaction } = await import("../lib/database.ts");
   try {
-    const result = await db.$transaction(
+    const result = await database.transaction(
       async (tx) => {
         // Serialize country refreshes, leaving the prior generation intact on failure.
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${"gazetteer:" + countryCode}))::text`;
-        await tx.geographicOrigin.deleteMany({
-          where: { countryCode, ...(citiesOnly ? { postalCode: null } : {}) },
-        });
+        await lockInTransaction(tx, "gazetteer:" + countryCode);
+        await tx.orm.public.GeographicOrigin.where({
+          countryCode,
+          ...(citiesOnly ? { postalCode: null } : {}),
+        }).deleteAndCount();
         return load(tx);
       },
       { timeout: 600_000 },
     );
     console.log(JSON.stringify({ countryCode, applied: true, citiesOnly, ...result }));
   } finally {
-    await db.$disconnect();
+    await closeDatabase();
   }
 } else {
   console.log(JSON.stringify({ countryCode, applied: false, citiesOnly, ...(await load(null)) }));

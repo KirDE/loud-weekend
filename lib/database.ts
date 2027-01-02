@@ -56,6 +56,9 @@ const globalForPrisma = globalThis as unknown as { prisma8?: Database };
 export const database = globalForPrisma.prisma8 ?? databaseOf(db);
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma8 = database;
 
+/** Ends the connections of `database` for good. A script that leaves them open does not exit. */
+export const closeDatabase = () => db.$disconnect();
+
 /** Other transactions with the same key wait until this one ends. */
 export async function lockInTransaction(transaction: DatabaseReader, key: string) {
   const lock = transaction.raw.sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
