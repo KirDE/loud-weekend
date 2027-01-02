@@ -41,6 +41,8 @@ const hostFiles = [
   ...["vhost", "vhost_ssl", "vhost_nginx"].map((name) => `vhosts/loudweekend.eu/conf/${name}.conf`),
 ];
 
+const scenario = (title, value) => `${title}: ${JSON.stringify(value)}`;
+
 // Run the whole installer, including real archive extraction, asset snapshots,
 // symlink transitions and EXIT trap. All privileged paths are mapped into /tmp;
 // systemctl, runtime/migrations, HTTP and ownership commands are local stubs.
@@ -337,7 +339,7 @@ async function assertOff(h) {
   assert.doesNotMatch(h.log, /reset-failed/);
 }
 
-test("rearm clears old failed units but preserves a paused timer and its diagnostics", async (t) => {
+test("rearm clears old failed units", async (t) => {
   const armed = await fixture(t, { oldFailures: true });
   assert.equal(armed.result.status, 0, armed.result.stderr);
   assert.equal(await readlink(armed.root + "/current"), armed.release);
@@ -349,7 +351,9 @@ test("rearm clears old failed units but preserves a paused timer and its diagnos
     assert.equal(await readFile(armed.dir + "/state-" + unit, "utf8"), "disabled inactive\n");
   }
   assert.equal(await readFile(armed.dir + "/state-" + timer, "utf8"), "enabled active\n");
+});
 
+test("rearm preserves a paused timer and the diagnostics of old failed units", async (t) => {
   const paused = await fixture(t, { paused: true, oldFailures: true });
   assert.equal(paused.result.status, 0, paused.result.stderr);
   await assertNew(paused);
@@ -358,19 +362,24 @@ test("rearm clears old failed units but preserves a paused timer and its diagnos
     assert.equal(await readFile(paused.dir + "/state-" + unit, "utf8"), "disabled failed\n");
 });
 
-test("a new failed scheduler or tick refuses rearm and keeps new pinned assets", async (t) => {
-  for (const failedUnit of [scheduler, tick, "both"]) {
-    const h = await fixture(t, { newFailedUnit: failedUnit });
-    assert.equal(h.result.status, 6, h.result.stderr);
-    assert.match(h.result.stderr, /rearm state ambiguous/);
-    assert.equal(await readlink(h.root + "/current"), h.release);
-    await assertNew(h);
-    await assertOff(h);
-    assert.doesNotMatch(h.log, /enable --now festival-radar-db-due.timer/);
-    for (const unit of failedUnit === "both" ? [scheduler, tick] : [failedUnit])
-      assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "disabled failed\n");
-  }
-});
+for (const failedUnit of [scheduler, tick, "both"])
+  test(
+    scenario(
+      "a new failed scheduler or tick refuses rearm and keeps new pinned assets",
+      failedUnit,
+    ),
+    async (t) => {
+      const h = await fixture(t, { newFailedUnit: failedUnit });
+      assert.equal(h.result.status, 6, h.result.stderr);
+      assert.match(h.result.stderr, /rearm state ambiguous/);
+      assert.equal(await readlink(h.root + "/current"), h.release);
+      await assertNew(h);
+      await assertOff(h);
+      assert.doesNotMatch(h.log, /enable --now festival-radar-db-due.timer/);
+      for (const unit of failedUnit === "both" ? [scheduler, tick] : [failedUnit])
+        assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "disabled failed\n");
+    },
+  );
 
 test("real failed-health rollback selects prior stamped release, environment and exact asset snapshot", async (t) => {
   const h = await fixture(t, { unhealthy: true, newFailedUnit: "both" });
@@ -384,23 +393,25 @@ test("real failed-health rollback selects prior stamped release, environment and
   assert.doesNotMatch(h.log, /enable --now festival-radar-db-due.timer/);
 });
 
-test("a failed deployment only postpones ingestion until the next healthy one", async (t) => {
-  for (const [failure, status] of [
-    [{ activation: "before" }, 9],
-    [{ unhealthy: true }, 1],
-    [{ newFailedUnit: tick }, 6],
-  ]) {
-    const failed = await fixture(t, failure);
-    assert.equal(failed.result.status, status, failed.result.stderr);
-    await assertOff(failed);
+for (const [failure, status] of [
+  [{ activation: "before" }, 9],
+  [{ unhealthy: true }, 1],
+  [{ newFailedUnit: tick }, 6],
+])
+  test(
+    scenario("a failed deployment only postpones ingestion until the next healthy one", failure),
+    async (t) => {
+      const failed = await fixture(t, failure);
+      assert.equal(failed.result.status, status, failed.result.stderr);
+      await assertOff(failed);
 
-    const next = await failed.deploy();
-    assert.equal(next.result.status, 0, next.result.stderr);
-    assert.equal(await readFile(next.dir + "/state-" + timer, "utf8"), "enabled active\n");
-    assert.match(failed.result.stderr, /ingestion timer stays off until the next successful/);
-    assert.doesNotMatch(next.result.stderr, /ingestion timer/);
-  }
-});
+      const next = await failed.deploy();
+      assert.equal(next.result.status, 0, next.result.stderr);
+      assert.equal(await readFile(next.dir + "/state-" + timer, "utf8"), "enabled active\n");
+      assert.match(failed.result.stderr, /ingestion timer stays off until the next successful/);
+      assert.doesNotMatch(next.result.stderr, /ingestion timer/);
+    },
+  );
 
 async function assertActiveRelease(h, activeSha) {
   assert.equal(await readlink(h.root + "/current"), h.oldRelease);
@@ -414,101 +425,112 @@ async function assertActiveRelease(h, activeSha) {
     assert.equal(await readFile(h.root + file, "utf8"), "PRIOR_ENV=true\n", file);
 }
 
-test("a failed deployment gives the active release its environment and playlist timers back", async (t) => {
-  for (const [failure, restored] of [
-    [
-      { failMigration: true },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
-    ],
-    [
-      { failMigration: "signal" },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
-    ],
-    [
-      { activation: "before" },
-      "web unit, ingestion scheduler, ingestion service, web server files, production.env, shared directory owner, " +
-        "playlist and enrichment timers",
-    ],
-    [
-      { unhealthy: true },
-      "previous release, web unit, ingestion scheduler, ingestion service, web server files, production.env, " +
-        "shared directory owner, web service (health not checked), playlist and enrichment timers",
-    ],
-    [{ activation: "before", lostConnection: true }],
-    [{ unhealthy: true, lostConnection: true }],
-  ]) {
-    const h = await fixture(t, failure);
-    assert.notEqual(h.result.status, 0);
-    await assertActiveRelease(h, oldSha);
-    for (const input of ["/env", "/release.tar.gz"])
-      await assert.rejects(readFile(h.dir + input), { code: "ENOENT" });
-    assert.ok(h.owners.includes(`chown 33:33 ${h.root}/shared`));
-    for (const unit of providerTimers)
-      assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
-    // The timers run again, so no marker may undo a later pause by an operator.
-    const markers = await readdir(h.dir + "/scheduler");
-    assert.ok(!markers.some((name) => name.startsWith("rearm-pending-")));
-    if (restored)
-      assert.ok(h.result.stderr.includes(`active release: ${oldSha}; restored: ${restored}\n`));
-    if (failure.unhealthy)
-      assert.equal(
-        await readFile(h.dir + "/restarts", "utf8"),
-        `${loadedImage}\nNEW_ENV=true\n${activeImage}\nPRIOR_ENV=true\n`,
-      );
-  }
+for (const [failure, restored] of [
+  [
+    { failMigration: true },
+    "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+  ],
+  [
+    { failMigration: "signal" },
+    "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+  ],
+  [
+    { activation: "before" },
+    "web unit, ingestion scheduler, ingestion service, web server files, production.env, shared directory owner, " +
+      "playlist and enrichment timers",
+  ],
+  [
+    { unhealthy: true },
+    "previous release, web unit, ingestion scheduler, ingestion service, web server files, production.env, " +
+      "shared directory owner, web service (health not checked), playlist and enrichment timers",
+  ],
+  [{ activation: "before", lostConnection: true }],
+  [{ unhealthy: true, lostConnection: true }],
+])
+  test(
+    scenario(
+      "a failed deployment gives the active release its environment and playlist timers back",
+      failure,
+    ),
+    async (t) => {
+      const h = await fixture(t, failure);
+      assert.notEqual(h.result.status, 0);
+      await assertActiveRelease(h, oldSha);
+      for (const input of ["/env", "/release.tar.gz"])
+        await assert.rejects(readFile(h.dir + input), { code: "ENOENT" });
+      assert.ok(h.owners.includes(`chown 33:33 ${h.root}/shared`));
+      for (const unit of providerTimers)
+        assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
+      // The timers run again, so no marker may undo a later pause by an operator.
+      const markers = await readdir(h.dir + "/scheduler");
+      assert.ok(!markers.some((name) => name.startsWith("rearm-pending-")));
+      if (restored)
+        assert.ok(h.result.stderr.includes(`active release: ${oldSha}; restored: ${restored}\n`));
+      if (failure.unhealthy)
+        assert.equal(
+          await readFile(h.dir + "/restarts", "utf8"),
+          `${loadedImage}\nNEW_ENV=true\n${activeImage}\nPRIOR_ENV=true\n`,
+        );
+    },
+  );
 
+test("a failed deployment leaves paused playlist timers off", async (t) => {
   const paused = await fixture(t, { activation: "before", playlistsPaused: true });
   assert.equal(paused.result.status, 9, paused.result.stderr);
   for (const unit of providerTimers)
     assert.equal(await readFile(paused.dir + "/state-" + unit, "utf8"), "disabled inactive\n");
 });
 
-test("a failed repeat of the active commit keeps its complete copy", async (t) => {
-  const copy = "release directory, container image, web unit, ingestion scheduler, ";
-  for (const [failure, restored] of [
-    [{ failLoad: true }, "container image"],
-    [{ failNpm: true }, "ingestion scheduler, ingestion service, shared directory owner"],
-    [
-      { failMigration: true },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
-    ],
-    [
-      { failChown: "release" },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
-    ],
-    [
-      { activation: "before" },
-      copy +
-        "ingestion service, web server files, production.env, shared directory owner, playlist and enrichment timers",
-    ],
-    [
-      { unhealthy: true },
-      copy +
-        "ingestion service, web server files, production.env, shared directory owner, " +
-        "web service (health not checked), playlist and enrichment timers",
-    ],
-    [{ unhealthy: true, lostConnection: true }],
-  ]) {
-    const h = await fixture(t, { repeat: true, ...failure });
-    assert.notEqual(h.result.status, 0);
-    await assertActiveRelease(h, sha);
-    assert.equal(await readFile(h.dir + "/image-tag", "utf8"), activeImage + "\n");
-    assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
-    assert.deepEqual(await readdir(h.root + "/deploy-env"), [sha + ".env"]);
-    for (const unit of providerTimers)
-      assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
-    if (restored)
-      assert.ok(h.result.stderr.includes(`active release: ${sha}; restored: ${restored}\n`));
+const copy = "release directory, container image, web unit, ingestion scheduler, ";
+for (const [failure, restored] of [
+  [{ failLoad: true }, "container image"],
+  [{ failNpm: true }, "ingestion scheduler, ingestion service, shared directory owner"],
+  [
+    { failMigration: true },
+    "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+  ],
+  [
+    { failChown: "release" },
+    "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
+  ],
+  [
+    { activation: "before" },
+    copy +
+      "ingestion service, web server files, production.env, shared directory owner, playlist and enrichment timers",
+  ],
+  [
+    { unhealthy: true },
+    copy +
+      "ingestion service, web server files, production.env, shared directory owner, " +
+      "web service (health not checked), playlist and enrichment timers",
+  ],
+  [{ unhealthy: true, lostConnection: true }],
+])
+  test(
+    scenario("a failed repeat of the active commit keeps its complete copy", failure),
+    async (t) => {
+      const h = await fixture(t, { repeat: true, ...failure });
+      assert.notEqual(h.result.status, 0);
+      await assertActiveRelease(h, sha);
+      assert.equal(await readFile(h.dir + "/image-tag", "utf8"), activeImage + "\n");
+      assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
+      assert.deepEqual(await readdir(h.root + "/deploy-env"), [sha + ".env"]);
+      for (const unit of providerTimers)
+        assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
+      if (restored)
+        assert.ok(h.result.stderr.includes(`active release: ${sha}; restored: ${restored}\n`));
 
-    const next = await h.deploy();
-    assert.equal(next.result.status, 0, next.result.stderr);
-    assert.equal(await readFile(h.release + "/CONTAINER_IMAGE_ID", "utf8"), loadedImage + "\n");
-    assert.equal(await readFile(h.dir + "/image-tag", "utf8"), loadedImage + "\n");
-    assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
-    for (const file of ["/shared/production.env", `/deploy-env/${sha}.env`])
-      assert.equal(await readFile(h.root + file, "utf8"), "NEW_ENV=true\n", file);
-  }
+      const next = await h.deploy();
+      assert.equal(next.result.status, 0, next.result.stderr);
+      assert.equal(await readFile(h.release + "/CONTAINER_IMAGE_ID", "utf8"), loadedImage + "\n");
+      assert.equal(await readFile(h.dir + "/image-tag", "utf8"), loadedImage + "\n");
+      assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
+      for (const file of ["/shared/production.env", `/deploy-env/${sha}.env`])
+        assert.equal(await readFile(h.root + file, "utf8"), "NEW_ENV=true\n", file);
+    },
+  );
 
+test("a failed repeat names the copy that it cannot restore", async (t) => {
   const lost = await fixture(t, { repeat: true, unhealthy: true, failReturn: true });
   assert.equal(lost.result.status, 1, lost.result.stderr);
   assert.match(
@@ -516,8 +538,9 @@ test("a failed repeat of the active commit keeps its complete copy", async (t) =
     /active release: uncertain; NOT restored: release directory, container image\n/,
   );
   assert.ok((await readdir(lost.root + "/releases/.replaced")).includes("node_modules"));
+});
 
-  // A healthy new copy stays with its image, even if a later step fails.
+test("a healthy new copy stays with its image, even if a later step fails", async (t) => {
   const late = await fixture(t, { repeat: true, newFailedUnit: tick });
   assert.equal(late.result.status, 6, late.result.stderr);
   assert.doesNotMatch(late.result.stderr, /restored: /);
@@ -526,23 +549,29 @@ test("a failed repeat of the active commit keeps its complete copy", async (t) =
   assert.deepEqual(await readdir(late.root + "/releases"), [sha]);
 });
 
-test("an operator pause survives after a rearm and after a failed deployment", async (t) => {
-  const rearmed = await fixture(t);
-  assert.equal(rearmed.result.status, 0, rearmed.result.stderr);
-  await writeFile(rearmed.dir + "/state-" + timer, "disabled inactive\n");
-  const failed = await fixture(t, { activation: "before" });
-  assert.equal(failed.result.status, 9, failed.result.stderr);
-  await rm(failed.dir + "/scheduler/rearm-pending");
-  const pausedBefore = await fixture(t, { paused: true, activation: "before" });
-  assert.equal(pausedBefore.result.status, 9, pausedBefore.result.stderr);
-  assert.doesNotMatch(pausedBefore.result.stderr, /ingestion timer/);
-  for (const paused of [rearmed, failed, pausedBefore]) {
+const pauses = {
+  "after a rearm": [{}, 0, (h) => writeFile(h.dir + "/state-" + timer, "disabled inactive\n")],
+  "after a failed deployment": [
+    { activation: "before" },
+    9,
+    (h) => rm(h.dir + "/scheduler/rearm-pending"),
+  ],
+  "before a failed deployment": [
+    { paused: true, activation: "before" },
+    9,
+    (h) => assert.doesNotMatch(h.result.stderr, /ingestion timer/),
+  ],
+};
+for (const [moment, [options, status, pause]] of Object.entries(pauses))
+  test(`an operator pause survives ${moment}`, async (t) => {
+    const paused = await fixture(t, options);
+    assert.equal(paused.result.status, status, paused.result.stderr);
+    await pause(paused);
     const next = await paused.deploy();
     assert.equal(next.result.status, 0, next.result.stderr);
     await assertOff(next);
     assert.match(next.result.stderr, /ingestion timer was already off and stays off/);
-  }
-});
+  });
 
 test("an ambiguous timer state never promises a rearm by the next deployment", async (t) => {
   const failed = await fixture(t, { activation: "before" });
@@ -554,48 +583,53 @@ test("an ambiguous timer state never promises a rearm by the next deployment", a
   assert.doesNotMatch(refused.result.stderr, /ingestion timer/);
 });
 
-test("activation and rollback transition failures decide restoration from actual stamped current", async (t) => {
+test("a failure before the switch restores every asset of the active release", async (t) => {
   const before = await fixture(t, { activation: "before" });
   assert.equal(before.result.status, 9, before.result.stderr);
   assert.equal(await readlink(before.root + "/current"), before.oldRelease);
-  for (const asset of assets)
-    assert.equal(await readFile(before.dir + "/" + asset, "utf8"), before.prior.get(asset));
-  await assertOff(before);
-  for (const options of [
-    { activation: "after" },
-    { activation: "missing" },
-    { activation: "stamp" },
-    { activation: "before-stamp" },
-    { failChown: "release" },
-    { unhealthy: true, rollbackFail: true },
-    { unhealthy: true, fresh: true },
-    { unhealthy: true, oldStamp: "c".repeat(40) },
-    { partialEnable: true },
-  ]) {
-    const h = await fixture(t, options);
-    assert.notEqual(h.result.status, 0, h.result.stderr);
-    assert.match(
-      h.result.stderr,
-      /active release uncertain; old assets not restored; recovery snapshots retained/,
-    );
-    const retained = h.result.stderr.match(/snapshots retained: (\S+) (\S+)/);
-    assert.ok(retained);
-    assert.equal(await readFile(retained[1] + "/1", "utf8"), h.prior.get("system/" + scheduler));
-    assert.equal(await readFile(retained[2] + "/unit", "utf8"), h.prior.get(assets[0]));
-    assert.match(h.log, /daemon-reload/);
-    if (options.activation !== "missing")
-      assert.equal(
-        await readlink(h.root + "/current"),
-        options.activation === "before-stamp" ? h.oldRelease : h.release,
-      );
-    await assertNew(h);
-    await assertOff(h);
-    const earlierEnv = await readFile(h.root + `/deploy-env/${sha}.previous`, "utf8");
-    assert.equal(earlierEnv, "PRIOR_ENV=true\n");
-    await rm(retained[1], { recursive: true, force: true });
-    await rm(retained[2], { recursive: true, force: true });
-  }
 });
+
+for (const asset of assets)
+  assert.equal(await readFile(before.dir + "/" + asset, "utf8"), before.prior.get(asset));
+await assertOff(before);
+for (const options of [
+  { activation: "after" },
+  { activation: "missing" },
+  { activation: "stamp" },
+  { activation: "before-stamp" },
+  { failChown: "release" },
+  { unhealthy: true, rollbackFail: true },
+  { unhealthy: true, fresh: true },
+  { unhealthy: true, oldStamp: "c".repeat(40) },
+  { partialEnable: true },
+])
+  test(
+    scenario("an uncertain release keeps the new assets and the recovery snapshots", options),
+    async (t) => {
+      const h = await fixture(t, options);
+      assert.notEqual(h.result.status, 0, h.result.stderr);
+      assert.match(
+        h.result.stderr,
+        /active release uncertain; old assets not restored; recovery snapshots retained/,
+      );
+      const retained = h.result.stderr.match(/snapshots retained: (\S+) (\S+)/);
+      assert.ok(retained);
+      assert.equal(await readFile(retained[1] + "/1", "utf8"), h.prior.get("system/" + scheduler));
+      assert.equal(await readFile(retained[2] + "/unit", "utf8"), h.prior.get(assets[0]));
+      assert.match(h.log, /daemon-reload/);
+      if (options.activation !== "missing")
+        assert.equal(
+          await readlink(h.root + "/current"),
+          options.activation === "before-stamp" ? h.oldRelease : h.release,
+        );
+      await assertNew(h);
+      await assertOff(h);
+      const earlierEnv = await readFile(h.root + `/deploy-env/${sha}.previous`, "utf8");
+      assert.equal(earlierEnv, "PRIOR_ENV=true\n");
+      await rm(retained[1], { recursive: true, force: true });
+      await rm(retained[2], { recursive: true, force: true });
+    },
+  );
 
 test("an uncertain release leaves its playlist timer pending and a paused one off", async (t) => {
   const unit = (job) => `festival-radar-collection-${job}.timer`;
@@ -635,104 +669,115 @@ test("failed cleanup retains recovery snapshots and the original failure status"
   await assertOff(h);
   await rm(backupPaths[1], { recursive: true, force: true });
   await rm(backupPaths[2], { recursive: true, force: true });
+});
 
+test("a shared directory that keeps its new owner is named as not restored", async (t) => {
   const kept = await fixture(t, { activation: "before", failChown: "shared" });
   assert.equal(kept.result.status, 9, kept.result.stderr);
   assert.match(
     kept.result.stderr,
     /production\.env, playlist and enrichment timers; NOT restored: shared directory owner\n[^]*asset cleanup failed/,
   );
+});
 
+test("uploaded files that stay make a healthy deployment fail", async (t) => {
   const undeleted = await fixture(t, { keepInputs: true });
   assert.equal(await readlink(undeleted.root + "/current"), undeleted.release);
   assert.equal(undeleted.result.status, 1, undeleted.result.stderr);
 });
 
-test("a signal at the start of the installer still deletes the uploaded files", async (t) => {
-  for (const signalAt of ["-e", "DEPLOYED_COMMIT", "CONTAINER_IMAGE_ID"]) {
-    const h = await fixture(t, { repeat: true, signalAt });
-    assert.notEqual(h.result.status, 0, signalAt);
-    for (const input of ["/env", "/release.tar.gz"])
-      await assert.rejects(readFile(h.dir + input), { code: "ENOENT" }, signalAt);
-    await assertActiveRelease(h, sha);
-  }
-});
+for (const signalAt of ["-e", "DEPLOYED_COMMIT", "CONTAINER_IMAGE_ID"])
+  test(
+    scenario("a signal at the start of the installer still deletes the uploaded files", signalAt),
+    async (t) => {
+      const h = await fixture(t, { repeat: true, signalAt });
+      assert.notEqual(h.result.status, 0, signalAt);
+      for (const input of ["/env", "/release.tar.gz"])
+        await assert.rejects(readFile(h.dir + input), { code: "ENOENT" }, signalAt);
+      await assertActiveRelease(h, sha);
+    },
+  );
 
-test("root keeps the release and the shared directory; www-data gets only its subdirectories", async (t) => {
-  for (const repeat of [false, true]) {
-    const h = await fixture(t, { repeat });
-    assert.equal(h.result.status, 0, h.result.stderr);
-    const pathsGivenTo = (owner) =>
-      h.owners
-        .filter((line) => line.split(/[ :]/).includes(owner))
-        .flatMap((line) => line.split(" ").filter((word) => word.startsWith(h.root)));
-    assert.deepEqual(
-      [...new Set(pathsGivenTo("www-data"))].sort(),
-      ["analytics", "collection-jobs", "ingestion", "public-health"].map(
-        (name) => h.root + "/shared/" + name,
-      ),
-    );
-    for (const owned of [h.root + "/shared", h.release])
-      assert.ok(pathsGivenTo("root").includes(owned), owned);
-    assert.equal((await stat(h.release + "/server.js")).mode & 0o777, 0o644);
-    const unpacked = h.owners.filter((line) => /^tar .*\/releases\//.test(line));
-    assert.equal(unpacked.length, 1);
-    assert.match(unpacked[0], / --no-same-owner /);
-    // The new copy of a repeat is already protected when it replaces the active one.
-    const swap = h.owners.indexOf("swap 644");
-    const ownRepeat = h.owners.indexOf(`chown -R root:root ${h.root}/releases/.repeat`);
-    assert.equal(ownRepeat >= 0 && ownRepeat < swap, repeat);
-    assert.deepEqual(
-      h.owners
-        .filter((line) => line.startsWith("setpriv --reuid=www-data --regid=www-data "))
-        .map((line) => line.split("/shared/")[1]),
-      [
-        "ingestion/source-fetch.lock",
-        "collection-jobs/playlists",
-        "collection-jobs/playlists/refresh-spotify.lock",
-        "collection-jobs/playlists/refresh-youtube_music.lock",
-      ],
-    );
-  }
-});
+for (const repeat of [false, true])
+  test(
+    scenario(
+      "root keeps the release and the shared directory; www-data gets only its subdirectories",
+      repeat ? "repeat" : "first",
+    ),
+    async (t) => {
+      const h = await fixture(t, { repeat });
+      assert.equal(h.result.status, 0, h.result.stderr);
+      const pathsGivenTo = (owner) =>
+        h.owners
+          .filter((line) => line.split(/[ :]/).includes(owner))
+          .flatMap((line) => line.split(" ").filter((word) => word.startsWith(h.root)));
+      assert.deepEqual(
+        [...new Set(pathsGivenTo("www-data"))].sort(),
+        ["analytics", "collection-jobs", "ingestion", "public-health"].map(
+          (name) => h.root + "/shared/" + name,
+        ),
+      );
+      for (const owned of [h.root + "/shared", h.release])
+        assert.ok(pathsGivenTo("root").includes(owned), owned);
+      assert.equal((await stat(h.release + "/server.js")).mode & 0o777, 0o644);
+      const unpacked = h.owners.filter((line) => /^tar .*\/releases\//.test(line));
+      assert.equal(unpacked.length, 1);
+      assert.match(unpacked[0], / --no-same-owner /);
+      // The new copy of a repeat is already protected when it replaces the active one.
+      const swap = h.owners.indexOf("swap 644");
+      const ownRepeat = h.owners.indexOf(`chown -R root:root ${h.root}/releases/.repeat`);
+      assert.equal(ownRepeat >= 0 && ownRepeat < swap, repeat);
+      assert.deepEqual(
+        h.owners
+          .filter((line) => line.startsWith("setpriv --reuid=www-data --regid=www-data "))
+          .map((line) => line.split("/shared/")[1]),
+        [
+          "ingestion/source-fetch.lock",
+          "collection-jobs/playlists",
+          "collection-jobs/playlists/refresh-spotify.lock",
+          "collection-jobs/playlists/refresh-youtube_music.lock",
+        ],
+      );
+    },
+  );
 
-test("a symbolic link in the shared directory stops the installer before it changes anything", async (t) => {
-  for (const name of [
-    "public-health",
-    "ingestion",
-    "collection-jobs",
-    "analytics",
-    "production.env",
-  ]) {
-    let target;
-    const h = await fixture(t, {
-      prepareShared: async (shared, dir) => {
-        target = dir + "/root-owned";
-        await mkdir(target);
-        await chmod(target, 0o755);
-        await rm(shared + "/" + name, { force: true });
-        await symlink(target, shared + "/" + name);
-      },
-    });
-    assert.equal(h.result.status, 4, name + h.result.stderr);
-    assert.match(h.result.stderr, new RegExp(`shared ${name} must not be a symbolic link`));
-    assert.equal((await stat(target)).mode & 0o777, 0o755, name);
-    assert.deepEqual(await readdir(target), [], name);
-    assert.equal(await readlink(h.root + "/current"), h.oldRelease);
-    assert.equal(h.log, "", "The DB-due timer is not paused");
-  }
-});
+for (const name of ["public-health", "ingestion", "collection-jobs", "analytics", "production.env"])
+  test(
+    scenario(
+      "a symbolic link in the shared directory stops the installer before it changes anything",
+      name,
+    ),
+    async (t) => {
+      let target;
+      const h = await fixture(t, {
+        prepareShared: async (shared, dir) => {
+          target = dir + "/root-owned";
+          await mkdir(target);
+          await chmod(target, 0o755);
+          await rm(shared + "/" + name, { force: true });
+          await symlink(target, shared + "/" + name);
+        },
+      });
+      assert.equal(h.result.status, 4, name + h.result.stderr);
+      assert.match(h.result.stderr, new RegExp(`shared ${name} must not be a symbolic link`));
+      assert.equal((await stat(target)).mode & 0o777, 0o755, name);
+      assert.deepEqual(await readdir(target), [], name);
+      assert.equal(await readlink(h.root + "/current"), h.oldRelease);
+      assert.equal(h.log, "", "The DB-due timer is not paused");
+    },
+  );
 
-test("a failed rollout returns the shared directory to the prior release's owner", async (t) => {
-  const handedBack = (h) => h.owners.includes(`chown 33:33 ${h.root}/shared`);
-  for (const options of [{ activation: "before" }, { unhealthy: true }]) {
-    const h = await fixture(t, options);
-    assert.notEqual(h.result.status, 0);
-    assert.equal(await readlink(h.root + "/current"), h.oldRelease);
-    assert.ok(handedBack(h), JSON.stringify(options));
-  }
-  assert.ok(!handedBack(await fixture(t)));
-});
+for (const options of [{ activation: "before" }, { unhealthy: true }, {}])
+  test(
+    scenario("only a failed rollout returns the shared directory to its owner", options),
+    async (t) => {
+      const h = await fixture(t, options);
+      const failed = Object.keys(options).length > 0;
+      assert.equal(h.result.status !== 0, failed, h.result.stderr);
+      assert.equal(await readlink(h.root + "/current"), failed ? h.oldRelease : h.release);
+      assert.equal(h.owners.includes(`chown 33:33 ${h.root}/shared`), failed);
+    },
+  );
 
 async function assertJobsFollowCurrent(h) {
   for (const [job, script] of [
@@ -748,26 +793,35 @@ async function assertJobsFollowCurrent(h) {
   assert.match(backup, /^ExecStart=\/opt\/festival-radar\/current\/scripts\/backup\/\S+$/m);
 }
 
-test("a failed deployment leaves no launcher, web server file or job of the failed release", async (t) => {
-  for (const failure of [{ activation: "before" }, { unhealthy: true }, { refuseVhost: true }]) {
-    const h = await fixture(t, failure);
-    assert.notEqual(h.result.status, 0);
-    assert.doesNotMatch(h.result.stderr, /cleanup failed/);
-    assert.equal(await readlink(h.root + "/current"), h.oldRelease);
-    for (const file of hostFiles)
-      assert.equal(await readFile(h.dir + "/" + file, "utf8"), `prior ${file}\n`);
-    await assertJobsFollowCurrent(h);
-    if (!failure.activation)
-      assert.match(h.log, /restart festival-radar\n#![^]*restart festival-radar\nprior libexec/);
-    const webServerReads = h.log.match(/^(ProxyPreserveHost|prior vhosts).*$/gm);
-    assert.match(webServerReads.at(-1), /^prior/, "The web server reads the prior files again");
-  }
+for (const failure of [{ activation: "before" }, { unhealthy: true }, { refuseVhost: true }])
+  test(
+    scenario(
+      "a failed deployment leaves no launcher, web server file or job of the failed release",
+      failure,
+    ),
+    async (t) => {
+      const h = await fixture(t, failure);
+      assert.notEqual(h.result.status, 0);
+      assert.doesNotMatch(h.result.stderr, /cleanup failed/);
+      assert.equal(await readlink(h.root + "/current"), h.oldRelease);
+      for (const file of hostFiles)
+        assert.equal(await readFile(h.dir + "/" + file, "utf8"), `prior ${file}\n`);
+      await assertJobsFollowCurrent(h);
+      if (!failure.activation)
+        assert.match(h.log, /restart festival-radar\n#![^]*restart festival-radar\nprior libexec/);
+      const webServerReads = h.log.match(/^(ProxyPreserveHost|prior vhosts).*$/gm);
+      assert.match(webServerReads.at(-1), /^prior/, "The web server reads the prior files again");
+    },
+  );
 
+test("a failed deployment creates no web server files that did not exist", async (t) => {
   const none = await fixture(t, { unhealthy: true, noHostFiles: true });
   assert.equal(none.result.status, 1, none.result.stderr);
   for (const file of hostFiles)
     await assert.rejects(readFile(none.dir + "/" + file), { code: "ENOENT" }, file);
+});
 
+test("an uncertain release keeps its web server files and the prior copies", async (t) => {
   const uncertain = await fixture(t, { activation: "after" });
   const [, kept] = uncertain.result.stderr.match(/snapshots retained: (\S+)/);
   for (const file of hostFiles) {
@@ -776,25 +830,28 @@ test("a failed deployment leaves no launcher, web server file or job of the fail
   }
 });
 
-test("a healthy deployment and a repeat of it keep the new launcher and web server files", async (t) => {
-  const first = await fixture(t);
-  const repeat = await first.deploy();
-  const failedRepeat = await first.deploy({ unhealthy: true });
-  const fresh = await fixture(t, { fresh: true });
-  assert.deepEqual(
-    [first, repeat, failedRepeat, fresh].map((h) => h.result.status),
-    [0, 0, 1, 0],
+async function assertNewHostFiles(h) {
+  const [launcher, ...vhosts] = await Promise.all(
+    hostFiles.map((file) => readFile(h.dir + "/" + file, "utf8")),
   );
+  assert.equal(launcher, "#!/bin/bash\nexit 0\n");
+  for (const vhost of vhosts) assert.match(vhost, /http:\/\/127\.0\.0\.1:3100/);
+  await assertJobsFollowCurrent(h);
+}
+
+test("a first deployment installs the launcher and the web server files", async (t) => {
+  const fresh = await fixture(t, { fresh: true });
+  assert.equal(fresh.result.status, 0, fresh.result.stderr);
+  await assertNewHostFiles(fresh);
+});
+
+test("a healthy deployment keeps its launcher and web server files when its repeat fails", async (t) => {
+  const first = await fixture(t);
+  const failedRepeat = await first.deploy({ unhealthy: true });
+  assert.deepEqual([first.result.status, failedRepeat.result.status], [0, 1]);
   const reloads = failedRepeat.log.match(/^ProxyPreserveHost On$/gm);
-  assert.equal(reloads.length, 3, "Unchanged web server files are not read again after a failure");
-  for (const h of [first, fresh]) {
-    const [launcher, ...vhosts] = await Promise.all(
-      hostFiles.map((file) => readFile(h.dir + "/" + file, "utf8")),
-    );
-    assert.equal(launcher, "#!/bin/bash\nexit 0\n");
-    for (const vhost of vhosts) assert.match(vhost, /http:\/\/127\.0\.0\.1:3100/);
-    await assertJobsFollowCurrent(h);
-  }
+  assert.equal(reloads.length, 2, "Unchanged web server files are not read again after a failure");
+  await assertNewHostFiles(first);
 });
 
 test("installed private calendar proxy excludes token queries from logs and caches", async (t) => {

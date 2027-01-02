@@ -38,17 +38,14 @@ const programs = {
   undefinedField: "globalThis.parse = () => ({ city: undefined });",
   tooLarge: `globalThis.parse = () => ({ text: "x".repeat(${MAX_RECIPE_PROGRAM_OUTPUT_BYTES}) })`,
 };
-const runAll = async () => {
-  const results = {};
-  for (const [name, source] of Object.entries(programs))
-    results[name] = await runRecipeProgram(source, { editionYear: 2027, documents: [page, feed] });
-  return results;
-};
+const input = { editionYear: 2027, documents: [page, feed] };
+const runAll = () =>
+  Promise.all(Object.values(programs).map((source) => runRecipeProgram(source, input)));
 
 test("database tests get the results of the real sandbox without its process", async () => {
   const real = await runAll();
   assert.deepEqual(
-    Object.values(real).map(({ status }) => status),
+    real.map(({ status }) => status),
     ["parsed", "parsed", "parsed", "failed", "failed", "failed", "failed", "failed"],
   );
   await import("./support/in-process-recipe-sandbox.mjs");

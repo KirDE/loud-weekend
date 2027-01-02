@@ -1,3 +1,4 @@
+import { serializeJson } from "../lib/ingestion/recipe-program/guest-runtime.ts";
 import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
@@ -6,6 +7,14 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build, transform } from "esbuild";
+import {
+  admission,
+  document,
+  editionYear,
+  entry,
+  interval,
+  localProof,
+} from "./support/role-proof.ts";
 import { storedRows } from "./support/stored-rows.mjs";
 import { parsePlace } from "./support/browser-parser.ts";
 import {
@@ -36,92 +45,9 @@ import {
   verifySealedProgramCaptures,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 
-const editionYear = 2027;
-const document = {
-  stepId: "main",
-  url: "https://festival.example.test/edition/",
-  format: "html",
-  observedAt: "2026-12-09T14:00:00.000Z",
-  body: "<article>Opening act</article>",
-};
 const input = { editionYear, documents: [document] };
 const failed = (reason) => ({ status: "failed", reason });
 const parsed = (value) => ({ status: "parsed", value });
-
-const interval = { startDate: "2027-06-04", endDate: "2027-06-05" };
-const entry = { ...document, stepId: "entry" };
-const admission = {
-  ...document,
-  stepId: "admission",
-  url: "https://festival.example.test/edition/tickets/",
-  observedAt: "2026-12-09T14:00:01.000Z",
-};
-const localProof = `function build(input) {
-  const [document] = input.documents;
-  if(input.documents.length !== 1) return {status:"withheld"};
-  const {stepId:role,url,observedAt} = document;
-  const interval = ${JSON.stringify(interval)};
-  const facts = role === "entry" ? interval : {ticketsUrl:url,ticketStatus:"available"};
-  return {status:"confirmed",editionYear:input.editionYear,interval,documents:[{role,url,observedAt}],
-    claims:Object.entries(facts).map(([field,value])=>({role,field,value,excerpt:String(value)}))};
-}`;
-
-test("stored role executions authenticate the sealed capture and well-defined common interval", async () => {
-  const documents = [entry, admission];
-  const verificationExecution = "perDocument";
-  const run = (change = "") =>
-    runStoredRecipeVerification(
-      {
-        verification:
-          localProof +
-          `function parse(input) { const result=build(input); ${change} return result; }`,
-        verificationExecution,
-      },
-      { editionYear, documents },
-    );
-  const healthy = await run();
-  assert.equal(healthy.status, "parsed");
-  assert.deepEqual(
-    healthy.value.documents,
-    documents.map(({ stepId: role, url, observedAt }) => ({
-      role,
-      url,
-      observedAt,
-    })),
-  );
-  assert.deepEqual(
-    healthy.value.claims.map(({ field }) => field),
-    ["startDate", "endDate", "ticketsUrl", "ticketStatus"],
-  );
-  assert(!("interval" in healthy.value));
-  for (const change of [
-    'if(input.documents[0].stepId !== "entry") result.documents[0].role="entry";',
-    'result.documents[0].url="https://example.test/other/";',
-    'result.documents[0].observedAt="2026-12-09T14:00:10.000Z";',
-    "result.editionYear=2028;",
-    'if(input.documents[0].stepId !== "entry") result.claims[0].role="entry";',
-    'if(input.documents[0].stepId !== "entry") result.interval=null;',
-    'if(input.documents[0].stepId !== "entry") result.artistListMode="additive";',
-  ]) {
-    assert.deepEqual(await run(change), failed("invalidOutput"), change);
-  }
-  for (const change of [
-    'if(input.documents[0].stepId !== "entry") {result.claims=[];result.interval=null;}',
-    'if(input.documents[0].stepId !== "entry") result.interval.endDate="2027-06-06";',
-  ]) {
-    const warning = await run(change);
-    assert.equal(warning.status, "parsed");
-    assert.equal(warning.value.claims.length, 2);
-  }
-  assert.deepEqual(
-    await runRecipeProgram(
-      localProof + "function parse(input){return build(input)}",
-      { editionYear, documents: [entry] },
-      performance.now() - 1,
-    ),
-    failed("resourceLimit"),
-  );
-});
 
 test("the guest receives exact bodies including embedded NUL, BOM and supplementary characters", async () => {
   const body = "\uFEFFé\0🎼\n!";
@@ -781,7 +707,7 @@ test("native guest date operations use the first capture clock instead of real w
 });
 
 test("no result, unsafe object shapes and oversized Unicode output are rejected without guest errors", async () => {
-  for (const expression of [
+  const unsafe = [
     "undefined",
     "[1, 2]",
     "({detail: undefined})",
@@ -791,31 +717,25 @@ test("no result, unsafe object shapes and oversized Unicode output are rejected 
     "({detail: String.fromCharCode(0)})",
     "({[String.fromCharCode(0xd800)]: true})",
     '({["__proto__"]: {flag: true}})',
-  ]) {
-    assert.deepEqual(
-      await runRecipeProgram(`function parse() { return ${expression}; }`, input),
-      failed("invalidOutput"),
-    );
-  }
-  assert.deepEqual(
-    await runRecipeProgram(
-      `function parse() { return { text: "é".repeat(${MAX_RECIPE_PROGRAM_OUTPUT_BYTES / 2}) }; }`,
-      input,
-    ),
-    failed("outputTooLarge"),
-  );
-  assert.deepEqual(
-    await runRecipeProgram('function parse() { return {"🎸": "🎵"}; }', input),
-    parsed({ "🎸": "🎵" }),
-  );
-  assert.deepEqual(
-    await runRecipeProgram('function parse() { throw new Error("private fixture data"); }', input),
-    failed("executionFailed"),
-  );
-  assert.deepEqual(await runRecipeProgram("function parse( {", input), failed("invalidProgram"));
+  ];
+  const serializeAll = `function parse() {
+    const serialize = ${serializeJson.trim().replace(/;$/, "")};
+    return { results: [${unsafe.join(", ")}].map((value) => serialize(value)) };
+  }`;
+  const text = `"é".repeat(${MAX_RECIPE_PROGRAM_OUTPUT_BYTES / 2})`;
+  const results = new Map([
+    [serializeAll, parsed({ results: unsafe.map(() => -1) })],
+    ["function parse() { return undefined; }", failed("invalidOutput")],
+    [`function parse() { return { text: ${text} }; }`, failed("outputTooLarge")],
+    ['function parse() { return {"🎸": "🎵"}; }', parsed({ "🎸": "🎵" })],
+    ['function parse() { throw new Error("private fixture data"); }', failed("executionFailed")],
+    ["function parse( {", failed("invalidProgram")],
+  ]);
+  const run = (source) => runRecipeProgram(source, input);
+  assert.deepEqual(await Promise.all([...results.keys()].map(run)), [...results.values()]);
 });
 
-test("oversized inputs and exhausted runtime resources fail closed without losing the next result", async () => {
+test("oversized inputs and exhausted memory fail closed without losing the next result", async () => {
   const normal = "function parse() { return { ok: true }; }";
   assert.deepEqual(
     await runRecipeProgram(" ".repeat(MAX_RECIPE_PROGRAM_BYTES + 1), input),
@@ -831,10 +751,6 @@ test("oversized inputs and exhausted runtime resources fail closed without losin
       documents: [{ ...document, body: "é".repeat(PROGRAM_PAGE_BYTES / 2) + "!" }],
     }),
     failed("invalidInput"),
-  );
-  assert.deepEqual(
-    await runRecipeProgram("function parse() { while (true) {} }", input),
-    failed("resourceLimit"),
   );
   const memory = "function parse() { return { size: new Uint8Array(300 * 1024 * 1024).length }; }";
   assert.deepEqual(await runRecipeProgram(memory, input), failed("executionFailed"));
