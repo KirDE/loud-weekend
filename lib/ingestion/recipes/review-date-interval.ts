@@ -49,7 +49,7 @@ function matchesDateEvent(
 }
 
 async function lockDateReview(tx: Prisma.TransactionClient, key: ReviewKey) {
-  const match = await lockCompletedRecipeCandidate(tx, { ...key, profile: "dates" });
+  const match = await lockCompletedRecipeCandidate(await within(tx), { ...key, profile: "dates" });
   if (match.status !== "applicationMatch") return match;
   const plan = match.datePlan;
   if (match.baseline.version !== 4 || !plan || plan.changes.length === 0)
@@ -79,10 +79,10 @@ export async function inspectDateIntervalReview(
   if (event && (key.actorId !== OPERATOR_ID || !matchesDateEventKey(key, event)))
     return blocked("eventMismatch");
   return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, key.actorId);
-    const eventCompletedAt = event && (await readDateReviewEvent(tx, event));
+    await lockRecipeReviewAdministrator(await within(tx), key.actorId);
+    const eventCompletedAt = event && (await readDateReviewEvent(await within(tx), event));
     if (event && !eventCompletedAt) return blocked("eventMismatch");
-    const previous = await readDateReviewApproval(tx, key.candidateId);
+    const previous = await readDateReviewApproval(await within(tx), key.candidateId);
     if (previous.status !== "missing") {
       if (
         previous.status !== "approved" ||
@@ -159,10 +159,10 @@ export async function approveDateIntervalReview(
   if (event && (actorId !== OPERATOR_ID || !matchesDateEventKey(key, event)))
     return blocked("eventMismatch");
   return db.$transaction(async (tx) => {
-    await lockRecipeReviewAdministrator(tx, actorId);
-    const eventCompletedAt = event && (await readDateReviewEvent(tx, event));
+    await lockRecipeReviewAdministrator(await within(tx), actorId);
+    const eventCompletedAt = event && (await readDateReviewEvent(await within(tx), event));
     if (event && !eventCompletedAt) return blocked("eventMismatch");
-    const previous = await readDateReviewApproval(tx, candidateId);
+    const previous = await readDateReviewApproval(await within(tx), candidateId);
     if (previous.status !== "missing") {
       if (
         previous.status !== "approved" ||

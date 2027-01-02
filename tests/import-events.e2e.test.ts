@@ -7,6 +7,7 @@ import { db } from "../lib/db.ts";
 import { importReceiverVersion } from "../lib/ingestion/import-event-transport.mjs";
 import { drainImportEvents } from "../lib/ingestion/import-events.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { databaseOf } from "../lib/database.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const endpoint = "https://example.test/api/ingestion/agent/";
@@ -39,7 +40,7 @@ test("queued notices of the retired importer settle without a delivery", async (
   });
   const send = () => Promise.reject(new Error("must not send"));
   // Other suites leave due events in this database. Drain only these rows, ahead of them.
-  assert.deepEqual(await drainImportEvents(db, send, notices.length), {
+  assert.deepEqual(await drainImportEvents(databaseOf(db), send, notices.length), {
     delivered: 0,
     failed: 0,
     settled: { retired: notices.length },
@@ -116,7 +117,7 @@ test("events that this release cannot read stay pending, and other drops keep a 
   keys.push(attemptKey);
 
   const send = () => Promise.reject(new Error("must not send"));
-  assert.deepEqual(await drainImportEvents(db, send, keys.length), {
+  assert.deepEqual(await drainImportEvents(databaseOf(db), send, keys.length), {
     delivered: 0,
     failed: 3,
     settled: { contract_mismatch: 1, attempt_missing: 1 },
@@ -138,11 +139,11 @@ test("an event that stays unreadable does not hold up newer events", async (t) =
     { prefix: "import-event-", payload: { kind: "repair", repairId: "b".repeat(64) } },
   ]);
   const send = () => Promise.reject(new Error("must not send"));
-  assert.deepEqual(await drainImportEvents(db, send, 1), { delivered: 0, failed: 1 });
+  assert.deepEqual(await drainImportEvents(databaseOf(db), send, 1), { delivered: 0, failed: 1 });
   // Due again before the newer event had its turn. Raw SQL keeps the time of the last try.
   await db.$executeRaw`UPDATE "OperationalState"
     SET payload = jsonb_set(payload, '{notBefore}', '"1970-01-01T00:00:00.000Z"') WHERE key = ${keys[0]}`;
-  assert.deepEqual(await drainImportEvents(db, send, 1), {
+  assert.deepEqual(await drainImportEvents(databaseOf(db), send, 1), {
     delivered: 0,
     failed: 0,
     settled: { retired: 1 },

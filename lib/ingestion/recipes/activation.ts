@@ -469,7 +469,7 @@ export async function changeRecipeActivation(
       : undefined;
   return db.$transaction(
     async (tx) => {
-      if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
+      if (expectedProgram) await lockRecipeReviewAdministrator(await within(tx), intent.actorId);
       else await requireRecipeAdministrator(await within(tx), intent.actorId);
       if (intent.programRepair) {
         const repair = await checkPreparedProgramRepair(tx, {
@@ -586,7 +586,7 @@ export async function changeRecipeActivation(
       const restoredFirstCheck =
         !reviewedPageRepair &&
         current !== null &&
-        (await restoreFirstCheck(tx, intent.sourceId, current.generation));
+        (await restoreFirstCheck(await within(tx), intent.sourceId, current.generation));
       let programProof: Prisma.InputJsonValue | undefined;
       if (programDraft && expectedProgram && intent.programEvidence) {
         // Confirm the current edition after locking selection and source in the native claim order.
@@ -610,7 +610,7 @@ export async function changeRecipeActivation(
         const now = await selectionClock(tx);
         if (
           (replacesSelectionAuditId &&
-            (await readEarlyObservationPause(tx, intent.sourceId, new Date(now)))) ||
+            (await readEarlyObservationPause(await within(tx), intent.sourceId, new Date(now)))) ||
           !source ||
           !isDeepStrictEqual(source.identity, { sourceUrl, festivalSlug, editionYear }) ||
           ("authorityAuditId" in proof &&

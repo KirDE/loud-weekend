@@ -1,4 +1,4 @@
-import { database } from "../lib/database.ts";
+import { databaseOf, database } from "../lib/database.ts";
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -167,7 +167,7 @@ test("a festival changes from 2027 to 2028 after the organizer announced the nex
   const where = { id: sourceId };
 
   // Before the festival the native check finds the announcement. The current edition has to stay.
-  const claim = await claimRecipeSourceLease(db, {
+  const claim = await claimRecipeSourceLease(databaseOf(db), {
     sourceId,
     editionId,
     owner: randomUUID(),

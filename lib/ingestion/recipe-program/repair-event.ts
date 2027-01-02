@@ -159,7 +159,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
   const { sourceId, failureAuditId, eventId } = event;
   if (actorId !== OPERATOR_ID)
     throw new RecipeAdministratorRequiredError("Program repairs require the operator");
-  if (!(await db.$transaction((tx) => readProgramRepairEvent(tx, event))))
+  if (!(await databaseOf(db).transaction((tx) => readProgramRepairEvent(tx, event))))
     return blocked("eventNotCurrent", true);
   if (
     command.operation === "applyProgramRepairEvent" &&

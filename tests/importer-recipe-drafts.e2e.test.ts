@@ -57,6 +57,7 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 import { stageWorkerRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
 import { supersedeRecipeReview } from "../lib/ingestion/recipes/review-supersession.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
+import { withRefusedInserts } from "./support/refused-inserts.ts";
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -198,7 +199,7 @@ async function createFixture(name: string) {
     });
   const claim = async (owner = randomUUID()) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: null } });
-    return claimRecipeSourceLease(db, { ...scope, owner, ttlMs: 120_000 });
+    return claimRecipeSourceLease(databaseOf(db), { ...scope, owner, ttlMs: 120_000 });
   };
   return {
     origin,
@@ -296,7 +297,7 @@ test("a retired declarative draft stays readable as history and no operation run
     { before: 2, after: 1 },
   ])
     await assert.rejects(
-      compareRecipeDrafts(db, {
+      compareRecipeDrafts(databaseOf(db), {
         sourceId,
         actorId,
         revisions,
@@ -550,8 +551,9 @@ test("registered program shadow replays an exact direct entry without selecting 
     requests.push(url);
     return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
   };
-  const inspect = (input: unknown = pins) => inspectProgramShadow(db, scope.actorId, input, mock);
-  await assert.rejects(inspectProgramShadow(db, user.id, pins, mock), /administrator/);
+  const inspect = (input: unknown = pins) =>
+    inspectProgramShadow(databaseOf(db), scope.actorId, input, mock);
+  await assert.rejects(inspectProgramShadow(databaseOf(db), user.id, pins, mock), /administrator/);
   for (const changed of [
     { url: snapshot.url },
     { actorId: scope.actorId },
@@ -615,7 +617,7 @@ test("registered program shadow replays an exact direct entry without selecting 
     [Buffer.from([0xff]), "invalidEncoding"],
   ] as const) {
     const invalid = await inspectProgramShadow(
-      db,
+      databaseOf(db),
       scope.actorId,
       pins,
       () => async () => new Response(data, { headers: { "content-type": "text/html" } }),
@@ -624,7 +626,7 @@ test("registered program shadow replays an exact direct entry without selecting 
   }
   await assert.rejects(
     inspectProgramShadow(
-      db,
+      databaseOf(db),
       scope.actorId,
       pins,
       () => async () => new Response("{}", { headers: { "content-type": "application/json" } }),
@@ -632,7 +634,7 @@ test("registered program shadow replays an exact direct entry without selecting 
     /direct HTML/,
   );
   await assert.rejects(
-    inspectProgramShadow(db, scope.actorId, pins, () => async () => {
+    inspectProgramShadow(databaseOf(db), scope.actorId, pins, () => async () => {
       await db.festivalSource.update({
         where,
         data: { nextRunAt: new Date(Date.now() + 3600000) },
@@ -656,7 +658,7 @@ test("registered program shadow replays an exact direct entry without selecting 
     [429, { "retry-after": "120" }],
   ] as const) {
     const failure = await inspectProgramShadow(
-      db,
+      databaseOf(db),
       scope.actorId,
       pins,
       () => async () => new Response(null, { status, headers }),
@@ -761,7 +763,11 @@ test("native due selection fences a live lease across activation and rollback", 
   const where = { id: source.id };
   t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
   const options = () => ({ owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
-  assert.equal(await claimNextDueSource(db, options()), null, "nothing is selected yet");
+  assert.equal(
+    await claimNextDueSource(databaseOf(db), options()),
+    null,
+    "nothing is selected yet",
+  );
   // A worker of the previous release may still hold a lease without a recipe pin.
   const previous = { id: source.id, owner: randomUUID() };
   await db.festivalSource.update({
@@ -770,10 +776,10 @@ test("native due selection fences a live lease across activation and rollback", 
   });
   await assert.rejects(selectArchiveProgram(db, scope), /live legacy lease/);
   assert.equal(await active(), null);
-  assert.equal(await releaseOwnedSourceLease(db, previous), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), previous), true);
 
   const first = await selectArchiveProgram(db, scope);
-  const selected = await claimNextDueSource(db, options());
+  const selected = await claimNextDueSource(databaseOf(db), options());
   assert(selected?.kind === "recipe");
   assert.equal(selected.lease.id, source.id);
   assert.equal(selected.pin.revision, 1);
@@ -782,17 +788,21 @@ test("native due selection fences a live lease across activation and rollback", 
     (await db.festivalSource.findUniqueOrThrow({ where })).leaseRecipeAttemptId,
     selected.pin.attemptId,
   );
-  assert.equal(await claimNextDueSource(db, options()), null);
+  assert.equal(await claimNextDueSource(databaseOf(db), options()), null);
   await deselect(first.generation);
   assert.equal(
-    await claimNextDueSource(db, options()),
+    await claimNextDueSource(databaseOf(db), options()),
     null,
     "rollback does not steal a live recipe lease",
   );
   const finish = { ...selected.lease, now: new Date(), outcome: "success" as const };
-  assert.equal(await completeRecipeSourceLease(db, finish, selected.pin), false);
-  assert.equal(await releaseOwnedSourceLease(db, selected.lease), true);
-  assert.equal(await claimNextDueSource(db, options()), null, "a deselected source is not claimed");
+  assert.equal(await completeRecipeSourceLease(databaseOf(db), finish, selected.pin), false);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), selected.lease), true);
+  assert.equal(
+    await claimNextDueSource(databaseOf(db), options()),
+    null,
+    "a deselected source is not claimed",
+  );
 });
 
 test("selection and rollback are audited without catalogue writes", async () => {
@@ -1086,28 +1096,18 @@ test("recipe completion fences stale generations and replacement leases after ro
   });
   const owner = randomUUID();
   const claim = (owner: string, editionId = scope.editionId) =>
-    claimRecipeSourceLease(db, { owner, ttlMs: 60_000, editionId, sourceId: source.id });
+    claimRecipeSourceLease(databaseOf(db), {
+      owner,
+      ttlMs: 60_000,
+      editionId,
+      sourceId: source.id,
+    });
   assert.equal(await claim(owner), null, "an inactive recipe does not claim a source");
   await select(1);
   assert.equal(await claim(owner, "another-edition"), null);
   const beforeClaim = await db.festivalSource.findUniqueOrThrow({ where });
-  const deniedInsert = db.$extends({
-    query: {
-      recipeAttemptPin: {
-        create() {
-          throw new Error("Synthetic attempt-pin insert failure");
-        },
-      },
-    },
-  });
-  await assert.rejects(
-    claimRecipeSourceLease(deniedInsert as unknown as typeof db, {
-      owner,
-      ttlMs: 60_000,
-      editionId: scope.editionId,
-      sourceId: source.id,
-    }),
-    /Synthetic attempt-pin insert failure/,
+  await withRefusedInserts(db, "RecipeAttemptPin", () =>
+    assert.rejects(claim(owner), /injected insert failure/),
   );
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeClaim);
   assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: source.id } }), 0);
@@ -1129,37 +1129,30 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: source.id } }), 0);
   await db.artist.update({ where: { id: artist.id }, data: originalIdentity });
   let checkedClaim = false;
-  const instrumented = db.$extends({
-    query: {
-      async $queryRaw({ args, query }) {
-        const rows = await query(args);
-        if (String(args.sql).includes('UPDATE "FestivalSource" AS source')) {
-          await assert.rejects(
-            db.$queryRaw`
-              SELECT "sourceId" FROM "ImporterRecipeActivation"
-              WHERE "sourceId" = ${source.id} FOR UPDATE NOWAIT
-            `,
-            /55P03|could not obtain lock/,
-          );
-          // This commits after the claim's repeatable-read snapshot was established.
-          await db.$transaction([
-            db.festivalEdition.update({
-              where: { id: scope.editionId },
-              data: { completeness: "TBA" },
-            }),
-            db.artist.update({ where: { id: artist.id }, data: changedIdentity }),
-            db.lineupEntry.update({
-              where: { editionId_artistId: { editionId: scope.editionId, artistId: artist.id } },
-              data: { status: "CANCELLED" },
-            }),
-          ]);
-          checkedClaim = true;
-        }
-        return rows;
-      },
-    },
+  const instrumented = databaseWithReceivedRows(async ([claimed]) => {
+    if (!claimed || !("nextRunAt" in claimed)) return;
+    await assert.rejects(
+      db.$queryRaw`
+        SELECT "sourceId" FROM "ImporterRecipeActivation"
+        WHERE "sourceId" = ${source.id} FOR UPDATE NOWAIT
+      `,
+      /55P03|could not obtain lock/,
+    );
+    // This commits after the claim's repeatable-read snapshot was established.
+    await db.$transaction([
+      db.festivalEdition.update({
+        where: { id: scope.editionId },
+        data: { completeness: "TBA" },
+      }),
+      db.artist.update({ where: { id: artist.id }, data: changedIdentity }),
+      db.lineupEntry.update({
+        where: { editionId_artistId: { editionId: scope.editionId, artistId: artist.id } },
+        data: { status: "CANCELLED" },
+      }),
+    ]);
+    checkedClaim = true;
   });
-  const started = await claimRecipeSourceLease(instrumented as unknown as typeof db, {
+  const started = await claimRecipeSourceLease(instrumented, {
     owner,
     ttlMs: 60_000,
     editionId: scope.editionId,
@@ -1212,7 +1205,7 @@ test("recipe completion fences stale generations and replacement leases after ro
     },
   );
   const baselineExpiry = existing.leaseExpiresAt!;
-  assert.equal(await renewSourceLease(db, leased, 120_000, oldPin), true);
+  assert.equal(await renewSourceLease(databaseOf(db), leased, 120_000, oldPin), true);
   const extended = await db.festivalSource.findUniqueOrThrow({ where });
   assert(extended.leaseExpiresAt! > baselineExpiry);
   assert.deepEqual({ ...extended, leaseExpiresAt: baselineExpiry }, existing);
@@ -1227,17 +1220,24 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert(transitioned.legacyReviewAfter! >= extended.legacyReviewAfter!);
   assert.deepEqual({ ...transitioned, legacyReviewAfter: extended.legacyReviewAfter }, extended);
 
-  assert.equal(await renewSourceLease(db, leased, 180_000, oldPin), false);
-  assert.equal(await renewSourceLease(db, leased, 180_000, refreshedOldPin), false);
+  assert.equal(await renewSourceLease(databaseOf(db), leased, 180_000, oldPin), false);
+  assert.equal(await renewSourceLease(databaseOf(db), leased, 180_000, refreshedOldPin), false);
 
   const attempt = { ...leased, now: new Date() };
   assert.equal(
-    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, refreshedOldPin),
+    await completeRecipeSourceLease(
+      databaseOf(db),
+      { ...attempt, outcome: "success" },
+      refreshedOldPin,
+    ),
     false,
     "a worker cannot refresh its generation without acquiring a new lease",
   );
   for (const outcome of ["success", "fetch_error"] as const) {
-    assert.equal(await completeRecipeSourceLease(db, { ...attempt, outcome }, oldPin), false);
+    assert.equal(
+      await completeRecipeSourceLease(databaseOf(db), { ...attempt, outcome }, oldPin),
+      false,
+    );
   }
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), transitioned);
 
@@ -1250,21 +1250,34 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(resumed.pin.generation, currentPin.generation);
   const reclaimed = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(
-    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, refreshedOldPin),
+    await completeRecipeSourceLease(
+      databaseOf(db),
+      { ...attempt, outcome: "success" },
+      refreshedOldPin,
+    ),
     false,
   );
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
-  assert.equal(await renewSourceLease(db, leased, 180_000, oldPin), false);
-  assert.equal(await renewSourceLease(db, resumed.lease, 180_000, refreshedOldPin), false);
+  assert.equal(await renewSourceLease(databaseOf(db), leased, 180_000, oldPin), false);
+  assert.equal(
+    await renewSourceLease(databaseOf(db), resumed.lease, 180_000, refreshedOldPin),
+    false,
+  );
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
   const finish = { ...resumed.lease, now: new Date(), outcome: "success" as const };
   assert.equal(
-    await completeRecipeSourceLease(db, finish, { ...resumed.pin, sourceId: "foreign" }),
+    await completeRecipeSourceLease(databaseOf(db), finish, {
+      ...resumed.pin,
+      sourceId: "foreign",
+    }),
     false,
   );
-  assert.equal(await completeRecipeSourceLease(db, finish, { ...resumed.pin, revision: 2 }), false);
-  assert.equal(await completeRecipeSourceLease(db, finish, refreshedOldPin), false);
-  await db.$transaction(async (tx) => {
+  assert.equal(
+    await completeRecipeSourceLease(databaseOf(db), finish, { ...resumed.pin, revision: 2 }),
+    false,
+  );
+  assert.equal(await completeRecipeSourceLease(databaseOf(db), finish, refreshedOldPin), false);
+  await databaseOf(db).transaction(async (tx) => {
     assert.equal(await completeRecipeSourceLease(tx, finish, resumed.pin), true);
     // Keep the selection locked until dependent effects have committed.
     await assert.rejects(
@@ -1280,7 +1293,7 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(finished.leaseRecipeRevision, null);
   assert.equal(finished.leaseRecipeGeneration, null);
   assert.equal(finished.leaseRecipeAttemptId, null);
-  assert.equal(await completeRecipeSourceLease(db, finish, resumed.pin), false);
+  assert.equal(await completeRecipeSourceLease(databaseOf(db), finish, resumed.pin), false);
   assert.equal(
     await claim(randomUUID()),
     null,
@@ -1342,12 +1355,12 @@ test("due claims use the original time, owner and lease duration", async (t) => 
   await selectArchiveProgram(db, scope);
   const owner = randomUUID();
   const early = { owner, now: new Date(nextRunAt.getTime() - 1), ttlMs: 120_000 };
-  const scheduled = claimNextDueSource(db, early);
+  const scheduled = claimNextDueSource(databaseOf(db), early);
   early.now.setTime(nextRunAt.getTime());
   assert.equal(await scheduled, null);
 
   const due = { owner, now: new Date(nextRunAt), ttlMs: 120_000 };
-  const native = claimNextDueSource(db, due);
+  const native = claimNextDueSource(databaseOf(db), due);
   Object.assign(due, { owner: "invalid", ttlMs: 1 });
   due.now.setTime(0);
   const claimed = await native;
@@ -1356,7 +1369,7 @@ test("due claims use the original time, owner and lease duration", async (t) => 
   const row = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(row.leaseOwner, owner);
   assert.equal(row.leaseExpiresAt?.getTime(), nextRunAt.getTime() + 120_000);
-  assert.equal(await releaseOwnedSourceLease(db, { ...where, owner }), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), { ...where, owner }), true);
 });
 
 test("isolated headliner publication appends without rebilling or queueing provider work", async () => {
@@ -1834,14 +1847,17 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
 
   const key = { id: captureId, actorId: scope.actorId };
   const review = () =>
-    db.$transaction((tx) => lockRecipeReviewInput(tx, { id: captureId, worker }), inSerializable);
+    databaseOf(db).transaction(
+      (tx) => lockRecipeReviewInput(tx, { id: captureId, worker }),
+      inSerializable,
+    );
   const blocked = (reason: string) => ({ status: "blocked", reason });
   await assert.rejects(
-    db.$transaction((tx) => lockRecipeReviewInput(tx, key)),
+    databaseOf(db).transaction((tx) => lockRecipeReviewInput(tx, key)),
     /serializable/,
   );
   await assert.rejects(
-    db.$transaction(
+    databaseOf(db).transaction(
       (tx) => lockRecipeReviewInput(tx, { ...key, actorId: user.id }),
       inSerializable,
     ),
@@ -1865,9 +1881,9 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
     await assert.rejects(
       db.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
-        return lockRecipeReviewInput(tx, { id: captureId, worker });
+        return lockRecipeReviewInput(await within(tx), { id: captureId, worker });
       }, inSerializable),
-      /55P03/,
+      { sqlState: "55P03" },
     );
   } finally {
     release.resolve();
@@ -1900,7 +1916,7 @@ test("a claimed worker keeps its evidence and stages only for its own live claim
   assert.deepEqual(await review(), blocked("attemptNotCurrent"));
   assert.deepEqual(await stage(), blocked("attemptNotCurrent"));
   assert.deepEqual(await db.ingestionCandidate.findUniqueOrThrow(candidateWhere), candidate);
-  assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), claim.lease), true);
 });
 
 const failedProgram = { status: "failed", reason: "executionFailed" } as const;
@@ -1992,7 +2008,7 @@ test("stored captures belong to one live claim and stay readable only while they
 
   await deselect(1);
   await select(1);
-  assert.equal(await releaseOwnedSourceLease(db, lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), lease), true);
   const next = await claim();
   assert(next);
   const { updatedAt, owner } = next.lease;
@@ -2110,9 +2126,9 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   // The due worker keeps the failure history, waits and lets the next source run.
   const claimed = claims[lost];
   assert(claimed);
-  assert.equal(await releaseOwnedSourceLease(db, claimed.lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), claimed.lease), true);
   const winner = claims[lost === 0 ? 1 : 0];
-  assert(winner && (await releaseOwnedSourceLease(db, winner.lease)));
+  assert(winner && (await releaseOwnedSourceLease(databaseOf(db), winner.lease)));
   await db.festivalSource.updateMany({ where: { id: sourceId }, data: { nextRunAt: null } });
   const [first, second] = fixtures;
   await db.festivalSource.update({
@@ -2125,7 +2141,7 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   });
   await db.festivalSource.update({ where: { id: other }, data: { enabled: false } });
   const next = () =>
-    claimNextDueSource(db, { owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
+    claimNextDueSource(databaseOf(db), { owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
   const oldest = await next();
   assert(oldest?.kind === "recipe" && oldest.lease.id === first.source.id);
   await storeOldRuns(other, 4, MiB / 2, new Date("2026-12-02"));
@@ -2139,7 +2155,7 @@ test("the shared capture quota counts expired bodies and fences concurrent write
   assert(waiting.nextRunAt && waiting.nextRunAt > new Date());
   const following = await next();
   assert(following?.kind === "recipe" && following.lease.id === second.source.id);
-  assert.equal(await releaseOwnedSourceLease(db, following.lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), following.lease), true);
 });
 
 test("an idle due invocation prunes only expired bodies in a bounded batch", async (t) => {
@@ -2215,7 +2231,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   const where = { id: input.candidateId };
   const decisionAudits = { action: "ingestion.recipe.reject", target: input.candidateId };
   const inspect = (candidateId = input.candidateId, actorId = input.actorId) =>
-    inspectStagedRecipeReview(db, { candidateId, actorId });
+    inspectStagedRecipeReview(databaseOf(db), { candidateId, actorId });
   await assert.rejects(inspect(input.candidateId, user.id), /administrator/);
   await assert.rejects(inspect(randomUUID(), user.id), /administrator/);
   assert.deepEqual(await inspect(randomUUID()), { status: "notFound" });
@@ -2239,15 +2255,24 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   assert.equal(review.manifestSha256, input.manifestSha256);
   assert.equal(review.observationPreview.batch.context.sourceId, scope.sourceId);
   assert.deepEqual(await inspect(), review);
-  await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
-  assert.deepEqual(await rejectRecipeReview(db, { ...input, candidateId: randomUUID() }), {
-    status: "blocked",
-    reason: "candidateNotPending",
-  });
-  assert.deepEqual(await rejectRecipeReview(db, { ...input, manifestSha256: "f".repeat(64) }), {
-    status: "blocked",
-    reason: "captureMismatch",
-  });
+  await assert.rejects(
+    rejectRecipeReview(databaseOf(db), { ...input, actorId: user.id }),
+    /administrator/,
+  );
+  assert.deepEqual(
+    await rejectRecipeReview(databaseOf(db), { ...input, candidateId: randomUUID() }),
+    {
+      status: "blocked",
+      reason: "candidateNotPending",
+    },
+  );
+  assert.deepEqual(
+    await rejectRecipeReview(databaseOf(db), { ...input, manifestSha256: "f".repeat(64) }),
+    {
+      status: "blocked",
+      reason: "captureMismatch",
+    },
+  );
   const editionWhere = { id: scope.editionId };
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
   assert.deepEqual(await inspect(), {
@@ -2255,7 +2280,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     captureId: input.captureId,
     reason: "catalogueChanged",
   });
-  assert.deepEqual(await rejectRecipeReview(db, input), {
+  assert.deepEqual(await rejectRecipeReview(databaseOf(db), input), {
     status: "blocked",
     reason: "catalogueChanged",
   });
@@ -2277,7 +2302,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
       FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.reject') EXECUTE FUNCTION fail_fixture_recipe_rejection()
     `;
     await assert.rejects(
-      rejectRecipeReview(db, input),
+      rejectRecipeReview(databaseOf(db), input),
       /fixture recipe rejection audit unavailable/,
     );
   } finally {
@@ -2288,10 +2313,10 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 0);
 
   const concurrent = await Promise.allSettled([
-    rejectRecipeReview(db, input),
-    rejectRecipeReview(db, input),
+    rejectRecipeReview(databaseOf(db), input),
+    rejectRecipeReview(databaseOf(db), input),
   ]);
-  const first = await rejectRecipeReview(db, input);
+  const first = await rejectRecipeReview(databaseOf(db), input);
   assert(first.status === "rejected");
   assert(
     concurrent.some(
@@ -2300,9 +2325,9 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   );
   for (const result of concurrent) {
     if (result.status === "fulfilled") assert.deepEqual(result.value, first);
-    else assert.equal(result.reason.code, "P2034");
+    else assert(isPrismaSerializationConflict(result.reason));
   }
-  assert.deepEqual(await rejectRecipeReview(db, input), first);
+  assert.deepEqual(await rejectRecipeReview(databaseOf(db), input), first);
   const { lease, pin } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   assert.deepEqual(
@@ -2348,7 +2373,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     { captureId: randomUUID() },
     { manifestSha256: "f".repeat(64) },
   ]) {
-    assert.deepEqual(await rejectRecipeReview(db, { ...input, ...change }), {
+    assert.deepEqual(await rejectRecipeReview(databaseOf(db), { ...input, ...change }), {
       status: "blocked",
       reason: "decisionConflict",
     });
@@ -2359,35 +2384,38 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   await db.ingestionCandidate.update({ where, data: { reviewActor: otherAdmin.id } });
   try {
     assert.deepEqual(await inspect(), { status: "invalid" });
-    assert.deepEqual(await rejectRecipeReview(db, input), {
+    assert.deepEqual(await rejectRecipeReview(databaseOf(db), input), {
       status: "blocked",
       reason: "decisionConflict",
     });
   } finally {
     await db.ingestionCandidate.update({ where, data: { reviewActor: input.actorId } });
   }
-  assert.deepEqual(await rejectRecipeReview(db, { ...input, actorId: otherAdmin.id }), {
+  assert.deepEqual(await rejectRecipeReview(databaseOf(db), { ...input, actorId: otherAdmin.id }), {
     status: "blocked",
     reason: "decisionConflict",
   });
 
   const decidable = async () =>
-    (await listPendingRecipeCandidates(db, scope)).map((item) => [item.id, item.decidable]);
-  assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
+    (await listPendingRecipeCandidates(databaseOf(db), scope)).map((item) => [
+      item.id,
+      item.decidable,
+    ]);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), claim.lease), true);
   const older = await stage();
   const olderId = older.input.candidateId;
   assert.deepEqual(await decidable(), [[olderId, true]]);
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
   assert.deepEqual(await decidable(), [[olderId, false]]);
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "PARTIAL" } });
-  assert.equal(await releaseOwnedSourceLease(db, older.claim.lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), older.claim.lease), true);
   const next = await stage();
   // The newer check of the same selection leaves the older candidate without any decision.
   assert.deepEqual(await decidable(), [
     [next.input.candidateId, true],
     [olderId, false],
   ]);
-  assert.equal((await rejectRecipeReview(db, older.input)).status, "blocked");
+  assert.equal((await rejectRecipeReview(databaseOf(db), older.input)).status, "blocked");
   const lineage = {
     captureId: next.input.captureId,
     manifestSha256: next.input.manifestSha256,
@@ -2409,7 +2437,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     target: supersession.candidateId,
   };
   const close = (checks = {}, actorId = supersession.actorId) =>
-    supersedeRecipeReview(db, {
+    supersedeRecipeReview(databaseOf(db), {
       ...supersession,
       actorId,
       intent: { ...supersession.intent, ...checks },
@@ -2432,7 +2460,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     reason: "attemptNotCurrent",
     supersession: lineage,
   });
-  assert.deepEqual(await rejectRecipeReview(db, next.input), {
+  assert.deepEqual(await rejectRecipeReview(databaseOf(db), next.input), {
     status: "blocked",
     reason: "attemptNotCurrent",
   });
@@ -2457,7 +2485,7 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     assert.deepEqual(await close(mismatch), { status: "blocked", reason: "captureMismatch" });
   }
   assert.equal(await db.adminAuditEntry.count({ where: supersessionAudit }), 0);
-  assert.equal(await releaseOwnedSourceLease(db, next.claim.lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(db), next.claim.lease), true);
   await dropCaptureBodies(db, next.input.captureId);
   const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
   const staleBefore = await db.ingestionCandidate.findUniqueOrThrow({ where: staleWhere });
@@ -2507,8 +2535,11 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   assert.deepEqual(await close(), closed);
   await dropCaptureBodies(db, input.captureId);
   assert.deepEqual(await inspect(), rejected);
-  assert.deepEqual(await rejectRecipeReview(db, input), first);
-  await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
+  assert.deepEqual(await rejectRecipeReview(databaseOf(db), input), first);
+  await assert.rejects(
+    rejectRecipeReview(databaseOf(db), { ...input, actorId: user.id }),
+    /administrator/,
+  );
   assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 1);
   assert.equal(await db.catalogPublication.count(), publicationCount);
   assert.equal(await db.ingestionNotificationOutbox.count(), outboxCount);
@@ -2581,7 +2612,7 @@ test("a program line-up review appends only the exact approved existing artist I
     await executeDueRecipe(db, claim, run, () => {
       assert.fail("sealed lineup does not reacquire on completion");
     });
-    const pending = await inspectStagedRecipeReview(db, {
+    const pending = await inspectStagedRecipeReview(databaseOf(db), {
       candidateId: result.candidateId,
       actorId: scope.actorId,
     });
@@ -2611,7 +2642,7 @@ test("a program line-up review appends only the exact approved existing artist I
   const { observedAt, keys: pending } = await stage();
   const input = { ...pending, actorId: scope.actorId, artists };
   const lockCandidate = (keys: typeof pending, actorId = scope.actorId) =>
-    db.$transaction((tx) => lockCompletedRecipeCandidate(tx, { ...keys, actorId }), {
+    databaseOf(db).transaction((tx) => lockCompletedRecipeCandidate(tx, { ...keys, actorId }), {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     });
   const preflight = await lockCandidate(pending);
@@ -2636,7 +2667,7 @@ test("a program line-up review appends only the exact approved existing artist I
     async () => approveRecipeLineup(db, mixedIntent),
     /Unrecognized keys?.*ticketStatus/,
   );
-  assert.equal((await inspectStagedRecipeReview(db, input)).status, "pendingMatch");
+  assert.equal((await inspectStagedRecipeReview(databaseOf(db), input)).status, "pendingMatch");
   assert.deepEqual(await unrelatedFacts(), initialFacts);
   const health = await db.festivalSource.findUniqueOrThrow({ where });
   const jobs = () =>
@@ -2702,7 +2733,7 @@ test("a program line-up review appends only the exact approved existing artist I
     await approveRecipeLineup(db, input);
     throw new Error("Fixture transport lost the committed approval response");
   }, /Fixture transport lost the committed approval response/);
-  const committed = await inspectStagedRecipeReview(db, input);
+  const committed = await inspectStagedRecipeReview(databaseOf(db), input);
   assert(committed.status === "approved" && committed.publicationId);
   const applied = {
     status: committed.status,
@@ -2798,7 +2829,7 @@ test("a program line-up review appends only the exact approved existing artist I
   const afterRollback = await roster();
   assert.equal(afterRollback.find(({ artistId }) => artistId === added.id)?.status, "CANCELLED");
   assert.deepEqual(await approveRecipeLineup(db, input), applied);
-  assert.equal((await inspectStagedRecipeReview(db, input)).status, "approved");
+  assert.equal((await inspectStagedRecipeReview(databaseOf(db), input)).status, "approved");
   assert.deepEqual(await roster(), afterRollback);
   assert.deepEqual(await events(), recorded);
   assert.deepEqual(await provenance(), recordedProvenance);
@@ -2951,7 +2982,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   const busy = await createPostgresRecipeOriginBudget(databaseOf(db))(origin);
   assert("finish" in busy);
   try {
-    const claim = await claimNextDueSource(db, options());
+    const claim = await claimNextDueSource(databaseOf(db), options());
     assert(claim?.kind === "recipe");
     assert.deepEqual(
       await executeDueRecipe(db, claim, { trigger: "SCHEDULE", sourceCommit: "fixture" }, () => {
@@ -3015,11 +3046,11 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   assert.deepEqual(deferred.failureStartedAt, failureStartedAt);
   assert.equal(deferred.consecutiveFailures, 2);
   assert.equal(deferred.lastError, "fetch_error");
-  assert.equal(await claimNextDueSource(db, options()), null);
+  assert.equal(await claimNextDueSource(databaseOf(db), options()), null);
 
   await db.importerRecipeOriginBudget.delete({ where: { origin } });
   await db.festivalSource.update({ where, data: { nextRunAt: due } });
-  const claim = await claimNextDueSource(db, options());
+  const claim = await claimNextDueSource(databaseOf(db), options());
   assert(claim?.kind === "recipe");
   const seen: string[] = [];
   assert.deepEqual(
@@ -3071,7 +3102,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
     ],
   ] as const) {
     await db.festivalSource.update({ where, data: { nextRunAt: due } });
-    const retry = await claimNextDueSource(db, options());
+    const retry = await claimNextDueSource(databaseOf(db), options());
     assert(retry?.kind === "recipe");
     assert.deepEqual(
       await executeDueRecipe(
@@ -3122,5 +3153,5 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
       .generation,
     selection.generation,
   );
-  assert.equal(await claimNextDueSource(db, options()), null);
+  assert.equal(await claimNextDueSource(databaseOf(db), options()), null);
 });

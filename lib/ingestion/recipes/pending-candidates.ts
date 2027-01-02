@@ -1,4 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
+import { and } from "@prisma/orm-postgres/orm-client";
+import type { Database } from "../../database.ts";
 import { inspectStagedRecipeReview } from "./review-preflight.ts";
 
 /**
@@ -7,46 +8,31 @@ import { inspectStagedRecipeReview } from "./review-preflight.ts";
  * can be superseded. An older candidate of the current selection allows neither.
  */
 export async function listPendingRecipeCandidates(
-  db: PrismaClient,
+  database: Database,
   { sourceId, actorId }: { sourceId: string; actorId: string },
 ) {
-  const selection = await db.importerRecipeActivation.findUnique({
-    where: { sourceId },
-    select: { generation: true },
-  });
-  const pending = await db.ingestionCandidate.findMany({
-    where: {
-      reviewState: "PENDING",
-      attempt: { status: "REVIEW", recipeCapture: { sourceId } },
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: 50,
-    select: {
-      id: true,
-      createdAt: true,
-      attempt: {
-        select: {
-          recipeCapture: {
-            select: {
-              pin: {
-                select: {
-                  generation: true,
-                  liveLease: { select: { id: true } },
-                  completedReview: { select: { id: true } },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
+  const { ImporterRecipeActivation, IngestionCandidate } = database.orm.public;
+  const selection = await ImporterRecipeActivation.where({ sourceId }).select("generation").first();
+  const pending = await IngestionCandidate.where({ reviewState: "PENDING" })
+    .where((row) =>
+      row.attempt.some((attempt) =>
+        and(attempt.status.eq("REVIEW"), attempt.recipeCapture.some({ sourceId })),
+      ),
+    )
+    .include("attempt", (attempt) =>
+      attempt.include("recipeCapture", (run) =>
+        run.include("pin", (pin) => pin.include("liveLease").include("completedReview")),
+      ),
+    )
+    .orderBy([(row) => row.createdAt.desc(), (row) => row.id.desc()])
+    .limit(50)
+    .all();
   return Promise.all(
     pending.map(async ({ id, createdAt, attempt }) => {
-      const pin = attempt.recipeCapture?.pin;
+      const pin = attempt?.recipeCapture?.pin;
       let decidable = !!pin && !!selection && pin.generation < selection.generation;
       if (!decidable && (pin?.completedReview || pin?.liveLease)) {
-        const review = await inspectStagedRecipeReview(db, { candidateId: id, actorId });
+        const review = await inspectStagedRecipeReview(database, { candidateId: id, actorId });
         decidable = review.status === "pendingMatch";
       }
       return { id, createdAt, decidable };

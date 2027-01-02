@@ -100,25 +100,7 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     requestHeaders: null,
   };
   const db = {
-    importerRecipeCaptureRun: { findUnique: async () => null },
-    operationalState: {
-      findUnique: async () => ({ payload: receipt }),
-      upsert: async ({ create }) => writes.push(create.payload),
-      update: async ({ data }) => writes.push(data.payload),
-    },
     $transaction: async (run) => run(db),
-    $executeRaw: async () => 1,
-    $queryRaw: async (query, ...values) => {
-      const sql = query.join(" ");
-      if (sql.includes('UPDATE "FestivalSource"')) {
-        if (sql.includes('"nextRunAt"')) {
-          assert(values.includes(lease.owner));
-          return stale ? [] : [{ id: lease.id }];
-        }
-        return [];
-      }
-      return [{ claimedAt: updatedAt, generation: 1, active: true }];
-    },
   };
   const draft = { binding, recipe, revision: 1, editionId: "edition" };
   const stored = {
@@ -127,12 +109,18 @@ function fixture({ usage, stale = false, early = false, admin = false }) {
     FestivalEdition: [{ id: "edition" }],
     ImporterRecipeActivation: [{ sourceId: lease.id }],
     RecipeAttemptPin: [{ claimedAt: updatedAt, generation: 1, catalogueContext: null }],
+    OperationalState: {
+      rows: [{ payload: receipt }],
+      upsert: async ({ create }) => writes.push(create.payload),
+      updateAll: async ({ payload }) => writes.push(payload),
+    },
     ImporterRecipeCaptureRun: {
       create: async () => assert.fail("quota refusal must precede the capture insert"),
     },
   };
-  // The quota query is the only one that names the source.
+  // The quota query names the source without its owner. The acknowledgement names both.
   const raw = (values) => {
+    if (JSON.stringify(values).includes(lease.owner)) return { affectedRows: stale ? 0 : 1 };
     if (!values.includes(lease.id))
       return Object.assign([{ now: new Date() }], { affectedRows: 1 });
     if (usage instanceof Error) throw usage;

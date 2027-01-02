@@ -176,7 +176,7 @@ export async function replaceSourceRecipe(
     draft,
   );
 
-  const observed = await observeRecipeDraft(db, draft, requestForBinding);
+  const observed = await observeRecipeDraft(databaseOf(db), draft, requestForBinding);
   if (observed.status === "refused") return blocked(observed.reason, observed.detail);
   const { input, sealed, chainProof, acquisition, expiresAt, result, verification } = observed;
   const baseline = await readRecipeCatalogueContext(

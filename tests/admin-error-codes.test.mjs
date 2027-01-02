@@ -39,12 +39,7 @@ const models = {
   FestivalSubmission: [{ id: "submission", status: "APPROVED" }],
 };
 const database = storedRows(models);
-// The decision about a change still opens its transaction with version 7 (#1524).
-const version7 = { $transaction: (run) => run(version7) };
-globalThis.prisma = version7;
 globalThis.prisma8 = database;
-const { bridges } = await import("../lib/transaction-bridge.ts");
-bridges.set(version7, Promise.resolve(database));
 
 const routes = {
   save: ["route.ts", "POST"],
@@ -144,7 +139,6 @@ function failDatabase(t, cause) {
     throw cause;
   };
   t.mock.method(database, "transaction", fail);
-  t.mock.method(version7, "$transaction", fail);
   t.mock.method(models.AdminChange, "rows", fail);
   models.AdminParserRun = fail;
   t.after(() => delete models.AdminParserRun);

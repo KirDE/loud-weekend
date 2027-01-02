@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { DatabaseReader } from "../../database.ts";
 import { z } from "zod";
 import {
   completeRecipeSourceLease,
@@ -19,22 +19,20 @@ const firstCheck = z.strictObject({
   reason: z.string(),
 });
 
+const generationOf = z.object({ generation: z.number() });
+
 /** Each selection has its own generation, and so at most one early first check. */
-export async function readFirstCheck(
-  tx: Prisma.TransactionClient,
-  sourceId: string,
-  generation: number,
-) {
-  const [row, duplicate] = await tx.adminAuditEntry.findMany({
-    where: {
-      action: firstCheckAction,
-      resourceKind: null,
-      resourceKey: sourceId,
-      metadata: { path: ["generation"], equals: generation },
-    },
-    select: { id: true, actorId: true, metadata: true },
-    take: 2,
-  });
+export async function readFirstCheck(tx: DatabaseReader, sourceId: string, generation: number) {
+  const checks = await tx.orm.public.AdminAuditEntry.where({
+    action: firstCheckAction,
+    resourceKind: null,
+    resourceKey: sourceId,
+  })
+    .select("id", "actorId", "metadata")
+    .all();
+  const [row, duplicate] = checks.filter(
+    ({ metadata }) => generationOf.safeParse(metadata).data?.generation === generation,
+  );
   if (!row) return null;
   const parsed = firstCheck.safeParse(row.metadata);
   if (duplicate || !parsed.success || parsed.data.sourceId !== sourceId)
@@ -43,21 +41,15 @@ export async function readFirstCheck(
 }
 
 /** Under the activation and source locks, never carry an unclaimed early slot into a replacement. */
-export async function restoreFirstCheck(
-  tx: Prisma.TransactionClient,
-  sourceId: string,
-  generation: number,
-) {
+export async function restoreFirstCheck(tx: DatabaseReader, sourceId: string, generation: number) {
+  const { FestivalSource, RecipeAttemptPin } = tx.orm.public;
   const receipt = await readFirstCheck(tx, sourceId, generation);
-  if (
-    !receipt ||
-    (await tx.recipeAttemptPin.findFirst({ where: { sourceId, generation }, select: { id: true } }))
-  )
+  if (!receipt || (await RecipeAttemptPin.where({ sourceId, generation }).select("id").first()))
     return;
-  const { count } = await tx.festivalSource.updateMany({
-    where: { id: sourceId, nextRunAt: new Date(receipt.scheduledAt) },
-    data: { nextRunAt: new Date(receipt.originalNextRunAt) },
-  });
+  const count = await FestivalSource.where({
+    id: sourceId,
+    nextRunAt: new Date(receipt.scheduledAt),
+  }).updateAndCount({ nextRunAt: new Date(receipt.originalNextRunAt) });
   if (count) return receipt.auditId;
 }
 
@@ -83,13 +75,10 @@ const receiptSchema = z.object({
 });
 export type EarlyObservationReceipt = z.infer<typeof receiptSchema>;
 
-export async function readEarlyObservationReceipt(
-  tx: Pick<Prisma.TransactionClient, "operationalState">,
-  requestId: string,
-) {
-  const row = await tx.operationalState.findUnique({
-    where: { key: earlyObservationKey(requestId) },
-  });
+export async function readEarlyObservationReceipt(tx: DatabaseReader, requestId: string) {
+  const row = await tx.orm.public.OperationalState.where({
+    key: earlyObservationKey(requestId),
+  }).first();
   if (!row) return null;
   const parsed = receiptSchema.parse(row.payload);
   if (parsed.requestId !== requestId)
@@ -99,7 +88,7 @@ export async function readEarlyObservationReceipt(
 
 /** Complete only the lease owned by this durable request, together with its result. */
 export async function completeEarlyObservation(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   requestId: string,
   attempt: SourceLeaseCompletion,
   pin: RecipeAttemptPin,
@@ -124,6 +113,7 @@ export async function completeEarlyObservation(
       : attempt;
   if (!(await completeRecipeSourceLease(tx, completion, pin, candidateId, original))) return false;
 
+  const { FestivalSource, OperationalState } = tx.orm.public;
   const { outcome, now } = completion;
   const status =
     outcome === "deferred"
@@ -138,23 +128,17 @@ export async function completeEarlyObservation(
       ? completion.retryAt.toISOString()
       : outcome !== "success"
         ? (
-            await tx.festivalSource.findUniqueOrThrow({
-              where: { id: pin.sourceId },
-              select: { nextRunAt: true },
-            })
+            await FestivalSource.where({ id: pin.sourceId }).select("nextRunAt").firstOrThrow()
           ).nextRunAt?.toISOString()
         : undefined;
-  await tx.operationalState.update({
-    where: { key: earlyObservationKey(requestId) },
-    data: {
-      payload: {
-        ...receipt,
-        status,
-        completedAt: now.toISOString(),
-        ...(candidateId && { candidateId }),
-        ...(reason && { reason }),
-        ...(retryAt && { retryAt }),
-      },
+  await OperationalState.where({ key: earlyObservationKey(requestId) }).updateAll({
+    payload: {
+      ...receipt,
+      status,
+      completedAt: now.toISOString(),
+      ...(candidateId && { candidateId }),
+      ...(reason && { reason }),
+      ...(retryAt && { retryAt }),
     },
   });
   if (outcome === "deferred" && retryAt) {
@@ -163,14 +147,10 @@ export async function completeEarlyObservation(
   return true;
 }
 
-export async function readEarlyObservationPause(
-  tx: Prisma.TransactionClient,
-  sourceId: string,
-  now: Date,
-) {
-  const pause = await tx.operationalState.findUnique({
-    where: { key: earlyObservationPauseKey(sourceId) },
-  });
+export async function readEarlyObservationPause(tx: DatabaseReader, sourceId: string, now: Date) {
+  const pause = await tx.orm.public.OperationalState.where({
+    key: earlyObservationPauseKey(sourceId),
+  }).first();
   if (!pause) return;
   const { retryAt } = z.object({ retryAt: captureTimestamp }).parse(pause.payload);
   if (retryAt > now.toISOString()) return retryAt;
@@ -178,15 +158,15 @@ export async function readEarlyObservationPause(
 
 /** All manual entry points must respect the same native retry deadline. */
 export async function recordEarlyObservationPause(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   sourceId: string,
   retryAt: string,
 ) {
   const key = earlyObservationPauseKey(sourceId);
   const payload = { retryAt };
-  await tx.operationalState.upsert({
-    where: { key },
+  await tx.orm.public.OperationalState.upsert({
     create: { key, payload },
     update: { payload },
+    conflictOn: ["key"],
   });
 }

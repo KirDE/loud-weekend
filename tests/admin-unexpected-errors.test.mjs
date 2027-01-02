@@ -168,17 +168,14 @@ for (const { path, operation, store, snapshots } of proposals) {
 test("a refresh that fails unexpectedly keeps its answer and is logged once", async (t) => {
   const refresh = () => send("refresh/[slug]", festival.slug);
   const source = { id: "source", recipeActivation: { revision: 1, generation: 1 } };
-  Object.assign(database, {
-    $transaction: (run) => run(database),
-    $queryRaw: async () => [{ id: admin.id }],
-    operationalState: { findUnique: async () => null },
-    adminParserRun: { create: async () => ({ id: "run", startedAt: new Date() }) },
-    adminAuditEntry: { create() {} },
-  });
   Object.assign(models, {
     FestivalEdition: [edition],
     FestivalSource: [source],
-    AdminParserRun: { updateAll: async () => [] },
+    User: [admin],
+    AdminParserRun: {
+      create: async () => ({ id: "run", startedAt: new Date() }),
+      updateAll: async () => [],
+    },
   });
   const logged = t.mock.method(console, "error", () => {});
 

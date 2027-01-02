@@ -1,4 +1,4 @@
-import { databaseOf } from "../lib/database.ts";
+import { databaseOf, type Database } from "../lib/database.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
@@ -47,7 +47,7 @@ const configure = (data: Prisma.FestivalSourceUncheckedUpdateInput = {}) =>
     },
   });
 async function claim(db: PrismaClient, owner: string, now?: Date) {
-  const claimed = await claimNextDueSource(db, options(owner, now));
+  const claimed = await claimNextDueSource(databaseOf(db), options(owner, now));
   assert.equal(claimed?.kind, "recipe");
   assert(claimed?.kind === "recipe");
   assert.equal(claimed.lease.id, id);
@@ -105,7 +105,7 @@ test.before(async () => {
 test.after(() => Promise.all([first.$disconnect(), second.$disconnect()]));
 
 test("a due source is claimable only after a recipe was selected for it", async () => {
-  assert.equal(await claimNextDueSource(first, options(ownerA)), null);
+  assert.equal(await claimNextDueSource(databaseOf(first), options(ownerA)), null);
   await registerRecipeDraft(
     databaseOf(first),
     scope,
@@ -126,11 +126,15 @@ test("a due source is claimable only after a recipe was selected for it", async 
       source: "function parse() { return {}; }",
     },
   );
-  assert.equal(await claimNextDueSource(first, options(ownerA)), null, "a draft is not selected");
+  assert.equal(
+    await claimNextDueSource(databaseOf(first), options(ownerA)),
+    null,
+    "a draft is not selected",
+  );
   await selectArchiveProgram(first, scope, 2);
   for (const data of [{ enabled: false }, { parserKey: null }]) {
     await configure(data);
-    assert.equal(await claimNextDueSource(first, options(ownerA)), null);
+    assert.equal(await claimNextDueSource(databaseOf(first), options(ownerA)), null);
   }
   await configure();
   const { lease, pin } = await claim(first, ownerA);
@@ -139,13 +143,17 @@ test("a due source is claimable only after a recipe was selected for it", async 
     [row.leaseOwner, row.updatedAt, row.leaseRecipeAttemptId, row.leaseRecipeRevision],
     [ownerA, lease.updatedAt, pin.attemptId, 2],
   );
-  assert.equal(await releaseOwnedSourceLease(first, lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(first), lease), true);
   await first.importerRecipeActivation.update({
     where: { sourceId: id },
     data: { revision: null },
   });
   await configure();
-  assert.equal(await claimNextDueSource(first, options(ownerA)), null, "deselection stops claims");
+  assert.equal(
+    await claimNextDueSource(databaseOf(first), options(ownerA)),
+    null,
+    "deselection stops claims",
+  );
   await first.importerRecipeActivation.update({ where: { sourceId: id }, data: { revision: 2 } });
 });
 
@@ -153,8 +161,8 @@ test("atomic claim excludes concurrent workers and fenced completion schedules t
   await configure();
   const now = new Date();
   const claims = await Promise.all([
-    claimNextDueSource(first, options(ownerA, now)),
-    claimNextDueSource(second, options(ownerB, now)),
+    claimNextDueSource(databaseOf(first), options(ownerA, now)),
+    claimNextDueSource(databaseOf(second), options(ownerB, now)),
   ]);
   const [winner] = claims.filter((item) => item !== null);
   assert.equal(claims.filter((item) => item !== null).length, 1);
@@ -165,19 +173,22 @@ test("atomic claim excludes concurrent workers and fenced completion schedules t
     { ...failure, owner: lease.owner === ownerA ? ownerB : ownerA },
     { ...failure, updatedAt: new Date(lease.updatedAt.getTime() + 1_000) },
   ])
-    assert.equal(await completeRecipeSourceLease(first, stale, pin), false);
-  assert.equal(await completeRecipeSourceLease(first, failure, pin), true);
+    assert.equal(await completeRecipeSourceLease(databaseOf(first), stale, pin), false);
+  assert.equal(await completeRecipeSourceLease(databaseOf(first), failure, pin), true);
   const failed = await read();
   assert.deepEqual([failed.consecutiveFailures, failed.lastError], [1, "fetch_error"]);
   assert.equal(failed.nextRunAt?.getTime(), now.getTime() + hour);
   assert.equal(
-    await claimNextDueSource(second, options(ownerB, new Date(now.getTime() + hour - 1_000))),
+    await claimNextDueSource(
+      databaseOf(second),
+      options(ownerB, new Date(now.getTime() + hour - 1_000)),
+    ),
     null,
   );
 
   const retry = await claim(second, ownerB, failed.nextRunAt!);
   const success = { ...retry.lease, now: failed.nextRunAt!, outcome: "success" as const };
-  assert.equal(await completeRecipeSourceLease(second, success, retry.pin), true);
+  assert.equal(await completeRecipeSourceLease(databaseOf(second), success, retry.pin), true);
   const completed = await read();
   assert.deepEqual([completed.consecutiveFailures, completed.lastError], [0, null]);
   assert.equal(completed.nextRunAt?.getTime(), now.getTime() + 25 * hour);
@@ -190,13 +201,17 @@ test("an expired lease can be reclaimed but its old worker cannot acknowledge", 
   const current = await claim(second, ownerB);
   const now = new Date();
   assert.equal(
-    await completeRecipeSourceLease(first, { ...old.lease, now, outcome: "success" }, old.pin),
+    await completeRecipeSourceLease(
+      databaseOf(first),
+      { ...old.lease, now, outcome: "success" },
+      old.pin,
+    ),
     false,
   );
-  assert.equal(await releaseOwnedSourceLease(first, old.lease), false);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(first), old.lease), false);
   assert.equal(
     await completeRecipeSourceLease(
-      second,
+      databaseOf(second),
       { ...current.lease, now, outcome: "parser_error" },
       current.pin,
     ),
@@ -214,11 +229,11 @@ test("operator edits prevent an old worker from changing the schedule; release k
   });
   const now = new Date();
   assert.equal(
-    await completeRecipeSourceLease(first, { ...lease, now, outcome: "success" }, pin),
+    await completeRecipeSourceLease(databaseOf(first), { ...lease, now, outcome: "success" }, pin),
     false,
   );
   assert.deepEqual(await read(), edited);
-  assert.equal(await releaseOwnedSourceLease(first, lease), true);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(first), lease), true);
   assert.deepEqual(await read(), {
     ...edited,
     leaseOwner: null,
@@ -227,15 +242,13 @@ test("operator edits prevent an old worker from changing the schedule; release k
     leaseRecipeGeneration: null,
     leaseRecipeAttemptId: null,
   });
-  assert.equal(await releaseOwnedSourceLease(first, lease), false);
+  assert.equal(await releaseOwnedSourceLease(databaseOf(first), lease), false);
 });
 
 test("invalid claim arguments fail before database access", async () => {
-  const unavailable = {
-    $transaction: () => {
-      throw new Error("database accessed");
-    },
-  } as unknown as PrismaClient;
+  const unavailable = new Proxy({} as Database, {
+    get: () => assert.fail("database accessed"),
+  });
   await assert.rejects(
     claimNextDueSource(unavailable, options("not-a-uuid")),
     /Invalid ingestion lease owner/,
@@ -250,22 +263,25 @@ test("renewal extends only expiry and fails closed on expiry, reclaim and edit",
   await configure();
   const { lease, pin } = await claim(first, ownerA);
   const before = await read();
-  assert.equal(await renewSourceLease(first, { ...lease, owner: ownerB }, 30_000, pin), false);
-  assert.equal(await renewSourceLease(first, lease, 120_000, pin), true);
+  assert.equal(
+    await renewSourceLease(databaseOf(first), { ...lease, owner: ownerB }, 30_000, pin),
+    false,
+  );
+  assert.equal(await renewSourceLease(databaseOf(first), lease, 120_000, pin), true);
   const renewed = await read();
   assert.ok(renewed.leaseExpiresAt! > before.leaseExpiresAt!);
   assert.deepEqual(renewed, { ...before, leaseExpiresAt: renewed.leaseExpiresAt });
   await expire();
   const expired = await read();
-  assert.equal(await renewSourceLease(first, lease, 30_000, pin), false);
+  assert.equal(await renewSourceLease(databaseOf(first), lease, 30_000, pin), false);
   assert.deepEqual(await read(), expired);
   const next = await claim(second, ownerB);
-  assert.equal(await renewSourceLease(first, lease, 30_000, pin), false);
+  assert.equal(await renewSourceLease(databaseOf(first), lease, 30_000, pin), false);
   await second.festivalSource.update({
     where: { id },
     data: { cadenceSeconds: 172_800, updatedAt: new Date(Date.now() + 60_000) },
   });
-  assert.equal(await renewSourceLease(first, next.lease, 30_000, next.pin), false);
+  assert.equal(await renewSourceLease(databaseOf(first), next.lease, 30_000, next.pin), false);
 });
 
 test("a concurrent edit holding the row lock prevents the queued renewal from changing it", async () => {
@@ -283,7 +299,7 @@ test("a concurrent edit holding the row lock prevents the queued renewal from ch
     await release.promise;
   });
   await locked.promise;
-  const renewing = renewSourceLease(first, lease, 30_000, pin);
+  const renewing = renewSourceLease(databaseOf(first), lease, 30_000, pin);
   release.resolve();
   await editing;
   assert.equal(await renewing, false);
@@ -299,7 +315,7 @@ test("a changed failure schedule changes the stored retry times", async () => {
     for (const seconds of [60, 120, 120]) {
       const { lease, pin } = await claim(first, randomUUID(), at);
       const failure = { ...lease, now: at, outcome: "fetch_error" as const };
-      assert.equal(await completeRecipeSourceLease(first, failure, pin), true);
+      assert.equal(await completeRecipeSourceLease(databaseOf(first), failure, pin), true);
       const { nextRunAt } = await read();
       assert.equal(nextRunAt!.getTime() - at.getTime(), seconds * 1_000);
       at = nextRunAt!;
@@ -315,7 +331,10 @@ test("failures step the retry up to weekly, deprecate after 21 days and recover 
   const start = new Date();
   const attempt = async (at: Date, outcome: "fetch_error" | "success") => {
     const { lease, pin } = await claim(first, randomUUID(), at);
-    assert.equal(await completeRecipeSourceLease(first, { ...lease, now: at, outcome }, pin), true);
+    assert.equal(
+      await completeRecipeSourceLease(databaseOf(first), { ...lease, now: at, outcome }, pin),
+      true,
+    );
     return read();
   };
   let at = start;
@@ -333,9 +352,9 @@ test("failures step the retry up to weekly, deprecate after 21 days and recover 
   const deadline = new Date(start.getTime() + 21 * 24 * hour);
   const nextProbe = new Date(deadline.getTime() + 24 * hour);
   await first.festivalSource.update({ where: { id }, data: { nextRunAt: nextProbe } });
-  assert.equal(await markDeprecatedSources(first, new Date(deadline.getTime() - 1)), 0);
-  assert.equal(await markDeprecatedSources(first, deadline), 1);
-  assert.equal(await markDeprecatedSources(first, deadline), 0);
+  assert.equal(await markDeprecatedSources(databaseOf(first), new Date(deadline.getTime() - 1)), 0);
+  assert.equal(await markDeprecatedSources(databaseOf(first), deadline), 1);
+  assert.equal(await markDeprecatedSources(databaseOf(first), deadline), 0);
   assert.equal(await deprecated(), true);
   const { festivalId, editionId, editionYear, strategies, refreshPolicy } = await read();
   const alternative = await first.festivalSource.create({

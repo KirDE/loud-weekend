@@ -601,7 +601,7 @@ export async function checkPreparedProgramRepair(
     replacementVerificationSha256?: string;
   },
 ) {
-  await lockRecipeReviewAdministrator(tx, actorId);
+  await lockRecipeReviewAdministrator(await within(tx), actorId);
   const audit = await tx.adminAuditEntry.findUnique({
     where: {
       id: preparationId,

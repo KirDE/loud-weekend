@@ -48,7 +48,6 @@ import { db } from "@/lib/db";
 import { releaseWaitingAlert } from "@/lib/catalog/admin-change-alerts";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
 import { readCatalog } from "@/lib/catalog/repository";
-import { within } from "@/lib/transaction-bridge";
 
 const json = (value: unknown) => value as JsonValue;
 type ResourceKind = EnumValue<"AdminResourceKind">;
@@ -727,10 +726,8 @@ export async function decideChange(
   const spotifyApproval = pendingSpotifyChange
     ? await verifySpotifyIdentityApproval(pendingSpotifyChange, actor)
     : undefined;
-  return db.$transaction(
-    async (outer) => {
-      // The publication of a festival change still needs version 7.
-      const tx = await within(outer);
+  return database.transaction(
+    async (tx) => {
       const { AdminAuditEntry, AdminChange, AdminResourceState, Festival } = tx.orm.public;
       const change = await AdminChange.where({ id }).first();
       if (!change) throw new AdminRequestError("already_decided", "Change is no longer pending");
@@ -769,7 +766,7 @@ export async function decideChange(
       try {
         publication = await publishReviewedResource(tx, change, decision, spotifyApproval?.proof);
         if (decision === "approve" && catalogFestival)
-          catalogPublication = await publishAdminFestivalChange(await within(outer), {
+          catalogPublication = await publishAdminFestivalChange(tx, {
             change,
             actorLabel: actor.email,
             correction,
@@ -892,7 +889,7 @@ async function refreshSelectedRecipe(
   revision: number,
   generation: number,
 ) {
-  const reservation = await db.$transaction(
+  const reservation = await database.transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actor.id);
       const now = new Date();
@@ -907,32 +904,29 @@ async function refreshSelectedRecipe(
         ttlMs: 30 * 60_000,
       });
       if (!claim) return;
-      const run = await tx.adminParserRun.create({
-        data: {
-          festivalSlug: festival.slug,
-          sourceId,
-          adapter: `recipe ${revision} (generation ${generation})`,
-          requestedById: actor.id,
-          log: [{ at: now.toISOString(), message: "Fetch started" }],
-        },
+      const { AdminAuditEntry, AdminParserRun } = tx.orm.public;
+      const run = await AdminParserRun.create({
+        festivalSlug: festival.slug,
+        sourceId,
+        adapter: `recipe ${revision} (generation ${generation})`,
+        requestedById: actor.id,
+        log: [{ at: now.toISOString(), message: "Fetch started" }],
       });
-      await tx.adminAuditEntry.create({
-        data: {
-          actorId: actor.id,
-          actorLabel: actor.email,
-          action: "FESTIVAL_REFRESHED",
-          resourceKind: "FESTIVAL",
-          resourceKey: festival.slug,
-          metadata: {
-            refreshId,
-            runId: run.id,
-            sourceId,
-            editionId,
-            editionYear: festival.editionYear,
-            revision,
-            generation,
-            attemptId: claim.pin.attemptId,
-          },
+      await AdminAuditEntry.create({
+        actorId: actor.id,
+        actorLabel: actor.email,
+        action: "FESTIVAL_REFRESHED",
+        resourceKind: "FESTIVAL",
+        resourceKey: festival.slug,
+        metadata: {
+          refreshId,
+          runId: run.id,
+          sourceId,
+          editionId,
+          editionYear: festival.editionYear!,
+          revision,
+          generation,
+          attemptId: claim.pin.attemptId,
         },
       });
       return { claim, run };

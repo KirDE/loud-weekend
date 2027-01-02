@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { databaseOf } from "../lib/database.ts";
 import { db } from "../lib/db.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -351,7 +352,7 @@ async function observe({ scope, url, body }) {
   const nextRunAt = new Date(Date.now() - 10_000);
   await db.festivalSource.update({ where: { id: scope.sourceId }, data: { nextRunAt } });
   const lease = { ...scope, owner: randomUUID(), ttlMs: 120_000 };
-  const claim = await claimRecipeSourceLease(db, lease);
+  const claim = await claimRecipeSourceLease(databaseOf(db), lease);
   assert.ok(claim);
   const run = { trigger: "MANUAL", sourceCommit: "a".repeat(40) };
   const result = await executeDueRecipe(db, claim, run, () => async (address) => {

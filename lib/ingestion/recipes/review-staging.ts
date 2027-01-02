@@ -43,7 +43,7 @@ export function stageWorkerRecipeReview(
   const worker = { id: attemptId, owner, updatedAt: new Date(updatedAt) };
   return db.$transaction(
     async (tx) => {
-      const match = await lockRecipeReviewInput(tx, { id, worker });
+      const match = await lockRecipeReviewInput(await within(tx), { id, worker });
       if (match.status !== "stagingMatch") return match;
       const previous = await tx.ingestionAttempt.findUnique({
         where: { recipeCaptureId: id },
@@ -65,12 +65,17 @@ export function stageWorkerRecipeReview(
       if (match.programCandidate) {
         if (match.baseline.version !== 4 && match.baseline.version !== 5)
           throw new Error("Native ingestion candidate needs the edition baseline");
-        return stageProgramCandidate(tx, { ...match, baseline: match.baseline }, worker, {
-          sourceCommit,
-          trigger,
-          earlyRequestId,
-          adminRefresh,
-        });
+        return stageProgramCandidate(
+          await within(tx),
+          { ...match, baseline: match.baseline },
+          worker,
+          {
+            sourceCommit,
+            trigger,
+            earlyRequestId,
+            adminRefresh,
+          },
+        );
       }
 
       const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
@@ -100,7 +105,7 @@ export function stageWorkerRecipeReview(
       });
       if (unchangedDates) {
         const acknowledged = await completeRecipeSourceLease(
-          tx,
+          await within(tx),
           {
             id: attempt.sourceId,
             owner: worker.owner,
@@ -190,7 +195,7 @@ export function completeStagedRecipeReview(
   const worker = { ...identity, updatedAt: new Date(identity.updatedAt) };
   return db.$transaction(
     async (tx) => {
-      const match = await lockRecipeReviewInput(tx, { id: captureId, worker });
+      const match = await lockRecipeReviewInput(await within(tx), { id: captureId, worker });
       if (match.status !== "stagingMatch") return match;
       const { attempt, checkedAt, preview } = match;
       const now = new Date(checkedAt);
@@ -208,9 +213,11 @@ export function completeStagedRecipeReview(
         attemptId: attempt.id,
       };
       const acknowledged = earlyRequestId
-        ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { candidateId })
+        ? await completeEarlyObservation(await within(tx), earlyRequestId, completion, pin, {
+            candidateId,
+          })
         : await completeRecipeSourceLease(
-            tx,
+            await within(tx),
             completion,
             pin,
             candidateId,
@@ -318,7 +325,7 @@ export function completeStagedRecipeReview(
       if (adminRefresh) return { status: "completed" as const };
       const warningHold =
         diagnosticEpisode !== undefined &&
-        (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
+        (await programDiagnosticEpisodeIsOpen(await within(tx), diagnosticEpisode));
       const facts =
         candidatePlan?.status === "planned" && editionFactsIn(candidatePlan.result.candidate);
       if (
@@ -332,7 +339,7 @@ export function completeStagedRecipeReview(
           requiresProgramCandidateDateDecision(candidatePlan.result))
       ) {
         await queueRecipeImportEvent(
-          tx,
+          await within(tx),
           {
             sourceId: attempt.sourceId,
             attemptId: attempt.id,
@@ -363,7 +370,7 @@ export function completeStagedRecipeReview(
       const review = { sourceId: attempt.sourceId, attemptId: attempt.id, candidateId };
       if (match.datePlan?.changes.length)
         await queueRecipeImportEvent(
-          tx,
+          await within(tx),
           {
             ...review,
             notice: "review",
@@ -376,7 +383,11 @@ export function completeStagedRecipeReview(
           now,
         );
       if (match.reviewScope)
-        await queueRecipeImportEvent(tx, { ...review, notice: "review", profile: "lineup" }, now);
+        await queueRecipeImportEvent(
+          await within(tx),
+          { ...review, notice: "review", profile: "lineup" },
+          now,
+        );
       return { status: "completed" as const };
     },
     {

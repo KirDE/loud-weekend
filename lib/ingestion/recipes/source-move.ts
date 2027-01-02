@@ -6,6 +6,7 @@ import { mapSource, refreshCadence } from "../../sources/repository.ts";
 import type { RefreshPolicy } from "../types.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
+import { within } from "../../transaction-bridge.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const pageUrl = z
@@ -93,7 +94,7 @@ async function lockDeselectedSource(
   actorId: string,
   change: "moving" | "retiring" | "enabling",
 ) {
-  await lockRecipeReviewAdministrator(tx, actorId);
+  await lockRecipeReviewAdministrator(await within(tx), actorId);
   // Same lock order as a native claim: selection, then source.
   const [selection] = await tx.$queryRaw<{ revision: number | null }[]>`
     SELECT revision FROM "ImporterRecipeActivation" WHERE "sourceId" = ${sourceId} FOR UPDATE
@@ -319,7 +320,7 @@ export async function changeSourceCadence(
   const cadenceSeconds = refreshCadence[refreshPolicy];
   return db.$transaction(
     async (tx) => {
-      await lockRecipeReviewAdministrator(tx, actorId);
+      await lockRecipeReviewAdministrator(await within(tx), actorId);
       const [before] = await tx.$queryRaw<SourceSchedule[]>`
         SELECT "refreshPolicy", "cadenceSeconds", "nextRunAt" FROM "FestivalSource" s
         WHERE s.id = ${sourceId} AND "editionId" = ${editionId} AND s.url = ${url}
@@ -392,7 +393,7 @@ export async function registerRecipeSource(
   const { festivalSlug, editionId, url, refreshPolicy, reason } = registerSourceInput.parse(value);
   return db.$transaction(
     async (tx) => {
-      await lockRecipeReviewAdministrator(tx, actorId);
+      await lockRecipeReviewAdministrator(await within(tx), actorId);
       const edition = await tx.festivalEdition.findFirst({
         where: { id: editionId, ...importedEditionWhere, festival: { slug: festivalSlug } },
         select: { festivalId: true, year: true },

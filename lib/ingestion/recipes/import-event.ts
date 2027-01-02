@@ -1,7 +1,9 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Database, DatabaseReader } from "../../database.ts";
+import type { JsonValue } from "@prisma/orm-postgres/contract-builder";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
-import { importedEditionWhere } from "../../catalog/new-edition.ts";
+import { isImportedEdition } from "../../catalog/new-edition.ts";
 import { fingerprint } from "../agent-contract.ts";
 import {
   currentEditionFactEvidence,
@@ -35,7 +37,6 @@ import { projectDateReview } from "./review-date-plan.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { programAcquisitionMatches, readSealedRecipeManifest } from "./sealed-replay.ts";
-import { within } from "../../transaction-bridge.ts";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -146,7 +147,7 @@ const exactDispatchIdentity = (
 ) => fingerprint({ version: 1, ...row });
 
 export async function queueRecipeImportEvent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   event:
     | Omit<z.infer<typeof lineupDispatch>, "kind">
     | Omit<z.infer<typeof failureDispatch>, "kind">
@@ -157,31 +158,28 @@ export async function queueRecipeImportEvent(
   completedAt: Date,
 ) {
   return queueImportEvent(
-    await within(tx),
+    tx,
     eventIdentity(event.attemptId),
     { ...event, kind: "recipe", completedAt: completedAt.toISOString() },
     completedAt,
   );
 }
 
-export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemptId: string) {
-  const rows = await db.operationalState.findMany({
-    where: {
-      key: {
-        in: [
-          outboxKey(attemptId),
-          outboxKey(attemptId, { profile: "dates" }),
-          outboxKey(attemptId, { profile: "candidate" }),
-          outboxKey(attemptId, { profile: "candidate", decision: "camping" }),
-          outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
-          outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
-          outboxKey(attemptId, { profile: "candidate", decision: "rosterAdditions" }),
-          outboxKey(attemptId, { profile: "candidate", decision: "pageRosterAdditions" }),
-        ],
-      },
-    },
-    select: { key: true, payload: true },
-  });
+export async function readRecipeImportEvent(database: DatabaseReader, attemptId: string) {
+  const rows = await database.orm.public.OperationalState.where((row) =>
+    row.key.in([
+      outboxKey(attemptId),
+      outboxKey(attemptId, { profile: "dates" }),
+      outboxKey(attemptId, { profile: "candidate" }),
+      outboxKey(attemptId, { profile: "candidate", decision: "camping" }),
+      outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
+      outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
+      outboxKey(attemptId, { profile: "candidate", decision: "rosterAdditions" }),
+      outboxKey(attemptId, { profile: "candidate", decision: "pageRosterAdditions" }),
+    ]),
+  )
+    .select("key", "payload")
+    .all();
   const events = rows.map((row) => {
     const parsed = outbox.safeParse(row.payload);
     return parsed.success &&
@@ -207,15 +205,15 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
 }
 
 export async function readLineupReviewEvent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   value: LineupReviewEvent,
   generation: number,
 ) {
   const event = lineupReviewEvent.safeParse(value);
   if (!event.success) return null;
-  const row = await tx.operationalState.findUnique({
-    where: { key: outboxKey(event.data.attemptId) },
-  });
+  const row = await tx.orm.public.OperationalState.where({
+    key: outboxKey(event.data.attemptId),
+  }).first();
   const stored = lineupDispatch
     .extend({ ...completion, status: z.enum(["pending", "done"]) })
     .safeParse(row?.payload);
@@ -226,13 +224,12 @@ export async function readLineupReviewEvent(
   return fingerprint({ ...dispatch, eventId }) === fingerprint(event.data) ? data : null;
 }
 
-export async function readProgramRepairEvent(
-  tx: Prisma.TransactionClient,
-  event: ProgramRepairEvent,
-) {
+export async function readProgramRepairEvent(tx: DatabaseReader, event: ProgramRepairEvent) {
   const parsed = programRepairEvent.safeParse(event);
   if (!parsed.success) return null;
-  const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
+  const row = await tx.orm.public.OperationalState.where({
+    key: outboxKey(event.attemptId),
+  }).first();
   const stored = programRepairOutbox
     .extend({ status: z.enum(["pending", "done"]) })
     .safeParse(row?.payload);
@@ -242,27 +239,27 @@ export async function readProgramRepairEvent(
   return fingerprint({ ...dispatch, eventId }) === fingerprint(parsed.data) ? completedAt : null;
 }
 
-export async function readDateReviewEvent(tx: Prisma.TransactionClient, event: DateReviewEvent) {
+export async function readDateReviewEvent(tx: DatabaseReader, event: DateReviewEvent) {
   return readProgramReviewEvent(tx, event);
 }
 
 export async function readProgramCandidateEvent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   event: ProgramCandidateReviewEvent,
 ) {
   return readProgramReviewEvent(tx, event);
 }
 
 async function readProgramReviewEvent(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   event: DateReviewEvent | ProgramCandidateReviewEvent,
 ) {
   const review = event.profile === "dates" ? dateReviewEvent : programCandidateReviewEvent;
   const parsed = review.safeParse(event);
   if (!parsed.success) return null;
-  const row = await tx.operationalState.findUnique({
-    where: { key: outboxKey(event.attemptId, event) },
-  });
+  const row = await tx.orm.public.OperationalState.where({
+    key: outboxKey(event.attemptId, event),
+  }).first();
   const schema = event.profile === "dates" ? dateOutbox : candidateOutbox;
   const stored = schema.extend({ status: z.enum(["pending", "done"]) }).safeParse(row?.payload);
   if (!stored.success) return null;
@@ -271,8 +268,15 @@ async function readProgramReviewEvent(
   return fingerprint({ ...dispatch, eventId }) === fingerprint(parsed.data) ? completedAt : null;
 }
 
+const countStoredBodies = async ({ orm }: DatabaseReader, runId: string) =>
+  (
+    await orm.public.ImporterRecipeCaptureBody.where({ runId }).aggregate((body) => ({
+      count: body.count(),
+    }))
+  ).count;
+
 async function hasLineupReviewCapture(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   input: {
     candidateId: string;
     attemptId: string;
@@ -284,7 +288,7 @@ async function hasLineupReviewCapture(
       recordedAt: Date;
       expiresAt: Date;
       manifestSha256: string;
-      manifest: Prisma.JsonValue;
+      manifest: JsonValue;
     } | null;
   },
 ) {
@@ -302,16 +306,9 @@ async function hasLineupReviewCapture(
     return false;
   const { sourceId, generation } = selection;
   return (
-    !!(await readSealedLineupBinding(
-      await within(tx),
-      sourceId,
-      selection,
-      generation,
-      manifest,
-    )) &&
-    (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) ===
-      programBodyCount(manifest) &&
-    matchesRecipeStagingAudit(await within(tx), candidateId, {
+    !!(await readSealedLineupBinding(tx, sourceId, selection, generation, manifest)) &&
+    (await countStoredBodies(tx, capture.id)) === programBodyCount(manifest) &&
+    matchesRecipeStagingAudit(tx, candidateId, {
       captureId: capture.id,
       manifestSha256: capture.manifestSha256,
       attemptPinId: attemptId,
@@ -320,7 +317,7 @@ async function hasLineupReviewCapture(
 }
 
 export async function prepareRecipeImportEvent(
-  db: PrismaClient,
+  database: Database,
   value: RecipeImportEvent,
   now = new Date(),
   expected: { outboxKey?: string; dispatchId?: string } = {},
@@ -335,24 +332,22 @@ export async function prepareRecipeImportEvent(
   const { sourceId, attemptId, notice } = dispatch;
   if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, dispatch))
     return { reason: "contract_mismatch" };
-  return db.$transaction(
-    async (tx) => {
-      const pin = await tx.recipeAttemptPin.findUnique({ where: { id: attemptId, sourceId } });
+  return database.transaction(
+    async (tx): Promise<PreparedImportEvent> => {
+      const { FestivalEdition, FestivalSource, IngestionCandidate, RecipeAttemptPin } =
+        tx.orm.public;
+      const pin = await RecipeAttemptPin.where({ id: attemptId, sourceId }).first();
       if (!pin || pin.claimedAt > new Date(completedAt)) return { reason: "attempt_missing" };
-      const source = await tx.festivalSource.findUnique({
-        where: {
-          id: sourceId,
-          enabled: true,
-          configurationBackfilledAt: { not: null },
-          edition: importedEditionWhere,
-        },
-      });
+      const source = await FestivalSource.where({ id: sourceId, enabled: true })
+        .where((row) => row.configurationBackfilledAt.isNotNull())
+        .where((row) => row.edition.some(isImportedEdition))
+        .first();
       if (!source) return { reason: "source_changed" };
       if (source.lastAttemptAt?.toISOString() !== completedAt) return { reason: "superseded" };
 
       // Protected review repeats its own sealed replay and authorization before
       // any decision can be applied. This read only determines wake-up readiness.
-      const selection = await readActiveStoredRecipe(await within(tx), sourceId, "preview").catch(
+      const selection = await readActiveStoredRecipe(tx, sourceId, "preview").catch(
         (error: unknown) => {
           if (error instanceof RecipeNotApplicableError) return null;
           throw error;
@@ -369,7 +364,7 @@ export async function prepareRecipeImportEvent(
         // A new claim or an edit of the source does not mean that the failure is over.
         if (source.updatedAt.toISOString() !== completedAt) return { reason: "source_changed" };
         return (await programRepairFailureIsCurrent(
-          await within(tx),
+          tx,
           selection,
           { ...dispatch, completedAt },
           now,
@@ -419,63 +414,49 @@ export async function prepareRecipeImportEvent(
 
       if (notice === "review") {
         if (source.reviewPinId !== attemptId) return { reason: "superseded" };
-        const candidate = await tx.ingestionCandidate.findUnique({
-          where: {
-            id: dispatch.candidateId,
-            festivalSlug: source.festivalSlug,
-            sourceYear: source.editionYear,
-            reviewState: "PENDING",
-            publishable: false,
-            publishedAt: null,
-            reviewedAt: null,
-            reviewActor: null,
-            attempt: {
-              status: "REVIEW",
-              festivalSlug: source.festivalSlug,
-              requestedUrl: source.url,
-              recipeCapture: {
-                sourceId,
-                revision: pin.revision,
-                pinId: attemptId,
-                recordedBy: RECIPE_WORKER_LABEL,
-                expiresAt: { gt: now },
-              },
-            },
-          },
-          select: {
-            id: true,
-            attempt: {
-              select: {
-                recipeCapture: {
-                  select: {
-                    id: true,
-                    recordedAt: true,
-                    expiresAt: true,
-                    manifestSha256: true,
-                    manifest: true,
-                  },
-                },
-              },
-            },
-          },
-        });
+        const candidate = await IngestionCandidate.where({
+          id: dispatch.candidateId,
+          festivalSlug: source.festivalSlug,
+          sourceYear: source.editionYear,
+          reviewState: "PENDING",
+          publishable: false,
+          publishedAt: null,
+          reviewedAt: null,
+          reviewActor: null,
+        })
+          .where((row) =>
+            row.attempt.some((attempt) =>
+              and(
+                attempt.status.eq("REVIEW"),
+                attempt.festivalSlug.eq(source.festivalSlug),
+                attempt.requestedUrl.eq(source.url),
+                attempt.recipeCapture.some((run) =>
+                  and(
+                    run.sourceId.eq(sourceId),
+                    run.revision.eq(pin.revision),
+                    run.pinId.eq(attemptId),
+                    run.recordedBy.eq(RECIPE_WORKER_LABEL),
+                    run.expiresAt.gt(now),
+                  ),
+                ),
+              ),
+            ),
+          )
+          .include("attempt", (attempt) => attempt.include("recipeCapture"))
+          .first();
         const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
         const baselineVersion = programCatalogueVersion(authority);
         if (!candidate) return { reason: "review_closed" };
         if (baseline?.version !== baselineVersion) return { reason: "contract_mismatch" };
         if (
           !catalogueContextMatches(
-            await readRecipeCatalogueContext(
-              await within(tx),
-              selection.editionId,
-              baselineVersion,
-            ),
+            await readRecipeCatalogueContext(tx, selection.editionId, baselineVersion),
             baseline,
           )
         )
           return { reason: "catalogue_changed" };
         if (dispatch.profile === "dates" || dispatch.profile === "candidate") {
-          const capture = candidate.attempt.recipeCapture;
+          const capture = candidate.attempt!.recipeCapture;
           if (
             (dispatch.profile === "dates" && baseline.version !== 4) ||
             !capture ||
@@ -503,9 +484,8 @@ export async function prepareRecipeImportEvent(
               manifest.pageSequence,
             ) ||
             manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
-            (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
-              programBodyCount(manifest) ||
-            !(await matchesRecipeStagingAudit(await within(tx), candidate.id, {
+            (await countStoredBodies(tx, capture.id)) !== programBodyCount(manifest) ||
+            !(await matchesRecipeStagingAudit(tx, candidate.id, {
               captureId: capture.id,
               manifestSha256: capture.manifestSha256,
               attemptPinId: attemptId,
@@ -531,7 +511,7 @@ export async function prepareRecipeImportEvent(
               return { reason: "evidence_mismatch" };
             if (candidateWarningDecision.safeParse(dispatch.decision).success) {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
-                await within(tx),
+                tx,
                 { ...dispatch, eventId },
                 baseline.year,
                 completedAt,
@@ -550,7 +530,7 @@ export async function prepareRecipeImportEvent(
             sourceUrl: source.url,
             completedAt,
             selection,
-            capture: candidate.attempt.recipeCapture,
+            capture: candidate.attempt!.recipeCapture,
           }))
         )
           return { reason: "evidence_mismatch" };
@@ -560,15 +540,17 @@ export async function prepareRecipeImportEvent(
         // tied to the acknowledged source attempt and health.
         if (notice === "recipeEditionDatesMismatch") {
           const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
-          const edition = await tx.festivalEdition.findUnique({
-            where: { id: selection.editionId, recordState: "CURRENT" },
-            select: { startDate: true, endDate: true },
-          });
+          const edition = await FestivalEdition.where({
+            id: selection.editionId,
+            recordState: "CURRENT",
+          })
+            .select("startDate", "endDate")
+            .first();
           if (baseline?.version !== 3) return { reason: "contract_mismatch" };
           if (
             !edition ||
-            (edition.startDate?.toISOString().slice(0, 10) ?? null) !== baseline.startDate ||
-            (edition.endDate?.toISOString().slice(0, 10) ?? null) !== baseline.endDate
+            edition.startDate !== baseline.startDate ||
+            edition.endDate !== baseline.endDate
           )
             return { reason: "catalogue_changed" };
         }
@@ -584,7 +566,7 @@ export async function prepareRecipeImportEvent(
       return { event: { ...dispatch, eventId } };
     },
     {
-      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      isolationLevel: "RepeatableRead",
       timeout: PROGRAM_TRANSACTION_MS,
     },
   );

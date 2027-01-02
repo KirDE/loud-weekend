@@ -20,6 +20,7 @@ import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
 import { databaseOf } from "../../database.ts";
+import { within } from "../../transaction-bridge.ts";
 
 // Storage pressure can last until expiry. Avoid reacquiring large inputs on every scheduler tick.
 const CAPTURE_QUOTA_RETRY_MS = 60 * 60_000;
@@ -134,18 +135,18 @@ async function dispatchDueRecipe(
       );
       const completion = { ...lease, now, outcome: "deferred" as const, retryAt };
       const acknowledged = earlyRequestId
-        ? await db.$transaction((tx) =>
+        ? await databaseOf(db).transaction((tx) =>
             completeEarlyObservation(tx, earlyRequestId, completion, pin, {
               reason: denial.reason,
             }),
           )
         : adminRefresh || denial.reason === "captureQuota"
-          ? await db.$transaction(async (tx) => {
+          ? await databaseOf(db).transaction(async (tx) => {
               if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
               await recordEarlyObservationPause(tx, pin.sourceId, retryAt.toISOString());
               return true;
             })
-          : await completeRecipeSourceLease(db, completion, pin);
+          : await completeRecipeSourceLease(databaseOf(db), completion, pin);
       if (!acknowledged) throw new Error("Recipe deferral lost its lease");
       return { status: "deferred" as const, reason: denial.reason };
     }
@@ -167,8 +168,10 @@ async function dispatchDueRecipe(
     const acknowledgeFailure = async (tx: Prisma.TransactionClient) => {
       const completion: SourceLeaseCompletion = { ...lease, now, outcome };
       const acknowledged = earlyRequestId
-        ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { reason })
-        : await completeRecipeSourceLease(tx, completion, pin);
+        ? await completeEarlyObservation(await within(tx), earlyRequestId, completion, pin, {
+            reason,
+          })
+        : await completeRecipeSourceLease(await within(tx), completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
     const acknowledgeWithCause = async (tx: Prisma.TransactionClient) => {
@@ -183,7 +186,7 @@ async function dispatchDueRecipe(
     else if (result.status === "noCapture" && "archiveWatchFailure" in result) {
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
-        await recordFailedArchiveCheck(tx, {
+        await recordFailedArchiveCheck(await within(tx), {
           ...input,
           sourceId: pin.sourceId,
           attemptPinId: pin.attemptId,
@@ -214,7 +217,7 @@ async function dispatchDueRecipe(
           select: { id: true },
         });
         await queueRecipeImportEvent(
-          tx,
+          await within(tx),
           {
             profile: "program-repair",
             notice: "parser_error",
@@ -229,7 +232,7 @@ async function dispatchDueRecipe(
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
         await queueRecipeImportEvent(
-          tx,
+          await within(tx),
           {
             sourceId: pin.sourceId,
             attemptId: pin.attemptId,
@@ -250,7 +253,7 @@ async function dispatchDueRecipe(
         });
         if (consecutiveFailures < FAILURE_NOTICE_AFTER) return;
         await queueRecipeImportEvent(
-          tx,
+          await within(tx),
           { sourceId: pin.sourceId, attemptId: pin.attemptId, notice: outcome },
           now,
         );
@@ -271,7 +274,7 @@ async function dispatchDueRecipe(
       !adminRefresh &&
       (await db
         .$transaction(async (tx) => {
-          if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
+          if (!(await completeRecipeSourceLease(await within(tx), completion, pin))) return false;
           if (outcome === "post_attempt_error")
             await recordCollectionFailure(tx, pin, now, { outcome, error: errorCause(error) });
           return true;
@@ -279,7 +282,7 @@ async function dispatchDueRecipe(
         .catch(() => false));
     // Otherwise release this owner only, without clearing a replacement or recording success.
     try {
-      if (!acknowledged) await releaseOwnedSourceLease(db, lease);
+      if (!acknowledged) await releaseOwnedSourceLease(databaseOf(db), lease);
     } catch {
       /* retain the dispatch error */
     }

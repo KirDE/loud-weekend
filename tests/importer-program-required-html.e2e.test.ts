@@ -375,13 +375,18 @@ async function exerciseRequiredHtml(
     };
     const seen: string[] = [];
     const shadow = (scope?: unknown) =>
-      inspectProgramShadow(db, OPERATOR_ID, { ...pins, scope }, () => async (target) => {
-        seen.push(target);
-        const index = urls.indexOf(target);
-        return new Response(captures[index].body, {
-          headers: { "content-type": acquisition[index].contentType! },
-        });
-      });
+      inspectProgramShadow(
+        databaseOf(db),
+        OPERATOR_ID,
+        { ...pins, scope },
+        () => async (target) => {
+          seen.push(target);
+          const index = urls.indexOf(target);
+          return new Response(captures[index].body, {
+            headers: { "content-type": acquisition[index].contentType! },
+          });
+        },
+      );
     await assert.rejects(shadow(), /direct program/);
     await assert.rejects(shadow({ ...documents, authorityAuditId: "stale" }), /approval/);
     await assert.rejects(shadow({ ...documents, allowedFields: fields.slice(0, -1) }));
@@ -486,7 +491,7 @@ async function exerciseRequiredHtml(
 
   const run = async (warning = false, moved = false) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -530,9 +535,11 @@ async function exerciseRequiredHtml(
     return { result, stored, attemptId: claim.pin.attemptId };
   };
   const inspectRepair = async (attemptId: string) => {
-    const pending = await readRecipeImportEvent(db, attemptId);
+    const pending = await readRecipeImportEvent(databaseOf(db), attemptId);
     assert(pending?.profile === "program-repair");
-    const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, pending)).event);
+    const event = programRepairEvent.parse(
+      (await prepareRecipeImportEvent(databaseOf(db), pending)).event,
+    );
     const repair = { event, actorId: OPERATOR_ID };
     const inspection = await reviewProgramRepairEvent(db, {
       ...repair,
@@ -554,7 +561,7 @@ async function exerciseRequiredHtml(
   const events: unknown[] = [];
   assert.deepEqual(
     await drainImportEvents(
-      db,
+      databaseOf(db),
       async (event) => {
         events.push(event);
       },
@@ -580,21 +587,24 @@ async function exerciseRequiredHtml(
   const held = await reviewProgramCandidateHold(db, command);
   assert.equal(held.reason, complete ? "unresolvedCandidate" : "ordinaryAdmissionUnproven");
   assert.deepEqual(await reviewProgramCandidateHold(db, command), held);
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: false,
+    obsolete: true,
+  });
   assert.deepEqual(await baseline(), before);
 
   if (complete && !supplement) {
     const same = await run(true);
-    assert.equal(await readRecipeImportEvent(db, same.attemptId), null);
+    assert.equal(await readRecipeImportEvent(databaseOf(db), same.attemptId), null);
     // The identical source warning now accompanies a new difference in the catalogue.
     const where = { id: edition.id };
     await db.festivalEdition.update({ where, data: { endDate: new Date("2027-06-07") } });
     const changed = await run(true);
     assert.deepEqual(changed.result, { status: "reviewPending" });
-    const pending = await readRecipeImportEvent(db, changed.attemptId);
+    const pending = await readRecipeImportEvent(databaseOf(db), changed.attemptId);
     assert(pending?.profile === "candidate" && pending.decision === "completeCandidateHold");
     const fresh = programCandidateReviewEvent.parse(
-      (await prepareRecipeImportEvent(db, pending)).event,
+      (await prepareRecipeImportEvent(databaseOf(db), pending)).event,
     );
     const inspection = await reviewProgramCandidateHold(db, {
       operation: "inspectProgramCandidateEvent",
@@ -690,10 +700,10 @@ async function exerciseRequiredHtml(
     if (supplement) {
       assert.equal(saved.evidence.find((item) => item.field === "lineup")?.sourceUrl, listUrl);
       const last = await run(true);
-      const warning = await readRecipeImportEvent(db, last.attemptId);
+      const warning = await readRecipeImportEvent(databaseOf(db), last.attemptId);
       assert(warning?.profile === "candidate" && warning.decision === "completeCandidateHold");
       const fresh = programCandidateReviewEvent.parse(
-        (await prepareRecipeImportEvent(db, warning)).event,
+        (await prepareRecipeImportEvent(databaseOf(db), warning)).event,
       );
       const inspectionHold = await reviewProgramCandidateHold(db, {
         operation: "inspectProgramCandidateEvent",

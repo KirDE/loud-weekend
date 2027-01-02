@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
+import type { DatabaseReader } from "../../database.ts";
 import {
   publishAgentEditionFacts,
   publishLockedProgramCandidate,
@@ -13,14 +14,13 @@ import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { recordProgramCandidateAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import type { lockRecipeReviewInput } from "./review-preflight.ts";
-import { within } from "../../transaction-bridge.ts";
 
 type Match = Extract<Awaited<ReturnType<typeof lockRecipeReviewInput>>, { status: "stagingMatch" }>;
 type CandidateMatch = Match & { baseline: Extract<RecipeCatalogueContext, { version: 4 | 5 }> };
 
 /** Persist the original candidate and its exact decision in the current native attempt transaction. */
 export async function stageProgramCandidate(
-  tx: Prisma.TransactionClient,
+  tx: DatabaseReader,
   match: CandidateMatch,
   worker: CaptureAttempt,
   {
@@ -47,7 +47,7 @@ export async function stageProgramCandidate(
   } = match;
   if (!programCandidate) throw new Error("Missing native ingestion candidate");
   const plan = await planProgramCandidate(
-    await within(tx),
+    tx,
     match.baseline,
     programCandidate,
     match.programCandidatePolicy ?? match.programReviewOnly,
@@ -65,41 +65,43 @@ export async function stageProgramCandidate(
       : "UNCHANGED";
   const endedAt = new Date(checkedAt);
   const startedAt = new Date(attempt.claimedAt);
-  const run = await createIngestionRun(await within(tx), {
+  const run = await createIngestionRun(tx, {
     trigger,
     totalSources: 1,
     sourceCommit,
     startedAt,
   });
-  const previous = await tx.ingestionCandidate.findFirst({
-    where: {
-      sourceYear: match.baseline.year,
-      attempt: {
-        OR: [
-          { recipeCapture: { sourceId: attempt.sourceId } },
-          { recipeCaptureId: null, requestedUrl: entryUrl, festivalSlug },
-        ],
-      },
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true },
+  const { AdminAuditEntry, IngestionAttempt, IngestionCandidate } = tx.orm.public;
+  const previous = await IngestionCandidate.where({ sourceYear: match.baseline.year })
+    .where((row) =>
+      row.attempt.some((earlier) =>
+        or(
+          earlier.recipeCapture.some({ sourceId: attempt.sourceId }),
+          and(
+            earlier.recipeCaptureId.isNull(),
+            earlier.requestedUrl.eq(entryUrl),
+            earlier.festivalSlug.eq(festivalSlug),
+          ),
+        ),
+      ),
+    )
+    .orderBy([(row) => row.createdAt.desc(), (row) => row.id.desc()])
+    .select("id")
+    .first();
+  const stored = await IngestionAttempt.create({
+    runId: run.id,
+    recipeCaptureId: captureId,
+    festivalSlug,
+    requestedUrl: entryUrl,
+    finalUrl: match.programEntryFetchUrl ?? entryUrl,
+    httpStatus: 200,
+    startedAt,
+    endedAt,
+    durationMs: endedAt.getTime() - startedAt.getTime(),
+    parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
+    status,
   });
-  const stored = await tx.ingestionAttempt.create({
-    data: {
-      runId: run.id,
-      recipeCaptureId: captureId,
-      festivalSlug,
-      requestedUrl: entryUrl,
-      finalUrl: match.programEntryFetchUrl ?? entryUrl,
-      httpStatus: 200,
-      startedAt,
-      endedAt,
-      durationMs: endedAt.getTime() - startedAt.getTime(),
-      parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
-      status,
-    },
-  });
-  const candidate = await recordIngestionCandidate(await within(tx), {
+  const candidate = await recordIngestionCandidate(tx, {
     runId: run.id,
     attemptId: stored.id,
     festivalSlug,
@@ -109,24 +111,22 @@ export async function stageProgramCandidate(
   });
 
   if (status === "REVIEW") {
-    await finishIngestionRun(await within(tx), run.id, endedAt);
-    await tx.adminAuditEntry.create({
-      data: {
-        actorLabel: RECIPE_WORKER_LABEL,
-        action: "ingestion.recipe.stage",
-        target: candidate.id,
-        metadata: {
-          captureId,
-          attemptPinId: attempt.id,
-          manifestSha256,
-        },
+    await finishIngestionRun(tx, run.id, endedAt);
+    await AdminAuditEntry.create({
+      actorLabel: RECIPE_WORKER_LABEL,
+      action: "ingestion.recipe.stage",
+      target: candidate.id,
+      metadata: {
+        captureId,
+        attemptPinId: attempt.id,
+        manifestSha256,
       },
     });
     return { status: "staged" as const, candidateId: candidate.id };
   }
 
   const publication = result.publishable
-    ? await publishLockedProgramCandidate(await within(tx), {
+    ? await publishLockedProgramCandidate(tx, {
         attemptId: stored.id,
         captureId,
         editionId: attempt.editionId,
@@ -140,7 +140,7 @@ export async function stageProgramCandidate(
   const { fetchedAt: observedAt } = result.candidate;
   if (
     facts &&
-    (await publishAgentEditionFacts(await within(tx), {
+    (await publishAgentEditionFacts(tx, {
       ...facts,
       sourceId: candidate.id,
       observedAt,
@@ -165,13 +165,13 @@ export async function stageProgramCandidate(
     ? await completeEarlyObservation(tx, earlyRequestId, completion, pin)
     : await completeRecipeSourceLease(tx, completion, pin, undefined, adminRefresh?.nextRunAt);
   if (!completed) throw new Error("Native ingestion candidate lost its source lease");
-  await recordConfirmedDates(await within(tx), match.baseline, result.candidate, (field) => {
+  await recordConfirmedDates(tx, match.baseline, result.candidate, (field) => {
     const item = result.candidate.evidence.find((evidence) => evidence.field === field);
     if (!item?.excerpt) return;
     return { observedAt: item.observedAt, urls: [item.sourceUrl, entryUrl] };
   });
-  await finishIngestionRun(await within(tx), run.id, endedAt);
-  await recordProgramCandidateAcknowledgement(await within(tx), {
+  await finishIngestionRun(tx, run.id, endedAt);
+  await recordProgramCandidateAcknowledgement(tx, {
     attemptId: stored.id,
     checkedAt: endedAt,
     captureId,

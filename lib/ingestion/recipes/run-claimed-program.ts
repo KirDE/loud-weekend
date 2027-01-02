@@ -1,6 +1,5 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
-import type { PrismaClient } from "@prisma/client";
 import { editionFactsIn } from "../edition-facts.ts";
 import { namesNextYear, prepareFollowOnEdition } from "../follow-on-preparation.ts";
 import type { claimRecipeSourceLease } from "../lease.ts";
@@ -30,7 +29,7 @@ import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError } from "./replay.ts";
 import { selectedProgramLink, type RecipeBinding } from "./schema.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
-import { databaseOf } from "../../database.ts";
+import type { Database } from "../../database.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
@@ -72,13 +71,13 @@ function inspectOutcome(
 
 /** Reproduce an observation from the worker's own sealed input. Stage it only under the current review fence. */
 export async function runClaimedProgram(
-  db: PrismaClient,
+  database: Database,
   { lease, pin, catalogueContext }: Claim,
   requestForBinding = createNativeRecipeRequest,
 ) {
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
-  const draft = await readWorkerProgramDraft(databaseOf(db), scope, worker);
+  const draft = await readWorkerProgramDraft(database, scope, worker);
   if (pin.program.programSha256 !== draft.programSha256)
     throw new Error("Executable code differs from the native claim approval");
   const { authority } = pin.program;
@@ -88,15 +87,17 @@ export async function runClaimedProgram(
   )
     throw new Error("Executable program authority differs from the native claim binding");
 
-  const retained = await db.importerRecipeCaptureRun.findUnique({
-    where: { pinId: worker.id, recordedBy: RECIPE_WORKER_LABEL },
-    select: { id: true },
-  });
+  const retained = await database.orm.public.ImporterRecipeCaptureRun.where({
+    pinId: worker.id,
+    recordedBy: RECIPE_WORKER_LABEL,
+  })
+    .select("id")
+    .first();
   let capture = retained;
   if (!capture) {
     const acquire = programAcquirerFor(
       draft.binding,
-      createPostgresRecipeOriginBudget(databaseOf(db)),
+      createPostgresRecipeOriginBudget(database),
       requestForBinding,
     );
     const collected = await acquire(draft.binding);
@@ -106,8 +107,7 @@ export async function runClaimedProgram(
     const { editionYear } = draft.binding;
     const [page] = collected.captures;
     if (namesNextYear(page, editionYear)) {
-      const { databaseOf } = await import("../../database.ts");
-      await prepareFollowOnEdition(databaseOf(db), { ...scope, editionYear }, page);
+      await prepareFollowOnEdition(database, { ...scope, editionYear }, page);
     }
     if (
       "profile" in authority &&
@@ -150,7 +150,7 @@ export async function runClaimedProgram(
       execution.verification,
     );
     capture = await storeWorkerRecipeCaptures(
-      databaseOf(db),
+      database,
       scope,
       collected.captures,
       worker,
@@ -160,7 +160,7 @@ export async function runClaimedProgram(
     );
   }
 
-  const captured = await databaseOf(db).transaction(
+  const captured = await database.transaction(
     (tx) => readWorkerProgramCaptures(tx, capture.id, worker, new Date().toISOString()),
     { timeout: PROGRAM_TRANSACTION_MS },
   );

@@ -110,7 +110,11 @@ function festival(label: string) {
     const now = new Date();
     const { id } = await db.festivalSource.findFirstOrThrow({ where: { festivalSlug: slug } });
     await db.festivalSource.update({ where: { id }, data: { nextRunAt: new Date(0) } });
-    const claim = await claimNextDueSource(db, { owner: randomUUID(), ttlMs: 120_000, now });
+    const claim = await claimNextDueSource(databaseOf(db), {
+      owner: randomUUID(),
+      ttlMs: 120_000,
+      now,
+    });
     assert(claim?.kind === "recipe");
     assert.equal(claim.lease.id, id, "no other source of this database is due");
     const result = await executeDueRecipe(
@@ -119,7 +123,7 @@ function festival(label: string) {
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       answer(body),
     );
-    return { result, event: await readRecipeImportEvent(db, claim.pin.attemptId) };
+    return { result, event: await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId) };
   }
   return { slug, name, url, page, command, requests, onboard, check };
 }
@@ -205,7 +209,7 @@ test("one call prepares a hidden festival that its first observation makes publi
   // A failed first check reports itself and publishes nothing.
   const failed = await f.check("<h1>Moved</h1>");
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
-  assert(failed.event && (await prepareRecipeImportEvent(db, failed.event)).event);
+  assert(failed.event && (await prepareRecipeImportEvent(databaseOf(db), failed.event)).event);
   const waiting = await f.onboard();
   assert(waiting.status === "unchanged");
   assert.equal(waiting.visibility, "hidden");

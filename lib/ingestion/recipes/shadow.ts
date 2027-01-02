@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { z } from "zod";
 import { programAcquirerFor } from "./acquisition.ts";
 import { isOnOfficialSite } from "../../official-site.ts";
@@ -19,8 +19,7 @@ import {
   readProgramSelectionSource,
 } from "./program-selection.ts";
 import { recipeEntryFetchUrl } from "./schema.ts";
-import { within } from "../../transaction-bridge.ts";
-import { databaseOf } from "../../database.ts";
+import { databaseTime, readSnapshot, type Database } from "../../database.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const revision = z.int().positive().max(2147483647);
@@ -40,115 +39,100 @@ export const programShadowInput = z.strictObject({
 });
 
 function readProgramShadow(
-  db: PrismaClient,
+  database: Database,
   actorId: string,
   pins: z.infer<typeof programShadowInput>,
 ) {
-  return db.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      await requireRecipeAdministrator(await within(tx), actorId);
-      const { sourceId, editionId, selection } = pins;
-      const draft = await loadApplicableStoredRecipeDraft(await within(tx), {
-        sourceId,
-        revision: pins.revision,
-      });
-      const { binding } = draft;
+  return readSnapshot(database, async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    const { sourceId, editionId, selection } = pins;
+    const draft = await loadApplicableStoredRecipeDraft(tx, {
+      sourceId,
+      revision: pins.revision,
+    });
+    const { binding } = draft;
+    if (
+      draft.editionId !== editionId ||
+      draft.programSha256 !== pins.programSha256 ||
+      binding.entryMaxBytes ||
+      (!pins.scope &&
+        (binding.documentPaths.length !== 1 ||
+          binding.entryFetchPath ||
+          binding.ticketSupplement ||
+          binding.pageSequence ||
+          binding.linkedText ||
+          binding.linkedHtml ||
+          binding.linkedHtmlChain))
+    )
+      throw new Error("Expected the pinned direct program");
+    const source = await readProgramSelectionSource(tx, sourceId, draft);
+    if (
+      !source ||
+      source.scopeKey.sourceSha256 !== pins.sourceSha256 ||
+      source.scopeKey.pairSha256 !== pins.pairSha256 ||
+      !(await matchesProgramRegistration(tx, sourceId, draft, pins.registrationAuditId))
+    )
+      throw new Error("Program or registration changed");
+    if (pins.scope) {
+      const { authorityAuditId, ...scope } = pins.scope;
       if (
-        draft.editionId !== editionId ||
-        draft.programSha256 !== pins.programSha256 ||
-        binding.entryMaxBytes ||
-        (!pins.scope &&
-          (binding.documentPaths.length !== 1 ||
-            binding.entryFetchPath ||
-            binding.ticketSupplement ||
-            binding.pageSequence ||
-            binding.linkedText ||
-            binding.linkedHtml ||
-            binding.linkedHtmlChain))
+        !draft.recipe.verification ||
+        !matchesProgramDocumentAuthority(draft, scope) ||
+        !(await matchesProgramSourceAuthority(tx, source, authorityAuditId, {
+          ...source.identity,
+          ...scope,
+        }))
       )
-        throw new Error("Expected the pinned direct program");
-      const source = await readProgramSelectionSource(await within(tx), sourceId, draft);
-      if (
-        !source ||
-        source.scopeKey.sourceSha256 !== pins.sourceSha256 ||
-        source.scopeKey.pairSha256 !== pins.pairSha256 ||
-        !(await matchesProgramRegistration(
-          await within(tx),
-          sourceId,
-          draft,
-          pins.registrationAuditId,
-        ))
-      )
-        throw new Error("Program or registration changed");
-      if (pins.scope) {
-        const { authorityAuditId, ...scope } = pins.scope;
-        if (
-          !draft.recipe.verification ||
-          !matchesProgramDocumentAuthority(draft, scope) ||
-          !(await matchesProgramSourceAuthority(await within(tx), source, authorityAuditId, {
-            ...source.identity,
-            ...scope,
-          }))
-        )
-          throw new Error("The current source approval does not cover this program");
-      }
+        throw new Error("The current source approval does not cover this program");
+    }
 
-      const [{ now }] = await tx.$queryRaw<
-        [{ now: Date }]
-      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-      const status = await tx.festivalSource.findFirst({
-        where: {
-          id: sourceId,
-          deprecatedAt: null,
-          leaseOwner: null,
-          leaseExpiresAt: null,
-          OR: [
-            { nextRunAt: { lte: now } },
-            { consecutiveFailures: 0, lastError: null, failureStartedAt: null },
-          ],
-        },
-        select: {
-          updatedAt: true,
-          parserKey: true,
-          strategies: true,
-          festival: { select: { slug: true, officialUrl: true } },
-          recipeActivation: { select: { revision: true, generation: true } },
-        },
-      });
-      if (
-        !status?.festival ||
-        status.festival.slug !== source.identity.festivalSlug ||
-        // The registration and current authority audit already pin the exact child URL.
-        !isOnOfficialSite(binding.origin, status.festival.officialUrl, {
-          reviewedSubdomain: !!pins.scope,
-        }) ||
-        (status.recipeActivation?.generation ?? 0) !== selection.generation ||
-        (status.recipeActivation?.revision ?? null) !== selection.revision
+    const now = await databaseTime(tx);
+    const status = await tx.orm.public.FestivalSource.where({
+      id: sourceId,
+      deprecatedAt: null,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+    })
+      .where((row) =>
+        or(
+          row.nextRunAt.lte(now),
+          and(row.consecutiveFailures.eq(0), row.lastError.isNull(), row.failureStartedAt.isNull()),
+        ),
       )
-        throw new Error("Source unavailable or selection changed");
-      return {
-        binding,
-        updatedAt: status.updatedAt.getTime(),
-        source: { ...source.identity, parserKey: status.parserKey, strategies: status.strategies },
-      };
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+      .include("festival")
+      .include("recipeActivation")
+      .first();
+    if (
+      !status?.festival ||
+      status.festival.slug !== source.identity.festivalSlug ||
+      // The registration and current authority audit already pin the exact child URL.
+      !isOnOfficialSite(binding.origin, status.festival.officialUrl, {
+        reviewedSubdomain: !!pins.scope,
+      }) ||
+      (status.recipeActivation?.generation ?? 0) !== selection.generation ||
+      (status.recipeActivation?.revision ?? null) !== selection.revision
+    )
+      throw new Error("Source unavailable or selection changed");
+    return {
+      binding,
+      updatedAt: status.updatedAt.getTime(),
+      source: { ...source.identity, parserKey: status.parserKey, strategies: status.strategies },
+    };
+  });
 }
 
 /** Local administrator pipe only. Never return the captured document through the HTTP shadow. */
 export async function inspectProgramShadow(
-  db: PrismaClient,
+  database: Database,
   actorId: string,
   input: unknown,
   requestForBinding = createNativeRecipeRequest,
 ) {
   const pins = programShadowInput.parse(input);
-  const before = await readProgramShadow(db, actorId, pins);
+  const before = await readProgramShadow(database, actorId, pins);
   const acquire = programAcquirerFor(
     before.binding,
-    createPostgresRecipeOriginBudget(databaseOf(db)),
+    createPostgresRecipeOriginBudget(database),
     requestForBinding,
   );
   const { captures, acquisition, failures } = await acquire(before.binding);
@@ -183,11 +167,11 @@ export async function inspectProgramShadow(
   )
     throw new Error("Expected direct HTML entry and exactly the approved source documents");
   const preview = await previewRecipeDraft(
-    databaseOf(db),
+    database,
     { sourceId: pins.sourceId, revision: pins.revision },
     captures,
   );
-  const current = await readProgramShadow(db, actorId, pins);
+  const current = await readProgramShadow(database, actorId, pins);
   if (before.updatedAt !== current.updatedAt) throw new Error("Source changed during shadow");
   return {
     status: "captured" as const,

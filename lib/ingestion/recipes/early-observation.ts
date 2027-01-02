@@ -18,6 +18,7 @@ import {
 } from "./early-observation-receipt.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import { within } from "../../transaction-bridge.ts";
+import { databaseOf } from "../../database.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const ordinal = z.int().min(1).max(2147483647);
@@ -105,7 +106,7 @@ export async function scheduleFirstCheck(
   const reserve = () =>
     db.$transaction(
       async (tx) => {
-        await lockRecipeReviewAdministrator(tx, actorId);
+        await lockRecipeReviewAdministrator(await within(tx), actorId);
         const active = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
         if (
           active?.generation !== generation ||
@@ -113,7 +114,7 @@ export async function scheduleFirstCheck(
           active.editionId !== editionId
         )
           throw conflict;
-        const previous = await readFirstCheck(tx, sourceId, generation);
+        const previous = await readFirstCheck(await within(tx), sourceId, generation);
         if (previous) {
           const { actorId: actor, reason: priorReason, ...receipt } = previous;
           if (
@@ -129,7 +130,7 @@ export async function scheduleFirstCheck(
         const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
         SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
       `;
-        if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
+        if (await readEarlyObservationPause(await within(tx), sourceId, now)) throw conflict;
         const [source] = await lockWaitingSource(tx, {
           sourceId,
           editionId,
@@ -178,14 +179,14 @@ export async function recheckRecipeSource(
   const reserve = () =>
     db.$transaction(
       async (tx) => {
-        await lockRecipeReviewAdministrator(tx, actorId);
+        await lockRecipeReviewAdministrator(await within(tx), actorId);
         const active = await readActiveStoredRecipe(await within(tx), sourceId, "lease-claim");
         if (!active) throw conflict;
         const { editionId, revision, generation } = active;
         const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
           SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
         `;
-        if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
+        if (await readEarlyObservationPause(await within(tx), sourceId, now)) throw conflict;
         const [source] = await lockWaitingSource(tx, {
           sourceId,
           editionId,
@@ -241,8 +242,8 @@ export async function observeRecipeEarly(
   const reserve = () =>
     db.$transaction(
       async (tx) => {
-        await lockRecipeReviewAdministrator(tx, actorId);
-        const previous = await readEarlyObservationReceipt(tx, requestId);
+        await lockRecipeReviewAdministrator(await within(tx), actorId);
+        const previous = await readEarlyObservationReceipt(await within(tx), requestId);
         const [clock] = await tx.$queryRaw<
           [{ now: Date }]
         >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
@@ -280,13 +281,13 @@ export async function observeRecipeEarly(
                 },
           };
         }
-        const retryAt = await readEarlyObservationPause(tx, sourceId, now);
+        const retryAt = await readEarlyObservationPause(await within(tx), sourceId, now);
         if (retryAt)
           return {
             kind: "receipt" as const,
             receipt: { status: "blocked" as const, reason: "deferred", retryAt },
           };
-        const claim = await claimEarlyRecipeLease(tx, {
+        const claim = await claimEarlyRecipeLease(await within(tx), {
           sourceId,
           editionId,
           revision,
@@ -336,7 +337,7 @@ export async function observeRecipeEarly(
     { trigger: "MANUAL", sourceCommit: process.env.DEPLOYED_COMMIT ?? "local" },
     requestForBinding,
   );
-  const receipt = await readEarlyObservationReceipt(db, requestId);
+  const receipt = await readEarlyObservationReceipt(databaseOf(db), requestId);
   if (!receipt || receipt.status === "running")
     throw new Error("Early observation result was not recorded");
   return publicReceipt(receipt);

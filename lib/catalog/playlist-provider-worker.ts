@@ -4,10 +4,9 @@
  */
 import { prunePlaylistDiscovery } from "./playlist-discovery.ts";
 import { randomUUID } from "node:crypto";
-import type { Database, DatabaseReader, Row } from "../database.ts";
+import { databaseTime, type Database, type DatabaseReader, type Row } from "../database.ts";
 import {
   assertPlaylistRefreshLease,
-  databaseTime,
   isSpotifyPlanSuperseded,
   lockFestivalPlaylists,
   renewPlaylistRefreshLease,

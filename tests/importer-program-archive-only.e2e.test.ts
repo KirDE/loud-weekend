@@ -243,7 +243,7 @@ async function fixture(
     });
   async function claim() {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-    const result = await claimRecipeSourceLease(db, {
+    const result = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -274,7 +274,7 @@ async function fixture(
       },
     });
     const manifest = capture && readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-    const event = await readRecipeImportEvent(db, lease.pin.attemptId);
+    const event = await readRecipeImportEvent(databaseOf(db), lease.pin.attemptId);
     return { result, capture, manifest, event, pin: lease.pin, source: await state() };
   }
   return {
@@ -335,7 +335,7 @@ test("early archive observation preserves the normal slot and replays its exact 
   const unchanged = await observe(request, quiet);
   assert(unchanged.status === "unchanged");
   assert.equal(unchanged.originalNextRunAt, nextRunAt.toISOString());
-  assert.equal(await readRecipeImportEvent(db, unchanged.attemptId), null);
+  assert.equal(await readRecipeImportEvent(databaseOf(db), unchanged.attemptId), null);
   assert.deepEqual(await observe(request, uncertain), unchanged);
   assert.equal(fetches, 1);
   assert.deepEqual((await f.state()).nextRunAt, nextRunAt);
@@ -343,11 +343,11 @@ test("early archive observation preserves the normal slot and replays its exact 
   const diagnosticRequest = { ...request, requestId: randomUUID() };
   const pending = await observe(diagnosticRequest, uncertain);
   assert(pending.status === "reviewPending" && pending.candidateId);
-  const warning = await readRecipeImportEvent(db, pending.attemptId);
+  const warning = await readRecipeImportEvent(databaseOf(db), pending.attemptId);
   assert(warning?.profile === "candidate");
   assert.equal(warning.decision, "warningHold");
   const event = programCandidateReviewEvent.parse(
-    (await prepareRecipeImportEvent(db, warning)).event,
+    (await prepareRecipeImportEvent(databaseOf(db), warning)).event,
   );
   const ready = await reviewProgramCandidateHold(db, {
     operation: "inspectProgramCandidateEvent",
@@ -489,10 +489,13 @@ test("quiet archive and ambiguous warning reuse native cadence, exact holds and 
   );
   assert(firstWarning.event?.profile === "candidate");
   const event = programCandidateReviewEvent.parse(
-    (await prepareRecipeImportEvent(db, firstWarning.event)).event,
+    (await prepareRecipeImportEvent(databaseOf(db), firstWarning.event)).event,
   );
   assert.equal(event.decision, "warningHold");
-  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(await verifyDispatchEvent(databaseOf(db), event), {
+    ready: true,
+    obsolete: false,
+  });
   const inspect = {
     actorId: OPERATOR_ID,
     event,
@@ -549,7 +552,7 @@ test("a hold retries PostgreSQL aborts within a bound and stores one audit recei
   const observed = await f.observe(uncertain);
   assert(observed.event?.profile === "candidate");
   const event = programCandidateReviewEvent.parse(
-    (await prepareRecipeImportEvent(db, observed.event)).event,
+    (await prepareRecipeImportEvent(databaseOf(db), observed.event)).event,
   );
   const inspect = {
     actorId: OPERATOR_ID,
@@ -714,7 +717,9 @@ test("large archive repair exposes the approved entry limit but still requires r
   await f.change(0, await registered.reviewCapture(healthy));
   const failure = await f.observe(failed);
   assert(failure.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failure.event)).event);
+  const event = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(databaseOf(db), failure.event)).event,
+  );
   const command = { actorId: OPERATOR_ID, event };
   const inspection = await reviewProgramRepairEvent(db, {
     ...command,

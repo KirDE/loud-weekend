@@ -1,5 +1,4 @@
 import { database } from "@/lib/database";
-import { db } from "@/lib/db";
 import { agentAuthorized } from "@/lib/ingestion/agent-contract";
 import { verifyFestivalRequest } from "@/lib/festival-requests/dispatch";
 import { festivalRequestPrompt } from "@/lib/festival-requests/instructions";
@@ -42,7 +41,7 @@ export async function GET(request: Request) {
     const visitorRequest = event.kind === "festivalRequest";
     const state = await (visitorRequest
       ? verifyFestivalRequest(database, event)
-      : verifyDispatchEvent(db, event));
+      : verifyDispatchEvent(database, event));
     return reply({
       ...state,
       // An older receiver has instructions of its own and sends no runbook.

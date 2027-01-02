@@ -19,13 +19,6 @@ export async function lockFestivalPlaylists(tx: DatabaseReader, festivalSlug: st
   await tx.execute(lock.affectedCount().build());
 }
 
-/** The time of the database, which decides about every lease. */
-export async function databaseTime(reader: DatabaseReader) {
-  const time = reader.raw.sql`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-  const [{ now }] = await reader.query(time.returnsRow({ now: "pg/timestamp-date@1" }).build());
-  return now;
-}
-
 /** The current edition of a publication and its stored playlist. */
 export async function playlistBinding(
   { orm }: DatabaseReader,

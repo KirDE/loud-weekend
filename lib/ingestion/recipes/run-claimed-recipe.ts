@@ -4,6 +4,7 @@ import { findSharedOriginDenial } from "./capture.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { stageWorkerRecipeReview } from "./review-staging.ts";
 import { runClaimedProgram } from "./run-claimed-program.ts";
+import { databaseOf } from "../../database.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
@@ -16,7 +17,7 @@ export async function runClaimedRecipe(
 ) {
   const { lease, pin, earlyRequestId, adminRefresh } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
-  const result = await runClaimedProgram(db, claim, requestForBinding);
+  const result = await runClaimedProgram(databaseOf(db), claim, requestForBinding);
   if (result.status === "captureUnavailable") {
     const { failures } = result;
     const denial = findSharedOriginDenial(failures);

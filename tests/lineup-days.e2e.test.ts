@@ -155,7 +155,7 @@ async function fixture(t: TestContext) {
   /** One regular check of the source that receives this page. This recipe always asks for a review of its acts. */
   const check = async (days: Days) => {
     await db.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: new Date(0) } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       sourceId,
       editionId,
       owner: randomUUID(),

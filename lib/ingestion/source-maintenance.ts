@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Database } from "../database.ts";
 import { z } from "zod";
 import { RecipeSelectionConflictError } from "./recipes/activation.ts";
 import { lockRecipeReviewAdministrator } from "./recipes/review-preflight.ts";
@@ -35,7 +35,7 @@ export const sourceMaintenanceInput = z.strictObject({
 
 /** Append one audit entry. It changes neither the source nor its schedule. */
 export async function recordSourceMaintenance(
-  db: PrismaClient,
+  database: Database,
   value: z.input<typeof sourceMaintenanceInput>,
   actorId: string,
   deployedCommit = process.env.DEPLOYED_COMMIT,
@@ -43,19 +43,16 @@ export async function recordSourceMaintenance(
   const { sourceId, record } = sourceMaintenanceInput.parse(value);
   if (record.event === "codeRelease" && record.commit !== deployedCommit)
     throw new RecipeSelectionConflictError("This commit is not the running release");
-  return db.$transaction(async (tx) => {
+  return database.transaction(async (tx) => {
     await lockRecipeReviewAdministrator(tx, actorId);
-    if (!(await tx.festivalSource.count({ where: { id: sourceId } })))
+    if (!(await tx.orm.public.FestivalSource.where({ id: sourceId }).select("id").first()))
       throw new RecipeSelectionConflictError("No source has this ID");
-    const audit = await tx.adminAuditEntry.create({
-      data: {
-        actorId,
-        actorLabel: "administrator",
-        action: sourceMaintenanceAction,
-        resourceKey: sourceId,
-        metadata: { maintenance: record },
-      },
-      select: { id: true, createdAt: true },
+    const audit = await tx.orm.public.AdminAuditEntry.select("id", "createdAt").create({
+      actorId,
+      actorLabel: "administrator",
+      action: sourceMaintenanceAction,
+      resourceKey: sourceId,
+      metadata: { maintenance: record },
     });
     return { auditId: audit.id, recordedAt: audit.createdAt };
   });

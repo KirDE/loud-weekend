@@ -239,7 +239,7 @@ async function sourceFixture(t: TestContext) {
       },
     });
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
-    const lease = await claimRecipeSourceLease(db, {
+    const lease = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,

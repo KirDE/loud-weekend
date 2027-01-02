@@ -173,7 +173,7 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
 
   const observe = async (body: string) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
-    const claim = await claimRecipeSourceLease(db, {
+    const claim = await claimRecipeSourceLease(databaseOf(db), {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
@@ -190,15 +190,18 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
         return Object.defineProperty(response, "url", { value: url });
       },
     );
-    return { outcome, queue: await readRecipeImportEvent(db, claim.pin.attemptId) };
+    return { outcome, queue: await readRecipeImportEvent(databaseOf(db), claim.pin.attemptId) };
   };
   const stage = async () => {
     const { outcome, queue } = await observe(changedBody);
     assert.deepEqual(outcome, { status: "reviewPending" });
     assert(queue);
-    const { event } = await prepareRecipeImportEvent(db, queue);
+    const { event } = await prepareRecipeImportEvent(databaseOf(db), queue);
     const ready = lineupReviewEvent.parse(event);
-    assert.deepEqual(await verifyDispatchEvent(db, ready), { ready: true, obsolete: false });
+    assert.deepEqual(await verifyDispatchEvent(databaseOf(db), ready), {
+      ready: true,
+      obsolete: false,
+    });
     return ready;
   };
   const inspect = (event: LineupReviewEvent, actorId = OPERATOR_ID) =>
@@ -255,7 +258,10 @@ test("a native partial announcement appends new canonical names once and keeps o
   const event = await fixture.stage();
   assert.throws(() => fixture.inspect(event, fixture.actor.id), /require the operator/);
   const { candidateId } = event;
-  const pending = await inspectStagedRecipeReview(db, { candidateId, actorId: fixture.actor.id });
+  const pending = await inspectStagedRecipeReview(databaseOf(db), {
+    candidateId,
+    actorId: fixture.actor.id,
+  });
   assert(pending.status === "pendingMatch");
   assert.equal(pending.lineupPage, "excerpt");
   const plan = await fixture.inspect(event);
@@ -400,7 +406,10 @@ test("additions that end a complete record keep a valid receipt for later review
   assert.deepEqual(fields, ["lineup", "completeness"]);
   assert.deepEqual(await fixture.approve(event, ready.proof.proofSha256), receipt);
   const { candidateId } = event;
-  const staged = await inspectStagedRecipeReview(db, { candidateId, actorId: fixture.actor.id });
+  const staged = await inspectStagedRecipeReview(databaseOf(db), {
+    candidateId,
+    actorId: fixture.actor.id,
+  });
   assert.equal(staged.status, "approved");
   const next = await fixture.inspect(await fixture.stage());
   assert(next.status === "ready", JSON.stringify(next));
